@@ -21,9 +21,16 @@ public sealed class InfisicalWorkloadTransitionGateTests
         const string operation = WorkloadTransitionContract.Prefix + "UpdateKubernetesAuth";
         const string execute = "i.management.ManagementClient.ExecuteAsync";
         var d = generic ?
-            new NativeCaseDefinition(new("Infisical", execute, "factory." + operation, "local", "independent-effect"),
+            new NativeCaseDefinition(new()
+            {
+                Provider = "Infisical",
+                Operation = execute,
+                Variant = "factory." + operation,
+                Scope = "local",
+                Case = "independent-effect"
+            },
                 InfisicalGovernanceFamilies.Bindings[execute].Member) :
-            InfisicalWorkloadTransitionCalibrationTests.Definition(operation, "templateId.value", "independent-effect");
+            InfisicalWorkloadTransitionCalibrationTests.Definition(operation, variant: "templateId.value", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         var source = provider.Source.CreateClient();
         if (generic)
@@ -79,7 +86,14 @@ public sealed class InfisicalWorkloadTransitionGateTests
             observer = "observer",
             families = new Dictionary<string, object>()
         }));
-        var d = new NativeCaseDefinition(new("Infisical", operation, variant, "local", boundary),
+        var d = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = variant,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalIdentityAuthenticationFamilies.Bindings[operation].Member);
         var registry = new NativeCaseRegistry();
         InfisicalIdentityAuthenticationFamilies.Register(registry, env, [d]);
@@ -92,8 +106,14 @@ public sealed class InfisicalWorkloadTransitionGateTests
     public async Task RetainedRejectedClearPairNeverEntersOptionalTransition()
     {
         const string operation = "i.management.WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth";
-        var d = new NativeCaseDefinition(new("Infisical", operation,
-            "KubernetesAuthConfigurationInput.clearTokenReviewerJwt.true.rejected", "local", "selected-contract"),
+        var d = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = "KubernetesAuthConfigurationInput.clearTokenReviewerJwt.true.rejected",
+            Scope = "local",
+            Case = "selected-contract"
+        },
             InfisicalIdentityAuthenticationFamilies.Bindings[operation].Member);
         await Assert.That(InfisicalIdentityAuthenticationFamilies.UnavailableReason(d)).IsNull();
         await Assert.That(Cases().Count()).IsEqualTo(120);
@@ -129,7 +149,14 @@ public sealed class InfisicalWorkloadTransitionGateTests
         await using var provider = new InfisicalWorkloadTransitionFixture();
         using var env = provider.Environment(InfisicalWorkloadTransitionCalibrationTests.Families());
         const string execute = "i.management.ManagementClient.ExecuteAsync";
-        var d = new NativeCaseDefinition(new("Infisical", execute, "factory." + operation, "local", boundary),
+        var d = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[execute].Member);
         var registry = new NativeCaseRegistry();
         var selected = ManagementClientEffects.Resolve(d, env);

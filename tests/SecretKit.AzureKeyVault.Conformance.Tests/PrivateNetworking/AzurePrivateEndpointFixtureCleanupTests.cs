@@ -107,7 +107,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         wire.BeforeDelete = () =>
         {
             var row = f.Read().Resources.Single(r => r.Id == wire.Binding.EndpointId);
-            try { f.Journal.EndDispatch(Owner, f.Selector, row.Id, row.ActiveDispatch, true); }
+            try { f.Journal.EndDispatch(Owner, f.Selector, row.Id, row.ActiveDispatch, nativeSettled: true); }
             catch (InvalidOperationException) { endRejected = true; }
             try { f.Journal.SettlePrivateEndpointDeletion(Owner, f.Selector, parent.LeaseId, new(source)); }
             catch (InvalidOperationException) { candidateRejected = true; }

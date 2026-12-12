@@ -28,7 +28,7 @@ internal static class InfisicalUniversalAuthenticationEffects
             "organizationSlug.omitted" : "organizationSlug.value") &&
             !string.IsNullOrWhiteSpace(input.ClientId) && input.ClientId.Length <= 1024 &&
             !input.ClientId.Any(char.IsControl) &&
-            (slug is null || slug.Length is >= 1 and <= 64 && !slug.Any(char.IsControl)) &&
+            (slug is null || !string.IsNullOrWhiteSpace(slug) && slug.Length <= 64 && !slug.Any(char.IsControl)) &&
             input.ClientSecret != input.DeniedClientSecret,
             NativeFailure.MissingInput);
         AuthenticationExpiryTrial? trial = AuthenticationExpiryTrial.Create(environment, definition, input.Fixture,

@@ -43,10 +43,10 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                 AuthTemplatePermissionAction.Attach => OrganizationRoleAction.AttachTemplates,
                 _ => throw new InvalidOperationException()
             };
-            var change = new OrganizationRoleChange(plan.Slug, plan.Slug,
+            var change = new OrganizationRoleChange(name: plan.Slug, plan.Slug,
                 permissions: [new(OrganizationRoleSubject.MachineIdentityAuthTemplate, grant)]);
             var original = await Send(create ? RoleChangeOperations.CreateOrganizationRole(root.Organization, change) :
-                RoleChangeOperations.UpdateOrganizationRole(root.Organization, issued.Id("policy"), change));
+                RoleChangeOperations.UpdateOrganizationRole(organizationId: root.Organization, roleId: issued.Id("policy"), change));
             await Step(AuthTemplatePermissionStep.Settle);
             var expectedEvidence = boundary switch
             {
@@ -65,13 +65,13 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                 await Assert.That(grants[0].After!.Subject).IsEqualTo("machine-identity-auth-template");
                 await Assert.That(grants[0].After!.Actions.SequenceEqual([((AuthTemplatePermissionAction)action).ToString().ToLowerInvariant() + "-templates"])).IsTrue();
                 await Assert.That(grants[0].After!.Configuration).IsEqualTo(originals.Single().BodyHash);
-                _ = await Send(OrganizationMembershipOperations.UpdateOrganizationMembership(root.Organization, issued.Id("member-0"), plan.Slug), true);
+                _ = await Send(OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: root.Organization, membershipId: issued.Id("member-0"), role: plan.Slug), setup: true);
             }
             await Step(AuthTemplatePermissionStep.After); await Exercise(true); await Step(AuthTemplatePermissionStep.ObserveAfter);
             foreach (var state in verifier.Inventory.Where(s => s.Organization == root.Organization))
             {
                 var client = env.CreateManagementClient();
-                using var get = IdentityTemplateOperations.GetIdentityTemplate(root.Organization, state.Id);
+                using var get = IdentityTemplateOperations.GetIdentityTemplate(organizationId: root.Organization, templateId: state.Id);
                 var authority = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), root.Organization);
                 var observed = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
                 await Assert.That(observed.IsSuccess && observed.Value.Name == state.Name && observed.Value.Configuration.AllowedAudience == state.Configuration.Audience &&
@@ -87,7 +87,7 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
             {
                 await Assert.That(verifier.Inventory.Any(s => s.Id == issued.Id("selected"))).IsFalse();
                 var client = env.CreateManagementClient();
-                using var get = IdentityTemplateOperations.GetIdentityTemplate(root.Organization, issued.Id("selected"));
+                using var get = IdentityTemplateOperations.GetIdentityTemplate(organizationId: root.Organization, templateId: issued.Id("selected"));
                 var observer = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), root.Organization);
                 var absent = await client.ExecuteAsync(get, observer, observer.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
                 await Assert.That(absent.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
@@ -147,14 +147,14 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                     case AuthTemplatePermissionAction.Create:
                         using (var fields = new IdentityTemplateKubernetesFields(IdentityTemplateTokenReviewMode.Api,
                             IdentityTemplateNullableText.FromValue("https://kubernetes.example.invalid"), caCertificate: "", verifyTlsCertificate: false, allowedAudience: "baseline"))
-                            await Mutation(IdentityTemplateOperations.CreateKubernetesIdentityTemplate(root.Organization, "auth-created-" + root.Nonce, fields));
+                            await Mutation(IdentityTemplateOperations.CreateKubernetesIdentityTemplate(organizationId: root.Organization, name: "auth-created-" + root.Nonce, fields));
                         break;
                     case AuthTemplatePermissionAction.Edit:
                         using (var fields = new IdentityTemplateKubernetesFields(allowedAudience: "changed-" + root.Nonce))
-                            await Mutation(IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(root.Organization, issued.Id("selected"), fields, "auth-changed-" + root.Nonce));
+                            await Mutation(IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(organizationId: root.Organization, templateId: issued.Id("selected"), fields, "auth-changed-" + root.Nonce));
                         break;
                     case AuthTemplatePermissionAction.Delete:
-                        await Mutation(IdentityTemplateOperations.DeleteIdentityTemplate(root.Organization, issued.Id("selected")));
+                        await Mutation(IdentityTemplateOperations.DeleteIdentityTemplate(organizationId: root.Organization, templateId: issued.Id("selected")));
                         break;
                 }
                 async Task Mutation<T>(ManagementRequest<T> request) where T : notnull

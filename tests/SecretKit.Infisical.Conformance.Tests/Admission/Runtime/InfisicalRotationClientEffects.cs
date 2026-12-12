@@ -372,15 +372,15 @@ internal static class InfisicalRotationClientEffects
             {
                 case InfisicalRotationProfile.PostgresCredentials:
                     using (var request = delete ? PostgresSecretRotationOperations.Delete(input.OrganizationId, Address,
-                        deleteSecrets: true, revokeGeneratedCredentials: true) : PostgresSecretRotationOperations.Get(input.OrganizationId, Address))
+                        new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }) : PostgresSecretRotationOperations.Get(input.OrganizationId, Address))
                         return await ExecuteAsync(request, role, delete, token);
                 case InfisicalRotationProfile.MysqlCredentials:
                     using (var request = delete ? MySqlSecretRotationOperations.Delete(input.OrganizationId, Address,
-                        deleteSecrets: true, revokeGeneratedCredentials: true) : MySqlSecretRotationOperations.Get(input.OrganizationId, Address))
+                        new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }) : MySqlSecretRotationOperations.Get(input.OrganizationId, Address))
                         return await ExecuteAsync(request, role, delete, token);
                 case InfisicalRotationProfile.MssqlCredentials:
                     using (var request = delete ? MsSqlSecretRotationOperations.Delete(input.OrganizationId, Address,
-                        deleteSecrets: true, revokeGeneratedCredentials: true) : MsSqlSecretRotationOperations.Get(input.OrganizationId, Address))
+                        new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }) : MsSqlSecretRotationOperations.Get(input.OrganizationId, Address))
                         return await ExecuteAsync(request, role, delete, token);
                 default: throw new NativeCaseFailureException("missing-prerequisite");
             }

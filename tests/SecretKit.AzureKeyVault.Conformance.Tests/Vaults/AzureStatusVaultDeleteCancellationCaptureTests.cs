@@ -8,7 +8,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultDeleteCancellationCaptureRetainsTwoDistinctActualSdkTasks()
     {
-        using var f = new Fixture("DeleteVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteVault", boundary: "cancellation-boundary");
         ConfigureCancellationDelete(f);
         Task? start = null, canceled = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -43,7 +43,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultDeleteCancellationCaptureRejectsAnUncanceledFirstTokenBeforeSdkWork()
     {
-        using var f = new Fixture("DeleteVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteVault", boundary: "cancellation-boundary");
         ConfigureCancellationDelete(f);
         await f.Start();
         Task? captured = null;
@@ -58,7 +58,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultDeleteCancellationCaptureRepeatedAttemptCannotConsumeLaterStatusSlot()
     {
-        using var f = new Fixture("DeleteVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteVault", boundary: "cancellation-boundary");
         ConfigureCancellationDelete(f);
         await f.Start();
         using var stop = new CancellationTokenSource();
@@ -76,7 +76,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultDeleteCancellationCaptureRejectsForeignHandleBeforeCanceledInvocation()
     {
-        using var f = new Fixture("DeleteVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteVault", boundary: "cancellation-boundary");
         using var foreign = new Fixture("DeleteVault");
         ConfigureCancellationDelete(f);
         ConfigureCancellationDelete(foreign);
@@ -97,7 +97,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultDeleteCancellationRetentionFailureAwaitsActualCanceledTaskButCannotQualify()
     {
-        using var f = new Fixture("DeleteVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteVault", boundary: "cancellation-boundary");
         ConfigureCancellationDelete(f);
         Task? start = null, canceled = null;
         await f.Start(retained: t => start = t);
@@ -126,7 +126,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultDeleteCancellationSealWaitsForRetainedHookAfterSdkTaskCanceled()
     {
-        using var f = new Fixture("DeleteVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteVault", boundary: "cancellation-boundary");
         ConfigureCancellationDelete(f);
         await f.Start();
         using var stop = new CancellationTokenSource();

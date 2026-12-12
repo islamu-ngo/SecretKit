@@ -17,15 +17,15 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "synthetic-service-token", "capture-service-instance", 30);
+        new(new("https://observer.invalid/owned/"), Token: "synthetic-service-token", Identity: "capture-service-instance", 30);
     private static readonly DateTimeOffset Clock = DateTimeOffset.UnixEpoch.AddDays(1);
     private static readonly string MetadataId = "00000000-0000-0000-0000-000000000003";
     private static AuthenticationExpiryAttempt Attempt(bool proof = false) =>
-        new("attempt", "case", proof ? InfisicalProofAuthenticationEffects.Operation : InfisicalUniversalAuthenticationEffects.Operation,
-            proof ? InfisicalProofAuthenticationEffects.Member : InfisicalUniversalAuthenticationEffects.Member,
-            NativeEnvironment.AdmittedRuntimeRelease, "deployment", "00000000-0000-0000-0000-000000000001",
-            "00000000-0000-0000-0000-000000000002", proof ? "jwt-auth" : "universal-auth",
-            new(3600, 7200, 0, 0), 60, 7200, AuthenticationExpirySource.ControlledFixture);
+        new(Id: "attempt", CaseIdentity: "case", Operation: proof ? InfisicalProofAuthenticationEffects.Operation : InfisicalUniversalAuthenticationEffects.Operation,
+            Member: proof ? InfisicalProofAuthenticationEffects.Member : InfisicalUniversalAuthenticationEffects.Member,
+            ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, DeploymentId: "deployment", OrganizationId: "00000000-0000-0000-0000-000000000001",
+            IdentityId: "00000000-0000-0000-0000-000000000002", AuthenticationMethod: proof ? "jwt-auth" : "universal-auth",
+            new(Ttl: 3600, MaximumTtl: 7200, Period: 0, MaximumUses: 0), ExpectedExpiresIn: 60, ExpectedReportedMaximumTtl: 7200, AuthenticationExpirySource.ControlledFixture);
 
     private static async Task<AuthenticationExpiryArm> Arm(InfisicalAuthenticationExpiryObserver observer,
         AuthenticationExpiryAttempt attempt)
@@ -95,7 +95,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
             byte[] returned = Convert.FromBase64String(binding.CredentialWitness);
             try
             {
-                await Assert.That(CryptographicOperations.FixedTimeEquals(expected, returned)).IsTrue();
+                await Assert.That(CryptographicOperations.FixedTimeEquals(left: expected, right: returned)).IsTrue();
                 foreach (AuthenticationExpiryAttempt other in new[]
                 {
                     attempt with { CaseIdentity = "other-case" },
@@ -104,7 +104,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                 })
                 {
                     byte[] different = Service.Witness(key, other);
-                    try { await Assert.That(CryptographicOperations.FixedTimeEquals(different, returned)).IsFalse(); }
+                    try { await Assert.That(CryptographicOperations.FixedTimeEquals(left: different, right: returned)).IsFalse(); }
                     finally { CryptographicOperations.ZeroMemory(different); }
                 }
             }
@@ -149,7 +149,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
     {
         using var service = new Service();
         var observer = service.CreateObserver();
-        var attempt = Attempt() with { Policy = new(ttl, max, period, uses), ExpectedReportedMaximumTtl = max };
+        var attempt = Attempt() with { Policy = new(ttl, MaximumTtl: max, period, MaximumUses: uses), ExpectedReportedMaximumTtl = max };
         var arm = await Arm(observer, attempt);
         var binding = await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None);
         await Assert.That(binding.ResponseExpiresIn).IsEqualTo(60d);
@@ -856,7 +856,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         {
             Content = new StringContent(JsonSerializer.Serialize(body, Json), Encoding.UTF8, "application/json")
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Settings.Token);
+        request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: Settings.Token);
         return await http.SendAsync(request, CancellationToken.None);
     }
 
@@ -873,8 +873,14 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
 
     private sealed class Service : HttpMessageHandler
     {
-        private sealed record RecoveryGrant(AuthenticationExpiryAttempt Attempt, string RecoveryId, string CensusHash,
-            long Sequence, DateTimeOffset RecoveredAt);
+        private sealed record RecoveryGrant
+        {
+            public required AuthenticationExpiryAttempt Attempt { get; init; }
+            public required string RecoveryId { get; init; }
+            public required string CensusHash { get; init; }
+            public required long Sequence { get; init; }
+            public required DateTimeOffset RecoveredAt { get; init; }
+        }
 
         private readonly object gate = new();
         internal Action<string, JsonObject>? Change { get; set; }
@@ -928,7 +934,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
             {
                 domain.CopyTo(input, 0);
                 credential.CopyTo(input, domain.Length);
-                return HMACSHA256.HashData(key, input);
+                return HMACSHA256.HashData(key, source: input);
             }
             finally
             {
@@ -963,13 +969,13 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                             var attempt = body.GetProperty("attempt").Deserialize<AuthenticationExpiryAttempt>(Json)!;
                             Key = body.GetProperty("correlationKey").GetBytesFromBase64();
                             if (Key.Length != 32) throw new InvalidOperationException("bad-key-length");
-                            if (ExpectedKey is not null && !CryptographicOperations.FixedTimeEquals(Key, ExpectedKey))
+                            if (ExpectedKey is not null && !CryptographicOperations.FixedTimeEquals(left: Key, right: ExpectedKey))
                                 throw new InvalidOperationException("unexpected-key");
                             registered = true;
                             matchedIssuances = 0;
                             grant = null;
-                            arm = new(attempt, "registration", Settings.Identity, "capture-clock", "epoch",
-                                Clock, 1, "policy-witness", true);
+                            arm = new(attempt, RegistrationId: "registration", SourceIdentity: Settings.Identity, ClockAuthority: "capture-clock", ClockEpoch: "epoch",
+                                Clock, 1, "policy-witness", CaptureArmed: true);
                             evidence = arm;
                             break;
                         case "complete":
@@ -980,10 +986,10 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                             byte[] witness = Witness(Key, arm!.Attempt);
                             try
                             {
-                                evidence = new AuthenticationExpiryFence(arm, DispatchEvidence.Applied, "provider-request", MetadataId,
-                                    "opaque-credential-handle", Convert.ToBase64String(witness), arm.Attempt.Policy,
-                                    arm.Attempt.ExpectedExpiresIn, arm.Attempt.ExpectedReportedMaximumTtl,
-                                    Clock.AddSeconds(1), Clock.AddSeconds(61), sequence, 1, true, true, true);
+                                evidence = new AuthenticationExpiryFence(arm, DispatchEvidence.Applied, ProviderRequestId: "provider-request", TokenMetadataId: MetadataId,
+                                    CredentialHandle: "opaque-credential-handle", CredentialWitness: Convert.ToBase64String(witness), arm.Attempt.Policy,
+                                    ResponseExpiresIn: arm.Attempt.ExpectedExpiresIn, ResponseMaximumTtl: arm.Attempt.ExpectedReportedMaximumTtl,
+                                    IssuedAt: Clock.AddSeconds(1), ExpiresAt: Clock.AddSeconds(61), sequence, 1, IssueEventObserved: true, NativeScheduleObserved: true, ExcludesLateCommit: true);
                             }
                             finally { CryptographicOperations.ZeroMemory(witness); }
                             break;
@@ -994,8 +1000,8 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                                 throw new InvalidOperationException("unexpected-prior-sequence");
                             Time = phase == AuthenticationExpiryPhase.Active ? binding.IssuedAt.AddSeconds(1) : binding.ExpiresAt;
                             windowOpen = true;
-                            window = new(binding, phase, "window-" + phase, "event-" + phase, ++sequence, Time, Time,
-                                true, true, phase == AuthenticationExpiryPhase.Expired, true, true, true, true, true);
+                            window = new(binding, phase, WindowId: "window-" + phase, EventId: "event-" + phase, ++sequence, OpenedAt: Time, ClosedAt: Time,
+                                Authoritative: true, EventObserved: true, NaturalExpiryObserved: phase == AuthenticationExpiryPhase.Expired, PolicyUnchanged: true, IpPathUnchanged: true, NoRenewal: true, NoRevocation: true, UseLimitNotExhausted: true);
                             evidence = window;
                             break;
                         case "close-window":
@@ -1015,11 +1021,17 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                             string recoveryId = "recovery-" + recoverSeq;
                             var recovery = new AuthenticationExpiryRecovery(
                                 recoverAttempt, recoveryId, recoverSeq, recoverAt,
-                                true, true, true, !windowOpen, matchedIssuances,
-                                pendingDelivery ? 1 : 0, registered ? 1 : 0);
+                                LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, WindowClosed: !windowOpen, matchedIssuances,
+                                PendingDeliveries: pendingDelivery ? 1 : 0, ActiveRegistrations: registered ? 1 : 0);
                             grant = recovery.Releasable
-                                ? new(recoverAttempt, recoveryId, AuthenticationExpiryRelease.Fingerprint(recovery),
-                                    recoverSeq, recoverAt)
+                                ? new()
+                                {
+                                    Attempt = recoverAttempt,
+                                    RecoveryId = recoveryId,
+                                    CensusHash = AuthenticationExpiryRelease.Fingerprint(recovery),
+                                    Sequence = recoverSeq,
+                                    RecoveredAt = recoverAt
+                                }
                                 : null;
                             evidence = recovery;
                             callback = OnRecovered;
@@ -1039,8 +1051,8 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                                 return new(HttpStatusCode.Conflict);
                             var liveSnapshot = new AuthenticationExpiryRecovery(
                                 current.Attempt, current.RecoveryId, current.Sequence, current.RecoveredAt,
-                                true, true, true, !windowOpen, matchedIssuances,
-                                pendingDelivery ? 1 : 0, registered ? 1 : 0);
+                                LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, WindowClosed: !windowOpen, matchedIssuances,
+                                PendingDeliveries: pendingDelivery ? 1 : 0, ActiveRegistrations: registered ? 1 : 0);
                             if (!liveSnapshot.Releasable ||
                                 AuthenticationExpiryRelease.Fingerprint(liveSnapshot) != current.CensusHash)
                                 return new(HttpStatusCode.Conflict);
@@ -1049,7 +1061,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                             registered = false;
                             windowOpen = false;
                             CryptographicOperations.ZeroMemory(Key);
-                            evidence = new AuthenticationExpiryCleanup(releaseAttempt, true, true, true, true, true, 0, 0);
+                            evidence = new AuthenticationExpiryCleanup(releaseAttempt, Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, CorrelationKeyDestroyed: true, RemainingRegistrations: 0, PendingDeliveries: 0);
                             break;
                         default: throw new InvalidOperationException("unexpected-route");
                     }

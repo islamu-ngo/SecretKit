@@ -25,7 +25,7 @@ public sealed class OwnedSandboxTests
     {
         using var sandbox = CreateSandbox();
 
-        sandbox.ObserveInspection(OwnedLabels, PinnedManifest, LoopbackIngress, OwnedMounts, OwnedVolumes);
+        sandbox.ObserveInspection(podLabels: OwnedLabels, digest: PinnedManifest, ingress: LoopbackIngress, mounts: OwnedMounts, volumes: OwnedVolumes);
 
         await Assert.That(sandbox.Verified).IsTrue();
     }
@@ -44,7 +44,7 @@ public sealed class OwnedSandboxTests
     {
         using var sandbox = CreateSandbox();
 
-        await Assert.That(() => sandbox.ObserveInspection(labels, digest, ingress, OwnedMounts, OwnedVolumes))
+        await Assert.That(() => sandbox.ObserveInspection(podLabels: labels, digest, ingress, mounts: OwnedMounts, volumes: OwnedVolumes))
             .Throws<InvalidOperationException>();
         await Assert.That(sandbox.Verified).IsFalse();
     }
@@ -53,9 +53,9 @@ public sealed class OwnedSandboxTests
     public async Task FailedReinspectionRevokesPreviouslyVerifiedOwnership()
     {
         using var sandbox = CreateSandbox();
-        sandbox.ObserveInspection(OwnedLabels, OwnedSandbox.AppDigest, LoopbackIngress, OwnedMounts, OwnedVolumes);
+        sandbox.ObserveInspection(podLabels: OwnedLabels, digest: OwnedSandbox.AppDigest, ingress: LoopbackIngress, mounts: OwnedMounts, volumes: OwnedVolumes);
 
-        await Assert.That(() => sandbox.ObserveInspection("{}", OwnedSandbox.AppDigest, LoopbackIngress, OwnedMounts, OwnedVolumes))
+        await Assert.That(() => sandbox.ObserveInspection(podLabels: "{}", digest: OwnedSandbox.AppDigest, ingress: LoopbackIngress, mounts: OwnedMounts, volumes: OwnedVolumes))
             .Throws<InvalidOperationException>();
         await Assert.That(sandbox.Verified).IsFalse();
     }
@@ -71,20 +71,20 @@ public sealed class OwnedSandboxTests
     public async Task UnownedStorageRevokesVerifiedOwnership(string fault)
     {
         using var sandbox = CreateSandbox();
-        sandbox.ObserveInspection(OwnedLabels, PinnedManifest, LoopbackIngress, OwnedMounts, OwnedVolumes);
+        sandbox.ObserveInspection(podLabels: OwnedLabels, digest: PinnedManifest, ingress: LoopbackIngress, mounts: OwnedMounts, volumes: OwnedVolumes);
         string mounts = OwnedMounts, volumes = OwnedVolumes;
         switch (fault)
         {
-            case "shared-name": mounts = mounts.Replace("secretkit-sdk-12345678-postgres-data", "postgres-data", StringComparison.Ordinal); break;
-            case "foreign-owner": volumes = volumes.Replace("secretkit-sdk-owner\":\"secretkit-sdk-12345678", "secretkit-sdk-owner\":\"secretkit-sdk-87654321", StringComparison.Ordinal); break;
-            case "bind-mount": mounts = mounts.Replace("\"Type\":\"volume\"", "\"Type\":\"bind\"", StringComparison.Ordinal); break;
-            case "foreign-driver": volumes = volumes.Replace("\"Driver\":\"local\"", "\"Driver\":\"other\"", StringComparison.Ordinal); break;
-            case "bind-options": volumes = volumes.Replace("\"Options\":{}", "\"Options\":{\"type\":\"none\",\"device\":\"/foreign\",\"o\":\"bind\"}", StringComparison.Ordinal); break;
-            case "app-mount": mounts = mounts.Replace("[]", "[{}]", StringComparison.Ordinal); break;
-            case "duplicate-key": volumes = volumes.Replace("\"Driver\":\"local\"", "\"Driver\":\"other\",\"Driver\":\"local\"", StringComparison.Ordinal); break;
+            case "shared-name": mounts = mounts.Replace(oldValue: "secretkit-sdk-12345678-postgres-data", newValue: "postgres-data", StringComparison.Ordinal); break;
+            case "foreign-owner": volumes = volumes.Replace(oldValue: "secretkit-sdk-owner\":\"secretkit-sdk-12345678", newValue: "secretkit-sdk-owner\":\"secretkit-sdk-87654321", StringComparison.Ordinal); break;
+            case "bind-mount": mounts = mounts.Replace(oldValue: "\"Type\":\"volume\"", newValue: "\"Type\":\"bind\"", StringComparison.Ordinal); break;
+            case "foreign-driver": volumes = volumes.Replace(oldValue: "\"Driver\":\"local\"", newValue: "\"Driver\":\"other\"", StringComparison.Ordinal); break;
+            case "bind-options": volumes = volumes.Replace(oldValue: "\"Options\":{}", newValue: "\"Options\":{\"type\":\"none\",\"device\":\"/foreign\",\"o\":\"bind\"}", StringComparison.Ordinal); break;
+            case "app-mount": mounts = mounts.Replace(oldValue: "[]", newValue: "[{}]", StringComparison.Ordinal); break;
+            case "duplicate-key": volumes = volumes.Replace(oldValue: "\"Driver\":\"local\"", newValue: "\"Driver\":\"other\",\"Driver\":\"local\"", StringComparison.Ordinal); break;
             default: throw new ArgumentOutOfRangeException(nameof(fault));
         }
-        await Assert.That(() => sandbox.ObserveInspection(OwnedLabels, PinnedManifest, LoopbackIngress, mounts, volumes))
+        await Assert.That(() => sandbox.ObserveInspection(podLabels: OwnedLabels, digest: PinnedManifest, ingress: LoopbackIngress, mounts, volumes))
             .Throws<InvalidOperationException>();
         await Assert.That(sandbox.Verified).IsFalse();
     }
@@ -92,8 +92,8 @@ public sealed class OwnedSandboxTests
     private static OwnedSandbox CreateSandbox()
     {
         using var token = SecretMaterial.FromText("generated");
-        return new(new Uri("http://127.0.0.1:12345"), "secretkit-sdk-12345678",
-            "10000000-0000-0000-0000-000000000001", token);
+        return new(new Uri("http://127.0.0.1:12345"), owner: "secretkit-sdk-12345678",
+            organizationId: "10000000-0000-0000-0000-000000000001", token);
     }
 
     [Test]
@@ -107,8 +107,8 @@ public sealed class OwnedSandboxTests
     public async Task UntrustedOriginsFailBeforeAnyProcessOrDispatch(string origin)
     {
         using var token = SecretMaterial.FromText("generated");
-        await Assert.That(() => new OwnedSandbox(new Uri(origin), "secretkit-sdk-12345678",
-            "10000000-0000-0000-0000-000000000001", token)).Throws<InvalidOperationException>();
+        await Assert.That(() => new OwnedSandbox(new Uri(origin), owner: "secretkit-sdk-12345678",
+            organizationId: "10000000-0000-0000-0000-000000000001", token)).Throws<InvalidOperationException>();
     }
 
     [Test]
@@ -119,7 +119,7 @@ public sealed class OwnedSandboxTests
     {
         using var token = SecretMaterial.FromText("generated");
         await Assert.That(() => new OwnedSandbox(new Uri("http://127.0.0.1:12345"), owner,
-            "10000000-0000-0000-0000-000000000001", token)).Throws<InvalidOperationException>();
+            organizationId: "10000000-0000-0000-0000-000000000001", token)).Throws<InvalidOperationException>();
     }
 
     [Test]
@@ -127,8 +127,8 @@ public sealed class OwnedSandboxTests
     {
         string generated = Guid.NewGuid().ToString("N");
         using var token = SecretMaterial.FromText(generated);
-        using var sandbox = new OwnedSandbox(new Uri("http://127.0.0.1:12345"), "secretkit-sdk-12345678",
-            "10000000-0000-0000-0000-000000000001", token);
+        using var sandbox = new OwnedSandbox(new Uri("http://127.0.0.1:12345"), owner: "secretkit-sdk-12345678",
+            organizationId: "10000000-0000-0000-0000-000000000001", token);
         token.Dispose();
         using var copied = sandbox.CopySetupToken();
         await Assert.That(copied.Reveal()).IsEqualTo(generated);

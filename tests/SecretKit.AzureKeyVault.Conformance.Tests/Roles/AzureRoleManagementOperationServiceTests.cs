@@ -254,36 +254,36 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             this.statusRoleDeleteIndependent = statusRoleDeleteIndependent;
             resourceHttp = new(new RoleOperationHandler(Resource));
             resourceTransport = new HttpClientTransport(resourceHttp);
-            Native = new(allowPurge: true, selector: new(Guid.NewGuid(), "controlled", Op.Members[0].Operation,
-                "operation.DeleteRoleAssignment", boundary), observeArmTransport: statusRoleDeleteIndependent ? resourceTransport : null);
+            Native = new(allowPurge: true, selector: new(Guid.NewGuid(), Scope: "controlled", Op.Members[0].Operation,
+                Variant: "operation.DeleteRoleAssignment", Case: boundary), observeArmTransport: statusRoleDeleteIndependent ? resourceTransport : null);
             selectedBackend = new("administrative-arm", Native.State);
             selectedHttp = new(selectedBackend);
             selectedTransport = new HttpClientTransport(selectedHttp);
             Source = NewSource();
             Observer = NewObserver(Source);
             input = new(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                new(ServiceArm("setup-arm"), ServiceArm("administrative-arm"), ServiceArm("denied-arm"), ServiceArm("observe-operation-arm")),
-                Subscription, "fixture-group", "eastus", Tenant, VaultSku.Standard, 7,
+                new(Setup: ServiceArm("setup-arm"), Administrative: ServiceArm("administrative-arm"), Denied: ServiceArm("denied-arm"), Observer: ServiceArm("observe-operation-arm")),
+                Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, VaultSku.Standard, 7,
                 ManagementMutation.DeleteRoleAssignment, "https://unused.example/webhook", RequestedAssignment);
         }
 
         internal RoleOp NewSource(RoleFixtureProvisioner? provisioner = null, bool cleanupOnly = false) => statusRoleDeleteIndependent
             ? cleanupOnly
-                ? RoleOp.ForStatusRoleDeleteIndependentCleanup(Origin, "owner", "role-operation-source", capability, Native.Source.Host,
-                    provisioner ?? Native.Source, new(65536, 65536, TimeSpan.FromSeconds(20)))
-                : RoleOp.ForStatusRoleDeleteIndependent(Origin, "owner", "role-operation-source", capability, Native.Source.Host,
+                ? RoleOp.ForStatusRoleDeleteIndependentCleanup(Origin, owner: "owner", observerIdentity: "role-operation-source", capability, Native.Source.Host,
+                    provisioner ?? Native.Source, new(MaximumRequestBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)))
+                : RoleOp.ForStatusRoleDeleteIndependent(Origin, owner: "owner", observerIdentity: "role-operation-source", capability, Native.Source.Host,
                     provisioner ?? Native.Source, new("observe-arm", Native.Credentials[2], resourceTransport), selectedTransport,
-                    new(65536, 65536, TimeSpan.FromSeconds(20)))
-            : new(Origin, "owner", "role-operation-source", capability, Native.Source.Host,
+                    new(MaximumRequestBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)))
+            : new(Origin, owner: "owner", observerIdentity: "role-operation-source", capability, Native.Source.Host,
                 provisioner ?? Native.Source, new("operation-reader", resourceCredential, resourceTransport), selectedTransport,
-                new(65536, 65536, TimeSpan.FromSeconds(20)));
+                new(MaximumRequestBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)));
         internal OwnedManagementObserver NewObserver(RoleOp source) =>
             new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new RoleOperationHandler((request, token) =>
             {
                 if (request.RequestUri!.AbsolutePath == "/operation/arm") readArmed = true;
                 return source.DispatchAsync(request, token);
             }));
-        internal Op.Prepare PrepareRequest() => new(Native.Selector, Subscription, "fixture-group", "eastus", Tenant,
+        internal Op.Prepare PrepareRequest() => new(Native.Selector, Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant,
             VaultSku.Standard, 7, ManagementMutation.DeleteRoleAssignment, input.WebhookUrl, RequestedAssignment);
         internal async Task<Op.Lease> PrepareAndBaseline()
         {
@@ -352,8 +352,14 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                 families = new Dictionary<string, object> { ["ManagementOperation"] = input }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", Op.Members[0].Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), Op.Members[0].Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = Op.Members[0].Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, Op.Members[0].Member);
             var registry = new NativeCaseRegistry();
             Op.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new RoleOperationHandler(async (request, token) =>

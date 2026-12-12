@@ -9,7 +9,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultUpdateCancellationCaptureRetainsActualTasksAndDistinctNativeReadKinds()
     {
-        using var f = new Fixture("CreateOrUpdateVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateVault", boundary: "cancellation-boundary");
         ConfigureCancellationUpdate(f);
         Task? start = null, canceled = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -48,7 +48,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("retention")]
     public async Task StatusVaultUpdateCancellationCaptureRejectsUnqualifiedFirstCheck(string fault)
     {
-        using var f = new Fixture("CreateOrUpdateVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateVault", boundary: "cancellation-boundary");
         using var other = new Fixture("CreateOrUpdateVault");
         ConfigureCancellationUpdate(f);
         ConfigureCancellationUpdate(other);
@@ -84,7 +84,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultUpdateCancellationCaptureMissingAndRepeatedCancellationCannotConsumeStatusSlot()
     {
-        using var f = new Fixture("CreateOrUpdateVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateVault", boundary: "cancellation-boundary");
         ConfigureCancellationUpdate(f);
         await f.Start();
         await Assert.That(async () => await f.Check()).Throws<InvalidOperationException>();
@@ -111,7 +111,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusVaultUpdateCancellationCaptureRejectsResponseAndStreamSubstitutions(int stage, bool streamOnly)
     {
         PurgeCancellationSubstitution? substitution = null;
-        using var f = new Fixture("CreateOrUpdateVault", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "CreateOrUpdateVault", boundary: "cancellation-boundary",
             decorate: inner => substitution = new(inner, stage, streamOnly));
         ConfigureCancellationUpdate(f);
         Task? start = null, canceled = null, later = null;

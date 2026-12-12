@@ -351,7 +351,7 @@ internal static class GovernanceEffects
     }
 
     private static AuditSelectors? Selectors(string v, TriggeredAuditEvent e) => v == "selectors.omitted" ? null :
-        new(actor: v == "actor.value" ? e.Actor : null, actorType: v == "actorType.selected" ? e.ActorType : null,
+        new(actor: v == "actor.value" ? e.Actor : null, actorType: v == "actorType.selected" ? new AuditActorType(e.ActorType) : null,
             environment: v == "environment.value" ? e.Environment : null,
             eventClass: v == "eventClass.array.empty" ? AuditEventFilter.Classes([]) :
                 v == "eventClass.array.values" ? AuditEventFilter.Classes([e.EventClass]) :
@@ -362,7 +362,7 @@ internal static class GovernanceEffects
                 v == "eventType.array.empty" ? AuditEventFilter.Types([]) :
                 v == "eventType.array.catalog-values" ? AuditEventFilter.Types([e.EventType]) : null,
             secretKey: v == "secretKey.value" ? e.SecretKey : null, secretPath: v == "secretPath.value" ? e.SecretPath : null,
-            userAgentType: v == "userAgentType.selected" ? e.UserAgentType : null);
+            userAgentType: v == "userAgentType.selected" ? new AuditUserAgentType(e.UserAgentType) : null);
 
     private static string ClassName(AuditEventClass value) => value switch
     {

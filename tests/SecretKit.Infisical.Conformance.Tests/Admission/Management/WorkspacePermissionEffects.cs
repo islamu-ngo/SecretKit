@@ -115,8 +115,12 @@ internal static class WorkspacePermissionEffects
         if (trial.Outcome != WorkspacePermissionOutcome.Applied) return;
         var p = trial.Plan; var v = trial.Issued;
         if (WorkspacePermissionContract.Template(root.Operation))
-            trial.Activated(await SendAsync(env, root, ProjectOperations.CreateProject(root.Organization, p.CopySlug, p.CopySlug,
-                template: p.Slug, createDefaultEnvironments: false), token, true));
+            trial.Activated(await SendAsync(env, root, ProjectOperations.CreateProject(root.Organization,
+                new ProjectCreation(name: p.CopySlug, slug: p.CopySlug)
+                {
+                    Template = p.Slug,
+                    CreateDefaultEnvironments = false
+                }), token, true));
         else if (root.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal))
             trial.Activated(await SendAsync(env, root, ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization,
                 v.Id(WorkspacePermissionPlan.Project), v.Id(p.ActorMembership(0)), [new(p.Slug)]), token, true));
@@ -133,12 +137,28 @@ internal static class WorkspacePermissionClient
         "/api/v1/projects" + (row.Action == WorkspacePermissionAction.Create ? "" : "/" + issued.Id(row.Target));
     internal static ManagementRequest<ProjectSummary> Request(WorkspacePermissionRoot root, WorkspacePermissionIssued issued, WorkspacePermissionRow row) => row.Action switch
     {
-        WorkspacePermissionAction.Create => ProjectOperations.CreateProject(issued.Id(row.Organization), row.Name, row.Slug,
-            "closed-v1", deleteProtection: false, createDefaultEnvironments: false),
+        WorkspacePermissionAction.Create => ProjectOperations.CreateProject(issued.Id(row.Organization),
+            new ProjectCreation(name: row.Name, slug: row.Slug)
+            {
+                Description = "closed-v1",
+                DeleteProtection = false,
+                CreateDefaultEnvironments = false
+            }),
         WorkspacePermissionAction.Edit => ProjectOperations.UpdateProject(issued.Id(row.Organization), issued.Id(row.Target),
-            name: row.Name + "-edited", slug: row.Slug + "-v2", description: "closed-v2", deleteProtection: false,
-            auditRetentionDays: 17, secretSharing: true, autoCapitalization: true, encryptedMetadata: true,
-            pointInTimeVersionLimit: 23, showLegacySnapshots: true, secretDetectionIgnoreValues: []),
+            new ProjectUpdate
+            {
+                Name = row.Name + "-edited",
+                Slug = row.Slug + "-v2",
+                Description = "closed-v2",
+                DeleteProtection = false,
+                AuditRetentionDays = 17,
+                SecretSharing = true,
+                AutoCapitalization = true,
+                EncryptedMetadata = true,
+                PointInTimeVersionLimit = 23,
+                ShowLegacySnapshots = true,
+                SecretDetectionIgnoreValues = []
+            }),
         _ => ProjectOperations.DeleteProject(issued.Id(row.Organization), issued.Id(row.Target))
     };
     internal static async ValueTask<WorkspacePermissionAttempt> ExecuteAsync(NativeEnvironment env, WorkspacePermissionRoot root,

@@ -22,7 +22,7 @@ public sealed class InfisicalWorkspacePermissionEffectTests
     public async Task ConfiguredActionEffectsRetainGenericFactoryLabel(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalWorkspacePermissionFixture();
-        var result = await RunAsync(provider, operation, WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), boundary, true);
+        var result = await RunAsync(provider, operation, variant: WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), boundary, generic: true);
         bool supported = WorkspacePermissionContract.Gate(WorkspacePermissionContract.Scope(operation), (WorkspacePermissionAction)action) is null;
         await Assert.That(result.Passed).IsEqualTo(supported).Because(result.ReasonCode); await Assert.That(result.Variant).IsEqualTo("factory." + operation);
         await Assert.That(provider.Opens).IsEqualTo(supported ? 1 : 0); await Clean(provider);
@@ -43,7 +43,7 @@ public sealed class InfisicalWorkspacePermissionEffectTests
     public async Task ForgedOrIncompleteEvidenceCannotCertifyEffectsOrCleanup(string operation, string fault, bool generic)
     {
         await using var provider = new InfisicalWorkspacePermissionFixture(fault);
-        var result = await RunAsync(provider, operation, WorkspacePermissionContract.Variant(WorkspacePermissionContract.Supported(WorkspacePermissionContract.Scope(operation))[0]), "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: WorkspacePermissionContract.Variant(WorkspacePermissionContract.Supported(WorkspacePermissionContract.Scope(operation))[0]), boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Assert.That(provider.Closes).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change") await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete"); else await Clean(provider);
     }
@@ -58,7 +58,7 @@ public sealed class InfisicalWorkspacePermissionEffectTests
     public async Task FullPersistedRoleCannotBeReplacedByMetadataEcho(string operation, int action, string fault, bool generic)
     {
         await using var provider = new InfisicalWorkspacePermissionFixture(fault);
-        var result = await RunAsync(provider, operation, WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, int Outcome)> Lost() =>
@@ -74,12 +74,12 @@ public sealed class InfisicalWorkspacePermissionEffectTests
         try
         {
             var trial = await WorkspacePermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await WorkspacePermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await WorkspacePermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             var receipt = await WorkspacePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome); await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();
             await Assert.That(receipt.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await WorkspacePermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+            if (outcome == 0) await WorkspacePermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1); await Clean(provider);
@@ -89,7 +89,14 @@ public sealed class InfisicalWorkspacePermissionEffectTests
         using var env = provider.Environment(operation, InfisicalWorkspacePermissionGateTests.Action(variant));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var selected = InfisicalWorkspacePermissionGateTests.Definition(operation, variant, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalWorkspacePermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalWorkspacePermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalWorkspacePermissionGateTests.Execute].Member) : selected;
         var registry = new NativeCaseRegistry(); registry.Add(new(definition, async (probe, token) =>
         {

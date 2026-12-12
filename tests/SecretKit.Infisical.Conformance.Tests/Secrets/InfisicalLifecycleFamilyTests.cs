@@ -12,7 +12,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 public sealed class InfisicalLifecycleFamilyTests
 {
-    private static readonly DateTimeOffset Epoch = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Epoch = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     private static readonly JsonSerializerOptions InputOptions = new(InfisicalLifecycleFamilies.Options)
     {
@@ -22,7 +22,7 @@ public sealed class InfisicalLifecycleFamilyTests
     [Test]
     public async Task CompleteInventoryHasExactRegistrationAndMissingInputRows()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using var inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         var createVariants = inventory.RootElement.GetProperty("operations").EnumerateArray().Single(o =>
@@ -41,7 +41,14 @@ public sealed class InfisicalLifecycleFamilyTests
             .Where(o => InfisicalLifecycleFamilies.Catalog.Any(a => a.Operation == o.GetProperty("id").GetString()))
             .SelectMany(o => o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                    new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "offline", c.GetString()!),
+                    new()
+                    {
+                        Provider = "Infisical",
+                        Operation = o.GetProperty("id").GetString()!,
+                        Variant = v.GetString()!,
+                        Scope = "offline",
+                        Case = c.GetString()!
+                    },
                     o.GetProperty("member").GetString()!)))).ToArray();
         using var env = Environment(new("http://127.0.0.1:1/"), new JsonObject());
         var registry = new NativeCaseRegistry();
@@ -60,7 +67,7 @@ public sealed class InfisicalLifecycleFamilyTests
     [Arguments("case")]
     public async Task IncorrectMachineContractFailsBeforeConstructingAnyFixture(string changed)
     {
-        var definition = Row("InfisicalDynamicClient", "AcquireDatabaseAsync", "ttl.value");
+        var definition = Row(type: "InfisicalDynamicClient", method: "AcquireDatabaseAsync", variant: "ttl.value");
         definition = changed switch
         {
             "member" => definition with { Member = definition.Member + ".wrong" },
@@ -93,7 +100,7 @@ public sealed class InfisicalLifecycleFamilyTests
         await using var wire = new OfflineLifecycleWire();
         string variant = method is "AcquireDatabaseAsync" or "RenewAsync" ? "ttl.value" :
             method == "RevokeAsync" ? "forceRecordRemoval.false" : "profile.SqlDatabase";
-        var row = Row("InfisicalDynamicClient", method, variant);
+        var row = Row(type: "InfisicalDynamicClient", method, variant);
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
@@ -110,7 +117,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task DynamicDeletionRequiresOriginalIdToBeAbsentFromInventory(string mode, string reason)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalDynamicClient", "DeleteDefinitionAsync", "profile.SqlDatabase");
+        var row = Row(type: "InfisicalDynamicClient", method: "DeleteDefinitionAsync", variant: "profile.SqlDatabase");
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
@@ -146,7 +153,7 @@ public sealed class InfisicalLifecycleFamilyTests
         string method, string caseName, int requests)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", method, "profile.Ssh", caseName);
+        var row = Row(type: "InfisicalDynamicClient", method, variant: "profile.Ssh", caseName);
         var input = JsonSerializer.SerializeToNode(DynamicInput(), InputOptions)!.AsObject();
         input["profile"] = null;
         input["nonSqlProfile"] = JsonSerializer.SerializeToNode(
@@ -177,7 +184,7 @@ public sealed class InfisicalLifecycleFamilyTests
     {
         await using var wire = new OfflineLifecycleWire(mode);
         bool rename = variant == "newName.value";
-        var row = Row("InfisicalDynamicClient", method, variant, boundary);
+        var row = Row(type: "InfisicalDynamicClient", method, variant, caseName: boundary);
         var input = rename ? DynamicInput() : DynamicInput() with
         {
             Profile = null,
@@ -232,10 +239,10 @@ public sealed class InfisicalLifecycleFamilyTests
     [Arguments(InfisicalDynamicProvider.MongoDbAtlas)]
     public async Task EveryNonSqlProfileDispatchesThroughRegisteredOwnedDefinitionScenario(InfisicalDynamicProvider provider)
     {
-        var sample = InfisicalDynamicProfileInputTests.Sample(provider, true);
+        var sample = InfisicalDynamicProfileInputTests.Sample(provider, selected: true);
         using var expected = sample.Profile;
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", "profile." + provider);
+        var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant: "profile." + provider);
         var input = DynamicInput() with { Profile = null, NonSqlProfile = sample.Input };
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, input));
         var registry = new NativeCaseRegistry();
@@ -261,8 +268,8 @@ public sealed class InfisicalLifecycleFamilyTests
         string authentication, NativeAwsCredentialKind kind, string caseName, int requests)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "UpdateDefinitionAsync", "AwsIam." + authentication + "." + kind, caseName);
-        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.AwsIam, false);
+        var row = Row(type: "InfisicalDynamicClient", method: "UpdateDefinitionAsync", variant: "AwsIam." + authentication + "." + kind, caseName);
+        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.AwsIam, selected: false);
         using var expected = sample.Profile;
         var input = JsonSerializer.SerializeToNode(DynamicInput(), InputOptions)!.AsObject();
         input["profile"] = null;
@@ -298,8 +305,8 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task AwsVariantCannotSilentlySelectAnotherAuthenticationOrCredentialKind(string variant)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", variant);
-        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.AwsIam, false);
+        var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant);
+        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.AwsIam, selected: false);
         using var expected = sample.Profile;
         var input = DynamicInput() with { Profile = null, NonSqlProfile = sample.Input };
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, input));
@@ -330,7 +337,7 @@ public sealed class InfisicalLifecycleFamilyTests
         string variant, string caseName, int requests)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "UpdateDefinitionAsync", variant, caseName);
+        var row = Row(type: "InfisicalDynamicClient", method: "UpdateDefinitionAsync", variant, caseName);
         var sample = InfisicalDynamicAlternativeProfileInputTests.Sample(variant, 1);
         using var expected = sample.Profile;
         var input = JsonSerializer.SerializeToNode(DynamicInput(), InputOptions)!.AsObject();
@@ -354,7 +361,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task AlternativeScenarioRequiresOneExplicitEnvelopeBeforeDispatch(bool conflicting)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", "Totp.manual.Sha1");
+        var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant: "Totp.manual.Sha1");
         var input = JsonSerializer.SerializeToNode(DynamicInput(), InputOptions)!.AsObject();
         input["profile"] = null;
         if (conflicting)
@@ -376,7 +383,7 @@ public sealed class InfisicalLifecycleFamilyTests
     [Test]
     public async Task EveryTypedOptionVariantDispatchesWithoutCertifyingProtectedInputEffects()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using var admission = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         var operation = admission.RootElement.GetProperty("operations").EnumerateArray().Single(o =>
@@ -385,10 +392,10 @@ public sealed class InfisicalLifecycleFamilyTests
         foreach (string variant in operation.GetProperty("variants").EnumerateArray().Select(v => v.GetString()!))
         {
             if (!InfisicalDynamicProfileVariants.TryProvider(variant, out var provider)) continue;
-            var sample = InfisicalDynamicProfileInputTests.Sample(provider, true);
+            var sample = InfisicalDynamicProfileInputTests.Sample(provider, selected: true);
             using var expected = sample.Profile;
             await using var wire = new OfflineLifecycleWire();
-            var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", variant);
+            var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant);
             var profileInput = sample.Input;
             if (variant == "Couchbase.buckets.text")
                 profileInput = profileInput with
@@ -420,8 +427,8 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task TypedOptionUpdatesRetainAuthorityAndUncertainDispatchBoundaries(string caseName, int requests)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "UpdateDefinitionAsync", "NativeMongoDefinitionProfile.clearPort.true", caseName);
-        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.MongoDb, true);
+        var row = Row(type: "InfisicalDynamicClient", method: "UpdateDefinitionAsync", variant: "NativeMongoDefinitionProfile.clearPort.true", caseName);
+        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.MongoDb, selected: true);
         using var expected = sample.Profile;
         var input = DynamicInput() with { Profile = null, NonSqlProfile = sample.Input };
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, input));
@@ -438,8 +445,8 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task MissingSelectedOptionFailsBeforeOwningAnyProviderFixture()
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", "NativeClickhouseDefinitionProfile.renewal.value");
-        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.Clickhouse, false);
+        var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant: "NativeClickhouseDefinitionProfile.renewal.value");
+        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.Clickhouse, selected: false);
         using var expected = sample.Profile;
         var input = DynamicInput() with { Profile = null, NonSqlProfile = sample.Input };
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, input));
@@ -454,7 +461,7 @@ public sealed class InfisicalLifecycleFamilyTests
     [Test]
     public async Task EveryNestedVariantUsesExplicitProviderAndFactoryWithoutCertifyingEffects()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using var admission = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         var operation = admission.RootElement.GetProperty("operations").EnumerateArray().Single(o =>
@@ -464,7 +471,7 @@ public sealed class InfisicalLifecycleFamilyTests
         {
             if (!InfisicalDynamicNestedProfileOptions.Supports(variant)) continue;
             await using var wire = new OfflineLifecycleWire();
-            var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", variant);
+            var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant);
             var input = JsonSerializer.SerializeToNode(DynamicInput(), InputOptions)!.AsObject();
             input["profile"] = null;
             if (variant.StartsWith("NativeTailscaleOptions.", StringComparison.Ordinal))
@@ -504,7 +511,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task NestedOptionsRequireExplicitMatchingProviderBeforeFixtureCreation(bool wrong)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", "NativeGatewayOptions.gatewayId.value");
+        var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant: "NativeGatewayOptions.gatewayId.value");
         var input = JsonSerializer.SerializeToNode(DynamicInput(), InputOptions)!.AsObject();
         input["profile"] = null;
         input["nonSqlProfile"] = JsonSerializer.SerializeToNode(
@@ -526,7 +533,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task NestedSessionPolicyUpdatesKeepDispatchBoundaries(string caseName, int requests)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "UpdateDefinitionAsync", "AwsIam.assume-role.sessionPolicyArns", caseName);
+        var row = Row(type: "InfisicalDynamicClient", method: "UpdateDefinitionAsync", variant: "AwsIam.assume-role.sessionPolicyArns", caseName);
         var input = JsonSerializer.SerializeToNode(DynamicInput(), InputOptions)!.AsObject();
         input["profile"] = null;
         input["optionProvider"] = "AwsIam";
@@ -549,7 +556,7 @@ public sealed class InfisicalLifecycleFamilyTests
         string mode, string reason)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", "profile.Ssh");
+        var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant: "profile.Ssh");
         var input = DynamicInput() with
         {
             Profile = null,
@@ -575,7 +582,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task DynamicRenewalRetainsBoundaryReceiptAndNeverReplays(string caseName, string reason)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "RenewAsync", "ttl.value", caseName);
+        var row = Row(type: "InfisicalDynamicClient", method: "RenewAsync", variant: "ttl.value", caseName);
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
@@ -596,7 +603,7 @@ public sealed class InfisicalLifecycleFamilyTests
         string caseName, string mode, string reason, int requests, bool retained)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalDynamicClient", "UpdateDefinitionAsync", "newName.value", caseName);
+        var row = Row(type: "InfisicalDynamicClient", method: "UpdateDefinitionAsync", variant: "newName.value", caseName);
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
@@ -624,7 +631,7 @@ public sealed class InfisicalLifecycleFamilyTests
         string method, string mode, string reason)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalDynamicClient", method, "ttl.value");
+        var row = Row(type: "InfisicalDynamicClient", method, variant: "ttl.value");
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
@@ -652,7 +659,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task SqlConstructorVariantsExecuteSdkFieldsWithoutInventingNativeEffects(string field, string key, bool present)
     {
         await using var wire = new OfflineLifecycleWire("good");
-        var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", "NativeSqlDefinitionProfile." + field);
+        var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant: "NativeSqlDefinitionProfile." + field);
         var input = DynamicInput();
         input = input with
         {
@@ -661,7 +668,7 @@ public sealed class InfisicalLifecycleFamilyTests
                 Ca = "fixture-ca",
                 GatewayId = Guid.NewGuid().ToString(),
                 GatewayPoolId = Guid.NewGuid().ToString(),
-                PasswordRequirements = new(16, 2, 2, 2, 1, "!")
+                PasswordRequirements = new(Length: 16, Lowercase: 2, Uppercase: 2, Digits: 2, Symbols: 1, "!")
             }
         };
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, input));
@@ -688,7 +695,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task MissingOracleOrFailedCleanupCannotBePromotedFromAcknowledgements(string mode, string reason)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalDynamicClient", "RevokeAsync", "forceRecordRemoval.false");
+        var row = Row(type: "InfisicalDynamicClient", method: "RevokeAsync", variant: "forceRecordRemoval.false");
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], mode == "observer" ? null : wire);
@@ -708,7 +715,7 @@ public sealed class InfisicalLifecycleFamilyTests
     {
         bool denied = mode is "argument-and-delete-failure" or "cleanup-only";
         await using var wire = new OfflineLifecycleWire(denied ? "lifecycle-folder-delete-denied" : "normal");
-        var row = Row("InfisicalDynamicClient", "InspectDefinitionAsync", "profile.SqlDatabase");
+        var row = Row(type: "InfisicalDynamicClient", method: "InspectDefinitionAsync", variant: "profile.SqlDatabase");
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         registry.Add(new(row, (probe, token) => InfisicalLifecycleFamilies.BoundedAsync(probe, token, async bounded =>
@@ -729,7 +736,7 @@ public sealed class InfisicalLifecycleFamilyTests
 
         await Assert.That(wire.FolderDeletes).IsEqualTo(deletes);
         await Assert.That(wire.OwnedRecordCount).IsEqualTo(mode == "normal" ? 0 : 1);
-        await Assert.That(env.PrerequisiteResults([new("Infisical", row.Key.Scope, "approved-sandbox-cleanup")])
+        await Assert.That(env.PrerequisiteResults([new(Provider: "Infisical", row.Key.Scope, Prerequisite: "approved-sandbox-cleanup")])
             .Single().Confirmed).IsEqualTo(mode == "normal");
         await Assert.That(result.CleanupIncomplete).IsEqualTo(mode != "normal");
         await Assert.That(result.Passed).IsEqualTo(mode == "normal");
@@ -748,7 +755,7 @@ public sealed class InfisicalLifecycleFamilyTests
         string mode, string reason, int deletes, bool incomplete, int retained)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalDynamicClient", "InspectDefinitionAsync", "profile.SqlDatabase");
+        var row = Row(type: "InfisicalDynamicClient", method: "InspectDefinitionAsync", variant: "profile.SqlDatabase");
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
@@ -765,7 +772,7 @@ public sealed class InfisicalLifecycleFamilyTests
         await Assert.That(wire.FolderDeletes).IsEqualTo(deletes);
         await Assert.That(wire.OwnedRecordCount).IsEqualTo(retained);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(incomplete);
-        await Assert.That(env.PrerequisiteResults([new("Infisical", row.Key.Scope, "approved-sandbox-cleanup")])
+        await Assert.That(env.PrerequisiteResults([new(Provider: "Infisical", row.Key.Scope, Prerequisite: "approved-sandbox-cleanup")])
             .Single().Confirmed).IsEqualTo(!incomplete);
     }
 
@@ -782,7 +789,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task RuntimeDefinitionCleanupRequiresClearedLeaseInventory(string mode, bool completed)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalDynamicClient", "ListLeasesAsync", "profile.SqlDatabase");
+        var row = Row(type: "InfisicalDynamicClient", method: "ListLeasesAsync", variant: "profile.SqlDatabase");
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
@@ -816,7 +823,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task MissingTypedNonSqlConfigurationRemainsRegisteredAndDoesNotBecomeSql()
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "CreateDefinitionAsync", "profile.Oauth2");
+        var row = Row(type: "InfisicalDynamicClient", method: "CreateDefinitionAsync", variant: "profile.Oauth2");
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row]);
@@ -832,7 +839,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task UncertainAcquisitionCannotInventMaterialAndCleansObservedOrphans(string caseName)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "AcquireDatabaseAsync", "ttl.value", caseName);
+        var row = Row(type: "InfisicalDynamicClient", method: "AcquireDatabaseAsync", variant: "ttl.value", caseName);
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
@@ -847,7 +854,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task ForcedRecordRemovalNeverClaimsRevocationAndRetainedBackendCredentialsFailCleanup()
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalDynamicClient", "RevokeAsync", "forceRecordRemoval.true");
+        var row = Row(type: "InfisicalDynamicClient", method: "RevokeAsync", variant: "forceRecordRemoval.true");
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
@@ -862,7 +869,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task IssuanceAcknowledgementCannotSubstituteForMeasuredBackendFacts(string mode)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalDynamicClient", "AcquireDatabaseAsync", "ttl.value");
+        var row = Row(type: "InfisicalDynamicClient", method: "AcquireDatabaseAsync", variant: "ttl.value");
         var input = DynamicInput();
         if (mode == "wrong-rights") input = input with { AllowedActions = ["insert"] };
         using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, input));
@@ -881,7 +888,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task ExpiredSessionUsesAnInjectedExpirySignalAndExposesNoUsableToken(string method)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalPeriodicTokenSession", method, "session.expired");
+        var row = Row(type: "InfisicalPeriodicTokenSession", method, variant: "session.expired");
         using var env = Environment(wire.Origin, Family(InfisicalPeriodicTokenSessionEffects.Family, row,
             SessionInput("session.expired")));
         var registry = new NativeCaseRegistry();
@@ -949,7 +956,7 @@ public sealed class InfisicalLifecycleFamilyTests
                     ReportedMaximumTtl = input.Evidence.ReportedMaximumTtl
                 }
             };
-        var row = Row("InfisicalPeriodicTokenSession", "GetTokenAsync", variant, "cancellation-boundary");
+        var row = Row(type: "InfisicalPeriodicTokenSession", method: "GetTokenAsync", variant, caseName: "cancellation-boundary");
         using var env = Environment(wire.Origin, Family(InfisicalPeriodicTokenSessionEffects.Family, row, input));
         var registry = new NativeCaseRegistry();
         InfisicalPeriodicTokenSessionEffects.Register(registry, env, [row], wire.Clock, wire);
@@ -974,7 +981,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task ActualSessionUsesProtectedConsumerAndExactRenewalBoundary(string method, string caseName, string reason)
     {
         await using var wire = new OfflineLifecycleWire();
-        var row = Row("InfisicalPeriodicTokenSession", method, "lifetime.Finite", caseName);
+        var row = Row(type: "InfisicalPeriodicTokenSession", method, variant: "lifetime.Finite", caseName);
         using var env = Environment(wire.Origin, Family(InfisicalPeriodicTokenSessionEffects.Family, row,
             SessionInput("lifetime.Finite")));
         var registry = new NativeCaseRegistry();
@@ -1002,7 +1009,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task InterruptedRenewalCannotPassFromUnsettledLifetimeSnapshot(string boundary, string mode)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalPeriodicTokenSession", "RenewAsync", "lifetime.Finite", boundary);
+        var row = Row(type: "InfisicalPeriodicTokenSession", method: "RenewAsync", variant: "lifetime.Finite", caseName: boundary);
         using var env = Environment(wire.Origin, Family(InfisicalPeriodicTokenSessionEffects.Family, row,
             SessionInput("lifetime.Finite")));
         var registry = new NativeCaseRegistry();
@@ -1021,7 +1028,7 @@ public sealed class InfisicalLifecycleFamilyTests
     public async Task RejectedRenewalPreservesEveryIndependentLifetimeField(string mode)
     {
         await using var wire = new OfflineLifecycleWire(mode);
-        var row = Row("InfisicalPeriodicTokenSession", "RenewAsync", "lifetime.Finite", "denied-authority");
+        var row = Row(type: "InfisicalPeriodicTokenSession", method: "RenewAsync", variant: "lifetime.Finite", caseName: "denied-authority");
         using var env = Environment(wire.Origin, Family(InfisicalPeriodicTokenSessionEffects.Family, row,
             SessionInput("lifetime.Finite")));
         var registry = new NativeCaseRegistry();
@@ -1048,7 +1055,7 @@ public sealed class InfisicalLifecycleFamilyTests
     {
         using var wire = new RotationWire();
         var factory = new RotationFactory(wire);
-        var row = Row("InfisicalRotationClient", method, variant, caseName);
+        var row = Row(type: "InfisicalRotationClient", method, variant, caseName);
         using var env = Environment(new("https://offline.invalid/"), Family(InfisicalRotationClientEffects.Family,
             row, RotationInput()));
         var registry = new NativeCaseRegistry();
@@ -1072,7 +1079,7 @@ public sealed class InfisicalLifecycleFamilyTests
     {
         await using var wire = new OfflineLifecycleWire();
         var input = RotationInput() with { Profile = profile, Backend = RotationInput().Backend with { Profile = profile } };
-        var row = Row("InfisicalRotationClient", "GetAsync", "profile." + profile);
+        var row = Row(type: "InfisicalRotationClient", method: "GetAsync", variant: "profile." + profile);
         using var env = Environment(wire.Origin, Family(InfisicalRotationClientEffects.Family, row, input));
         await using (var fixture = await InfisicalRotationClientEffects.DatabaseRotationFixture.CreateAsync(
             env, input, new NativeCaseProbe(), "offline", CancellationToken.None))
@@ -1122,7 +1129,7 @@ public sealed class InfisicalLifecycleFamilyTests
             probe.Effect(NativeObservation.Matched);
         }
         catch (NativeCaseFailureException error) { reason = error.Message; }
-        var result = probe.Result(Row("InfisicalRotationClient", "GetAsync", "profile." + profile).Key, reason);
+        var result = probe.Result(Row(type: "InfisicalRotationClient", method: "GetAsync", variant: "profile." + profile).Key, reason);
         await Assert.That(result.ReasonCode).IsEqualTo(expected);
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.Passed).IsFalse();
@@ -1130,7 +1137,7 @@ public sealed class InfisicalLifecycleFamilyTests
         await Assert.That(wire.RotationDeleteTargets.Count).IsEqualTo(mode is "rotation-cleanup" or "rotation-delete-hidden" ? 1 : 0);
         await Assert.That(wire.FolderDeletes).IsEqualTo(0);
         await Assert.That(wire.OwnedRecordCount).IsEqualTo(2);
-        await Assert.That(env.PrerequisiteResults([new("Infisical", "offline", "approved-sandbox-cleanup")])
+        await Assert.That(env.PrerequisiteResults([new(Provider: "Infisical", Scope: "offline", Prerequisite: "approved-sandbox-cleanup")])
             .Single().Confirmed).IsFalse();
     }
 
@@ -1144,7 +1151,7 @@ public sealed class InfisicalLifecycleFamilyTests
         await using var wire = new OfflineLifecycleWire("rotation-outer");
         using var runtime = new DefaultRotationReadTransport(wire);
         var backend = new DefaultRotationBackend(wire, mode);
-        var row = Row("InfisicalRotationClient", "GetAsync", "selector.exact");
+        var row = Row(type: "InfisicalRotationClient", method: "GetAsync", variant: "selector.exact");
         using var env = Environment(wire.Origin, Family(InfisicalRotationClientEffects.Family, row, RotationInput()));
         var registry = new NativeCaseRegistry();
         InfisicalRotationClientEffects.Register(registry, env, [row], backend: backend, offlineTransport: runtime);
@@ -1162,7 +1169,7 @@ public sealed class InfisicalLifecycleFamilyTests
         await Assert.That(wire.FolderDeletes).IsEqualTo(1);
         await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
         // The folder was cleaned; only the outer backend check can set this flag here.
-        await Assert.That(env.PrerequisiteResults([new("Infisical", row.Key.Scope, "approved-sandbox-cleanup")])
+        await Assert.That(env.PrerequisiteResults([new(Provider: "Infisical", row.Key.Scope, Prerequisite: "approved-sandbox-cleanup")])
             .Single().Confirmed).IsTrue();
         await Assert.That(result.CleanupIncomplete).IsEqualTo(mode != "normal");
         await Assert.That(result.EffectObserved).IsEqualTo(mode is "cleanup-only" or "normal");
@@ -1198,8 +1205,8 @@ public sealed class InfisicalLifecycleFamilyTests
             bool afterDisposal = wire.OwnedRecordCount == 0;
             Measurements.Add(afterDisposal ? "after-fixture-disposal" : Measurements.Count == 0 ? "baseline" : "readback");
             return ValueTask.FromResult(new RotationBackendFacts(coordinate, 1,
-                afterDisposal && mode == "normal" ? BackendAuthentication.Rejected : BackendAuthentication.Accepted,
-                BackendAuthentication.Rejected, ["select"], ["write"], RotationBackendEvent.Snapshot, Epoch));
+                Authentication: afterDisposal && mode == "normal" ? BackendAuthentication.Rejected : BackendAuthentication.Accepted,
+                PreviousActiveCredentialAuthentication: BackendAuthentication.Rejected, AllowedActions: ["select"], DeniedActions: ["write"], RotationBackendEvent.Snapshot, Epoch));
         }
 
         public ValueTask<IInfisicalRotationBackendSubscription> SubscribeAsync(RotationBackendCoordinate coordinate,
@@ -1226,13 +1233,20 @@ public sealed class InfisicalLifecycleFamilyTests
         string caseName = "independent-effect")
     {
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a => a.Operation == "i.runtime." + type + "." + method);
-        return new(new("Infisical", admission.Operation, variant, "offline", caseName), admission.Member);
+        return new(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = variant,
+            Scope = "offline",
+            Case = caseName
+        }, admission.Member);
     }
-    private static LifecycleSandbox Sandbox() => new("project", "project-slug", "env", EnvironmentId, "/owned");
+    private static LifecycleSandbox Sandbox() => new(ProjectId: "project", ProjectSlug: "project-slug", Environment: "env", EnvironmentId, Parent: "/owned");
     private static InfisicalDynamicClientEffects.DynamicInput DynamicInput() => new(Sandbox(),
-        new(NativeSqlEngine.Postgres, "backend.invalid", 5432, "database", "administrator", "private-password",
-            "create-owned-role", "revoke-owned-role", "renew-owned-role", null, false, null, null),
-        60, 300, 120, null, [], ["select"], ["write"]);
+        new(NativeSqlEngine.Postgres, "backend.invalid", 5432, Database: "database", Username: "administrator", Password: "private-password",
+            CreationStatement: "create-owned-role", RevocationStatement: "revoke-owned-role", RenewalStatement: "renew-owned-role", null, SslEnabled: false, GatewayId: null, GatewayPoolId: null),
+        DefaultSeconds: 60, MaximumSeconds: 300, TtlSeconds: 120, null, [], AllowedActions: ["select"], DeniedActions: ["write"]);
     private static InfisicalPeriodicTokenSessionEffects.SessionInput SessionInput(string variant)
     {
         bool periodic = variant.StartsWith("lifetime.Periodic.", StringComparison.Ordinal);
@@ -1246,12 +1260,12 @@ public sealed class InfisicalLifecycleFamilyTests
             Period = periodic ? TimeSpan.FromSeconds(60) : null,
             AbsoluteLifetimeLimit = variant == "lifetime.Periodic.absolute-limit" ? Epoch.AddSeconds(120) : null
         };
-        return new(Sandbox(), evidence, 10, 5, variant == "session.recovery-required", "protected-value");
+        return new(Sandbox(), evidence, RenewBeforeSeconds: 10, RequestTimeoutSeconds: 5, variant == "session.recovery-required", "protected-value");
     }
     private static InfisicalRotationClientEffects.RotationInput RotationInput() => new(Sandbox(), "organization",
         InfisicalRotationProfile.PostgresCredentials, Guid.NewGuid().ToString("D"),
-        new(InfisicalRotationProfile.PostgresCredentials, "backend.invalid", 5432, "database", "owned"),
-        "owned-one", "owned-two", null, 1, true, 128, ["select"], ["write"]);
+        new(InfisicalRotationProfile.PostgresCredentials, "backend.invalid", 5432, Database: "database", Account: "owned"),
+        Username1: "owned-one", Username2: "owned-two", null, 1, Enabled: true, 128, AllowedActions: ["select"], DeniedActions: ["write"]);
 
     private static JsonObject Family<T>(string name, NativeCaseDefinition row, T input) => new()
     {
@@ -1415,17 +1429,17 @@ public sealed class InfisicalLifecycleFamilyTests
                     CreatedFolderId = id;
                     folders[id] = (body.GetProperty("name").GetString()!,
                         body.GetProperty("path").GetString()!.TrimEnd('/') + "/" + body.GetProperty("name").GetString());
-                    return (200, new { folder = Folder(id, "POST") });
+                    return (200, new { folder = Folder(id, operation: "POST") });
                 }
                 if (path == "/api/v2/folders")
-                    return (200, new { folders = folders.Keys.Select(id => Folder(id, "LIST")).ToArray() });
+                    return (200, new { folders = folders.Keys.Select(id => Folder(id, operation: "LIST")).ToArray() });
                 string selector = Uri.UnescapeDataString(path.Split('/').Last());
                 if (method == "DELETE" && role == "administrative")
                     AdministrativeFolderDeleteTargets.Add((selector, body.GetProperty("path").GetString()!,
                         body.GetProperty("projectId").GetString()!, body.GetProperty("environment").GetString()!));
                 string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
-                var folder = Folder(found, method);
+                var folder = Folder(id: found, operation: method);
                 if (method == "GET" && role == "observer")
                 {
                     if (mode == "lifecycle-folder-wrong-path") folder["path"] = "/wrong/" + folders[found].Name;
@@ -1576,10 +1590,16 @@ public sealed class InfisicalLifecycleFamilyTests
                 LastCreatedInputs = body.GetProperty("provider").GetProperty("inputs").Clone();
                 string name = body.GetProperty("name").GetString()!;
                 string selectedPath = body.GetProperty("path").GetString()!;
-                var definition = new Definition(Guid.NewGuid(), name, folders.Single(f => f.Value.Path == selectedPath).Key,
-                    body.GetProperty("defaultTTL").GetString()!,
-                    body.TryGetProperty("maxTTL", out var maximum) ? maximum.GetString() : null, 1,
-                    body.GetProperty("provider").GetProperty("type").GetString()!);
+                var definition = new Definition
+                {
+                    Id = Guid.NewGuid(),
+                    Name = name,
+                    FolderId = folders.Single(f => f.Value.Path == selectedPath).Key,
+                    DefaultTtl = body.GetProperty("defaultTTL").GetString()!,
+                    MaximumTtl = body.TryGetProperty("maxTTL", out var maximum) ? maximum.GetString() : null,
+                    Version = 1,
+                    Provider = body.GetProperty("provider").GetProperty("type").GetString()!
+                };
                 definitions[name] = definition;
                 if (role == "runtime" && mode == "lost-create")
                     AddSyntheticLease(definition.Id);
@@ -1592,8 +1612,16 @@ public sealed class InfisicalLifecycleFamilyTests
                 Guid id = Guid.NewGuid();
                 string user = "user-" + id.ToString("N");
                 string password = "password-" + id.ToString("N");
-                var lease = new Lease(id, definition.Id, user, password, Epoch.AddSeconds(1),
-                    Epoch.AddSeconds(121), 1);
+                var lease = new Lease
+                {
+                    Id = id,
+                    DefinitionId = definition.Id,
+                    Username = user,
+                    Password = password,
+                    CreatedAt = Epoch.AddSeconds(1),
+                    ExpiresAt = Epoch.AddSeconds(121),
+                    Version = 1
+                };
                 leases[id] = lease;
                 backendCredentials[user] = (mode == "backend-rejects" ? "different-backend-password" : password,
                     mode == "bad-expiry" ? lease.ExpiresAt.AddSeconds(1) : lease.ExpiresAt);
@@ -1714,8 +1742,16 @@ public sealed class InfisicalLifecycleFamilyTests
         private void AddSyntheticLease(Guid definitionId)
         {
             Guid id = Guid.NewGuid();
-            leases[id] = new(id, definitionId, "synthetic-user", "synthetic-password", Epoch.AddSeconds(1),
-                Epoch.AddSeconds(121), 1);
+            leases[id] = new()
+            {
+                Id = id,
+                DefinitionId = definitionId,
+                Username = "synthetic-user",
+                Password = "synthetic-password",
+                CreatedAt = Epoch.AddSeconds(1),
+                ExpiresAt = Epoch.AddSeconds(121),
+                Version = 1
+            };
         }
 
         private JsonObject Folder(string id, string operation)
@@ -1802,14 +1838,14 @@ public sealed class InfisicalLifecycleFamilyTests
                     credential.Password == password.Reveal();
                 return ValueTask.FromResult(new DynamicBackendFacts(coordinate,
                     accepted ? BackendAuthentication.Accepted : BackendAuthentication.Rejected,
-                    accepted ? ["select"] : [], accepted ? ["write"] : [], accepted ? credential.Expires : null));
+                    AllowedActions: accepted ? ["select"] : [], DeniedActions: accepted ? ["write"] : [], accepted ? credential.Expires : null));
             }
         }
         public ValueTask<SessionLifetimeFacts> MeasureAsync(SecretMaterial token, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult(new SessionLifetimeFacts(Epoch, Epoch.AddSeconds(60),
-                InfisicalTokenLifetime.Finite, TimeSpan.FromSeconds(120), null, null) with
+            return ValueTask.FromResult(new SessionLifetimeFacts(OriginalIssuedAt: Epoch, ExpiresAt: Epoch.AddSeconds(60),
+                InfisicalTokenLifetime.Finite, TimeSpan.FromSeconds(120), Period: null, AbsoluteLifetimeLimit: null) with
             {
                 ExpiresAt = mode == "session-expiry" ? Epoch.AddSeconds(90) : Epoch.AddSeconds(60),
                 Period = mode == "session-period" ? TimeSpan.FromSeconds(30) : null,
@@ -1830,10 +1866,26 @@ public sealed class InfisicalLifecycleFamilyTests
             await Task.WhenAll(connections);
             shutdown.Dispose();
         }
-        private sealed record Definition(Guid Id, string Name, string FolderId, string DefaultTtl,
-            string? MaximumTtl, int Version, string Provider);
-        private sealed record Lease(Guid Id, Guid DefinitionId, string Username, string Password,
-            DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, int Version);
+        private sealed record Definition
+        {
+            public required Guid Id { get; init; }
+            public required string Name { get; init; }
+            public required string FolderId { get; init; }
+            public required string DefaultTtl { get; init; }
+            public required string? MaximumTtl { get; init; }
+            public required int Version { get; init; }
+            public required string Provider { get; init; }
+        }
+        private sealed record Lease
+        {
+            public required Guid Id { get; init; }
+            public required Guid DefinitionId { get; init; }
+            public required string Username { get; init; }
+            public required string Password { get; init; }
+            public required DateTimeOffset CreatedAt { get; init; }
+            public required DateTimeOffset ExpiresAt { get; init; }
+            public required int Version { get; init; }
+        }
     }
 
     private sealed class RotationFactory(RotationWire wire) : IInfisicalRotationFixtureFactory
@@ -1846,7 +1898,7 @@ public sealed class InfisicalLifecycleFamilyTests
             token.ThrowIfCancellationRequested();
             Created++;
             wire.Address = new(input.Sandbox.ProjectId, input.Sandbox.Environment,
-                input.Sandbox.Parent + "/fresh-" + Guid.NewGuid().ToString("N"), input.Profile, Guid.NewGuid().ToString("D"));
+                path: input.Sandbox.Parent + "/fresh-" + Guid.NewGuid().ToString("N"), input.Profile, Guid.NewGuid().ToString("D"));
             return ValueTask.FromResult<IInfisicalRotationOwnedFixture>(new RotationFixture(wire.Address, input.Backend, () => Disposed++));
         }
         private sealed class RotationFixture(InfisicalRotationAddress address, RotationBackendCoordinate coordinate,

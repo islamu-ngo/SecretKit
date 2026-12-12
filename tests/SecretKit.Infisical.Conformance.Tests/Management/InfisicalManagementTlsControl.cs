@@ -22,7 +22,7 @@ internal sealed class InfisicalManagementTlsControl : IAsyncDisposable
     private readonly Task accepting;
     private readonly Func<string, JsonObject, JsonObject> issue;
     private readonly string fault;
-    private readonly DateTimeOffset now = new(2026, 10, 14, 0, 0, 0, TimeSpan.Zero);
+    private readonly DateTimeOffset now = new(year: 2026, month: 10, day: 14, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     internal X509Certificate2 Server { get; }
     internal X509Certificate2 Ca { get; }
     internal X509Certificate2 PreviousCa { get; }
@@ -52,9 +52,9 @@ internal sealed class InfisicalManagementTlsControl : IAsyncDisposable
         using (RSA intermediateKey = RSA.Create(2048))
         {
             var intermediate = new CertificateRequest("CN=intermediate", intermediateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            intermediate.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-            intermediate.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
-            using X509Certificate2 signed = intermediate.Create(Ca, now.AddHours(-12), now.AddHours(12),
+            intermediate.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: true, hasPathLengthConstraint: false, 0, critical: true));
+            intermediate.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, critical: true));
+            using X509Certificate2 signed = intermediate.Create(Ca, notBefore: now.AddHours(-12), notAfter: now.AddHours(12),
                 RandomNumberGenerator.GetBytes(16));
             Intermediate = signed.CopyWithPrivateKey(intermediateKey);
         }
@@ -62,11 +62,11 @@ internal sealed class InfisicalManagementTlsControl : IAsyncDisposable
         using (X509Certificate2 deniedCa = Authority("denied-ca"))
             Denied = Leaf("denied", deniedCa);
         using RSA key = RSA.Create(2048);
-        var request = Request("localhost", key, true);
+        var request = Request("localhost", key, server: true);
         var names = new SubjectAlternativeNameBuilder();
         names.AddIpAddress(IPAddress.Loopback);
         request.CertificateExtensions.Add(names.Build());
-        Server = request.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        Server = request.CreateSelfSigned(notBefore: now.AddDays(-1), notAfter: now.AddDays(1));
         listener.Start();
         Origin = new($"https://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         accepting = AcceptAsync();
@@ -132,7 +132,7 @@ internal sealed class InfisicalManagementTlsControl : IAsyncDisposable
     private async Task ServeAsync(TcpClient client)
     {
         using (client)
-        using (var tls = new SslStream(client.GetStream(), false))
+        using (var tls = new SslStream(client.GetStream(), leaveInnerStreamOpen: false))
         {
             var presented = new X509Certificate2Collection();
             try
@@ -162,7 +162,7 @@ internal sealed class InfisicalManagementTlsControl : IAsyncDisposable
                 while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync(shutdown.Token)))
                 {
                     int split = line.IndexOf(':');
-                    headers.Add(line[..split], line[(split + 1)..].Trim());
+                    headers.Add(key: line[..split], value: line[(split + 1)..].Trim());
                 }
                 int length = int.Parse(headers["Content-Length"], System.Globalization.CultureInfo.InvariantCulture);
                 if (length is < 1 or > 2048) throw new InvalidOperationException("Invalid control body.");
@@ -213,8 +213,8 @@ internal sealed class InfisicalManagementTlsControl : IAsyncDisposable
         chain.ChainPolicy.VerificationTime = now.UtcDateTime;
         chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.2"));
         bool issued = chain.Build(peer);
-        string commonName = peer.GetNameInfo(X509NameType.SimpleName, false);
-        string dns = peer.GetNameInfo(X509NameType.DnsName, false);
+        string commonName = peer.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
+        string dns = peer.GetNameInfo(X509NameType.DnsName, forIssuer: false);
         string? commonNames = policy["allowedCommonNames"]?.GetValue<string>();
         JsonArray? sans = policy["allowedSubjectAltNames"]?.AsArray();
         return issued && (policy["verifyClientCertificateChain"]!.GetValue<bool>() ||
@@ -227,21 +227,21 @@ internal sealed class InfisicalManagementTlsControl : IAsyncDisposable
     {
         using RSA key = RSA.Create(2048);
         var request = new CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
-        return request.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: true, hasPathLengthConstraint: false, 0, critical: true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, critical: true));
+        return request.CreateSelfSigned(notBefore: now.AddDays(-1), notAfter: now.AddDays(1));
     }
 
     private X509Certificate2 Leaf(string name, X509Certificate2 authority, string? dns = null)
     {
         using RSA key = RSA.Create(2048);
-        var request = Request(name, key, false);
+        var request = Request(name, key, server: false);
         var names = new SubjectAlternativeNameBuilder();
         names.AddDnsName(dns ?? name + ".invalid");
         request.CertificateExtensions.Add(names.Build());
         DateTimeOffset start = fault == "future-peer" && name == "selected" ? now.AddHours(1) : now.AddHours(-1);
         DateTimeOffset end = fault == "expired-peer" && name == "selected" ? now.AddMinutes(-1) : now.AddHours(2);
-        using X509Certificate2 certificate = request.Create(authority, start, end,
+        using X509Certificate2 certificate = request.Create(authority, notBefore: start, notAfter: end,
             RandomNumberGenerator.GetBytes(16));
         return certificate.CopyWithPrivateKey(key);
     }
@@ -249,10 +249,10 @@ internal sealed class InfisicalManagementTlsControl : IAsyncDisposable
     private static CertificateRequest Request(string name, RSA key, bool server)
     {
         var request = new CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: false, hasPathLengthConstraint: false, 0, critical: true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-            new OidCollection { new(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2") }, true));
+            new OidCollection { new(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2") }, critical: true));
         return request;
     }
 

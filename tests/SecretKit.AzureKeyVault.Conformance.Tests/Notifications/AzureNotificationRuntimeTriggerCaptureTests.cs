@@ -223,7 +223,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var row = f.Fixture.Read().Resources.Single(r => r.Id.EndsWith("/secrets/canary", StringComparison.Ordinal));
         await Assert.That(row.ActiveDispatch != Guid.Empty && row.InvocationTerminated).IsTrue();
         f.Fixture.Journal.Close(Owner, f.Binding.Selector);
-        await Assert.That(() => f.Fixture.Journal.BeginDispatch(Owner, f.Binding.Selector, row.Id, true))
+        await Assert.That(() => f.Fixture.Journal.BeginDispatch(Owner, f.Binding.Selector, row.Id, delete: true))
             .Throws<InvalidOperationException>();
     }
 
@@ -463,9 +463,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             http = new(Native);
             Tracking = new(new HttpClientTransport(http));
             Source = new(fixture.Journal, Owner, new(Credential, Tracking),
-                new(4096, 4096, 32768, 64, 8, TimeSpan.FromMinutes(2)), Clock);
-            Binding = new(fixture.Selector, fixture.Read().LeaseId, Guid.NewGuid(), Subscription,
-                "fixture-group", fixture.Wire.VaultName, "canary", Version);
+                new(MaximumRequestBytes: 4096, MaximumResponseBytes: 4096, MaximumHeaderBytes: 32768, MaximumNodes: 64, MaximumDepth: 8, TimeSpan.FromMinutes(2)), Clock);
+            Binding = new(fixture.Selector, fixture.Read().LeaseId, ObservationId: Guid.NewGuid(), AzureSubscriptionId: Subscription,
+                ResourceGroup: "fixture-group", fixture.Wire.VaultName, RuntimeSecretName: "canary", PreparedVersion: Version);
             Seam = new(Source.RuntimeTransport);
             Client = new(new Uri("https://" + Binding.VaultName + ".vault.azure.net"),
                 new Credential("runtime-secret"), Seam);
@@ -539,7 +539,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             var callback = Callback;
             Callback = null;
             callback?.Invoke();
-            return new DateTimeOffset(2026, 10, 16, 0, 0, 0, TimeSpan.Zero) + Elapsed;
+            return new DateTimeOffset(year: 2026, month: 10, day: 16, hour: 0, minute: 0, second: 0, TimeSpan.Zero) + Elapsed;
         }
         public override long GetTimestamp() => Elapsed.Ticks;
     }
@@ -562,7 +562,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 byte[] bytes = Encoding.UTF8.GetBytes("{\"value\":\"notification-original-value\",\"attributes\":{}}");
                 message.Request.Content = BlockRequestBody ? new NotificationHeldContent(bytes, this) :
                     RequestContent.Create(bytes);
-                message.Request.Headers.SetValue("Authorization", "Bearer unrelated-cached-token");
+                message.Request.Headers.SetValue(name: "Authorization", value: "Bearer unrelated-cached-token");
             }
             await inner.ProcessAsync(message);
             if (message.Response.Status == 401) return;
@@ -606,8 +606,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 ChallengesWithoutMaterial &= request.Content is null;
                 var challenge = new HttpResponseMessage(fault == "challenge-success" ?
                     HttpStatusCode.OK : HttpStatusCode.Unauthorized);
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
                 return challenge;
             }
             Sends++;
@@ -633,8 +633,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 attributes = new { enabled = true }
             });
             if (fault == "escaped-value")
-                json = json.Replace("\"notification-original-value\"",
-                    "\"\\u006eotification-original-value\"", StringComparison.Ordinal);
+                json = json.Replace(oldValue: "\"notification-original-value\"",
+                    newValue: "\"\\u006eotification-original-value\"", StringComparison.Ordinal);
             if (fault == "malformed") json = "{";
             if (fault == "duplicate") json = json[..^1] + ",\"value\":\"duplicate\"}";
             if (fault == "oversized") json = new string(' ', 4097) + json;
@@ -649,10 +649,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 Content = new StreamContent(new NotificationRuntimeBody(Encoding.UTF8.GetBytes(json), this))
             };
             response.Content.Headers.ContentType = new("application/json");
-            if (fault != "missing-request-id") response.Headers.Add("x-ms-request-id", "native-original-write");
-            if (fault is "async" or "async-header") response.Headers.Add("Azure-AsyncOperation", origin + "/operations/selected");
+            if (fault != "missing-request-id") response.Headers.Add(name: "x-ms-request-id", value: "native-original-write");
+            if (fault is "async" or "async-header") response.Headers.Add(name: "Azure-AsyncOperation", value: origin + "/operations/selected");
             if (fault is "redirect" or "redirect-header") response.Headers.Location = new Uri(origin + path);
-            if (fault == "headers") response.Headers.Add("x-controlled", new string('x', 33000));
+            if (fault == "headers") response.Headers.Add(name: "x-controlled", value: new string('x', 33000));
             return response;
         }
         protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }

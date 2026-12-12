@@ -8,11 +8,18 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
 {
     internal const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     internal static NativeCaseDefinition Definition(string method, string variant, string boundary) =>
-        new(new("Infisical", BulkAuxiliaryContract.Prefix + method, variant, "local", boundary),
+        new(new()
+        {
+            Provider = "Infisical",
+            Operation = BulkAuxiliaryContract.Prefix + method,
+            Variant = variant,
+            Scope = "local",
+            Case = boundary
+        },
             BulkAuxiliaryContract.Member(method));
     internal static IEnumerable<(string Method, string Variant)> Variants()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using var inventory = JsonDocument.Parse(File.ReadAllText(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         foreach (var operation in inventory.RootElement.GetProperty("operations").EnumerateArray())
@@ -39,7 +46,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
     [Test]
     public async Task ClosedShapeBindsOmissionEmptyValueModeAndEncryption()
     {
-        var input = Input("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
+        var input = Input(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect");
         try
         {
             var first = input.Bulk.Items[0];
@@ -47,7 +54,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
                 BulkAuxiliaryContract.Shape([item], mode);
             string[] shapes = [Shape(first with { Comment = null }), Shape(first with { Comment = "" }),
                 Shape(first with { Comment = "different" }), Shape(first, InfisicalBulkUpdateMode.Upsert),
-                Shape(first with { Metadata = [new("confidential", "new-protected", false)] })];
+                Shape(first with { Metadata = [new(Key: "confidential", Value: "new-protected", Encrypted: false)] })];
             await Assert.That(shapes.Distinct().Count()).IsEqualTo(shapes.Length);
         }
         finally { Erase(input); }
@@ -58,8 +65,8 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture();
         using var env = provider.Environment(new { });
-        var input = Input("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
-        var definition = Definition("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
+        var input = Input(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect");
+        var definition = Definition(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect");
         var root = Root(env, definition, input, provider.Source.Kind);
         BulkAuxiliaryTrial? retained = null;
         try
@@ -150,7 +157,9 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
                 return new InfisicalBulkSecret(i.Key, material, i.NewName, i.Comment,
                     i.Metadata?.Select(m => new InfisicalSecretMetadata(m.Key, m.Value, m.Encrypted)).ToArray(),
                     i.TagIds, i.SelectedFolder ? root.Folder : null, i.SkipMultilineEncoding,
-                    i.ReminderNote, i.ReminderRepeatDays, i.ClearReminderNote, i.ClearReminderRepeatDays,
+                    i.ReminderNote, i.ReminderRepeatDays,
+                    (i.ClearReminderNote ? InfisicalReminderClearFields.Note : 0) |
+                    (i.ClearReminderRepeatDays ? InfisicalReminderClearFields.RepeatDays : 0),
                     i.CreationMetadata, i.Type);
             }).ToArray();
             var receipt = new InfisicalBulkReceipt(client, target, items, root.Method switch
@@ -212,7 +221,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             {
                 using var material = read.Value;
                 bool matched = expected is not null && material.Material.UseUtf8(expected.Material,
-                    static (actual, want) => System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(actual, want));
+                    static (actual, want) => System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(left: actual, right: want));
                 await Assert.That(matched).IsTrue();
             }
             // The complete exact inventory above corroborates concealment; a 404 alone is not absence.
@@ -225,14 +234,14 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
     }
 
     internal static BulkAuxiliaryRoot Root(NativeEnvironment env, NativeCaseDefinition definition,
-        BulkAuxiliaryInput input, BulkAuxiliarySourceKind kind) => new(Guid.NewGuid().ToString("D"),
-        string.Join("|", definition.Key.Provider, definition.Key.Operation, definition.Key.Variant,
-            definition.Key.Scope, definition.Key.Case), env.Origin.AbsoluteUri,
-        input.Bulk.Fixture.ProjectId, input.Bulk.Fixture.Environment, input.Bulk.Fixture.OwnedNamespace,
-        input.Bulk.Fixture.OwnedNamespace + "/sk-" + Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("D"),
-        BulkAuxiliaryContract.Method(definition), BulkAuxiliaryContract.Shape(input.Bulk.Items, input.Bulk.Mode),
+        BulkAuxiliaryInput input, BulkAuxiliarySourceKind kind) => new(Id: Guid.NewGuid().ToString("D"),
+        CaseIdentity: string.Join("|", definition.Key.Provider, definition.Key.Operation, definition.Key.Variant,
+            definition.Key.Scope, definition.Key.Case), Origin: env.Origin.AbsoluteUri,
+        input.Bulk.Fixture.ProjectId, input.Bulk.Fixture.Environment, Namespace: input.Bulk.Fixture.OwnedNamespace,
+        Folder: input.Bulk.Fixture.OwnedNamespace + "/sk-" + Guid.NewGuid().ToString("N"), FolderId: Guid.NewGuid().ToString("D"),
+        Method: BulkAuxiliaryContract.Method(definition), Shape: BulkAuxiliaryContract.Shape(input.Bulk.Items, input.Bulk.Mode),
         definition.Key.Case == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime,
-        input.ProviderRevision, input.DeploymentId, input.SourceProfile, input.RootNonce, kind);
+        input.ProviderRevision, input.DeploymentId, input.SourceProfile, Nonce: input.RootNonce, kind);
 
     internal static BulkAuxiliaryInput Input(string method, string variant, string boundary)
     {
@@ -253,22 +262,22 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
         var items = new[] { "ALPHA", "BETA" }.Select(key =>
         {
             var item = new NativeBulkEffects.BulkSecretInput(key,
-                create || variant == "material.value" || variant == "mode.Upsert" && key == "BETA" ? "new\nsecond-line" : null,
-                variant == "newName.value" ? key + "_RENAMED" : null,
-                variant == "comment.omitted" ? null : variant == "comment.empty" ? "" : "new-comment",
+                Value: create || variant == "material.value" || variant == "mode.Upsert" && key == "BETA" ? "new\nsecond-line" : null,
+                NewName: variant == "newName.value" ? key + "_RENAMED" : null,
+                Comment: variant == "comment.omitted" ? null : variant == "comment.empty" ? "" : "new-comment",
                 variant == "metadata.omitted" ? null : variant == "metadata.empty" ? [] :
-                    [new("confidential", "new-protected", true), new("public", "new-unencrypted", false)],
+                    [new(Key: "confidential", Value: "new-protected", Encrypted: true), new(Key: "public", Value: "new-unencrypted", Encrypted: false)],
                 variant == "tagIds.omitted" ? null : variant == "tagIds.empty" ? [] : ["tag-new", "tag-second"],
                 variant == "secretPath.selected-folder",
                 variant == "skipMultilineEncoding.omitted" ? null : variant != "skipMultilineEncoding.false",
                 create || variant is "reminderNote.omitted" or "reminderNote.null" ? null : "new-reminder",
                 create || variant is "reminderRepeatDays.omitted" or "reminderRepeatDays.null" ? null : 7,
-                variant == "reminderNote.null", variant == "reminderRepeatDays.null",
+                ClearReminderNote: variant == "reminderNote.null", ClearReminderRepeatDays: variant == "reminderRepeatDays.null",
                 create ? variant == "creationMetadata.omitted" ? null :
                     variant == "creationMetadata.empty" ? [] : new() { ["source"] = "interop", ["sourceId"] = "case" } : null,
                 variant == "type.Personal" ? InfisicalSecretType.Personal : InfisicalSecretType.Shared);
-            return delete ? new NativeBulkEffects.BulkSecretInput(key, null, null, null, null, null,
-                false, null, null, null, false, false, null, item.Type) : item;
+            return delete ? new NativeBulkEffects.BulkSecretInput(key, Value: null, NewName: null, Comment: null, Metadata: null, TagIds: null,
+                SelectedFolder: false, SkipMultilineEncoding: null, ReminderNote: null, ReminderRepeatDays: null, ClearReminderNote: false, ClearReminderRepeatDays: false, null, item.Type) : item;
         }).ToArray();
         bool denied = boundary == "denied-authority";
         bool interrupted = boundary is "cancellation-boundary" or "lost-response-no-replay";
@@ -278,18 +287,18 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             DispatchEvidence.Rejected : variant == "mode.Ignore" ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied;
         var expectedItems = items.Select((_, n) => variant == "mode.Ignore" && n == 1 ?
             DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied).ToArray();
-        var bulk = new NativeBulkEffects.BulkInput(new("project", "env", EnvironmentId, "/owned",
-                baseline.Select(r => new StaticSeed(r.Key, System.Text.Encoding.UTF8.GetString(r.Material))).ToArray(),
+        var bulk = new NativeBulkEffects.BulkInput(new(ProjectId: "project", Environment: "env", EnvironmentId, OwnedNamespace: "/owned",
+                baseline.Select(r => new StaticSeed(r.Key, Value: System.Text.Encoding.UTF8.GetString(r.Material))).ToArray(),
                 StaticApiRevision.SecretsV4FoldersV2), items, mode, status, receipt,
-            variant != "mode.Ignore" && variant is not ("result.approval-pending" or "result.unobserved-items"),
-            variant == "result.approval-pending", expectedItems, [], []);
+            ExpectedAllApplied: variant != "mode.Ignore" && variant is not ("result.approval-pending" or "result.unobserved-items"),
+            ExpectedApprovalPending: variant == "result.approval-pending", expectedItems, [], []);
         if (variant == "result.unobserved-items") bulk = bulk with { ExpectedItems = [DispatchEvidence.PossiblyDispatched, DispatchEvidence.PossiblyDispatched] };
         if (variant == "type.Personal" && create)
             bulk = bulk with { ExpectedStatus = SecretErrorCategory.Invalid, ExpectedReceipt = DispatchEvidence.NotDispatched };
-        var input = new BulkAuxiliaryInput(bulk, baseline.ToArray(), [], "controlled-v4",
-            "controlled-deployment", "controlled-fixture", Guid.NewGuid().ToString("N"), 15);
+        var input = new BulkAuxiliaryInput(bulk, Baseline: baseline.ToArray(), Expected: [], ProviderRevision: "controlled-v4",
+            DeploymentId: "controlled-deployment", SourceProfile: "controlled-fixture", RootNonce: Guid.NewGuid().ToString("N"), 15);
         using var expected = new BulkAuxiliaryExpectedRows(input,
-            create ? "POST" : delete ? "DELETE" : "PATCH", boundary);
+            method: create ? "POST" : delete ? "DELETE" : "PATCH", boundary);
         return input with
         {
             Expected = expected.Rows.Select(BulkAuxiliaryExpectedRows.Copy).ToArray(),
@@ -300,12 +309,12 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             }
         };
     }
-    internal static BulkAuxiliaryRow Seed(string key) => new(key, "old\nmaterial"u8.ToArray(),
-        "old-comment"u8.ToArray(),
-        [new("confidential", "old-protected"u8.ToArray(), true, [], false),
-            new("public", "old-unencrypted"u8.ToArray(), false, [], false)],
+    internal static BulkAuxiliaryRow Seed(string key) => new(key, Material: "old\nmaterial"u8.ToArray(),
+        Comment: "old-comment"u8.ToArray(),
+        [new("confidential", "old-protected"u8.ToArray(), Encrypted: true, [], AuthenticatedDecryption: false),
+            new("public", "old-unencrypted"u8.ToArray(), Encrypted: false, [], AuthenticatedDecryption: false)],
         ["tag-old", "tag-retained"], new() { ["source"] = "baseline", ["sourceId"] = "previous" },
-        false, "old-reminder"u8.ToArray(), 30, 1);
+        SkipMultilineEncoding: false, "old-reminder"u8.ToArray(), 30, 1);
     internal static object Family(NativeCaseDefinition definition, BulkAuxiliaryInput input,
         object? observer = null)
     {
@@ -333,9 +342,9 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             {
                 var row = input.Expected.Single(r => r.Key == (item.NewName ?? item.Key));
                 return new NativeBulkEffects.BulkExpectedDetail(row.Key,
-                    System.Text.Encoding.UTF8.GetString(row.Comment),
+                    Comment: System.Text.Encoding.UTF8.GetString(row.Comment),
                     row.Metadata.Select(m => new NativeBulkEffects.BulkMetadataInput(m.Key,
-                        System.Text.Encoding.UTF8.GetString(m.Plaintext), m.Encrypted)).ToArray(),
+                        Value: System.Text.Encoding.UTF8.GetString(m.Plaintext), m.Encrypted)).ToArray(),
                     row.TagIds, row.CreationMetadata, row.SkipMultilineEncoding,
                     row.ReminderNote is null ? null : System.Text.Encoding.UTF8.GetString(row.ReminderNote), row.ReminderRepeatDays);
             }).ToArray()

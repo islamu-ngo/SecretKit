@@ -38,7 +38,7 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
             await Assert.That(baseline.TrustBundleDistribution.Profile).IsEqualTo("https_web_bundle");
             await Assert.That(fixture.Cache.Count).IsEqualTo(1);
             foreach (string proof in new[] { "old", "new", "wrong-key", "wrong-domain", "wrong-audience" })
-                await CheckProofAsync(env, source, binding, null, input, "before", proof, proof == "old", deadline.Token);
+                await CheckProofAsync(env, source, binding, null, input, phase: "before", kind: proof, proof == "old", deadline.Token);
             arm = await source.ArmAsync(binding, deadline.Token);
             await Assert.That(arm.Binding == binding && arm.ClockHeld && arm.ExclusiveIngress &&
                 arm.BaselineCachePreserved).IsTrue();
@@ -118,7 +118,7 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
             {
                 bool allowed = proof == "old" ? !(apply && mode == "wrong-cache") :
                     proof == "new" && apply && mode == "good";
-                await CheckProofAsync(env, source, binding, arm, input, "after", proof, allowed, deadline.Token);
+                await CheckProofAsync(env, source, binding, arm, input, phase: "after", kind: proof, allowed, deadline.Token);
             }
             await Assert.That(settled.NewKeyPresent).IsEqualTo(apply && mode == "good");
             await Assert.That(settled.OldKeyPresent).IsEqualTo(!(apply && mode == "wrong-cache"));
@@ -154,7 +154,7 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
         if (result.IsSuccess) result.Value.Dispose();
         await Assert.That(result.IsSuccess).IsEqualTo(allowed);
         await Assert.That(receipt.Evidence).IsEqualTo(allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
-        var measured = await source.ProofAsync(binding, arm, phase, kind, material, token);
+        var measured = await source.ProofAsync(binding, arm, phase, proof: kind, material, token);
         await Assert.That(measured.Registration == binding.Registration && measured.Arm == arm &&
             measured.Phase == phase && measured.Proof == kind && measured.Allowed == allowed &&
             measured.IssuedTokens == (allowed ? 1 : 0) && measured.Complete).IsTrue();
@@ -163,18 +163,18 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
     {
         var client = env.CreateManagementClient();
         using var request = ExternalIdentityAuthenticationOperations.GetSpiffeAuth(
-            InfisicalSpiffeRefreshFixture.Org, InfisicalSpiffeRefreshFixture.Identity);
+            organizationId: InfisicalSpiffeRefreshFixture.Org, identityId: InfisicalSpiffeRefreshFixture.Identity);
         var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Observer, request.Target.OrganizationId);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target), cancellationToken: token);
         await Assert.That(result.IsSuccess).IsTrue();
         return result.Value;
     }
-    internal static SpiffeRefreshRoot Root(string boundary) => new(Guid.NewGuid().ToString("N"),
-        Guid.NewGuid().ToString("N"), InfisicalSpiffeRefreshFixture.Org, InfisicalSpiffeRefreshFixture.Identity,
-        boundary, "controlled-provider", "refresh-source", SpiffeRefreshSourceKind.ControlledFixture,
-        "independent-local-functional-contract-1", "i.management.ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle",
-        "input.organizationId-identityId", "local");
+    internal static SpiffeRefreshRoot Root(string boundary) => new(Id: Guid.NewGuid().ToString("N"),
+        Nonce: Guid.NewGuid().ToString("N"), OrganizationId: InfisicalSpiffeRefreshFixture.Org, IdentityId: InfisicalSpiffeRefreshFixture.Identity,
+        Case: boundary, Deployment: "controlled-provider", SourceIdentity: "refresh-source", SpiffeRefreshSourceKind.ControlledFixture,
+        ProviderRevision: "independent-local-functional-contract-1", Operation: "i.management.ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle",
+        Variant: "input.organizationId-identityId", Scope: "local");
     internal static NativeEnvironment Environment(InfisicalSpiffeRefreshFixture fixture,
         SpiffeRefreshInput? customInput = null,
         IReadOnlyList<NativeProviderScope>? declaredScopes = null)

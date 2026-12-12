@@ -16,7 +16,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusDeniedPrivateConnectionDeleteRequiresExactEmpty202(string fault)
     {
-        using var f = new Fixture("DeletePrivateConnection", boundary: "denied-authority",
+        using var f = new Fixture(name: "DeletePrivateConnection", boundary: "denied-authority",
             statusDeniedPrivateConnectionDelete: true);
         if (fault is "200" or "204") f.Backend.StartStatus = int.Parse(fault);
         if (fault == "body") f.Backend.StartBody = """{"status":"InProgress"}""";
@@ -41,7 +41,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusDeniedPrivateConnectionDeleteRawFactsCannotEnrollQualifiedProofs()
     {
-        using var f = new Fixture("DeletePrivateConnection", boundary: "denied-authority");
+        using var f = new Fixture(name: "DeletePrivateConnection", boundary: "denied-authority");
         f.AsyncStart();
         f.Backend.StatusStatus = 403;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
@@ -62,7 +62,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusDeniedPrivateConnectionDeleteBindsFirstActualScopeWithoutAllowingLaterSubstitution()
     {
-        using var f = new Fixture("DeletePrivateConnection", boundary: "denied-authority", statusDeniedPrivateConnectionDelete: true);
+        using var f = new Fixture(name: "DeletePrivateConnection", boundary: "denied-authority", statusDeniedPrivateConnectionDelete: true);
         var planned = (PrivateConnectionScope)f.Scope;
         var actual = new PrivateConnectionScope(planned.Vault, planned.ConnectionName);
         var receipt = f.Client.PrepareReceipt(actual, ManagementMutation.DeletePrivateConnection);
@@ -92,7 +92,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(403, true)]
     public async Task StatusDeniedPrivateConnectionDeleteOwnsActualStartAndDeniedTasks(int status, bool absentStream)
     {
-        using var f = new Fixture("DeletePrivateConnection", boundary: "denied-authority", statusDeniedPrivateConnectionDelete: true);
+        using var f = new Fixture(name: "DeletePrivateConnection", boundary: "denied-authority", statusDeniedPrivateConnectionDelete: true);
         f.Backend.NullResponseStream = absentStream;
         f.Backend.StatusStatus = status;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
@@ -135,7 +135,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusDeniedPrivateConnectionDeleteUnqualifiedWireCannotMintDenial(string fault)
     {
-        using var f = new Fixture("DeletePrivateConnection", boundary: "denied-authority", statusDeniedPrivateConnectionDelete: true);
+        using var f = new Fixture(name: "DeletePrivateConnection", boundary: "denied-authority", statusDeniedPrivateConnectionDelete: true);
         Task? start = null, check = null;
         await f.Start(retained: task => start = task);
         f.Backend.StatusStatus = fault == "success" ? 200 : 403;
@@ -145,7 +145,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             "missing-message" => """{"error":{"code":"AuthorizationFailed"}}""",
             "duplicate" => """{"error":{"code":"AuthorizationFailed","message":"one","message":"two"}}""",
             "state-only" => """{"status":"Forbidden"}""",
-            "success" => f.Backend.StartBody.Replace("Updating", "Succeeded", StringComparison.Ordinal),
+            "success" => f.Backend.StartBody.Replace(oldValue: "Updating", newValue: "Succeeded", StringComparison.Ordinal),
             _ => "{"
         };
         if (fault == "lost") f.Backend.LoseStatus = true;

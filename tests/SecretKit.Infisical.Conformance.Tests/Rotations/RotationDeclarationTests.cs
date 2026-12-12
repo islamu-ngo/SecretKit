@@ -18,18 +18,27 @@ public sealed class RotationDeclarationTests
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials);
         var original = fixture.Input();
         var material = original.Material with { Source = RotationMaterialSource.NativeProvider };
-        var row = mutation ? InfisicalRotationMutationTests.Row("RotateSecretsAsync", "precondition.None", "independent-effect") :
-            InfisicalRotationMaterialTests.Row("GetAsync", "profile.PostgresCredentials", "independent-effect");
-        var scope = new NativeProviderScope(mode == "other-scope" ? "other" : row.Key.Scope, "Infisical",
-            mode == "other-deployment" ? "other" : material.DeploymentId, mode == "stale" ? "v0.166.3" : "v0.167.14",
-            "runtime", "observer", "setup", "denied", "administrative");
+        var row = mutation ? InfisicalRotationMutationTests.Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect") :
+            InfisicalRotationMaterialTests.Row(method: "GetAsync", variant: "profile.PostgresCredentials", boundary: "independent-effect");
+        var scope = new NativeProviderScope
+        {
+            Label = mode == "other-scope" ? "other" : row.Key.Scope,
+            Provider = "Infisical",
+            Deployment = mode == "other-deployment" ? "other" : material.DeploymentId,
+            ApiVersion = mode == "stale" ? "v0.166.3" : "v0.167.14",
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         var json = InfisicalRotationMutationFixture.Json;
         var selection = new JsonObject();
         if (mutation) selection[RotationMutationEffects.Selection] = JsonSerializer.SerializeToNode(original with { Material = material }, json);
         else selection[RotationMaterialEffects.Selection] = JsonSerializer.SerializeToNode(material, json);
         var family = new
         {
-            observer = new InfisicalLifecycleObservers.Settings(new("https://source.invalid/"), "fixture-channel", material.SourceIdentity, 15),
+            observer = new InfisicalLifecycleObservers.Settings(new("https://source.invalid/"), Token: "fixture-channel", Identity: material.SourceIdentity, 15),
             scopes = new JsonObject
             {
                 [row.Key.Scope] = new JsonObject
@@ -51,8 +60,8 @@ public sealed class RotationDeclarationTests
         using var transport = new Refusal();
         var registry = new NativeCaseRegistry();
         registry.Add(new(row, (probe, ct) => mutation ?
-            RotationMutationEffects.ExecuteAsync(env, row, probe, null, null, null, ct, transport) :
-            RotationMaterialEffects.ExecuteAsync(env, row, probe, null, null, null, ct, transport)));
+            RotationMutationEffects.ExecuteAsync(env, row, probe, source: null, offlineTransport: null, consumers: null, ct, transport) :
+            RotationMaterialEffects.ExecuteAsync(env, row, probe, source: null, offlineTransport: null, consumerFactory: null, ct, transport)));
         var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
         string route = mutation ? "/rotation-mutation/" : "/rotation-material/";
         await Assert.That(transport.Requests.ToArray()).IsEquivalentTo(mode == "matching" ?

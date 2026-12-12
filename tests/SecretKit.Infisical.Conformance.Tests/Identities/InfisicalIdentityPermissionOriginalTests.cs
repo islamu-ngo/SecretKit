@@ -32,7 +32,14 @@ public sealed class InfisicalIdentityPermissionOriginalTests
     public async Task OriginalGenericFactorySelectsConfiguredIdentityAction(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalIdentityPermissionFixture(); using var env = provider.Environment(operation, (IdentityPermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalIdentityPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalIdentityPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalIdentityPermissionGateTests.Execute].Member);
         var selected = ManagementClientEffects.Resolve(definition, env);
         await Assert.That(selected?.Key.Variant).IsEqualTo(IdentityPermissionContract.Variant((IdentityPermissionAction)action));
@@ -66,11 +73,17 @@ public sealed class InfisicalIdentityPermissionOriginalTests
     {
         await using var provider = new InfisicalIdentityPermissionFixture(fault);
         using var env = provider.Environment(operation, (IdentityPermissionAction)action);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalIdentityPermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalIdentityPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalIdentityPermissionGateTests.Execute].Member) :
             InfisicalIdentityPermissionGateTests.Definition(operation,
-                IdentityPermissionContract.Variant((IdentityPermissionAction)action), "independent-effect");
+                variant: IdentityPermissionContract.Variant((IdentityPermissionAction)action), boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, env, [definition],

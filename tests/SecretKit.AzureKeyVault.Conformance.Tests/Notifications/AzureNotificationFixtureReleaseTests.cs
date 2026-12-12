@@ -27,7 +27,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     [Arguments("invalid-facts", false)]
     public async Task OriginalPreparationFailureReleasesOnlyOriginalSelector(string fault, bool absent)
     {
-        using var fixture = new Fixture(fault, absent ? "complete" : "remaining");
+        using var fixture = new Fixture(fault, release: absent ? "complete" : "remaining");
         Exception? failure = await fixture.Execute();
         await Assert.That(failure is not null || fixture.Probe.Result(fixture.Definition.Key).Passed == false).IsTrue();
         await Assert.That(fixture.Released).IsTrue();
@@ -64,7 +64,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     [Arguments("lost")]
     public async Task OriginalHandlerRequiresClosedDrainedExactOwnedAbsence(string release)
     {
-        using var fixture = new Fixture("lost", release);
+        using var fixture = new Fixture(fault: "lost", release);
         Exception? failure = await fixture.Execute();
         await Assert.That(failure is HttpRequestException).IsTrue();
         await Assert.That(fixture.Released).IsTrue();
@@ -106,7 +106,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     [Arguments("reordered-observation", true)]
     public async Task NotificationObservationRequiresExactUnorderedTriggerMembership(string fault, bool observed)
     {
-        using var fixture = new Fixture(fault, "complete");
+        using var fixture = new Fixture(fault, release: "complete");
         var failure = await fixture.Execute();
         if (observed)
         {
@@ -131,7 +131,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     [Arguments("wrong-trigger-for-exclusion", "effect-mismatch")]
     public async Task NotificationObservationRejectsEvidenceOutsideTheArmedWindow(string fault, string reason)
     {
-        using var fixture = new Fixture(fault, "complete");
+        using var fixture = new Fixture(fault, release: "complete");
         await Assert.That(await fixture.Execute()).IsTypeOf<NativeCaseFailureException>();
         var result = fixture.Probe.Result(fixture.Definition.Key);
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
@@ -146,7 +146,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     [Arguments("read-delivery-exclusion-collision", false)]
     public async Task NotificationReadRequiresDisjointScopedDeliveryAndExclusionIdentity(string scenario, bool observed)
     {
-        using var fixture = new Fixture(scenario, "complete");
+        using var fixture = new Fixture(fault: scenario, release: "complete");
         var failure = await fixture.Execute();
         await Assert.That(fixture.SelectedReached).IsTrue();
         if (observed) await Assert.That(failure).IsNull();
@@ -169,7 +169,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     [Arguments("delete-request-collision", false)]
     public async Task NotificationDeleteRequiresConsistentScopedExclusionIdentity(string scenario, bool observed)
     {
-        using var fixture = new Fixture(scenario, "complete");
+        using var fixture = new Fixture(fault: scenario, release: "complete");
         var failure = await fixture.Execute();
         await Assert.That(fixture.SelectedReached).IsTrue();
         if (observed) await Assert.That(failure).IsNull();
@@ -193,7 +193,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     [Arguments("mutation-exclusion-at-baseline", "effect-mismatch")]
     public async Task MutationObservationRequiresEvidenceStrictlyAfterItsBaseline(string fault, string reason)
     {
-        using var fixture = new Fixture(fault, "complete");
+        using var fixture = new Fixture(fault, release: "complete");
         _ = await fixture.Execute();
         var result = fixture.Probe.Result(fixture.Definition.Key);
         await Assert.That(fixture.SelectedReached).IsTrue();
@@ -214,7 +214,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     [Arguments("denied-read-foreign-baseline", "observer-unavailable")]
     public async Task DeniedNotificationReadRequiresBoundUnchangedState(string scenario, string reason)
     {
-        using var fixture = new Fixture(scenario, "complete");
+        using var fixture = new Fixture(fault: scenario, release: "complete");
         var failure = await fixture.Execute();
         var result = fixture.Probe.Result(fixture.Definition.Key);
         bool observed = reason == "observed";
@@ -238,7 +238,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     {
         // An HTTP loopback observer makes even an accidental return to the old
         // path fail during endpoint admission, without accessing the network.
-        using var fixture = new Fixture(scenario, "complete", new("http://127.0.0.1/"));
+        using var fixture = new Fixture(fault: scenario, release: "complete", new("http://127.0.0.1/"));
         var result = await fixture.ExecuteInstalledRegistration();
         await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
         await Assert.That(result.EffectObserved).IsFalse();
@@ -253,7 +253,7 @@ public sealed class AzureNotificationFixtureReleaseTests
     [Arguments("version-unexpected-access", false)]
     public async Task OriginalVersionTriggerRequiresReadContrastWithoutConfirmingIdentity(string scenario, bool observed)
     {
-        using var fixture = new Fixture(scenario, "complete");
+        using var fixture = new Fixture(fault: scenario, release: "complete");
         var failure = await fixture.Execute();
         if (observed)
             await Assert.That(failure).IsNull();
@@ -305,16 +305,16 @@ public sealed class AzureNotificationFixtureReleaseTests
         private string? storedValue;
         internal const string Version = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         internal IEnumerable<string> ConfirmedManagementPrerequisites => env.PrerequisiteResults(
-            [new("AzureKeyVault", Definition.Key.Scope, "selected-runtime-identity"),
-             new("AzureKeyVault", Definition.Key.Scope, "selected-administrative-identity"),
-             new("AzureKeyVault", Definition.Key.Scope, "scoped-administrative-rights"),
-             new("AzureKeyVault", Definition.Key.Scope, "azure-arm-public-cloud-rights"),
-             new("AzureKeyVault", Definition.Key.Scope, "event-grid-registration-rights"),
-             new("AzureKeyVault", Definition.Key.Scope, "approved-sandbox-cleanup")])
+            [new(Provider: "AzureKeyVault", Definition.Key.Scope, Prerequisite: "selected-runtime-identity"),
+             new(Provider: "AzureKeyVault", Definition.Key.Scope, Prerequisite: "selected-administrative-identity"),
+             new(Provider: "AzureKeyVault", Definition.Key.Scope, Prerequisite: "scoped-administrative-rights"),
+             new(Provider: "AzureKeyVault", Definition.Key.Scope, Prerequisite: "azure-arm-public-cloud-rights"),
+             new(Provider: "AzureKeyVault", Definition.Key.Scope, Prerequisite: "event-grid-registration-rights"),
+             new(Provider: "AzureKeyVault", Definition.Key.Scope, Prerequisite: "approved-sandbox-cleanup")])
             .Where(row => row.Confirmed).Select(row => row.Prerequisite);
         internal int ConfirmedDeliveryPrerequisites => env.PrerequisiteResults(
-            [new("AzureKeyVault", Definition.Key.Scope, "owned-https-webhook-observer"),
-             new("AzureKeyVault", Definition.Key.Scope, "event-grid-delivery-authority")]).Count(row => row.Confirmed);
+            [new(Provider: "AzureKeyVault", Definition.Key.Scope, Prerequisite: "owned-https-webhook-observer"),
+             new(Provider: "AzureKeyVault", Definition.Key.Scope, Prerequisite: "event-grid-delivery-authority")]).Count(row => row.Confirmed);
 
         internal Fixture(string fault, string release, Uri? observerEndpoint = null)
         {
@@ -326,15 +326,15 @@ public sealed class AzureNotificationFixtureReleaseTests
                 configuration = configuration with { Events = [VaultNotificationEvent.SecretNearExpiry, VaultNotificationEvent.SecretNewVersionCreated] };
             var endpoint = new ObserverEndpoint(observerEndpoint ?? new("https://fixture.invalid/"),
                 "private-capability", TimeSpan.FromSeconds(5));
-            var identities = new ManagementIdentities(Token("setup-arm"), Token("admin-arm"),
-                Token("denied-arm"), Token("observer-arm"));
+            var identities = new ManagementIdentities(Setup: Token("setup-arm"), Administrative: Token("admin-arm"),
+                Denied: Token("denied-arm"), Observer: Token("observer-arm"));
             var input = new NotificationAdministrationEffects.Input(endpoint, identities,
-                Guid.Parse("11111111-1111-1111-1111-111111111111"), "owned-group", "eastus",
+                Guid.Parse("11111111-1111-1111-1111-111111111111"), ResourceGroup: "owned-group", Location: "eastus",
                 Guid.Parse("22222222-2222-2222-2222-222222222222"), configuration,
-                new("private", NotificationAttributeKind.Static, "private-value", true),
-                new("public", NotificationAttributeKind.Static, "public-value", false),
-                new("dynamic", NotificationAttributeKind.Dynamic, "data.Id", false),
-                2, 20, TimeSpan.FromSeconds(5), VaultNotificationEvent.SecretExpired, "unused");
+                StaticSecret: new("private", NotificationAttributeKind.Static, "private-value", IsSecret: true),
+                StaticNonsecret: new("public", NotificationAttributeKind.Static, "public-value", IsSecret: false),
+                Dynamic: new("dynamic", NotificationAttributeKind.Dynamic, "data.Id", IsSecret: false),
+                MaximumPages: 2, MaximumItems: 20, TimeSpan.FromSeconds(5), VaultNotificationEvent.SecretExpired, "unused");
             using var settings = JsonDocument.Parse(JsonSerializer.Serialize(new
             {
                 vaultUri = "https://owned-vault.vault.azure.net",
@@ -349,9 +349,15 @@ public sealed class AzureNotificationFixtureReleaseTests
             var member = NotificationAdministrationEffects.Members.Single(m =>
                 m.Operation.EndsWith(IsDelete ? ".DeleteNotificationAsync" :
                     IsMutation ? ".UpdateNotificationAsync" : ".GetNotificationFullUrlAsync", StringComparison.Ordinal));
-            Definition = new(new("AzureKeyVault", member.Operation, IsDelete ? "input.scope" :
-                IsMutation ? "event.SecretNearExpiry" : "selector.exact", "controlled",
-                IsDeniedRead ? "denied-authority" : "selected-contract"), member.Member);
+            Definition = new(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = IsDelete ? "input.scope" :
+                IsMutation ? "event.SecretNearExpiry" : "selector.exact",
+                Scope = "controlled",
+                Case = IsDeniedRead ? "denied-authority" : "selected-contract"
+            }, member.Member);
             SelectedBackend = new(async (request, token) =>
             {
                 if (request.RequestUri!.Host == "owned-vault.vault.azure.net")
@@ -393,7 +399,7 @@ public sealed class AzureNotificationFixtureReleaseTests
             selectedHttp = new(SelectedBackend);
             selectedTransport = new(selectedHttp);
             NotificationAdministrationEffects.RegisterControlled(registry, env, [Definition],
-                selected => new(selected, new Backend(Observe)), selectedTransport, selectedTransport);
+                selected => new(selected, new Backend(Observe)), selectedTransport, runtimeTransport: selectedTransport);
         }
 
         private async Task<HttpResponseMessage> SecretRequest(HttpRequestMessage request, CancellationToken token)
@@ -405,8 +411,8 @@ public sealed class AzureNotificationFixtureReleaseTests
             if (request.Headers.Authorization is null)
             {
                 var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    "Bearer authorization=\"https://login.microsoftonline.com/22222222-2222-2222-2222-222222222222\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: "Bearer authorization=\"https://login.microsoftonline.com/22222222-2222-2222-2222-222222222222\", resource=\"https://vault.azure.net\"");
                 return challenge;
             }
             string dispatch = request.Method.Method + ":" + request.Headers.Authorization.Parameter;
@@ -464,10 +470,10 @@ public sealed class AzureNotificationFixtureReleaseTests
                     }
                     if (fault == "malformed") return Json(new { });
                     return Json(new NotificationAdministrationEffects.Lease(new(
-                        fault == "foreign-lease" ? Guid.NewGuid() : Original.Nonce, leaseId, "source",
-                        "https://management.azure.com", fault == "invalid-facts" ? "foreign-revision" : "2025-02-15",
-                        preparedAt, [Vault, Notification]), "owned-vault", "owned-notification",
-                        configuration, NotificationDestinationKind.WebHook, "selected", "wrong", "unused"));
+                        Nonce: fault == "foreign-lease" ? Guid.NewGuid() : Original.Nonce, leaseId, ObserverIdentity: "source",
+                        Origin: "https://management.azure.com", ApiRevision: fault == "invalid-facts" ? "foreign-revision" : "2025-02-15",
+                        preparedAt, [Vault, Notification]), VaultName: "owned-vault", NotificationName: "owned-notification",
+                        configuration, NotificationDestinationKind.WebHook, EventCorrelation: "selected", WrongEventCorrelation: "wrong", RuntimeSecretName: "unused"));
                 case "/notification/arm":
                     return Json(new ObservationSubscription(leaseId, Original!.Nonce, subscriptionId, preparedAt.AddSeconds(1)));
                 case "/notification/trigger":
@@ -478,27 +484,27 @@ public sealed class AzureNotificationFixtureReleaseTests
                     return Json(new NotificationAdministrationEffects.TriggerReceipt(leaseId, Original!.Nonce,
                         subscriptionId,
                         [
-                            new("selected-request", "selected", configuration.Events.Single()),
-                            new(fault == "duplicate-trigger" ? "selected-request" : "wrong-request",
-                                "wrong", VaultNotificationEvent.SecretExpired)
+                            new(NativeRequestId: "selected-request", Correlation: "selected", configuration.Events.Single()),
+                            new(NativeRequestId: fault == "duplicate-trigger" ? "selected-request" : "wrong-request",
+                                Correlation: "wrong", VaultNotificationEvent.SecretExpired)
                         ]));
                 case "/notification/observe":
                     if (body.RootElement.GetProperty("phase").GetString() == "baseline-before-dispatch")
                     {
                         if (IsDeniedRead) ReadSteps.Add("baseline");
                         return Json(new NotificationAdministrationEffects.Measurement(leaseId,
-                            fault == "denied-read-foreign-baseline" ? Guid.Empty : Original!.Nonce,
-                            subscriptionId, "source", preparedAt.AddSeconds(3), preparedAt.AddSeconds(3),
+                            Nonce: fault == "denied-read-foreign-baseline" ? Guid.Empty : Original!.Nonce,
+                            subscriptionId, "source", ObservedAt: preparedAt.AddSeconds(3), FilterWindowClosedAt: preparedAt.AddSeconds(3),
                             [new("owned-notification", NotificationDestinationKind.WebHook, NativeProvisioningState.Succeeded,
                                 ObservedCall.Accepted, IsDeniedRead ? configuration :
                                     configuration with { EndpointUrl = "https://owned.invalid/baseline" })],
-                            [], [], [], [], [], []));
+                            [], [], RejectedCorrelations: [], NativeTriggerRequestIds: [], [], []));
                     }
                     if (IsDeniedRead) ReadSteps.Add("post");
                     if (IsDelete) return Json(DeleteObservation());
                     var observation = new NotificationAdministrationEffects.Measurement(leaseId, Original!.Nonce,
-                        subscriptionId, "source", preparedAt.AddSeconds(UsesBaselineWindow ? 7 : 3),
-                        preparedAt.AddSeconds(fault switch
+                        subscriptionId, "source", ObservedAt: preparedAt.AddSeconds(UsesBaselineWindow ? 7 : 3),
+                        FilterWindowClosedAt: preparedAt.AddSeconds(fault switch
                         {
                             "closure-after-observation" => 4,
                             "mutation-closed-before-baseline" => 2,
@@ -508,7 +514,7 @@ public sealed class AzureNotificationFixtureReleaseTests
                         [new("owned-notification", NotificationDestinationKind.WebHook,
                             fault == "denied-read-changed" ? NativeProvisioningState.Failed : NativeProvisioningState.Succeeded,
                             ObservedCall.Accepted, configuration)], [],
-                        [new("selected-event", "selected", "owned-notification", Vault,
+                        [new(EventId: "selected-event", Correlation: "selected", SubscriptionName: "owned-notification", VaultResourceId: Vault,
                             configuration.Events.Single(),
                             preparedAt.AddSeconds(fault switch
                             {
@@ -518,7 +524,7 @@ public sealed class AzureNotificationFixtureReleaseTests
                                 "mutation-closed-at-baseline" or "mutation-delivery-at-baseline" => 3,
                                 _ => UsesBaselineWindow ? 5 : 2
                             }), [])],
-                        ["wrong"], fault switch
+                        RejectedCorrelations: ["wrong"], NativeTriggerRequestIds: fault switch
                         {
                             "duplicate-trigger" => ["selected-request"],
                             "duplicate-observation" => ["selected-request", "wrong-request", "wrong-request"],
@@ -527,7 +533,7 @@ public sealed class AzureNotificationFixtureReleaseTests
                             "reordered-observation" => ["wrong-request", "selected-request"],
                             _ => ["selected-request", "wrong-request"]
                         }, [],
-                        [new("wrong-event", "wrong", "owned-notification", Vault, VaultNotificationEvent.SecretExpired,
+                        [new(EventId: "wrong-event", Correlation: "wrong", SubscriptionName: "owned-notification", VaultResourceId: Vault, VaultNotificationEvent.SecretExpired,
                             fault is "duplicate-trigger" or "wrong-trigger-for-exclusion" ? "selected-request" :
                             fault is "unissued-observation" or "substituted-observation" ? "unissued-request" : "wrong-request",
                             preparedAt.AddSeconds(fault switch
@@ -580,8 +586,8 @@ public sealed class AzureNotificationFixtureReleaseTests
                     ReleaseSelector = body.RootElement.Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
                     if (release == "lost") throw new HttpRequestException("controlled-release-loss");
                     if (release == "malformed") return Json(new { });
-                    var measured = new RoleFixtureRelease.Measurement(ReleaseSelector, true, 0,
-                        [Vault, Notification], [], [Vault, Notification], []);
+                    var measured = new RoleFixtureRelease.Measurement(ReleaseSelector, Closing: true, 0,
+                        OwnedResourceIds: [Vault, Notification], BorrowedResourceIds: [], AbsentResourceIds: [Vault, Notification], RemainingResourceIds: []);
                     measured = release switch
                     {
                         "foreign-selector" => measured with { Selector = ReleaseSelector with { Nonce = Guid.NewGuid() } },
@@ -607,11 +613,11 @@ public sealed class AzureNotificationFixtureReleaseTests
 
         private NotificationAdministrationEffects.TriggerAttempt[] DeleteAttempts() =>
         [
-            new("near-request", "selected", VaultNotificationEvent.SecretNearExpiry),
-            new("created-request", "selected", VaultNotificationEvent.SecretNewVersionCreated),
-            new("wrong-request", "wrong", VaultNotificationEvent.SecretExpired),
+            new(NativeRequestId: "near-request", Correlation: "selected", VaultNotificationEvent.SecretNearExpiry),
+            new(NativeRequestId: "created-request", Correlation: "selected", VaultNotificationEvent.SecretNewVersionCreated),
+            new(NativeRequestId: "wrong-request", Correlation: "wrong", VaultNotificationEvent.SecretExpired),
             .. fault == "delete-request-collision"
-                ? new NotificationAdministrationEffects.TriggerAttempt[] { new("other-near-request", "selected", VaultNotificationEvent.SecretNearExpiry) }
+                ? new NotificationAdministrationEffects.TriggerAttempt[] { new(NativeRequestId: "other-near-request", Correlation: "selected", VaultNotificationEvent.SecretNearExpiry) }
                 : []
         ];
 
@@ -619,7 +625,7 @@ public sealed class AzureNotificationFixtureReleaseTests
         {
             var attempts = DeleteAttempts();
             var exclusions = attempts.Select((attempt, index) => new NotificationAdministrationEffects.ExcludedDelivery(
-                $"event-{index}", attempt.Correlation, "owned-notification", Vault, attempt.EventType, attempt.NativeRequestId,
+                EventId: $"event-{index}", attempt.Correlation, SubscriptionName: "owned-notification", VaultResourceId: Vault, attempt.EventType, attempt.NativeRequestId,
                 preparedAt.AddSeconds(5), index == 2 ? NotificationAdministrationEffects.ExclusionKind.FilterNotMatched :
                     NotificationAdministrationEffects.ExclusionKind.SubscriptionRemoved)).ToList();
             switch (fault)
@@ -635,10 +641,10 @@ public sealed class AzureNotificationFixtureReleaseTests
                     exclusions.Add(unrelated with { ObservedAt = preparedAt.AddSeconds(7) });
                     break;
             }
-            return new(leaseId, Original!.Nonce, subscriptionId, "source", preparedAt.AddSeconds(7), preparedAt.AddSeconds(6),
+            return new(leaseId, Original!.Nonce, subscriptionId, "source", ObservedAt: preparedAt.AddSeconds(7), FilterWindowClosedAt: preparedAt.AddSeconds(6),
                 [new("owned-notification", NotificationDestinationKind.Unknown, NativeProvisioningState.Unknown,
-                    ObservedCall.Rejected(SecretErrorCategory.Absent), null)], [], [], ["wrong", "selected"],
-                attempts.Select(attempt => attempt.NativeRequestId).ToArray(), [], exclusions.ToArray());
+                    ObservedCall.Rejected(SecretErrorCategory.Absent), null)], [], [], RejectedCorrelations: ["wrong", "selected"],
+                NativeTriggerRequestIds: attempts.Select(attempt => attempt.NativeRequestId).ToArray(), [], exclusions.ToArray());
         }
 
         public void Dispose()
@@ -651,7 +657,7 @@ public sealed class AzureNotificationFixtureReleaseTests
 
     private static object Credential(string role) => new { token = role, expiresAt = "2099-01-01T00:00:00Z" };
     private static AudienceToken Token(string role) =>
-        new(role, new(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), "https://management.azure.com/.default");
+        new(role, new(year: 2099, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero), "https://management.azure.com/.default");
     private static HttpResponseMessage Json<T>(T value) => new(HttpStatusCode.OK)
     {
         Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(value,

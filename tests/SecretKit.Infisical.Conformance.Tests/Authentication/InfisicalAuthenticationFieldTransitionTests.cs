@@ -103,7 +103,7 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
             foreach (string mode in new[] { "good", "ignore-selected" })
             {
                 bool applied = caseName is not ("denied-authority" or "cancellation-boundary");
-                await using var backend = new Backend(mode, field, authenticationTransition: !field.StartsWith("lockout",
+                await using var backend = new Backend(mode, selectedField: field, authenticationTransition: !field.StartsWith("lockout",
                     StringComparison.Ordinal) && !field.EndsWith("refreshHintSeconds", StringComparison.Ordinal));
                 using NativeEnvironment environment = Environment(backend.Origin, TransitionScope(variant));
                 NativeCaseResult result = await RunAsync(environment, Definition(operation, variant, caseName));
@@ -129,7 +129,7 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
         using NativeEnvironment environment = Environment(backend.Origin, TransitionScope(variant));
 
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "ExternalIdentityAuthenticationOperations.UpdateLdapAuth", variant, "independent-effect"));
+            operation: "ExternalIdentityAuthenticationOperations.UpdateLdapAuth", variant, caseName: "independent-effect"));
 
         await Assert.That(result.ReasonCode).IsEqualTo(resetLockout ? "effect-mismatch" : "observed");
         await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(1);
@@ -147,12 +147,12 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
     public async Task OmittedLdapLockoutNumberRequiresPreservationOfSeed(string field, int resetValue, bool reset)
     {
         string variant = $"LdapAuthSettings.{field}.omitted";
-        await using var backend = new Backend(reset ? "reset-omitted-ldap-lockout-number" : "good", field,
+        await using var backend = new Backend(mode: reset ? "reset-omitted-ldap-lockout-number" : "good", selectedField: field,
             ldapLockoutResetValue: resetValue);
         using NativeEnvironment environment = Environment(backend.Origin, TransitionScope(variant));
 
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "ExternalIdentityAuthenticationOperations.UpdateLdapAuth", variant, "independent-effect"));
+            operation: "ExternalIdentityAuthenticationOperations.UpdateLdapAuth", variant, caseName: "independent-effect"));
 
         await Assert.That(result.ReasonCode).IsEqualTo(reset ? "effect-mismatch" : "observed");
         await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(1);
@@ -170,7 +170,7 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
         using NativeEnvironment environment = Environment(backend.Origin, TransitionScope(variant));
 
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "ExternalIdentityAuthenticationOperations.UpdateLdapAuth", variant, "independent-effect"));
+            operation: "ExternalIdentityAuthenticationOperations.UpdateLdapAuth", variant, caseName: "independent-effect"));
 
         await Assert.That(result.ReasonCode).IsEqualTo(reset ? "effect-mismatch" : "observed");
         await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(1);
@@ -193,10 +193,10 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
             issuer["baselineParameters"]!["allowedPrincipalArns"] = issuer["configuration"]!["allowedPrincipalArns"]!.DeepClone();
         if (mode == "missing-proof") issuer.Remove("baselineAllowed");
         if (mode == "indistinguishable-proof") issuer["baselineAllowed"] = issuer["allowed"]!.DeepClone();
-        await using var backend = new Backend("good", "allowedPrincipalArns", authenticationTransition: true);
+        await using var backend = new Backend(mode: "good", selectedField: "allowedPrincipalArns", authenticationTransition: true);
         using NativeEnvironment environment = Environment(backend.Origin, scope);
-        NativeCaseResult result = await RunAsync(environment, Definition("CloudIdentityAuthenticationOperations.UpdateAwsAuth",
-            variant, "independent-effect"));
+        NativeCaseResult result = await RunAsync(environment, Definition(operation: "CloudIdentityAuthenticationOperations.UpdateAwsAuth",
+            variant, caseName: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(0);
     }
@@ -204,10 +204,10 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
     [Test]
     public async Task UpdatedMetadataWithoutAuthenticationTransitionCannotAdmit()
     {
-        await using var backend = new Backend("proof-no-op", "boundIssuer", authenticationTransition: true);
+        await using var backend = new Backend(mode: "proof-no-op", selectedField: "boundIssuer", authenticationTransition: true);
         using NativeEnvironment environment = Environment(backend.Origin, TransitionScope("JwtAuthConfigurationInput.boundIssuer.value"));
-        NativeCaseResult result = await RunAsync(environment, Definition("WorkloadIdentityAuthenticationOperations.UpdateJwtAuth",
-            "JwtAuthConfigurationInput.boundIssuer.value", "independent-effect"));
+        NativeCaseResult result = await RunAsync(environment, Definition(operation: "WorkloadIdentityAuthenticationOperations.UpdateJwtAuth",
+            variant: "JwtAuthConfigurationInput.boundIssuer.value", caseName: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(1);
     }
@@ -223,8 +223,8 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
         {
             await using var backend = new Backend(mode);
             using NativeEnvironment environment = Environment(backend.Origin, Scope());
-            NativeCaseResult result = await RunAsync(environment, Definition("IdentityAuthenticationOperations." + operation,
-                "response.known-fields", "independent-effect"));
+            NativeCaseResult result = await RunAsync(environment, Definition(operation: "IdentityAuthenticationOperations." + operation,
+                variant: "response.known-fields", caseName: "independent-effect"));
             await Assert.That(result.Passed).IsEqualTo(mode == "good");
             await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(1);
         }
@@ -282,7 +282,14 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
     }
 
     private static NativeCaseDefinition Definition(string operation, string variant, string caseName) =>
-        new(new("Infisical", "i.management." + operation, variant, "local", caseName),
+        new(new()
+        {
+            Provider = "Infisical",
+            Operation = "i.management." + operation,
+            Variant = variant,
+            Scope = "local",
+            Case = caseName
+        },
             InfisicalIdentityAuthenticationFamilies.Bindings["i.management." + operation].Member);
 
     private static async Task<NativeCaseResult> RunAsync(NativeEnvironment environment, NativeCaseDefinition definition)
@@ -621,7 +628,7 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
             {
                 string project = method == "POST" ? Text(body, "projectId") : query("projectId");
                 string secretKey = path[^1];
-                string principal = materials.TryGetValue(bearer, out string? tokenId) ? Text(tokens[tokenId], "identityId") : "";
+                string principal = materials.TryGetValue(key: bearer, value: out string? tokenId) ? Text(tokens[tokenId], "identityId") : "";
                 bool issued = principal.Length != 0;
                 bool AllowedByRole()
                 {
@@ -678,7 +685,7 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
                 if (identity is null || !configurations.TryGetValue((identity, strategy), out JsonObject? config) ||
                     lockouts.Contains((identity, strategy))) return (403, new JsonObject());
                 string accepted = authenticationTransition &&
-                    (mode == "proof-no-op" || JsonNode.DeepEquals(Selected(config), baselineSelected)) ? "baseline-allowed" : "allowed";
+                    (mode == "proof-no-op" || JsonNode.DeepEquals(node1: Selected(config), node2: baselineSelected)) ? "baseline-allowed" : "allowed";
                 bool correct = strategy == "universal" ? credential is not null :
                     new[] { "jwt", "iamRequestBody", "Signature", "password" }.Any(k => body[k]?.GetValue<string>() == accepted) ||
                     body["headers"]?["authorization"]?.GetValue<string>() == accepted;
@@ -719,7 +726,7 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
                 if (method == "GET") return (200, new JsonObject
                 { ["tokens"] = new JsonArray(tokens.Values.Where(t => Text(t, "identityId") == selected).Select(t => t.DeepClone()).ToArray()) });
                 if (!configurations.TryGetValue((selected, strategy), out JsonObject? config)) return (403, new JsonObject());
-                (JsonObject row, string material) = Issue(selected, strategy, config);
+                (JsonObject row, string material) = Issue(identity: selected, strategy, config);
                 row["name"] = body["name"]?.DeepClone();
                 return (200, new JsonObject
                 {
@@ -831,7 +838,7 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
             copy.Remove("identity"); copy.Remove("material");
             return copy;
         }
-        private static JsonNode IdentityMembership(JsonObject identity) => IdentityMembership(identity, false);
+        private static JsonNode IdentityMembership(JsonObject identity) => IdentityMembership(identity, detailed: false);
         private static JsonNode IdentityMembership(JsonObject identity, bool detailed)
         {
             JsonObject row = Base(Text(identity, "id"));

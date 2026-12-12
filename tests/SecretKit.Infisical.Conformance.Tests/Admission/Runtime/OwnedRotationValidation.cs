@@ -218,17 +218,20 @@ internal sealed class OwnedRotationValidation : IAsyncDisposable
         switch (input.Profile)
         {
             case InfisicalRotationProfile.PostgresCredentials:
-                using (var r = delete ? PostgresSecretRotationOperations.Delete(input.OrganizationId, address!, true, true) :
+                using (var r = delete ? PostgresSecretRotationOperations.Delete(input.OrganizationId, address!,
+                    new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }) :
                     byName ? PostgresSecretRotationOperations.GetByName(input.OrganizationId, folder.Input.ProjectId,
                         folder.Input.Environment, folder.Folder, name) : PostgresSecretRotationOperations.Get(input.OrganizationId, address!))
                     return await ExecuteAsync(r, role, delete, Project, token);
             case InfisicalRotationProfile.MysqlCredentials:
-                using (var r = delete ? MySqlSecretRotationOperations.Delete(input.OrganizationId, address!, true, true) :
+                using (var r = delete ? MySqlSecretRotationOperations.Delete(input.OrganizationId, address!,
+                    new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }) :
                     byName ? MySqlSecretRotationOperations.GetByName(input.OrganizationId, folder.Input.ProjectId,
                         folder.Input.Environment, folder.Folder, name) : MySqlSecretRotationOperations.Get(input.OrganizationId, address!))
                     return await ExecuteAsync(r, role, delete, Project, token);
             case InfisicalRotationProfile.MssqlCredentials:
-                using (var r = delete ? MsSqlSecretRotationOperations.Delete(input.OrganizationId, address!, true, true) :
+                using (var r = delete ? MsSqlSecretRotationOperations.Delete(input.OrganizationId, address!,
+                    new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }) :
                     byName ? MsSqlSecretRotationOperations.GetByName(input.OrganizationId, folder.Input.ProjectId,
                         folder.Input.Environment, folder.Folder, name) : MsSqlSecretRotationOperations.Get(input.OrganizationId, address!))
                     return await ExecuteAsync(r, role, delete, Project, token);

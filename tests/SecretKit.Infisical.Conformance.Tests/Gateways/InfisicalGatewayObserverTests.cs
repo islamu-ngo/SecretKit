@@ -20,7 +20,7 @@ public sealed class InfisicalGatewayObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
+        new(new("https://observer.invalid/owned/"), Token: "service-token", Identity: "independent-service", 30);
 
     [Test]
     [Arguments(false)]
@@ -115,7 +115,7 @@ public sealed class InfisicalGatewayObserverTests
         var measured = new Source("observer");
         var runtime = new Source("runtime");
         var setup = new Source("setup");
-        SecretOutcome<GatewaySummary> found = await observer.FindOwnedAsync("org", "owned", measured, CancellationToken.None);
+        SecretOutcome<GatewaySummary> found = await observer.FindOwnedAsync(organizationId: "org", name: "owned", measured, CancellationToken.None);
         await Assert.That(found.IsSuccess).IsTrue();
         await Assert.That(found.Value.Id).IsEqualTo(Gateway);
         await Assert.That(sdk.Path).IsEqualTo("/api/v3/gateways/" + Gateway);
@@ -131,9 +131,9 @@ public sealed class InfisicalGatewayObserverTests
         GatewayEnrollmentFacts after = await observer.ObserveEnrollmentAsync(Gateway, CancellationToken.None);
         await Assert.That(after.EnrolledAgents).IsEqualTo(before.EnrolledAgents + 1);
         await Assert.That(after.IssuedTokens).IsEqualTo(before.IssuedTokens);
-        await Assert.That(await observer.RemoveOwnedAsync("org", "owned", Gateway, setup, CancellationToken.None))
+        await Assert.That(await observer.RemoveOwnedAsync(organizationId: "org", name: "owned", expectedGatewayId: Gateway, setup, CancellationToken.None))
             .IsNull();
-        await Assert.That((await observer.FindOwnedAsync("org", "owned", measured, CancellationToken.None)).Error?.Category)
+        await Assert.That((await observer.FindOwnedAsync(organizationId: "org", name: "owned", measured, CancellationToken.None)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Absent);
         foreach (SecretMaterial copy in new[] { measured, runtime, setup }.SelectMany(s => s.Issued))
             await Assert.That(() => copy.Reveal()).Throws<ObjectDisposedException>();
@@ -166,7 +166,7 @@ public sealed class InfisicalGatewayObserverTests
         using var transport = new ManagementTransport(sdk.Origin, new() { AllowLoopbackDevelopmentHttp = true });
         var client = new ManagementClient(transport);
         var source = new Source("selected");
-        using ManagementRequest<GatewaySummary> request = GatewayAdministrationOperations.Get("org", Gateway);
+        using ManagementRequest<GatewaySummary> request = GatewayAdministrationOperations.Get(organizationId: "org", gatewayId: Gateway);
         var authority = new ManagementAuthority(client.Authority, source, "org");
         var found = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target));
         await Assert.That(found.IsSuccess).IsTrue();
@@ -204,7 +204,7 @@ public sealed class InfisicalGatewayObserverTests
         await Assert.That(async () =>
         {
             if (mode.StartsWith("cleanup", StringComparison.Ordinal))
-                await observer.RemoveOwnedAsync("org", "owned", Gateway, source, CancellationToken.None);
+                await observer.RemoveOwnedAsync(organizationId: "org", name: "owned", expectedGatewayId: Gateway, source, CancellationToken.None);
             else if (mode == "enrollment-token")
                 await observer.EnrollAsync("org", found.Value, material, source, CancellationToken.None);
             else if (mode.StartsWith("enrollment-", StringComparison.Ordinal))
@@ -240,7 +240,7 @@ public sealed class InfisicalGatewayObserverTests
         });
         var observer = new InfisicalGatewayObserver(new(Settings, handler), new(transport));
         var source = new Source("observer");
-        await Assert.That(async () => await observer.FindOwnedAsync("org", "owned", source, CancellationToken.None))
+        await Assert.That(async () => await observer.FindOwnedAsync(organizationId: "org", name: "owned", source, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         await Assert.That(sdk.Path is not null).IsEqualTo(mode == "sdk-name");
         foreach (SecretMaterial copy in source.Issued)
@@ -289,7 +289,7 @@ public sealed class InfisicalGatewayObserverTests
         });
         var observer = new InfisicalGatewayObserver(new(Settings, handler), new(transport));
 
-        await Assert.That(await observer.RemoveOwnedAsync("org", "owned", Gateway, source, CancellationToken.None))
+        await Assert.That(await observer.RemoveOwnedAsync(organizationId: "org", name: "owned", expectedGatewayId: Gateway, source, CancellationToken.None))
             .IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(routes.Single()).IsEqualTo("cleanup-capability");
         await Assert.That(source.Issued).IsEmpty();

@@ -14,7 +14,7 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 public sealed partial class AzureVaultFixtureProvisionerTests
 {
     private static Webhook.Limits HostedDeliveryLimits =>
-        new(4096, 16, 16, 128, 8, 32, 8192, TimeSpan.FromSeconds(10));
+        new(MaximumBodyBytes: 4096, MaximumRequests: 16, MaximumEvents: 16, MaximumNodes: 128, MaximumDepth: 8, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(10));
 
     private static Host.Configuration HostedConfiguration =>
         new(IPAddress.Loopback, 0, WebhookEndpoint.AbsolutePath);
@@ -35,11 +35,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         names.AddDnsName("localhost");
         if (publicName is not null) names.AddDnsName(publicName);
         request.CertificateExtensions.Add(names.Build());
-        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: false, hasPathLengthConstraint: false, 0, critical: true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, true));
-        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(10));
+            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: true));
+        return request.CreateSelfSigned(notBefore: DateTimeOffset.UtcNow.AddMinutes(-1), notAfter: DateTimeOffset.UtcNow.AddMinutes(10));
     }
 
     private static RemoteCertificateValidationCallback WebhookCertificatePin(X509Certificate2 certificate)
@@ -66,7 +66,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         request.RequestUri = host.ListenerEndpoint;
         request.Headers.Host = host.Endpoint.Authority;
         if (signing is not null)
-            request.Headers.Authorization = new("Bearer", SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
+            request.Headers.Authorization = new(scheme: "Bearer", parameter: SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
         return request;
     }
 
@@ -185,7 +185,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             "path" => host.Endpoint.AbsolutePath + "-foreign",
             "query" => host.Endpoint.AbsolutePath + "?ignored=true",
-            "escaped-path" => host.Endpoint.AbsolutePath.Replace("/notification/", "/%6eotification/", StringComparison.Ordinal),
+            "escaped-path" => host.Endpoint.AbsolutePath.Replace(oldValue: "/notification/", newValue: "/%6eotification/", StringComparison.Ordinal),
             "absolute-target" => host.Endpoint.AbsoluteUri,
             _ => host.Endpoint.AbsolutePath
         };
@@ -211,13 +211,13 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         using (var forged = HostedPacket(f, host))
         {
             forged.Headers.Host = host.ListenerEndpoint.Authority;
-            forged.Headers.Add("X-Forwarded-Host", host.Endpoint.Authority);
+            forged.Headers.Add(name: "X-Forwarded-Host", value: host.Endpoint.Authority);
             using var rejected = await client.SendAsync(forged);
             await Assert.That(rejected.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         }
         using var configured = HostedPacket(f, host);
-        configured.Headers.Add("X-Forwarded-Host", "untrusted.example");
-        configured.Headers.Add("X-Forwarded-Proto", "http");
+        configured.Headers.Add(name: "X-Forwarded-Host", value: "untrusted.example");
+        configured.Headers.Add(name: "X-Forwarded-Proto", value: "http");
         using var accepted = await client.SendAsync(configured);
         await Assert.That(accepted.StatusCode).IsEqualTo(HttpStatusCode.OK);
         var measured = await host.CloseAsync(default).WaitAsync(TimeSpan.FromSeconds(10));
@@ -243,7 +243,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         packet.Content.Dispose();
         packet.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         packet.Headers.Remove("aeg-event-type");
-        packet.Headers.Add("aeg-event-type", "SubscriptionValidation");
+        packet.Headers.Add(name: "aeg-event-type", value: "SubscriptionValidation");
         using var response = await client.SendAsync(packet);
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         var validation = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
@@ -458,7 +458,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     private sealed class WebhookTlsConnection(TcpClient client, SslStream tls) : IAsyncDisposable
     {
         private readonly CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
-        private readonly StreamReader reader = new(tls, Encoding.ASCII, false, 1024, leaveOpen: true);
+        private readonly StreamReader reader = new(tls, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, 1024, leaveOpen: true);
 
         internal static async Task<WebhookTlsConnection> Open(Uri listener, X509Certificate2 certificate)
         {
@@ -500,7 +500,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             string line = await reader.ReadLineAsync(deadline.Token) ??
                 throw new InvalidOperationException("controlled-http-eof");
             if (!line.StartsWith("HTTP/1.1 ", StringComparison.Ordinal) ||
-                !int.TryParse(line.AsSpan(9, 3), out int status))
+                !int.TryParse(line.AsSpan(start: 9, length: 3), out int status))
                 throw new InvalidOperationException("controlled-http-status");
             for (int count = 0; count < 32; count++)
             {

@@ -37,14 +37,14 @@ public sealed class InfisicalProjectTemplatePermissionCalibrationTests
                     j.Membership == issued.Id(plan.ActorMembership(i)))).IsTrue();
             }
             foreach (var row in plan.Rows.Where(r => r.Action != ProjectTemplatePermissionAction.Create)) expected.Add(row.Key,
-                new(row.Key, issued.Id(row.Template), issued.Id(row.Organization), row.Name, "closed-v1", "secret-manager", ExpectedConfiguration(1), 1));
+                new(Row: row.Key, Template: issued.Id(row.Template), Organization: issued.Id(row.Organization), row.Name, Description: "closed-v1", Type: "secret-manager", Configuration: ExpectedConfiguration(1), 1));
             await Assert.That(opened.Storage.Payload.Content.Inventory.OrderBy(s => s.Row).SequenceEqual(expected.Values.OrderBy(s => s.Row))).IsTrue();
             await Witness(false);
             Check(await source.StepAsync(root, ProjectTemplatePermissionStep.Arm, null, deadline.Token), ProjectTemplatePermissionStep.Arm);
-            var change = new OrganizationRoleChange(plan.Slug, plan.Slug,
+            var change = new OrganizationRoleChange(name: plan.Slug, plan.Slug,
                 permissions: [new(OrganizationRoleSubject.ProjectTemplates, Enum.Parse<OrganizationRoleAction>(action.ToString()))]);
             var original = await Original(create ? RoleChangeOperations.CreateOrganizationRole(root.Organization, change) :
-                RoleChangeOperations.UpdateOrganizationRole(root.Organization, issued.Id(ProjectTemplatePermissionPlan.Policy), change));
+                RoleChangeOperations.UpdateOrganizationRole(organizationId: root.Organization, roleId: issued.Id(ProjectTemplatePermissionPlan.Policy), change));
             var settled = await source.StepAsync(root, ProjectTemplatePermissionStep.Settle, null, deadline.Token); Check(settled, ProjectTemplatePermissionStep.Settle);
             await Assert.That(settled.Ingress.Payload.Content.Length).IsEqualTo(boundary == "cancellation-boundary" ? 0 : 1);
             await Assert.That(settled.Policy.Payload.Content.Commits.Length).IsEqualTo(applied ? 1 : 0);
@@ -65,8 +65,8 @@ public sealed class InfisicalProjectTemplatePermissionCalibrationTests
                 _ => DispatchEvidence.Applied
             };
             await Assert.That(original.Native.Evidence).IsEqualTo(evidence);
-            if (applied && create) _ = await Original(OrganizationMembershipOperations.UpdateOrganizationMembership(root.Organization,
-                issued.Id(plan.ActorMembership(0)), role: plan.Slug), true);
+            if (applied && create) _ = await Original(OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: root.Organization,
+                membershipId: issued.Id(plan.ActorMembership(0)), role: plan.Slug), setup: true);
             await Witness(true);
             await Assert.That(original.Native.Evidence).IsEqualTo(evidence); await Assert.That(provider.Originals).IsEqualTo(boundary == "cancellation-boundary" ? 0 : 1);
         }
@@ -90,8 +90,8 @@ public sealed class InfisicalProjectTemplatePermissionCalibrationTests
             identities = Array.Empty<object>(),
             projectManagedIdentities = Array.Empty<object>()
         });
-        ProjectTemplateConfiguration Configuration(int v) => new([new("Closed " + v, "closed-" + root.Nonce[..8] + "-" + v, [])],
-            ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Canary " + v, "canary-" + v, v)]),
+        ProjectTemplateConfiguration Configuration(int v) => new([new(name: "Closed " + v, slug: "closed-" + root.Nonce[..8] + "-" + v, [])],
+            ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Canary " + v, slug: "canary-" + v, v)]),
             ProjectTemplateCollection<ProjectTemplateUser>.FromValues([]), ProjectTemplateCollection<ProjectTemplateGroup>.FromValues([]),
             ProjectTemplateCollection<ProjectTemplateIdentity>.FromValues([]), ProjectTemplateCollection<ProjectTemplateManagedIdentity>.FromValues([]));
         async Task<ProjectTemplatePermissionReceipt> Original<T>(ManagementRequest<T> request, bool setup = false) where T : notnull
@@ -135,13 +135,13 @@ public sealed class InfisicalProjectTemplatePermissionCalibrationTests
                 using var tokens = actor.Owned ? new MemberPermissionTokens(actor.Credential) : new MemberPermissionTokens(env.Tokens(NativeIdentityRole.Runtime));
                 var client = env.CreateManagementClient(); using var request = row.Action switch
                 {
-                    ProjectTemplatePermissionAction.Read => ProjectTemplateOperations.GetProjectTemplate(org, id),
-                    ProjectTemplatePermissionAction.Create => ProjectTemplateOperations.CreateProjectTemplate(org, row.Name, ProjectTemplateType.SecretManager, "closed-v1", Configuration(1)),
-                    ProjectTemplatePermissionAction.Edit => ProjectTemplateOperations.UpdateProjectTemplate(org, id, row.Name + "-edited", "closed-v2", Configuration(2)),
-                    _ => ProjectTemplateOperations.DeleteProjectTemplate(org, id)
+                    ProjectTemplatePermissionAction.Read => ProjectTemplateOperations.GetProjectTemplate(organizationId: org, templateId: id),
+                    ProjectTemplatePermissionAction.Create => ProjectTemplateOperations.CreateProjectTemplate(organizationId: org, row.Name, ProjectTemplateType.SecretManager, "closed-v1", Configuration(1)),
+                    ProjectTemplatePermissionAction.Edit => ProjectTemplateOperations.UpdateProjectTemplate(organizationId: org, templateId: id, name: row.Name + "-edited", description: "closed-v2", Configuration(2)),
+                    _ => ProjectTemplateOperations.DeleteProjectTemplate(organizationId: org, templateId: id)
                 };
                 var authority = new ManagementAuthority(client.Authority, tokens, org); var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
-                submitted.Add(row.Key, request.Target.SecondaryId ?? ProjectTemplatePermissionContract.RawHash([]));
+                submitted.Add(row.Key, value: request.Target.SecondaryId ?? ProjectTemplatePermissionContract.RawHash([]));
                 var response = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
                 bool allow = row.Control == "selected" && (after && applied ? row.Action == action : !create && (int)row.Action == ((int)action + 1) % 4);
                 await Assert.That(response.Error?.Category).IsEqualTo(allow ? null : SecretErrorCategory.Denied);
@@ -172,7 +172,7 @@ public sealed class InfisicalProjectTemplatePermissionCalibrationTests
                 if (returned.TryGetValue(row.Key, out var value))
                 {
                     int version = row.Action == ProjectTemplatePermissionAction.Edit ? 2 : 1;
-                    var projected = new ProjectTemplatePermissionState(row.Key, value.Id, value.OrganizationId, value.Name, value.Description!, value.Type!, JsonSerializer.Serialize(new
+                    var projected = new ProjectTemplatePermissionState(Row: row.Key, Template: value.Id, Organization: value.OrganizationId, value.Name, value.Description!, value.Type!, JsonSerializer.Serialize(new
                     {
                         roles = value.Roles.Select(r => new { name = r.Name, slug = r.Slug, permissions = Array.Empty<object>() }).ToArray(),
                         environments = value.Environments!.Select(e => new { name = e.Name, slug = e.Slug, position = e.Position }).ToArray(),
@@ -183,13 +183,13 @@ public sealed class InfisicalProjectTemplatePermissionCalibrationTests
                     }), version);
                     await Assert.That(value.Roles.All(r => r.Permissions.Count == 0)).IsTrue();
                     await Assert.That(value.Users is { Count: 0 } && value.Groups is { Count: 0 } && value.Identities is { Count: 0 } && value.ProjectManagedIdentities is { Count: 0 }).IsTrue();
-                    var full = new ProjectTemplatePermissionState(row.Key, issued!.Id(row.Template), issued.Id(row.Organization),
-                        row.Action == ProjectTemplatePermissionAction.Edit ? row.Name + "-edited" : row.Name, "closed-v" + version, "secret-manager", ExpectedConfiguration(version), version);
+                    var full = new ProjectTemplatePermissionState(Row: row.Key, Template: issued!.Id(row.Template), Organization: issued.Id(row.Organization),
+                        Name: row.Action == ProjectTemplatePermissionAction.Edit ? row.Name + "-edited" : row.Name, Description: "closed-v" + version, Type: "secret-manager", Configuration: ExpectedConfiguration(version), version);
                     await Assert.That(projected).IsEqualTo(full);
                     next = row.Action == ProjectTemplatePermissionAction.Delete ? null : full;
                 }
                 var change = packet.Storage.Payload.Content.Changes.Single(c => c.Request == decision.Request);
-                await Assert.That(change).IsEqualTo(new ProjectTemplatePermissionChange(decision.Request, row.Key, before, next));
+                await Assert.That(change).IsEqualTo(new ProjectTemplatePermissionChange(decision.Request, Row: row.Key, before, After: next));
                 if (next is null) expected.Remove(row.Key); else expected[row.Key] = next;
             }
             await Assert.That(packet.Storage.Payload.Content.Inventory.OrderBy(s => s.Row).SequenceEqual(expected.Values.OrderBy(s => s.Row))).IsTrue();

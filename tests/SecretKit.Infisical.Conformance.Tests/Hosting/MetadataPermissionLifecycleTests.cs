@@ -23,7 +23,7 @@ public sealed class MetadataPermissionLifecycleTests
         using var capability = SecretMaterial.FromText("metadata-capability");
         await using var trial = await MetadataPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root,
             capability, _ => { }, token);
-        await trial.BeginAsync(false, token);
+        await trial.BeginAsync(after: false, token);
         var row = trial.Rows(false).Single(r => r.Name == "same-entry");
         var body = JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -38,7 +38,7 @@ public sealed class MetadataPermissionLifecycleTests
         var stream = client.GetStream();
         await stream.WriteAsync(Encoding.ASCII.GetBytes("POST /api/v1/dynamic-secrets/leases HTTP/1.1\r\n" +
             $"Authorization: Bearer observer\r\nContent-Length: {bodyLength}\r\n\r\n"), token);
-        await stream.WriteAsync(body.AsMemory(0, bodyLength - 1), token);
+        await stream.WriteAsync(body.AsMemory(start: 0, length: bodyLength - 1), token);
         await bodyAllocated.Task.WaitAsync(token);
 
         int owned = fixture.Remaining;

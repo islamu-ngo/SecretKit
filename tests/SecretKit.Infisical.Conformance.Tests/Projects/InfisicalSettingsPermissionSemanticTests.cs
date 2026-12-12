@@ -30,10 +30,10 @@ public sealed class InfisicalSettingsPermissionSemanticTests
         try
         {
             var trial = await SettingsPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await SettingsPermissionEffects.WitnessAsync(env, trial, false, deadline.Token);
+            await SettingsPermissionEffects.WitnessAsync(env, trial, after: false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
             await trial.SettleAsync(await SettingsPermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token), deadline.Token);
-            await SettingsPermissionEffects.WitnessAsync(env, trial, true, deadline.Token);
+            await SettingsPermissionEffects.WitnessAsync(env, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         var packet = provider.ClosedPacket!;

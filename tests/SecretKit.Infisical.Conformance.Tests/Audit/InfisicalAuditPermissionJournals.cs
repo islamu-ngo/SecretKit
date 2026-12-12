@@ -9,12 +9,12 @@ internal sealed partial class InfisicalAuditPermissionFixture
     {
         if (closed) return [];
         var joins = actors.Select((actor, i) => new AuditPermissionJoin(actor.Principal,
-            actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization,
-            root!.ScopeProfile == AuditPermissionScope.Project ? Id(AuditPermissionPlan.Project) : "", Id(plan!.ActorMembership(i)),
-            i == 0 && (!AuditPermissionContract.Create(root.Operation) || assigned && !copied), i == 0 && (!AuditPermissionContract.Create(root.Operation) || assigned && !copied) ? Id(plan.PolicyKey) : "",
-            i == 0 && (!AuditPermissionContract.Create(root.Operation) || assigned && !copied) ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", true, "accepted")).ToList();
-        if (copied) joins.Add(new(actors[0].Principal, "user", Organization, Id(AuditPermissionPlan.CopyProject), Id(plan!.ActorMembership(0, true)),
-            true, Id(AuditPermissionPlan.CopiedRole), Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug, true, "accepted"));
+            Kind: actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization,
+            Project: root!.ScopeProfile == AuditPermissionScope.Project ? Id(AuditPermissionPlan.Project) : "", Membership: Id(plan!.ActorMembership(i)),
+            i == 0 && (!AuditPermissionContract.Create(root.Operation) || assigned && !copied), RoleId: i == 0 && (!AuditPermissionContract.Create(root.Operation) || assigned && !copied) ? Id(plan.PolicyKey) : "",
+            RoleSlug: i == 0 && (!AuditPermissionContract.Create(root.Operation) || assigned && !copied) ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", Active: true, "accepted")).ToList();
+        if (copied) joins.Add(new(actors[0].Principal, Kind: "user", Organization, Project: Id(AuditPermissionPlan.CopyProject), Membership: Id(plan!.ActorMembership(0, copy: true)),
+            Assigned: true, RoleId: Id(AuditPermissionPlan.CopiedRole), RoleSlug: Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug, Active: true, "accepted"));
         return joins.ToArray();
     }
     private AuditPermissionPacket Packet(AuditPermissionStep step)
@@ -121,16 +121,16 @@ internal sealed partial class InfisicalAuditPermissionFixture
         var intents = plan!.Intents.ToArray();
         if (open && Fault == "intent-mutation") intents[0] = intents[0] with { Input = "changed" };
         var packet = new AuditPermissionPacket(
-            Sign(step, AuditPermissionJournal.Ownership, new AuditPermissionOwner(intents, remaining, Borrowed(), true, true,
-                settled || closed, settled || closed, producerFence, publicationFence, open && Fault == "pending-issuer" ? 1 : 0,
-                closed ? 0 : 1, open ? actors : [], closing ? AuditPermissionContract.Hash(inventory) : "", root!.RetainUntil)),
+            Sign(step, AuditPermissionJournal.Ownership, new AuditPermissionOwner(intents, remaining, Borrowed(), CollisionChecked: true, Exclusive: true,
+                IssuerFence: settled || closed, IngressFence: settled || closed, producerFence, publicationFence, Pending: open && Fault == "pending-issuer" ? 1 : 0,
+                Registrations: closed ? 0 : 1, open ? actors : [], closing ? AuditPermissionContract.Hash(inventory) : "", root!.RetainUntil)),
             Sign(step, AuditPermissionJournal.Ingress, requests),
             Sign(step, AuditPermissionJournal.Policy, new AuditPermissionPolicies(allPolicies, committed)),
             Sign(step, AuditPermissionJournal.Storage, new AuditPermissionStorage(storage, inventory, seeds, AuditPermissionContract.Hash(inventory))),
-            Sign(step, AuditPermissionJournal.Issuer, new AuditPermissionIssuance(issue, credentialRows, history)),
+            Sign(step, AuditPermissionJournal.Issuer, new AuditPermissionIssuance(issue, Credentials: credentialRows, history)),
             Sign(step, AuditPermissionJournal.Membership, joins), Sign(step, AuditPermissionJournal.Access, access),
-            Sign(step, AuditPermissionJournal.Publisher, new AuditPermissionPublication(events, producerFence, publicationFence && !(published && Fault == "unsealed-publication"),
-                0, outbox.Count + (published && Fault == "pending-publication" ? 1 : 0), events.Length, events.Length, AuditPermissionContract.Hash(events))), []);
+            Sign(step, AuditPermissionJournal.Publisher, new AuditPermissionPublication(events, producerFence, PublicationFence: publicationFence && !(published && Fault == "unsealed-publication"),
+                PendingProducers: 0, PendingPublications: outbox.Count + (published && Fault == "pending-publication" ? 1 : 0), events.Length, events.Length, AuditPermissionContract.Hash(events))), []);
         var seals = new List<AuditPermissionSigned<MemberPermissionSeal>>();
         Add(AuditPermissionJournal.Ownership, packet.Owner.Payload); Add(AuditPermissionJournal.Ingress, packet.Ingress.Payload);
         Add(AuditPermissionJournal.Policy, packet.Policy.Payload); Add(AuditPermissionJournal.Storage, packet.Storage.Payload);
@@ -138,6 +138,6 @@ internal sealed partial class InfisicalAuditPermissionFixture
         Add(AuditPermissionJournal.Access, packet.Access.Payload); Add(AuditPermissionJournal.Publisher, packet.Publisher.Payload);
         return packet with { Seals = open && Fault == "missing-seal" ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(AuditPermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
-            new MemberPermissionSeal(AuditPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), 0, 1)));
+            new MemberPermissionSeal(AuditPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), Pending: 0, Count: 1)));
     }
 }

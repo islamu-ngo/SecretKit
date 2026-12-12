@@ -91,11 +91,11 @@ internal sealed class InfisicalGatewayPermissionWriter : IDisposable
     private long sequence;
     internal GatewayPermissionPin Pin { get; }
     internal InfisicalGatewayPermissionWriter(GatewayPermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "gateway-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "gateway-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal GatewayPermissionSigned<T> Sign<T>(GatewayPermissionRoot root, GatewayPermissionStep step, T value)
     {
         var payload = new GatewayPermissionPayload<T>(new(GatewayPermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, GatewayPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: GatewayPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = GatewayPermissionContract.Bytes(payload);
         try
         {

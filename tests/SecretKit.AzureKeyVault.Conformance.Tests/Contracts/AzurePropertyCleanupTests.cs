@@ -30,7 +30,7 @@ public sealed class AzurePropertyCleanupTests
         var observer = new SecretClient(new Uri("https://vault.vault.azure.net"), new OfflineCredential(), options);
 
         AzureLifecycleState? state = await AzureNativeLifecycleEffects.ObserveDeleteStatusAsync(
-            observer, "owned", "second", CancellationToken.None);
+            observer, name: "owned", latestVersion: "second", CancellationToken.None);
 
         await Assert.That(state).IsEqualTo(expected);
     }
@@ -79,7 +79,7 @@ public sealed class AzurePropertyCleanupTests
         var observer = new SecretClient(new Uri("https://vault.vault.azure.net"), new OfflineCredential(), options);
 
         AzureLifecycleState? state = await AzureNativeLifecycleEffects.ObserveVersionMaterialStateAsync(observer, "owned",
-            ("first", "synthetic-first"), ("second", "synthetic-second"), CancellationToken.None);
+            first: ("first", "synthetic-first"), latest: ("second", "synthetic-second"), CancellationToken.None);
 
         await Assert.That(state).IsEqualTo(expected);
     }
@@ -96,18 +96,24 @@ public sealed class AzurePropertyCleanupTests
         var setup = new SecretClient(vault, new OfflineCredential("synthetic-setup"), options);
         var observer = new SecretClient(vault, new OfflineCredential(), options);
         var before = new SecretProperties(new Uri(vault, $"/secrets/owned/{PatchSelectedVersion}"));
-        before.Tags.Add("baseline", "value");
+        before.Tags.Add(key: "baseline", value: "value");
         var latestBefore = new SecretProperties(new Uri(vault, $"/secrets/owned/{PatchLatestVersion}"));
-        latestBefore.Tags.Add("baseline", "latest");
-        var definition = new NativeCaseDefinition(new("AzureKeyVault",
-            "a.runtime.AzureKeyVaultClient.UpdatePropertiesAsync", "tags.empty.clear", "owned", "independent-effect"),
+        latestBefore.Tags.Add(key: "baseline", value: "latest");
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = "a.runtime.AzureKeyVaultClient.UpdatePropertiesAsync",
+            Variant = "tags.empty.clear",
+            Scope = "owned",
+            Case = "independent-effect"
+        },
             "SecretKit.AzureKeyVault.AzureKeyVaultClient.UpdatePropertiesAsync(SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)");
-        var target = new SecretReference(new SecretAuthority(), new AzureSecretAddress("owned", PatchSelectedVersion));
+        var target = new SecretReference(new SecretAuthority(), new AzureSecretAddress(name: "owned", version: PatchSelectedVersion));
         AzureUpdatePropertiesRequest patch = AzureNativeLifecycleEffects.Patch(target, definition.Key.Variant, DateTimeOffset.UnixEpoch);
         var registry = new NativeCaseRegistry();
         registry.Add(new(definition, async (probe, token) =>
         {
-            probe.Contract(true, NativeFailure.ContractMismatch);
+            probe.Contract(matched: true, NativeFailure.ContractMismatch);
             await AzureNativeLifecycleEffects.ObservePropertyUpdateAsync(setup, observer, (before.Id, before, "synthetic-first"),
                 (latestBefore, "synthetic-second"), patch, probe, token);
         }));
@@ -135,7 +141,7 @@ public sealed class AzurePropertyCleanupTests
         try
         {
             pair = await AzureNativeLifecycleEffects.ObserveVersionPairAsync(
-                observer, "owned", "first", "second", CancellationToken.None);
+                observer, name: "owned", selectedVersion: "first", latestVersion: "second", CancellationToken.None);
         }
         catch (NativeCaseFailureException error) when (error.Message == "effect-mismatch") { }
 
@@ -182,8 +188,8 @@ public sealed class AzurePropertyCleanupTests
             if (request.Headers.Authorization is null)
             {
                 var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
                 return Task.FromResult(challenge);
             }
             string expectedBearer = setupDelete ? "synthetic-setup" : "synthetic-observer";

@@ -20,8 +20,8 @@ public sealed class IdentitySetupTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         using var setupMaterial = SecretMaterial.FromText(Required("SECRETKIT_LIVE_ADMIN_TOKEN"));
         using var sandbox = new OwnedSandbox(new Uri(Required("SECRETKIT_LIVE_ORIGIN")),
-            Required("SECRETKIT_LIVE_OWNER"), Required("SECRETKIT_LIVE_ORGANIZATION"), setupMaterial);
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+            owner: Required("SECRETKIT_LIVE_OWNER"), organizationId: Required("SECRETKIT_LIVE_ORGANIZATION"), setupMaterial);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         await sandbox.VerifyAsync(root, deadline.Token);
         string manifestRoot = Path.Combine(root, "artifacts", "conformance");
         Directory.CreateDirectory(manifestRoot);
@@ -37,20 +37,24 @@ public sealed class IdentitySetupTests
         using var setupTokens = new SelectedTokens(setupMaterial);
         var receipts = new List<ManagementReceipt>();
 
-        using var admin = await Actor("admin", "admin", setupTokens);
+        using var admin = await Actor(purpose: "admin", role: "admin", setupTokens);
         var administration = new ManagementAuthority(management.Authority, admin, sandbox.OrganizationId);
         string slug = "sdk-conformance-" + Guid.NewGuid().ToString("N")[..12];
-        using var projectRequest = ProjectOperations.CreateProject(sandbox.OrganizationId, "Owned conformance", slug);
+        using var projectRequest = ProjectOperations.CreateProject(sandbox.OrganizationId,
+            new ProjectCreation(name: "Owned conformance", slug));
         var project = await Apply(projectRequest, administration,
-            ProjectOperations.ProjectCreateTarget(sandbox.OrganizationId, "Owned conformance", slug), "machine-project-create");
-        Record("project", project.Id);
+            ProjectOperations.ProjectCreateTarget(sandbox.OrganizationId,
+                new ProjectCreation(name: "Owned conformance", slug)), "machine-project-create");
+        Record(kind: "project", project.Id);
         string otherSlug = "sdk-isolation-" + Guid.NewGuid().ToString("N")[..12];
-        using var otherRequest = ProjectOperations.CreateProject(sandbox.OrganizationId, "Owned isolation", otherSlug);
+        using var otherRequest = ProjectOperations.CreateProject(sandbox.OrganizationId,
+            new ProjectCreation(name: "Owned isolation", slug: otherSlug));
         var otherProject = await Apply(otherRequest, administration,
-            ProjectOperations.ProjectCreateTarget(sandbox.OrganizationId, "Owned isolation", otherSlug), "isolation-project-create");
-        Record("project", otherProject.Id);
-        using var runtime = await Actor("runtime", "no-access", admin, project.Id);
-        using var denied = await Actor("denied", "no-access", admin);
+            ProjectOperations.ProjectCreateTarget(sandbox.OrganizationId,
+                new ProjectCreation(name: "Owned isolation", slug: otherSlug)), "isolation-project-create");
+        Record(kind: "project", otherProject.Id);
+        using var runtime = await Actor(purpose: "runtime", role: "no-access", admin, project.Id);
+        using var denied = await Actor(purpose: "denied", role: "no-access", admin);
 
         var network = new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true };
         await using var writer = new InfisicalConnection(sandbox.Origin, admin, network);
@@ -61,59 +65,59 @@ public sealed class IdentitySetupTests
         const string key = "SDK_CONFORMANCE_VALUE";
         using var material = SecretMaterial.FromText(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         using var otherMaterial = SecretMaterial.FromText(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
-        var writeTarget = new SecretReference(writer.Authority, new InfisicalSecretAddress(project.Id, "dev", "/", key));
+        var writeTarget = new SecretReference(writer.Authority, new InfisicalSecretAddress(projectId: project.Id, environment: "dev", folder: "/", key));
         var writeReceipt = writer.CreateReceipt(writeTarget);
         var written = await writerSecrets.CreateAsync(writeTarget, material, writeReceipt, deadline.Token);
         Require(written.Error?.Category, "machine-secret-create", writeReceipt.Evidence);
         var otherWriteTarget = new SecretReference(writer.Authority,
-            new InfisicalSecretAddress(otherProject.Id, "dev", "/", key));
+            new InfisicalSecretAddress(projectId: otherProject.Id, environment: "dev", folder: "/", key));
         var otherWriteReceipt = writer.CreateReceipt(otherWriteTarget);
         var otherWritten = await writerSecrets.CreateAsync(otherWriteTarget, otherMaterial, otherWriteReceipt, deadline.Token);
         Require(otherWritten.Error?.Category, "isolation-secret-create", otherWriteReceipt.Evidence);
-        var runtimeTarget = new SecretReference(reader.Authority, new InfisicalSecretAddress(project.Id, "dev", "/", key));
+        var runtimeTarget = new SecretReference(reader.Authority, new InfisicalSecretAddress(projectId: project.Id, environment: "dev", folder: "/", key));
         var read = await readerSecrets.ReadAsync(runtimeTarget, deadline.Token);
         Require(read.Error?.Category, "restricted-runtime-read", DispatchEvidence.NotDispatched);
         using var observed = read.Value;
         if (observed.Material.Reveal() != material.Reveal())
             throw new InvalidOperationException("Owned runtime material did not match.");
         var selectedDeniedWrite = new SecretReference(reader.Authority,
-            new InfisicalSecretAddress(project.Id, "dev", "/", "SDK_DENIED_WRITE"));
+            new InfisicalSecretAddress(projectId: project.Id, environment: "dev", folder: "/", key: "SDK_DENIED_WRITE"));
         var actualDeniedReceipt = reader.CreateReceipt(selectedDeniedWrite);
         var actualDenied = await readerSecrets.CreateAsync(selectedDeniedWrite, material, actualDeniedReceipt, deadline.Token);
         await Assert.That(actualDenied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(actualDeniedReceipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
         var deniedRead = await new InfisicalSecretClient(deniedReader).ReadAsync(new SecretReference(deniedReader.Authority,
-            new InfisicalSecretAddress(project.Id, "dev", "/", key)), deadline.Token);
+            new InfisicalSecretAddress(projectId: project.Id, environment: "dev", folder: "/", key)), deadline.Token);
         await Assert.That(deniedRead.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var wrongProjectRead = await readerSecrets.ReadAsync(new SecretReference(reader.Authority,
-            new InfisicalSecretAddress(otherProject.Id, "dev", "/", key)), deadline.Token);
+            new InfisicalSecretAddress(projectId: otherProject.Id, environment: "dev", folder: "/", key)), deadline.Token);
         await Assert.That(wrongProjectRead.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((await readerSecrets.ReadAsync(new SecretReference(writer.Authority,
-            new InfisicalSecretAddress(project.Id, "dev", "/", key)), deadline.Token)).Error?.Category)
+            new InfisicalSecretAddress(projectId: project.Id, environment: "dev", folder: "/", key)), deadline.Token)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipts.All(receipt => receipt.Evidence == DispatchEvidence.Applied)).IsTrue();
         Console.WriteLine("OWNED_MACHINE_ACTORS_AND_SCOPE_PASSED");
         if (scenario == OwnedConformanceScenario.Authentication)
-            await NativeAuthenticationTests.VerifyAsync(sandbox.Origin, admin, sandbox.OrganizationId,
-                runtime.IdentityId ?? throw new InvalidOperationException("Generated runtime identity is missing."),
-                project.Id, otherProject.Id, key, material, Record, deadline.Token);
+            await NativeAuthenticationTests.VerifyAsync(sandbox.Origin, admin, organization: sandbox.OrganizationId,
+                identity: runtime.IdentityId ?? throw new InvalidOperationException("Generated runtime identity is missing."),
+                project: project.Id, otherProject: otherProject.Id, key, material, Record, deadline.Token);
         if (scenario == OwnedConformanceScenario.TokenPolicy)
-            await NativeTokenPolicyTests.VerifyAsync(sandbox.Origin, admin, sandbox.OrganizationId,
-                runtime.IdentityId ?? throw new InvalidOperationException("Generated runtime identity is missing."),
-                project.Id, key, material, Record, deadline.Token);
+            await NativeTokenPolicyTests.VerifyAsync(sandbox.Origin, admin, organization: sandbox.OrganizationId,
+                identity: runtime.IdentityId ?? throw new InvalidOperationException("Generated runtime identity is missing."),
+                project: project.Id, key, material, Record, deadline.Token);
         if (scenario == OwnedConformanceScenario.BootstrapRecovery)
-            await NativeBootstrapRecoveryTests.VerifyAsync(sandbox.Origin, admin, sandbox.OrganizationId,
-                runtime.IdentityId ?? throw new InvalidOperationException("Generated runtime identity is missing."),
-                project.Id, key, material, Record, deadline.Token);
+            await NativeBootstrapRecoveryTests.VerifyAsync(sandbox.Origin, admin, organization: sandbox.OrganizationId,
+                identity: runtime.IdentityId ?? throw new InvalidOperationException("Generated runtime identity is missing."),
+                project: project.Id, key, material, Record, deadline.Token);
         if (scenario == OwnedConformanceScenario.SqlLifecycle)
-            await DynamicSqlLifecycleTests.VerifyAsync(sandbox.Origin, admin, project.Id, slug, Record, deadline.Token);
+            await DynamicSqlLifecycleTests.VerifyAsync(sandbox.Origin, admin, project: project.Id, projectSlug: slug, Record, deadline.Token);
         if (scenario == OwnedConformanceScenario.Rotation)
-            await RotationProgressTests.VerifyAsync(sandbox.Origin, admin, sandbox.OrganizationId,
-                project.Id, Record, deadline.Token);
+            await RotationProgressTests.VerifyAsync(sandbox.Origin, admin, organization: sandbox.OrganizationId,
+                project: project.Id, Record, deadline.Token);
         if (scenario == OwnedConformanceScenario.DispatchEffects)
             await MutationUncertaintyTests.VerifyAsync(sandbox.Origin, admin, project.Id, deadline.Token);
         if (scenario is OwnedConformanceScenario.ImportDelivery or OwnedConformanceScenario.ImportEffects or OwnedConformanceScenario.ImportPolicy)
-            await ImportDeliveryTests.VerifyAsync(sandbox.Origin, admin, runtime, denied, project.Id, deadline.Token,
+            await ImportDeliveryTests.VerifyAsync(sandbox.Origin, adminTokens: admin, runtimeTokens: runtime, deniedTokens: denied, project.Id, deadline.Token,
                 scenario);
         if (scenario == OwnedConformanceScenario.InstalledWorkflows)
         {
@@ -130,7 +134,7 @@ public sealed class IdentitySetupTests
                     "--configfile", installation.Configuration, .. properties], root,
                 cancellationToken: deadline.Token);
             if (restore.ExitCode != 0) throw new InvalidOperationException("Installed fixture restore failed.");
-            candidate.VerifyRestored(Path.Combine(intermediate, "project.assets.json"), installation.Packages);
+            candidate.VerifyRestored(assetsPath: Path.Combine(intermediate, "project.assets.json"), packagesPath: installation.Packages);
             var build = await OwnedProcess.RunAsync("dotnet",
                 ["build", Path.Combine(fixture, "SecretKit.PackageConsumer.csproj"), "--no-restore",
                     "--configuration", "Release", .. properties], root, cancellationToken: deadline.Token);
@@ -170,26 +174,26 @@ public sealed class IdentitySetupTests
             using var create = IdentityOperations.CreateOrganizationIdentity(sandbox.OrganizationId, name, role);
             var identity = await Apply(create, authority,
                 IdentityOperations.OrganizationIdentityCreateTarget(sandbox.OrganizationId, name, role), "identity-create");
-            Record("identity", identity.Id);
+            Record(kind: "identity", identity.Id);
             if (projectId is not null)
             {
                 using var membership = MembershipOperations.AddProjectIdentity(sandbox.OrganizationId, projectId,
-                    identity.Id, [new MembershipRole("viewer")]);
+                    identityId: identity.Id, [new MembershipRole("viewer")]);
                 var projectAuthority = new ManagementAuthority(management.Authority, issuer, sandbox.OrganizationId, projectId);
                 _ = await Apply(membership, projectAuthority,
-                    MembershipOperations.RoleChangeTarget(sandbox.OrganizationId, projectId, identity.Id, [new MembershipRole("viewer")]),
+                    MembershipOperations.RoleChangeTarget(sandbox.OrganizationId, projectId, principalId: identity.Id, [new MembershipRole("viewer")]),
                     "runtime-membership");
             }
             var policy = new UniversalAuthConfigurationInput(accessTokenTTL: 3600, accessTokenMaxTTL: 7200,
                 accessTokenNumUsesLimit: 0, accessTokenPeriod: 0);
-            using var attach = IdentityAuthenticationOperations.AttachUniversalAuth(sandbox.OrganizationId, identity.Id, policy);
+            using var attach = IdentityAuthenticationOperations.AttachUniversalAuth(sandbox.OrganizationId, identityId: identity.Id, policy);
             var configuration = await Apply(attach, authority,
-                IdentityAuthenticationOperations.UniversalAuthConfigurationTarget(sandbox.OrganizationId, identity.Id, policy),
+                IdentityAuthenticationOperations.UniversalAuthConfigurationTarget(sandbox.OrganizationId, identityId: identity.Id, policy),
                 "universal-attach");
             using var secretRequest = IdentityAuthenticationOperations.CreateUniversalClientSecret(sandbox.OrganizationId,
-                identity.Id, ttl: 3600, numUsesLimit: 0);
+                identityId: identity.Id, ttl: 3600, numUsesLimit: 0);
             using var secret = await Apply(secretRequest, authority,
-                IdentityAuthenticationOperations.ClientSecretCreateTarget(sandbox.OrganizationId, identity.Id,
+                IdentityAuthenticationOperations.ClientSecretCreateTarget(sandbox.OrganizationId, identityId: identity.Id,
                     ttl: 3600, numUsesLimit: 0), "client-secret-create");
             using var authentication = new InfisicalUniversalAuthentication(sandbox.Origin,
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });

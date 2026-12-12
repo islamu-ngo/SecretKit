@@ -32,10 +32,10 @@ public sealed class InfisicalGroupPermissionCalibrationTests
             GroupPermissionReceipt original;
             if (org)
             {
-                var change = new OrganizationRoleChange(plan.Slug, plan.Slug,
+                var change = new OrganizationRoleChange(name: plan.Slug, plan.Slug,
                     permissions: [new(OrganizationRoleSubject.Groups, Enum.Parse<OrganizationRoleAction>(action.ToString()))]);
                 original = await Original(create ? RoleChangeOperations.CreateOrganizationRole(root.Organization, change) :
-                    RoleChangeOperations.UpdateOrganizationRole(root.Organization, issued.Id(plan.PolicyKey), change));
+                    RoleChangeOperations.UpdateOrganizationRole(organizationId: root.Organization, roleId: issued.Id(plan.PolicyKey), change));
             }
             else
             {
@@ -47,11 +47,11 @@ public sealed class InfisicalGroupPermissionCalibrationTests
                         [new(RoleConditionField.GroupName, ProjectTemplateStringClause.Compare(included: names)),
                             new(RoleConditionField.AssignableRole, ProjectTemplateStringClause.Literal(plan.Role))] : null;
                     var config = new ProjectTemplateConfiguration(
-                        [new(plan.Slug, plan.Slug, [new(ProjectRoleSubject.Groups, selected, conditions: conditions)])],
-                        ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Witness", "witness", 1)]),
+                        [new(name: plan.Slug, plan.Slug, [new(ProjectRoleSubject.Groups, selected, conditions: conditions)])],
+                        ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Witness", slug: "witness", 1)]),
                         users: ProjectTemplateCollection<ProjectTemplateUser>.FromValues([new(plan.Username(plan.ActorKey(0)), [plan.Slug])]));
-                    original = await Original(create ? ProjectTemplateOperations.CreateProjectTemplate(root.Organization, plan.Slug, configuration: config) :
-                        ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.Id(plan.PolicyKey), configuration: config));
+                    original = await Original(create ? ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: plan.Slug, configuration: config) :
+                        ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, templateId: issued.Id(plan.PolicyKey), configuration: config));
                 }
                 else
                 {
@@ -62,17 +62,17 @@ public sealed class InfisicalGroupPermissionCalibrationTests
                     {
                         await Assert.That(issued.Actors[0].Principal).IsEqualTo(InfisicalGroupPermissionFixture.Authorities.Runtime);
                         await Assert.That(issued.Actors[0].Kind).IsEqualTo(MemberPermissionActorKind.Machine);
-                        var selection = new LegacyPrivilegeSelection(root.Organization, issued.Id(GroupPermissionPlan.Project), plan.ProjectSlug,
-                            issued.Actors[0].Principal, issued.Id(plan.ActorMembership(0)));
+                        var selection = new LegacyPrivilegeSelection(organizationId: root.Organization, projectId: issued.Id(GroupPermissionPlan.Project), plan.ProjectSlug,
+                            identityId: issued.Actors[0].Principal, membershipId: issued.Id(plan.ActorMembership(0)));
                         var change = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), plan.Slug);
                         original = await Original(create ? IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, change) :
                             IdentityPrivilegeChangeOperations.UpdateProjectPrivilege(selection, issued.Id(plan.PolicyKey), change));
                     }
                     else
                     {
-                        var change = new ProjectRoleChange(plan.Slug, plan.Slug, permissions: permissions);
-                        original = await Original(create ? RoleChangeOperations.CreateProjectRole(root.Organization, issued.Id(GroupPermissionPlan.Project), change) :
-                            RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Id(GroupPermissionPlan.Project), issued.Id(plan.PolicyKey), change));
+                        var change = new ProjectRoleChange(name: plan.Slug, plan.Slug, permissions: permissions);
+                        original = await Original(create ? RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: issued.Id(GroupPermissionPlan.Project), change) :
+                            RoleChangeOperations.UpdateProjectRole(organizationId: root.Organization, projectId: issued.Id(GroupPermissionPlan.Project), roleId: issued.Id(plan.PolicyKey), change));
                     }
                 }
             }
@@ -95,13 +95,17 @@ public sealed class InfisicalGroupPermissionCalibrationTests
                 "lost-response-no-replay" => DispatchEvidence.PossiblyDispatched,
                 _ => DispatchEvidence.Applied
             });
-            if (applied && template) _ = await Original(ProjectOperations.CreateProject(root.Organization, plan.CopySlug, plan.CopySlug,
-                template: plan.Slug, createDefaultEnvironments: false), true);
+            if (applied && template) _ = await Original(ProjectOperations.CreateProject(organizationId: root.Organization,
+                new ProjectCreation(name: plan.CopySlug, slug: plan.CopySlug)
+                {
+                    Template = plan.Slug,
+                    CreateDefaultEnvironments = false
+                }), setup: true);
             else if (applied && create && !privilege)
             {
-                if (org) _ = await Original(OrganizationMembershipOperations.UpdateOrganizationMembership(root.Organization, issued.Id(plan.ActorMembership(0)), role: plan.Slug), true);
-                else _ = await Original(ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization, issued.Id(GroupPermissionPlan.Project),
-                    issued.Id(plan.ActorMembership(0)), [new(plan.Slug)]), true);
+                if (org) _ = await Original(OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: root.Organization, membershipId: issued.Id(plan.ActorMembership(0)), role: plan.Slug), setup: true);
+                else _ = await Original(ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: root.Organization, projectId: issued.Id(GroupPermissionPlan.Project),
+                    membershipId: issued.Id(plan.ActorMembership(0)), [new(plan.Slug)]), setup: true);
             }
             await Witness(true);
         }
@@ -126,7 +130,7 @@ public sealed class InfisicalGroupPermissionCalibrationTests
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 using var loss = !setup && boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancellation) : null;
                 using var scope = loss?.Enter(); Task? signal = barrier?.Entered;
-                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(identity), root.Organization, request.Target.ProjectId);
+                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(identity), organizationId: root.Organization, request.Target.ProjectId);
                 var execution = client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, cancellation.Token).AsTask();
                 SecretOutcome<T>? result = null; bool cancelled = false;
                 try
@@ -165,16 +169,16 @@ public sealed class InfisicalGroupPermissionCalibrationTests
                 bool allowed = row.Control == "selected" && (after && applied ? row.Action == action : !create && GroupPermissionContract.Wire(row.Action) == baseline);
                 if (!org && row.Action == GroupPermissionAction.AssignRole)
                 {
-                    using var request = MembershipOperations.UpdateProjectGroupRoles(organization, project, group, issued.Id(row.Membership), [new(role)]);
+                    using var request = MembershipOperations.UpdateProjectGroupRoles(organizationId: organization, projectId: project, groupId: group, expectedMembershipId: issued.Id(row.Membership), [new(role)]);
                     var result = await Send(request); if (result.IsSuccess) await Assert.That(result.Value.Items.Single().Role).IsEqualTo(plan.Role);
                 }
                 else if (!org)
                 {
                     using var request = row.Action switch
                     {
-                        GroupPermissionAction.Read => MembershipOperations.GetProjectGroup(organization, project, group),
-                        GroupPermissionAction.Create => MembershipOperations.AddProjectGroupWithRoleSelection(organization, project, group, new MembershipRoleSelection(role: "no-access")),
-                        _ => MembershipOperations.RemoveProjectGroup(organization, project, group)
+                        GroupPermissionAction.Read => MembershipOperations.GetProjectGroup(organizationId: organization, projectId: project, groupId: group),
+                        GroupPermissionAction.Create => MembershipOperations.AddProjectGroupWithRoleSelection(organizationId: organization, projectId: project, groupId: group, new MembershipRoleSelection(role: "no-access")),
+                        _ => MembershipOperations.RemoveProjectGroup(organizationId: organization, projectId: project, groupId: group)
                     };
                     var result = await Send(request);
                     if (result.IsSuccess)
@@ -184,25 +188,25 @@ public sealed class InfisicalGroupPermissionCalibrationTests
                 }
                 else if (row.Action is GroupPermissionAction.AddMembers or GroupPermissionAction.RemoveMembers)
                 {
-                    using var request = row.Action == GroupPermissionAction.AddMembers ? ScopedAccessOperations.AddGroupUser(organization, group, plan.Username(row.User)) :
-                        ScopedAccessOperations.RemoveGroupUser(organization, group, plan.Username(row.User));
+                    using var request = row.Action == GroupPermissionAction.AddMembers ? ScopedAccessOperations.AddGroupUser(organizationId: organization, groupId: group, username: plan.Username(row.User)) :
+                        ScopedAccessOperations.RemoveGroupUser(organizationId: organization, groupId: group, username: plan.Username(row.User));
                     var result = await Send(request); if (result.IsSuccess) await Assert.That(result.Value.Id).IsEqualTo(issued.Id(row.User));
                 }
                 else if (row.Action is GroupPermissionAction.AddIdentities or GroupPermissionAction.RemoveIdentities)
                 {
-                    using var request = row.Action == GroupPermissionAction.AddIdentities ? ScopedAccessOperations.AddGroupIdentity(organization, group, issued.Id(row.Identity)) :
-                        ScopedAccessOperations.RemoveGroupIdentity(organization, group, issued.Id(row.Identity));
+                    using var request = row.Action == GroupPermissionAction.AddIdentities ? ScopedAccessOperations.AddGroupIdentity(organizationId: organization, groupId: group, identityId: issued.Id(row.Identity)) :
+                        ScopedAccessOperations.RemoveGroupIdentity(organizationId: organization, groupId: group, identityId: issued.Id(row.Identity));
                     var result = await Send(request); if (result.IsSuccess) returned.Add((row, row.IdentityLink, result.Value.Id));
                 }
                 else
                 {
                     using var request = row.Action switch
                     {
-                        GroupPermissionAction.Read => ScopedAccessOperations.GetGroup(organization, group),
-                        GroupPermissionAction.Create => ScopedAccessOperations.CreateGroup(organization, row.Name, row.Name, "no-access"),
-                        GroupPermissionAction.Edit => ScopedAccessOperations.UpdateGroup(organization, group, name: row.Name + "-edited"),
-                        GroupPermissionAction.GrantPrivileges => ScopedAccessOperations.UpdateGroup(organization, group, role: role),
-                        _ => ScopedAccessOperations.DeleteGroup(organization, group)
+                        GroupPermissionAction.Read => ScopedAccessOperations.GetGroup(organizationId: organization, groupId: group),
+                        GroupPermissionAction.Create => ScopedAccessOperations.CreateGroup(organizationId: organization, row.Name, slug: row.Name, role: "no-access"),
+                        GroupPermissionAction.Edit => ScopedAccessOperations.UpdateGroup(organizationId: organization, groupId: group, name: row.Name + "-edited"),
+                        GroupPermissionAction.GrantPrivileges => ScopedAccessOperations.UpdateGroup(organizationId: organization, groupId: group, role: role),
+                        _ => ScopedAccessOperations.DeleteGroup(organizationId: organization, groupId: group)
                     };
                     var result = await Send(request);
                     if (result.IsSuccess)
@@ -213,7 +217,7 @@ public sealed class InfisicalGroupPermissionCalibrationTests
                 }
                 async ValueTask<SecretOutcome<T>> Send<T>(ManagementRequest<T> request) where T : notnull
                 {
-                    var authority = new ManagementAuthority(client.Authority, tokens, organization, org ? null : project);
+                    var authority = new ManagementAuthority(client.Authority, tokens, organizationId: organization, projectId: org ? null : project);
                     var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                     var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
                     await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);

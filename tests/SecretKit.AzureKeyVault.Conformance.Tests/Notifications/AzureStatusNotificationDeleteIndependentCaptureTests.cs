@@ -13,7 +13,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(204, true)]
     public async Task StatusNotificationDeleteIndependentCaptureBindsActualStartAndSingleCachedCheck(int status, bool nullIngress)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "independent-effect",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "independent-effect",
             statusNotificationDeleteIndependent: true);
         f.Backend.StartStatus = status;
         f.Backend.NullResponseStream = nullIngress;
@@ -58,7 +58,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationDeleteIndependentRawInstrumentationCannotMintTypedProof()
     {
-        using var f = new Fixture("DeleteNotification", boundary: "independent-effect");
+        using var f = new Fixture(name: "DeleteNotification", boundary: "independent-effect");
         Task? start = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusNotificationDeleteIndependentStart(f.Window, f.Binding, f.Client,
@@ -77,7 +77,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusNotificationDeleteIndependentCaptureRejectsContinuationAndPartialHeaders(string header)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "independent-effect",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "independent-effect",
             statusNotificationDeleteIndependent: true);
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" :
@@ -99,7 +99,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("declared-length")]
     public async Task StatusNotificationDeleteIndependentCaptureCannotInventEmptySynchronousProof(string fault)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "independent-effect",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "independent-effect",
             statusNotificationDeleteIndependent: true);
         f.Backend.StartStatus = fault == "accepted202" ? 202 : fault == "denied" ? 403 :
             fault == "nonempty204" ? 204 : 200;
@@ -124,7 +124,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusNotificationDeleteIndependentCaptureRejectsPhysicalEmptyResponseSubstitution(int status, string change)
     {
         NotificationEmptySubstitution? substitution = null;
-        using var f = new Fixture("DeleteNotification", boundary: "independent-effect",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "independent-effect",
             decorate: inner => substitution = new(inner, change), statusNotificationDeleteIndependent: true);
         f.Backend.StartStatus = status;
         Task? start = null;
@@ -139,7 +139,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationDeleteIndependentForeignHandleCannotConsumeCheck()
     {
-        using var f = new Fixture("DeleteNotification", boundary: "independent-effect",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "independent-effect",
             statusNotificationDeleteIndependent: true);
         using var other = new Fixture("DeleteNotification");
         await f.Start();
@@ -157,7 +157,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationDeleteIndependentFailedCheckRetentionCannotMintCompletion()
     {
-        using var f = new Fixture("DeleteNotification", boundary: "independent-effect",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "independent-effect",
             statusNotificationDeleteIndependent: true);
         Task? start = null, check = null;
         await f.Start(retained: t => start = t);
@@ -166,7 +166,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             check = t;
             throw new InvalidOperationException("controlled-retention-failure");
         })).Throws<InvalidOperationException>();
-        await Assert.That(check).IsNotNull();
+        await Assert.That(check is not null).IsTrue();
         await Assert.That(f.Source.TryGetStatusNotificationDeleteIndependentCompletion(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, check!, out _)).IsFalse();
         await Assert.That(async () => await f.Check()).Throws<InvalidOperationException>();
@@ -177,7 +177,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationDeleteIndependentCaptureSealJoinsActualCredentialTask()
     {
-        using var f = new Fixture("DeleteNotification", boundary: "independent-effect",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "independent-effect",
             statusNotificationDeleteIndependent: true);
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();

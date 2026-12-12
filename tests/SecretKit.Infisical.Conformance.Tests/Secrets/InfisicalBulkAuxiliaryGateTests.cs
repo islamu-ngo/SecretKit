@@ -38,10 +38,10 @@ public sealed class InfisicalBulkAuxiliaryGateTests
     public async Task OriginalRegistrationMustOpenAuxiliarySourceBeforeClaimingEncryptedPersistence()
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture();
-        var definition = InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync",
-            "metadata.encrypted", "independent-effect");
-        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync",
-            "metadata.encrypted", "independent-effect");
+        var definition = InfisicalBulkAuxiliaryCalibrationTests.Definition(method: "CreateSecretsAsync",
+            variant: "metadata.encrypted", boundary: "independent-effect");
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input(method: "CreateSecretsAsync",
+            variant: "metadata.encrypted", boundary: "independent-effect");
         try
         {
             using var env = provider.Environment(InfisicalBulkAuxiliaryCalibrationTests.Family(definition, input));

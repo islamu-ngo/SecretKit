@@ -21,19 +21,26 @@ public sealed class InfisicalGovernanceFamilyTests
     [Test]
     public async Task InventoryBindingsAreExactAndMissingInputsAreExecutionFailures()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         NativeCaseDefinition[] expected = inventory.RootElement.GetProperty("operations").EnumerateArray()
             .Where(o => InfisicalGovernanceFamilies.Owns(o.GetProperty("id").GetString()!))
             .SelectMany(o => o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                    new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
+                    new()
+                    {
+                        Provider = "Infisical",
+                        Operation = o.GetProperty("id").GetString()!,
+                        Variant = v.GetString()!,
+                        Scope = "local",
+                        Case = c.GetString()!
+                    },
                     o.GetProperty("member").GetString()!)))).ToArray();
         await Assert.That(expected.All(InfisicalGovernanceFamilies.Valid)).IsTrue();
         await Assert.That(expected.Select(d => d.Key.Operation).Distinct().Count()).IsEqualTo(21);
         await Assert.That(expected.Length).IsGreaterThan(2000);
-        using NativeEnvironment environment = Environment(new("http://127.0.0.1:1/"), false);
+        using NativeEnvironment environment = Environment(new("http://127.0.0.1:1/"), scopes: false);
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, environment, expected);
         IReadOnlyList<NativeCaseResult> results = await NativeCaseRunner.RunAsync(registry, expected, CancellationToken.None);
@@ -56,7 +63,7 @@ public sealed class InfisicalGovernanceFamilyTests
     [Arguments("scope")]
     public async Task CorruptBindingsCannotReachProvider(string field)
     {
-        NativeCaseDefinition d = Definition("GatewayAdministrationOperations.Create", "auth.Token");
+        NativeCaseDefinition d = Definition(suffix: "GatewayAdministrationOperations.Create", variant: "auth.Token");
         d = field switch
         {
             "member" => d with { Member = d.Member + ".wrong" },
@@ -80,8 +87,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("GatewayAdministrationOperations.Create",
-            "auth.Token", caseName), backend.Observers);
+        NativeCaseResult result = await RunAsync(environment, Definition(suffix: "GatewayAdministrationOperations.Create",
+            variant: "auth.Token", caseName), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(backend.AdministrativeMutations).IsEqualTo(
             caseName is "denied-authority" or "cancellation-boundary" ? 0 : 1);
@@ -103,8 +110,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("GatewayAdministrationOperations." + operation,
-            operation == "Update" ? "name.value" : "auth.Token", caseName), backend.Observers);
+        NativeCaseResult result = await RunAsync(environment, Definition(suffix: "GatewayAdministrationOperations." + operation,
+            variant: operation == "Update" ? "name.value" : "auth.Token", caseName), backend.Observers);
 
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsEqualTo(reason == "observed");
@@ -117,7 +124,7 @@ public sealed class InfisicalGovernanceFamilyTests
             await Assert.That(removal.Name).IsEqualTo(operation == "Update" ? backend.UpdatedGatewayName : backend.CreatedGatewayName);
         }
         bool cleanupCredit = environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed;
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed;
         await Assert.That(cleanupCredit).IsEqualTo(!incomplete && calls == 1);
         if (calls == 1 && mode is "good" or "gateway-renamed-after-removal")
             await Assert.That(backend.GatewayReadAfterRemoval).IsTrue();
@@ -128,8 +135,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("GatewayAdministrationOperations.Create",
-            "auth.Token", "lost-response-no-replay"), backend.Observers);
+        NativeCaseResult result = await RunAsync(environment, Definition(suffix: "GatewayAdministrationOperations.Create",
+            variant: "auth.Token", caseName: "lost-response-no-replay"), backend.Observers);
 
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
@@ -157,7 +164,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("GatewayAdministrationOperations.Create", variant), backend.Observers);
+            Definition(suffix: "GatewayAdministrationOperations.Create", variant), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.AcceptedAgents).IsEqualTo(1);
         await Assert.That(backend.GatewayCount).IsEqualTo(0);
@@ -172,8 +179,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("GatewayAdministrationOperations.GenerateEnrollmentToken",
-            "input.organizationId-gatewayId", caseName), backend.Observers);
+        NativeCaseResult result = await RunAsync(environment, Definition(suffix: "GatewayAdministrationOperations.GenerateEnrollmentToken",
+            variant: "input.organizationId-gatewayId", caseName), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.AcceptedAgents).IsEqualTo(caseName is "denied-authority" or "cancellation-boundary" ? 0 : 1);
         await Assert.That(backend.GatewayCount).IsEqualTo(0);
@@ -189,7 +196,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("GatewayAdministrationOperations.Update", "name.value", caseName), backend.Observers);
+            Definition(suffix: "GatewayAdministrationOperations.Update", variant: "name.value", caseName), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.GatewayCount).IsEqualTo(0);
     }
@@ -211,7 +218,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("SharingOperations." + operation, variant, caseName), backend.Observers);
+            Definition(suffix: "SharingOperations." + operation, variant, caseName), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ShareCount).IsEqualTo(0);
     }
@@ -223,14 +230,14 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var definition = Definition(operation, variant);
+        var definition = Definition(suffix: operation, variant);
         var result = await RunAsync(environment, definition, backend.Observers);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(result.EffectObserved).IsTrue();
         await Assert.That(backend.ShareCount).IsEqualTo(0);
         var rows = environment.PrerequisiteResults(
-            [new("Infisical", definition.Key.Scope, "scoped-administrative-rights"),
-             new("Infisical", definition.Key.Scope, "approved-sandbox-cleanup")]);
+            [new(Provider: "Infisical", definition.Key.Scope, Prerequisite: "scoped-administrative-rights"),
+             new(Provider: "Infisical", definition.Key.Scope, Prerequisite: "approved-sandbox-cleanup")]);
         await Assert.That(rows.Where(row => row.Confirmed).Select(row => row.Prerequisite))
             .IsEquivalentTo(["approved-sandbox-cleanup"]);
     }
@@ -246,7 +253,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend(mode, creationSettlementAvailable: false);
         using NativeEnvironment environment = Environment(backend.Origin);
 
-        NativeCaseResult result = await RunAsync(environment, Definition(operation, variant, "lost-response-no-replay"),
+        NativeCaseResult result = await RunAsync(environment, Definition(suffix: operation, variant, caseName: "lost-response-no-replay"),
             backend.Observers);
 
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
@@ -277,8 +284,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend(mode);
         using var environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("SharingOperations." + operation,
-            operation == "DeleteShare" ? "input.organizationId-shareId" : "password.omitted", boundary), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "SharingOperations." + operation,
+            variant: operation == "DeleteShare" ? "input.organizationId-shareId" : "password.omitted", caseName: boundary), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsEqualTo(reason == "observed");
         await Assert.That(result.CleanupIncomplete).IsFalse();
@@ -306,12 +313,12 @@ public sealed class InfisicalGovernanceFamilyTests
         if (borrowed)
         {
             using var material = SecretMaterial.FromText("borrowed-fixture-material");
-            var before = await backend.ReadAsync(() => SharingOperations.CreateShare(Org, "borrowed-fixture", material, 5,
+            var before = await backend.ReadAsync(() => SharingOperations.CreateShare(organizationId: Org, name: "borrowed-fixture", material, 5,
                 ShareAudience.Organization), Org, environment.Tokens(NativeIdentityRole.Setup), CancellationToken.None);
             using var existing = before.Value;
         }
-        var result = await RunAsync(environment, Definition("SharingOperations." + operation,
-            operation == "DeleteShare" ? "input.organizationId-shareId" : "password.omitted", boundary), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "SharingOperations." + operation,
+            variant: operation == "DeleteShare" ? "input.organizationId-shareId" : "password.omitted", caseName: boundary), backend.Observers);
         await Assert.That(backend.ShareCreateRequests).IsEqualTo(borrowed ? 2 : 1);
         await Assert.That(backend.ShareLookups).IsEqualTo(0);
         await Assert.That(backend.ViewMeasurements).IsEqualTo(0);
@@ -338,8 +345,8 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend(mode);
         using var environment = Environment(backend.Origin);
         bool delete = operation == "DeleteShare";
-        var result = await RunAsync(environment, Definition("SharingOperations." + operation,
-            delete ? "input.organizationId-shareId" : "password.omitted", boundary), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "SharingOperations." + operation,
+            variant: delete ? "input.organizationId-shareId" : "password.omitted", caseName: boundary), backend.Observers);
         await Assert.That(backend.SetupShareDeletes).IsEqualTo(0);
         await Assert.That(backend.RecipientDeliveries).IsEqualTo(0);
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
@@ -364,8 +371,8 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend("good");
         using var environment = Environment(backend.Origin);
         bool delete = operation == "DeleteShare", removed = delete && boundary == "lost-response-no-replay";
-        var result = await RunAsync(environment, Definition("SharingOperations." + operation,
-            delete ? "input.organizationId-shareId" : "password.omitted", boundary), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "SharingOperations." + operation,
+            variant: delete ? "input.organizationId-shareId" : "password.omitted", caseName: boundary), backend.Observers);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(result.CleanupIncomplete).IsFalse();
         await Assert.That(backend.SelectedShareRequests).IsEqualTo(boundary == "cancellation-boundary" ? 0 : 1);
@@ -382,8 +389,8 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend("good");
         using var environment = Environment(backend.Origin);
         var lookupOnly = new InfisicalShareObserver(new(new InfisicalLifecycleObservers.Settings(
-            new("https://observer.invalid/"), "fixture-service", "fixture-observer", 1)), environment.CreateManagementClient());
-        var result = await RunAsync(environment, Definition("SharingOperations." + operation, variant),
+            new("https://observer.invalid/"), Token: "fixture-service", Identity: "fixture-observer", 1)), environment.CreateManagementClient());
+        var result = await RunAsync(environment, Definition(suffix: "SharingOperations." + operation, variant),
             new GovernanceObservers { Share = lookupOnly });
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(backend.ShareCreateRequests).IsEqualTo(0);
@@ -398,7 +405,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("SharingOperations.GetShare", "selector.exact"), backend.Observers);
+            Definition(suffix: "SharingOperations.GetShare", variant: "selector.exact"), backend.Observers);
 
         await Assert.That(backend.ShareDeleteRequests).IsEqualTo(1);
         await Assert.That(backend.ShareCount).IsEqualTo(0);
@@ -419,7 +426,7 @@ public sealed class InfisicalGovernanceFamilyTests
         using NativeEnvironment environment = Environment(backend.Origin);
 
         NativeCaseResult result = await RunAsync(environment,
-            Definition("SharingOperations." + operation, variant), backend.Observers);
+            Definition(suffix: "SharingOperations." + operation, variant), backend.Observers);
 
         await Assert.That(backend.ShareDeleteRequests).IsEqualTo(deletes);
         await Assert.That(backend.ShareCount).IsEqualTo(remaining);
@@ -442,7 +449,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("GovernanceOperations." + operation, variant, caseName), backend.Observers);
+            Definition(suffix: "GovernanceOperations." + operation, variant, caseName), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ProducedEvents).IsEqualTo(1);
         await Assert.That(backend.AuditScopeCount).IsEqualTo(0);
@@ -460,8 +467,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition(project ? "GovernanceOperations.GetProjectAuditSettings" :
-            "GovernanceOperations.GetOrganizationAuditSettings", "eventClass.Authentication", "selected-contract"),
+        var result = await RunAsync(environment, Definition(suffix: project ? "GovernanceOperations.GetProjectAuditSettings" :
+            "GovernanceOperations.GetOrganizationAuditSettings", variant: "eventClass.Authentication", caseName: "selected-contract"),
             backend.Observers);
 
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
@@ -469,7 +476,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await Assert.That(backend.AuditRemovalCalls).IsEqualTo(calls);
         await Assert.That(backend.AuditScopeCount).IsEqualTo(remaining);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(reason == "observed");
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(reason == "observed");
     }
 
     [Test]
@@ -484,7 +491,7 @@ public sealed class InfisicalGovernanceFamilyTests
         {
             await using var backend = new Backend("good");
             using NativeEnvironment environment = Environment(backend.Origin);
-            var result = await RunAsync(environment, Definition("GovernanceOperations." + operation, variant, caseName),
+            var result = await RunAsync(environment, Definition(suffix: "GovernanceOperations." + operation, variant, caseName),
                 backend.Observers);
 
             await Assert.That(result.ReasonCode).IsEqualTo("observed");
@@ -514,7 +521,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("ProxiedServiceAdministrationOperations." + operation, variant, caseName), backend.Observers);
+            Definition(suffix: "ProxiedServiceAdministrationOperations." + operation, variant, caseName), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
         await Assert.That(backend.ProxyCount).IsEqualTo(0);
@@ -544,8 +551,8 @@ public sealed class InfisicalGovernanceFamilyTests
             "Delete" => "input.organizationId-projectId-serviceId",
             _ => "selector.exact"
         };
-        var result = await RunAsync(environment, Definition("ProxiedServiceAdministrationOperations." + operation,
-            variant, boundary), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "ProxiedServiceAdministrationOperations." + operation,
+            variant, caseName: boundary), backend.Observers);
         bool prepareFailed = mode is "proxy-prepare-fails" or "proxy-prepare-and-remove-fail";
         bool removeFailed = mode is "proxy-remove-fails" or "proxy-prepare-and-remove-fail";
         bool delivered = operation == "Create" && boundary == "independent-effect" &&
@@ -563,7 +570,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed" || delivered);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!retain);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!retain);
         if (prepareFailed || removeFailed)
         {
             var prepared = backend.ProxyPreparations.Single();
@@ -586,7 +593,7 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("ManagementClient.ExecuteAsync", variant, caseName),
+        NativeCaseResult result = await RunAsync(environment, Definition(suffix: "ManagementClient.ExecuteAsync", variant, caseName),
             backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.GatewayCount + backend.ShareCount + backend.ProxyCount + backend.ProjectCount).IsEqualTo(0);
@@ -603,9 +610,9 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend(fault);
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseDefinition definition = fault.StartsWith("proxy", StringComparison.Ordinal) ?
-            Definition("ProxiedServiceAdministrationOperations.Create", "credential.surface.Path", "independent-effect") :
-            fault == "audit-event" ? Definition("GovernanceOperations.SetProjectAuditSettings", "eventClass.Authentication", "independent-effect") :
-            Definition("SharingOperations.CreateShare", "password.value", "independent-effect");
+            Definition(suffix: "ProxiedServiceAdministrationOperations.Create", variant: "credential.surface.Path", caseName: "independent-effect") :
+            fault == "audit-event" ? Definition(suffix: "GovernanceOperations.SetProjectAuditSettings", variant: "eventClass.Authentication", caseName: "independent-effect") :
+            Definition(suffix: "SharingOperations.CreateShare", variant: "password.value", caseName: "independent-effect");
         NativeCaseResult result = await RunAsync(environment, definition, backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(backend.ProjectCount + backend.ProxyCount + backend.ShareCount + backend.AuditScopeCount).IsEqualTo(0);
@@ -618,8 +625,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend(kind + "-cleanup-substitution");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var definition = kind == "share" ? Definition("SharingOperations.GetShare", "selector.exact") :
-            Definition("ProxiedServiceAdministrationOperations.Get", "selector.exact");
+        var definition = kind == "share" ? Definition(suffix: "SharingOperations.GetShare", variant: "selector.exact") :
+            Definition(suffix: "ProxiedServiceAdministrationOperations.Get", variant: "selector.exact");
         var result = await RunAsync(environment, definition, backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(result.CleanupIncomplete).IsTrue();
@@ -639,7 +646,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
 
-        var result = await RunAsync(environment, Definition("SharingOperations.GetShare", "selector.exact"),
+        var result = await RunAsync(environment, Definition(suffix: "SharingOperations.GetShare", variant: "selector.exact"),
             backend.Observers);
 
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
@@ -656,7 +663,7 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
-        var definition = Definition("ProxiedServiceAdministrationOperations.Get", "selector.exact");
+        var definition = Definition(suffix: "ProxiedServiceAdministrationOperations.Get", variant: "selector.exact");
 
         var result = await RunAsync(environment, definition, backend.Observers);
 
@@ -679,7 +686,7 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend("ignore-audit-selectors");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("GovernanceOperations.ReadAudit", variant), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "GovernanceOperations.ReadAudit", variant), backend.Observers);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.AuditScopeCount).IsEqualTo(0);
     }
@@ -701,7 +708,7 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("GovernanceOperations.ReadAudit", variant), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "GovernanceOperations.ReadAudit", variant), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ProducedEvents).IsEqualTo(1);
         await Assert.That(backend.AuditScopeCount).IsEqualTo(0);
@@ -727,7 +734,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
 
-        var result = await RunAsync(environment, Definition("GovernanceOperations.ReadAudit", "actorType.selected"),
+        var result = await RunAsync(environment, Definition(suffix: "GovernanceOperations.ReadAudit", variant: "actorType.selected"),
             backend.Observers);
 
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
@@ -743,9 +750,9 @@ public sealed class InfisicalGovernanceFamilyTests
     [Arguments("2026-10-12T00:00:00.000+01:00", false)]
     public async Task AuditEvidenceTimeRequiresExplicitZoneAndComparesInstants(string? timestamp, bool expected)
     {
-        var center = new DateTimeOffset(2026, 10, 12, 0, 0, 0, TimeSpan.Zero);
+        var center = new DateTimeOffset(year: 2026, month: 10, day: 12, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
 
-        bool matched = GovernanceEffects.AuditTimeMatches(timestamp, center.AddMinutes(-1), center.AddMinutes(1));
+        bool matched = GovernanceEffects.AuditTimeMatches(timestamp, from: center.AddMinutes(-1), until: center.AddMinutes(1));
 
         await Assert.That(matched).IsEqualTo(expected);
     }
@@ -755,8 +762,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend("duplicate-audit");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("GovernanceOperations.SetProjectAuditSettings",
-            "eventClass.Authentication"), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "GovernanceOperations.SetProjectAuditSettings",
+            variant: "eventClass.Authentication"), backend.Observers);
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
     }
 
@@ -765,8 +772,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend("unlimited-views");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("SharingOperations.CreateShare",
-            "maximumViews.value"), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "SharingOperations.CreateShare",
+            variant: "maximumViews.value"), backend.Observers);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.ShareCount).IsEqualTo(0);
     }
@@ -782,7 +789,7 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("SharingOperations.CreateShare",
+        var result = await RunAsync(environment, Definition(suffix: "SharingOperations.CreateShare",
             variant), backend.Observers);
         await Assert.That(result.Passed).IsEqualTo(passed);
         if (!passed)
@@ -799,8 +806,8 @@ public sealed class InfisicalGovernanceFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("SharingOperations.AccessShare",
-            "password.value"), backend.Observers);
+        var result = await RunAsync(environment, Definition(suffix: "SharingOperations.AccessShare",
+            variant: "password.value"), backend.Observers);
         await Assert.That(result.Passed).IsEqualTo(passed);
         await Assert.That(result.ReasonCode).IsEqualTo(passed ? "observed" : "effect-mismatch");
         await Assert.That(result.CleanupIncomplete).IsFalse();
@@ -813,7 +820,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
         using SecretMaterial material = SecretMaterial.FromText("owned-recipient-material");
-        var created = await backend.ReadAsync(() => SharingOperations.CreateShare(Org, "owned", material,
+        var created = await backend.ReadAsync(() => SharingOperations.CreateShare(organizationId: Org, name: "owned", material,
             5, ShareAudience.Organization), Org, environment.Tokens(NativeIdentityRole.Setup), CancellationToken.None);
         using var share = created.Value;
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -822,8 +829,8 @@ public sealed class InfisicalGovernanceFamilyTests
         {
             await Assert.That(async () =>
             {
-                using var facts = await backend.DeliverAsync(Org, share.Metadata.Id, null,
-                    environment.Tokens(NativeIdentityRole.Runtime), denied, cancellation.Token);
+                using var facts = await backend.DeliverAsync(organizationId: Org, shareId: share.Metadata.Id, null,
+                    runtime: environment.Tokens(NativeIdentityRole.Runtime), denied, cancellation.Token);
             }).Throws<OperationCanceledException>();
             await Assert.That(denied.Entered.Task.IsCompletedSuccessfully).IsTrue();
             await Assert.That(backend.CopiedShareMaterial).IsNotNull();
@@ -850,7 +857,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("GatewayAdministrationOperations.Create", "auth.Token"), new());
+            Definition(suffix: "GatewayAdministrationOperations.Create", variant: "auth.Token"), new());
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(backend.GatewayCount + backend.AdministrativeMutations).IsEqualTo(0);
     }
@@ -859,17 +866,17 @@ public sealed class InfisicalGovernanceFamilyTests
     public async Task ObserverFactsRedactCoordinatesAndMaterial()
     {
         const string protectedValue = "protected-observer-coordinate";
-        using var proxy = new ProxyCredentialFixture(protectedValue, protectedValue, protectedValue,
-            protectedValue, SecretMaterial.FromText(protectedValue));
-        using var delivery = new ShareDeliveryFacts(protectedValue, null, SecretErrorCategory.Denied,
-            0, 1, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, SecretErrorCategory.Absent,
-            SecretMaterial.FromText(protectedValue), ShareAudience.Organization, 3, false, [protectedValue]);
+        using var proxy = new ProxyCredentialFixture(secretKey: protectedValue, dynamicSecretName: protectedValue, dynamicSecretField: protectedValue,
+            hostPattern: protectedValue, SecretMaterial.FromText(protectedValue));
+        using var delivery = new ShareDeliveryFacts(protectedValue, null, deniedStatus: SecretErrorCategory.Denied,
+            viewsBefore: 0, viewsAfter: 1, expiresAt: DateTimeOffset.UnixEpoch, expiredObservationTime: DateTimeOffset.UnixEpoch, SecretErrorCategory.Absent,
+            SecretMaterial.FromText(protectedValue), ShareAudience.Organization, 3, allowExternalEmails: false, [protectedValue]);
         foreach (object value in new object[]
         {
-            proxy, delivery, new GatewayAgentFacts(protectedValue, protectedValue, GatewayAuthenticationMethod.Token, DateTimeOffset.UnixEpoch, 1),
-            new GatewayEnrollmentFacts(protectedValue, 1, 1), new OwnedAuditScope(protectedValue, protectedValue, protectedValue),
+            proxy, delivery, new GatewayAgentFacts(GatewayId: protectedValue, IdentityId: protectedValue, GatewayAuthenticationMethod.Token, DateTimeOffset.UnixEpoch, 1),
+            new GatewayEnrollmentFacts(protectedValue, IssuedTokens: 1, EnrolledAgents: 1), new OwnedAuditScope(OrganizationId: protectedValue, ProjectId: protectedValue, OwnedName: protectedValue),
             new AuditEventFacts(protectedValue, 1, [protectedValue], [AuditEventClass.Management]),
-            new AuditCleanupFacts(new(protectedValue, protectedValue, protectedValue), 0, 0), new ShareAccessFacts(protectedValue, 1)
+            new AuditCleanupFacts(new(OrganizationId: protectedValue, ProjectId: protectedValue, OwnedName: protectedValue), RemainingOrganizations: 0, RemainingProjects: 0), new ShareAccessFacts(protectedValue, 1)
         })
         {
             await Assert.That(value.ToString()!.Contains(protectedValue, StringComparison.Ordinal)).IsFalse();
@@ -880,7 +887,14 @@ public sealed class InfisicalGovernanceFamilyTests
     private static NativeCaseDefinition Definition(string suffix, string variant, string caseName = "selected-contract")
     {
         string operation = "i.management." + suffix;
-        return new(new("Infisical", operation, variant, "local", caseName),
+        return new(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = variant,
+            Scope = "local",
+            Case = caseName
+        },
             InfisicalGovernanceFamilies.Bindings[operation].Member);
     }
 
@@ -1040,12 +1054,12 @@ public sealed class InfisicalGovernanceFamilyTests
                     string[] lines = Encoding.ASCII.GetString(header.ToArray()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
                     string[] first = lines[0].Split(' ');
                     var headers = lines.Skip(1).Select(line => line.Split(':', 2))
-                        .ToDictionary(parts => parts[0], parts => parts[1].Trim(), StringComparer.OrdinalIgnoreCase);
-                    int length = headers.TryGetValue("Content-Length", out string? size) ? int.Parse(size, CultureInfo.InvariantCulture) : 0;
+                        .ToDictionary(keySelector: parts => parts[0], elementSelector: parts => parts[1].Trim(), StringComparer.OrdinalIgnoreCase);
+                    int length = headers.TryGetValue(key: "Content-Length", value: out string? size) ? int.Parse(size, CultureInfo.InvariantCulture) : 0;
                     byte[] bytes = new byte[length];
                     await stream.ReadExactlyAsync(bytes, stop.Token);
                     JsonObject body = length == 0 ? new() : JsonNode.Parse(bytes)!.AsObject();
-                    string role = headers["Authorization"].Replace("Bearer ", "", StringComparison.Ordinal);
+                    string role = headers["Authorization"].Replace(oldValue: "Bearer ", newValue: "", StringComparison.Ordinal);
                     Uri uri = new(Origin, first[1]);
                     (int status, JsonObject response) reply;
                     lock (gate) reply = Respond(first[0], uri, role, body, bytes);
@@ -1100,7 +1114,7 @@ public sealed class InfisicalGovernanceFamilyTests
                             if (!config.ContainsKey("gatewayId")) config["gatewayId"] = null;
                             if (!config.ContainsKey("gatewayPoolId")) config["gatewayPoolId"] = null;
                             config["hasTokenReviewerJwt"] = auth["tokenReviewerJwt"] is not null && Text(auth, "tokenReviewerJwt") != "";
-                            config["verifyTlsCertificate"] = auth["verifyTlsCertificate"]?.DeepClone() ?? JsonValue.Create(true);
+                            config["verifyTlsCertificate"] = auth["verifyTlsCertificate"]?.DeepClone() ?? JsonValue.Create(value: true);
                         }
                     }
                     gateways[id] = new JsonObject
@@ -1142,7 +1156,7 @@ public sealed class InfisicalGovernanceFamilyTests
             {
                 string scope = p[2] == "organization" ? "organization" : p[3];
                 if (method == "PUT")
-                    auditSettings[scope] = [new(AuditEventClass.Management, true), new(AuditEventClass.DataAccess, true),
+                    auditSettings[scope] = [new(AuditEventClass.Management, isEnabled: true), new(AuditEventClass.DataAccess, isEnabled: true),
                         .. body["eventClasses"]!.AsArray().Select(n =>
                             new AuditClassSetting(ParseClass(Text(n!.AsObject(), "eventClass")), n["isEnabled"]!.GetValue<bool>()))];
                 return (200, new()
@@ -1158,7 +1172,7 @@ public sealed class InfisicalGovernanceFamilyTests
             if (uri.AbsolutePath.EndsWith("/audit-logs", StringComparison.Ordinal))
             {
                 var query = uri.Query.TrimStart('?').Split('&').Select(q => q.Split('=', 2))
-                    .ToLookup(q => Uri.UnescapeDataString(q[0]), q => Uri.UnescapeDataString(q[1]));
+                    .ToLookup(keySelector: q => Uri.UnescapeDataString(q[0]), elementSelector: q => Uri.UnescapeDataString(q[1]));
                 bool Matches(TriggeredAuditEvent e)
                 {
                     foreach (var (field, value) in new[]
@@ -1292,7 +1306,7 @@ public sealed class InfisicalGovernanceFamilyTests
                     ["type"] = "shared-secret",
                     ["isAuthorizedUser"] = true,
                     ["isPasswordProtected"] = body["password"] is not null,
-                    ["allowExternalEmails"] = body["allowExternalEmails"]?.DeepClone() ?? JsonValue.Create(false),
+                    ["allowExternalEmails"] = body["allowExternalEmails"]?.DeepClone() ?? JsonValue.Create(value: false),
                     ["expiresAfterViews"] = body["maxViews"]?.DeepClone(),
                     ["sharedSecretLink"] = "https://share.example.test/" + id,
                     ["authorizedEmails"] = body["authorizedEmails"]?.DeepClone(),
@@ -1329,7 +1343,7 @@ public sealed class InfisicalGovernanceFamilyTests
                     for (int i = 1; i < 100; i++)
                     {
                         JsonObject unrelated = Clone(owned);
-                        unrelated["id"] = new Guid(i, 0, 0, new byte[8]).ToString();
+                        unrelated["id"] = new Guid(i, b: 0, c: 0, new byte[8]).ToString();
                         unrelated["name"] = $"unrelated-{i}";
                         page.Add(unrelated);
                     }
@@ -1481,7 +1495,7 @@ public sealed class InfisicalGovernanceFamilyTests
                     ["hostPattern"] = body["hostPattern"]!.DeepClone(),
                     ["createdAt"] = Date,
                     ["updatedAt"] = Date,
-                    ["isEnabled"] = body["isEnabled"]?.DeepClone() ?? JsonValue.Create(true),
+                    ["isEnabled"] = body["isEnabled"]?.DeepClone() ?? JsonValue.Create(value: true),
                     ["canProxy"] = true,
                     ["credentials"] = credentials
                 };
@@ -1572,7 +1586,7 @@ public sealed class InfisicalGovernanceFamilyTests
                 }
             }
             if (id is null) return SecretOutcome<GatewaySummary>.Failure(new SecretError(SecretErrorCode.Absent));
-            return await ReadAsync(() => GatewayAdministrationOperations.Get(organizationId, id), organizationId, observer, token);
+            return await ReadAsync(() => GatewayAdministrationOperations.Get(organizationId, gatewayId: id), organizationId, observer, token);
         }
 
         public async ValueTask<GatewayAgentFacts> AuthenticateAsync(string organizationId, GatewaySummary gateway,
@@ -1583,7 +1597,7 @@ public sealed class InfisicalGovernanceFamilyTests
             lock (gate)
             {
                 gateways[gateway.Id]["heartbeat"] = Date; gateways[gateway.Id]["identityId"] = Identity; AcceptedAgents++;
-                return new GatewayAgentFacts(gateway.Id, Identity, gateway.Authentication.Method,
+                return new GatewayAgentFacts(GatewayId: gateway.Id, IdentityId: Identity, gateway.Authentication.Method,
                     mode == "heartbeat-drift" ? DateTimeOffset.Parse(Date, CultureInfo.InvariantCulture).AddMinutes(1) :
                         DateTimeOffset.Parse(Date, CultureInfo.InvariantCulture), 1);
             }
@@ -1603,7 +1617,7 @@ public sealed class InfisicalGovernanceFamilyTests
         public ValueTask<GatewayEnrollmentFacts> ObserveEnrollmentAsync(string gatewayId, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            lock (gate) return ValueTask.FromResult(new GatewayEnrollmentFacts(gatewayId, issued[gatewayId], enrolled[gatewayId]));
+            lock (gate) return ValueTask.FromResult(new GatewayEnrollmentFacts(gatewayId, IssuedTokens: issued[gatewayId], EnrolledAgents: enrolled[gatewayId]));
         }
 
         public ValueTask<SecretErrorCategory?> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId, IInfisicalTokenSource setup,
@@ -1673,7 +1687,7 @@ public sealed class InfisicalGovernanceFamilyTests
                 if (creationArm is not { } arm || arm.Intent != intent || !creationSettlementAvailable)
                     throw new NativeCaseFailureException("observer-unavailable");
                 creationFenced = true;
-                var facts = new ShareCreationFence(arm.Intent, creationIngress, creationTerminal, creationCommits.Count,
+                var facts = new ShareCreationFence(arm.Intent, Requests: creationIngress, TerminalRequests: creationTerminal, Commits: creationCommits.Count,
                     creationCommits.Count == 1 ? creationCommits[0] : null, creationIngress == creationTerminal);
                 return ValueTask.FromResult(mode switch
                 {
@@ -1705,8 +1719,8 @@ public sealed class InfisicalGovernanceFamilyTests
             {
                 if (original != armedShare) throw new NativeCaseFailureException("observer-unavailable");
                 shareFenced = true;
-                return ValueTask.FromResult(new ShareOriginalFence(original, SelectedShareRequests,
-                    terminalShares, appliedShares, pendingShareCommit is null));
+                return ValueTask.FromResult(new ShareOriginalFence(original, Requests: SelectedShareRequests,
+                    TerminalRequests: terminalShares, Applied: appliedShares, pendingShareCommit is null));
             }
         }
 
@@ -1771,7 +1785,7 @@ public sealed class InfisicalGovernanceFamilyTests
                     if (returned) exhausted.Value.Dispose();
                     int remaining;
                     lock (gate) remaining = views[shareId];
-                    limit = new(maximum, atLimit, remaining, DateTimeOffset.Parse(Date, CultureInfo.InvariantCulture),
+                    limit = new(MaximumViews: maximum, ViewsBeforeExhaustedAccess: atLimit, ViewsAfterExhaustedAccess: remaining, DateTimeOffset.Parse(Date, CultureInfo.InvariantCulture),
                         exhausted.Error?.Category, returned);
                 }
                 // Expiry is isolated by the unlimited variants. An exhausted share's
@@ -1793,7 +1807,7 @@ public sealed class InfisicalGovernanceFamilyTests
                     after = mode == "share-reported-above-cap" ? 2 : 1;
                     before = after - 1;
                     limit = mode == "share-reported-missing-exhaustion" ? null :
-                        new(1, 1, 1, expiry.AddSeconds(-1), SecretErrorCategory.Denied, false);
+                        new(MaximumViews: 1, ViewsBeforeExhaustedAccess: 1, ViewsAfterExhaustedAccess: 1, expiry.AddSeconds(-1), SecretErrorCategory.Denied, MaterialReturned: false);
                 }
                 if (mode is "share-delivery-stale-count" or "share-delivery-advanced-count" or "share-negative-baseline")
                 {
@@ -1801,8 +1815,8 @@ public sealed class InfisicalGovernanceFamilyTests
                     before += shift;
                     after += shift;
                 }
-                var facts = new ShareDeliveryFacts(shareId, received.Error?.Category, refused.Error?.Category, before, after,
-                    expiry, expiry, expired.Error?.Category, material, audience, maximumViews, external, emails, limit);
+                var facts = new ShareDeliveryFacts(shareId, recipientStatus: received.Error?.Category, deniedStatus: refused.Error?.Category, viewsBefore: before, viewsAfter: after,
+                    expiresAt: expiry, expiredObservationTime: expiry, expired.Error?.Category, material, audience, maximumViews, external, emails, limit);
                 material = null;
                 if (mode == "share-renamed")
                 {
@@ -1817,14 +1831,14 @@ public sealed class InfisicalGovernanceFamilyTests
             IInfisicalTokenSource administrative, IInfisicalTokenSource observer, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            var scope = new OwnedAuditScope(Guid.NewGuid().ToString(), projectScope ? Guid.NewGuid().ToString() : null, ownedName);
+            var scope = new OwnedAuditScope(OrganizationId: Guid.NewGuid().ToString(), ProjectId: projectScope ? Guid.NewGuid().ToString() : null, ownedName);
             lock (gate)
             {
                 AuditProvisions++;
                 auditScopes[ownedName] = scope;
-                auditSettings[scope.ProjectId ?? "organization"] = [new(AuditEventClass.Management, true),
-                    new(AuditEventClass.DataAccess, true), new(AuditEventClass.Authentication, false),
-                    new(AuditEventClass.Authorization, false)];
+                auditSettings[scope.ProjectId ?? "organization"] = [new(AuditEventClass.Management, isEnabled: true),
+                    new(AuditEventClass.DataAccess, isEnabled: true), new(AuditEventClass.Authentication, isEnabled: false),
+                    new(AuditEventClass.Authorization, isEnabled: false)];
             }
             if (mode == "audit-lost-provision") throw new NativeCaseFailureException("observer-unavailable");
             return ValueTask.FromResult(mode == "audit-wrong-ack" ? scope with { OwnedName = "other" } : scope);
@@ -1835,9 +1849,9 @@ public sealed class InfisicalGovernanceFamilyTests
         {
             token.ThrowIfCancellationRequested();
             var from = DateTimeOffset.Parse(Date, CultureInfo.InvariantCulture);
-            var triggered = new TriggeredAuditEvent(Guid.NewGuid().ToString(), correlation, scope.OrganizationId, scope.ProjectId,
-                eventClass, "get-secret", from.AddMinutes(-1), from.AddMinutes(1), Identity, "identity", "witness",
-                "WITNESS", "/", "metadata-witness", "cli");
+            var triggered = new TriggeredAuditEvent(Id: Guid.NewGuid().ToString(), correlation, scope.OrganizationId, scope.ProjectId,
+                eventClass, "get-secret", From: from.AddMinutes(-1), Until: from.AddMinutes(1), Actor: Identity, ActorType: "identity", Environment: "witness",
+                SecretKey: "WITNESS", SecretPath: "/", EventMetadata: "metadata-witness", UserAgentType: "cli");
             lock (gate)
             {
                 ProducedEvents++;
@@ -1885,7 +1899,7 @@ public sealed class InfisicalGovernanceFamilyTests
                     auditSelectors.Remove(id);
                 }
                 return ValueTask.FromResult(new AuditCleanupFacts(mode == "audit-wrong-cleanup-receipt" ?
-                    scope with { OrganizationId = "other" } : scope, 0, 0));
+                    scope with { OrganizationId = "other" } : scope, RemainingOrganizations: 0, RemainingProjects: 0));
             }
         }
 
@@ -1900,8 +1914,8 @@ public sealed class InfisicalGovernanceFamilyTests
                 ProxyPreparations.Add((projectId, ownedName));
                 if (mode is "proxy-prepare-fails" or "proxy-prepare-and-remove-fail")
                     throw new NativeCaseFailureException("observer-unavailable");
-                return ValueTask.FromResult(new ProxyCredentialFixture("WITNESS", "dynamic-witness", "password",
-                    "backend.example.test", SecretMaterial.FromText(value)));
+                return ValueTask.FromResult(new ProxyCredentialFixture(secretKey: "WITNESS", dynamicSecretName: "dynamic-witness", dynamicSecretField: "password",
+                    hostPattern: "backend.example.test", SecretMaterial.FromText(value)));
             }
         }
 
@@ -1917,7 +1931,7 @@ public sealed class InfisicalGovernanceFamilyTests
             using InfisicalAccessToken access = result.Value;
             using var http = new HttpClient();
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Origin, "tunnel/" + serviceId + "/" + challenge));
-            request.Headers.Authorization = new("Bearer", access.Material.Reveal());
+            request.Headers.Authorization = new(scheme: "Bearer", parameter: access.Material.Reveal());
             using HttpResponseMessage response = await http.SendAsync(request, token);
             if (response.StatusCode != HttpStatusCode.OK)
                 return new(serviceId, challenge, response.StatusCode == HttpStatusCode.Forbidden ?
@@ -1966,7 +1980,7 @@ public sealed class InfisicalGovernanceFamilyTests
         private static string Text(JsonObject value, string field) => value[field]!.GetValue<string>();
         private static JsonObject Clone(JsonObject value) => (JsonObject)value.DeepClone();
         private static Dictionary<string, string> Query(Uri uri) => uri.Query.TrimStart('?').Split('&')
-            .Select(p => p.Split('=', 2)).ToDictionary(p => Uri.UnescapeDataString(p[0]), p => Uri.UnescapeDataString(p[1]));
+            .Select(p => p.Split('=', 2)).ToDictionary(keySelector: p => Uri.UnescapeDataString(p[0]), elementSelector: p => Uri.UnescapeDataString(p[1]));
         private static string Class(AuditEventClass value) => value switch
         {
             AuditEventClass.Management => "management",

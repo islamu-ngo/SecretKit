@@ -15,7 +15,7 @@ internal sealed class InfisicalProjectTypeFixture : IAsyncDisposable
     internal const string Org = "10000000-0000-0000-0000-000000000001";
     internal const string Date = "2040-01-01T00:00:00Z";
     internal static ProjectTypeAuthorities Authorities { get; } =
-        new("setup-principal", "runtime-principal", "denied-principal", "admin-principal", "observer-principal");
+        new(Setup: "setup-principal", Runtime: "runtime-principal", Denied: "denied-principal", Administrative: "admin-principal", Observer: "observer-principal");
     internal object Gate { get; } = new();
     internal Uri Origin { get; }
     internal string Fault { get; }
@@ -47,8 +47,8 @@ internal sealed class InfisicalProjectTypeFixture : IAsyncDisposable
         foreach (string type in new[] { "secret-manager", "kms" })
         {
             string id = Guid.NewGuid().ToString(), role = Guid.NewGuid().ToString();
-            projects.Add(id, Row(id, role, "borrowed-" + type, type));
-            roles.Add(role, id);
+            projects.Add(id, Row(id, role, name: "borrowed-" + type, type));
+            roles.Add(key: role, value: id);
         }
         borrowedBaseline = Borrowed();
         listener.Start();
@@ -68,16 +68,16 @@ internal sealed class InfisicalProjectTypeFixture : IAsyncDisposable
         families
     }, ProjectTypeContract.Options));
     private static ProjectTypeState Row(string id, string role, string name, string type) =>
-        new(Org, id, name, name, type, "description-" + name, Date, Date, id, type, 2, false,
-            new(null, null, null, null, 10, false, true, false, true, true, false, ["metadata-only"], 0, 0),
-            [new(role, "Read inventory", "inventory-reader", "Metadata only", Date, Date, 1)]);
+        new(OrganizationId: Org, id, name, Slug: name, type, Description: "description-" + name, CreatedAt: Date, UpdatedAt: Date, NativeId: id, DefaultProduct: type, 2, DeleteProtection: false,
+            new(UpgradeStatus: null, KmsCertificateKeyId: null, KmsSecretManagerKeyId: null, AuditLogsRetentionDays: null, 10, AutoCapitalization: false, EncryptedMetadata: true, LegacyAdditionalPrivileges: false, SecretBlindIndexEnabled: true, SecretSharing: true, ShowSnapshotsLegacy: false, ["metadata-only"], EnvironmentCount: 0, DeletedEnvironmentCount: 0),
+            [new(Id: role, Name: "Read inventory", Slug: "inventory-reader", Description: "Metadata only", CreatedAt: Date, UpdatedAt: Date, 1)]);
     internal int Remaining { get { lock (Gate) return projects.Count + roles.Count - borrowedBaseline.Length; } }
     internal ProjectTypeBorrowed[] Borrowed() =>
         projects.Values.Where(p => !issuance.Values.Any(items => items.Any(r => r.Kind == "project" && r.Id == p.Id)))
-            .SelectMany(p => new[] { new ProjectTypeBorrowed("project", p.Id,
-                JsonSerializer.Serialize(p, ProjectTypeContract.Options)) }.Concat(p.Roles.Select(r =>
-                    new ProjectTypeBorrowed("role", r.Id, roles.GetValueOrDefault(r.Id) ?? "missing")))).ToArray();
-    internal bool BorrowedPreserved => ProjectTypeContract.BorrowedEqual(Borrowed(), borrowedBaseline);
+            .SelectMany(p => new[] { new ProjectTypeBorrowed(Kind: "project", p.Id,
+                Revision: JsonSerializer.Serialize(p, ProjectTypeContract.Options)) }.Concat(p.Roles.Select(r =>
+                    new ProjectTypeBorrowed(Kind: "role", r.Id, Revision: roles.GetValueOrDefault(r.Id) ?? "missing")))).ToArray();
+    internal bool BorrowedPreserved => ProjectTypeContract.BorrowedEqual(a: Borrowed(), b: borrowedBaseline);
     internal void Reserve(ProjectTypeRoot root)
     {
         if (Fault == "collision" || owners.ContainsKey(root.Id) || owners.Values.Any(r => r.Nonce == root.Nonce) ||
@@ -89,7 +89,7 @@ internal sealed class InfisicalProjectTypeFixture : IAsyncDisposable
         if (!owners.TryGetValue(root.Id, out var owner) || owner != root ||
             creationFences.Contains((root.Id, root.Nonce)))
         { LateRejections.Add(root.Id); throw new NativeCaseFailureException("observer-unavailable"); }
-        var resource = new ProjectTypeResource(root.Id, root.Nonce, kind, id);
+        var resource = new ProjectTypeResource(RootId: root.Id, root.Nonce, kind, id);
         issuance[root.Id].Add(resource);
         IssuanceJournal.Add((root.Id, resource)); // Same lock, BEFORE storage creation.
     }
@@ -101,13 +101,13 @@ internal sealed class InfisicalProjectTypeFixture : IAsyncDisposable
             for (int slot = 0; slot < 2; slot++)
             {
                 string id = Guid.NewGuid().ToString(), role = Guid.NewGuid().ToString();
-                var row = Row(id, role, "owned-" + Guid.NewGuid().ToString("N"), type);
-                Enroll(root, "project", id);
+                var row = Row(id, role, name: "owned-" + Guid.NewGuid().ToString("N"), type);
+                Enroll(root, kind: "project", id);
                 var stored = Fault == "storage-wrong-type" && result.Count == 0 ? row with { Type = "kms" } : row;
                 projects.Add(id, stored with { Roles = [] });
                 if (Fault == "partial-open" && result.Count == 0)
                     throw new NativeCaseFailureException("observer-unavailable");
-                Enroll(root, "role", role); roles.Add(role, id);
+                Enroll(root, kind: "role", id: role); roles.Add(key: role, value: id);
                 projects[id] = stored;
                 result.Add(row);
             }
@@ -121,7 +121,7 @@ internal sealed class InfisicalProjectTypeFixture : IAsyncDisposable
         StorageJournal.Add((root.Id, phase, result));
         return result;
     }
-    internal void Begin(ProjectTypeRoot root, string phase) => windows.Add(root.Id, phase);
+    internal void Begin(ProjectTypeRoot root, string phase) => windows.Add(key: root.Id, value: phase);
     internal void End(ProjectTypeRoot root) => windows.Remove(root.Id);
     internal void Arm(ProjectTypeRoot root)
     {
@@ -206,7 +206,7 @@ internal sealed class InfisicalProjectTypeFixture : IAsyncDisposable
             _ => "unknown"
         };
         var fields = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Select(v => v.Split('=', 2)).ToDictionary(v => v[0], v => Uri.UnescapeDataString(v[1]));
+            .Select(v => v.Split('=', 2)).ToDictionary(keySelector: v => v[0], elementSelector: v => Uri.UnescapeDataString(v[1]));
         string? type = fields.GetValueOrDefault("type");
         SecretKit.Infisical.Management.ProjectType? kind = type switch
         {
@@ -219,20 +219,20 @@ internal sealed class InfisicalProjectTypeFixture : IAsyncDisposable
             "agent-vault" => SecretKit.Infisical.Management.ProjectType.AgentVault,
             _ => throw new InvalidOperationException("fixture-query")
         };
-        bool? includeRoles = fields.TryGetValue("includeRoles", out var roleValue) ? bool.Parse(roleValue) : null;
+        bool? includeRoles = fields.TryGetValue(key: "includeRoles", value: out var roleValue) ? bool.Parse(roleValue) : null;
         var query = new ProjectTypeQuery(kind, includeRoles);
         bool allowed = actor is "setup-principal" or "runtime-principal" or "admin-principal" or "observer-principal" ||
             Fault == "denied-accepted" && actor == Authorities.Denied;
         var window = windows.SingleOrDefault();
         if (window.Key is not null)
-            AccessJournal.Add((window.Key, window.Value, new(Guid.NewGuid().ToString(), actor, Org, query, allowed)));
+            AccessJournal.Add((window.Key, window.Value, new(RequestId: Guid.NewGuid().ToString(), actor, OrganizationId: Org, query, allowed)));
         else
         {
             var owner = owners.Values.LastOrDefault(r => armed.Contains(r.Id));
             if (owner is not null)
             {
                 if (dispatchFences.Contains(owner.Id)) { LateRejections.Add(owner.Id); return (409, new { }); }
-                var original = new ProjectTypeOriginal(Guid.NewGuid().ToString(), actor, Org, method, uri.AbsolutePath, query);
+                var original = new ProjectTypeOriginal(RequestId: Guid.NewGuid().ToString(), actor, OrganizationId: Org, method, Path: uri.AbsolutePath, query);
                 RequestJournal.Add((owner.Id, original));
                 if (used[owner.Id]++ != 0) return (409, new { });
             }

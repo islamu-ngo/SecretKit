@@ -223,7 +223,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task OperationServiceCannotDeclareDifferentProvisionerScope(string field)
     {
         await using var f = new PurgeServiceFixture();
-        var scope = new VaultFixtureProvisioner.HostScope(Subscription, "fixture-group", "eastus", Tenant, true, true);
+        var scope = new VaultFixtureProvisioner.HostScope(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true);
         scope = field switch
         {
             "tenant" => scope with { TenantId = Guid.NewGuid() },

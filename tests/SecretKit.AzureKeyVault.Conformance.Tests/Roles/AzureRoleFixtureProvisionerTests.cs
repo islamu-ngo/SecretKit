@@ -126,7 +126,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     public async Task BorrowedSelectionsRemainReadOnlyAndSeparatelyBound()
     {
         using var fixture = new Fixture();
-        var plan = fixture.Plan(new(GroupAssignment, SubscriptionAssignment, [OtherDefinition]));
+        var plan = fixture.Plan(new(GroupAssignmentId: GroupAssignment, SubscriptionAssignmentId: SubscriptionAssignment, [OtherDefinition]));
         var result = await fixture.Source.ProvisionAsync(plan, Material);
         await Assert.That(result.State).IsEqualTo(RoleFixtureProvisioner.State.Ready);
         await Assert.That(result.Borrowed.Count).IsEqualTo(4);
@@ -158,7 +158,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     private sealed class Fixture : IDisposable
     {
         internal readonly string DirectoryPath = Path.Combine(Path.GetTempPath(), "role-provisioner-" + Guid.NewGuid().ToString("N"));
-        internal FixtureSelector Selector = new(Guid.NewGuid(), "controlled", "role", "vault", "effect");
+        internal FixtureSelector Selector = new(Guid.NewGuid(), Scope: "controlled", Operation: "role", Variant: "vault", Case: "effect");
         internal readonly WireState State = new();
         internal readonly Backend[] Backends;
         internal readonly Credential[] Credentials;
@@ -194,17 +194,17 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         }
 
         internal RoleFixtureProvisioner Reopen() => new(new RoleFixtureJournal(DirectoryPath),
-            new(Subscription, "fixture-group", "eastus", Tenant, PrincipalId, DefinitionId, true, allowPurge),
-            new("setup-arm", Credentials[0], transports[0]), new("setup-secret", Credentials[1], transports[1]),
-            new("observe-arm", Credentials[2], observeArmTransport ?? transports[2]), new("observe-secret", Credentials[3], transports[3]),
+            new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", TenantId: Tenant, IntendedPrincipalId: PrincipalId, IntendedRoleDefinitionId: DefinitionId, ExclusiveFixtureNamespace: true, allowPurge),
+            setupArm: new("setup-arm", Credentials[0], transports[0]), setupSecret: new("setup-secret", Credentials[1], transports[1]),
+            observeArm: new("observe-arm", Credentials[2], observeArmTransport ?? transports[2]), observeSecret: new("observe-secret", Credentials[3], transports[3]),
             new(64 * 1024, TimeSpan.FromSeconds(10)));
         internal RoleFixtureProvisioner.Plan Plan(RoleFixtureProvisioner.BorrowedSelectors? borrowed = null) =>
-            Source.PlanFixture("owner", Selector, borrowed ?? new(null, null, []), createAssignment: true);
+            Source.PlanFixture("owner", Selector, borrowed ?? new(GroupAssignmentId: null, SubscriptionAssignmentId: null, []), createAssignment: true);
         internal RoleFixtureJournal.Snapshot Read() => Journal.Read("owner", Selector);
         public void Dispose()
         {
             foreach (var client in clients) client.Dispose();
-            Directory.Delete(DirectoryPath, true);
+            Directory.Delete(DirectoryPath, recursive: true);
         }
     }
 

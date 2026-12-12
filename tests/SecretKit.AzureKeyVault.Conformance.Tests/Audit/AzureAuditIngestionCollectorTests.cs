@@ -13,14 +13,14 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 
 public sealed class AzureAuditIngestionCollectorTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Start = new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private static readonly Guid Correlation = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     private static readonly Guid OtherCorrelation = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
     private static readonly Guid Workspace = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
     private static VaultScope Vault() => new(new(new(Guid.Parse("11111111-1111-1111-1111-111111111111")), "audit-group"), "audit-vault");
     private static AuditIngestionCollector.Binding Binding(bool workspace = false) =>
-        new(new(Guid.NewGuid(), "owned", "audit", "query", "selected"), Guid.NewGuid(), Vault(),
-            workspace ? Workspace : null, Start, Start.AddHours(1));
+        new(new(Guid.NewGuid(), Scope: "owned", Operation: "audit", Variant: "query", Case: "selected"), Guid.NewGuid(), Vault(),
+            workspace ? Workspace : null, Start, End: Start.AddHours(1));
 
     [Test]
     [Arguments(false)]
@@ -97,7 +97,7 @@ public sealed class AzureAuditIngestionCollectorTests
     {
         using var fixture = new Fixture(maximumRows: 2);
         object[] row = Row();
-        if (fault == "foreign") row[3] = Vault().ExportResourceId().Replace("audit-vault", "other-vault", StringComparison.Ordinal);
+        if (fault == "foreign") row[3] = Vault().ExportResourceId().Replace(oldValue: "audit-vault", newValue: "other-vault", StringComparison.Ordinal);
         if (fault == "category") row[4] = "Other";
         if (fault == "correlation") row[5] = "not-a-guid";
         if (fault == "end") row[0] = Start.AddHours(1).ToString("O");
@@ -167,7 +167,7 @@ public sealed class AzureAuditIngestionCollectorTests
         var collection = fixture.Source.CollectAsync(fixture.Source.Arm(Binding()), cancellation.Token).AsTask();
         if (cancel)
         {
-            await Task.WhenAny(content.Blocked.Task, collection).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.WhenAny(task1: content.Blocked.Task, task2: collection).WaitAsync(TimeSpan.FromSeconds(10));
             if (collection.IsCompleted) await collection;
             await content.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await Assert.That(content.Destination.Span.IndexOfAnyExcept((byte)0) >= 0).IsTrue();
@@ -189,7 +189,7 @@ public sealed class AzureAuditIngestionCollectorTests
         fixture.Backend.Block = true;
         fixture.Backend.Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var collection = fixture.Source.CollectAsync(fixture.Source.Arm(Binding())).AsTask();
-        await Task.WhenAny(fixture.Backend.Entered.Task, collection).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAny(task1: fixture.Backend.Entered.Task, task2: collection).WaitAsync(TimeSpan.FromSeconds(10));
         if (collection.IsCompleted) await collection;
         await fixture.Backend.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         clock.Expire();
@@ -211,7 +211,7 @@ public sealed class AzureAuditIngestionCollectorTests
         fixture.Backend.Block = true;
         using var cancellation = new CancellationTokenSource();
         var collection = fixture.Source.CollectAsync(window, cancellation.Token).AsTask();
-        await Task.WhenAny(fixture.Backend.Entered.Task, collection).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAny(task1: fixture.Backend.Entered.Task, task2: collection).WaitAsync(TimeSpan.FromSeconds(10));
         if (collection.IsCompleted) await collection;
         await fixture.Backend.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         cancellation.Cancel();
@@ -255,7 +255,7 @@ public sealed class AzureAuditIngestionCollectorTests
         {
             http = new(Backend);
             Tracking = new(new HttpClientTransport(http));
-            Source = new(Credential, Tracking, new(maximumRows, 65536, TimeSpan.FromSeconds(10)), clock);
+            Source = new(Credential, Tracking, new(maximumRows, MaximumResponseBytes: 65536, TimeSpan.FromSeconds(10)), clock);
         }
         public void Dispose() => http.Dispose();
     }
@@ -361,7 +361,7 @@ public sealed class AzureAuditIngestionCollectorTests
             {
                 Content = Body is null ? new StringContent(Payload) : new StreamContent(Body)
             };
-            if (RequestId is not null) response.Headers.Add("x-ms-request-id", RequestId);
+            if (RequestId is not null) response.Headers.Add(name: "x-ms-request-id", value: RequestId);
             return response;
         }
         protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }

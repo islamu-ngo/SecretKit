@@ -15,11 +15,11 @@ internal sealed partial class InfisicalAuditPermissionFixture
         if (tokens.TryGetValue(bearer, out var credential)) return credential;
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, AuditPermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, Hash: AuditPermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, AuditPermissionCredential actor, string method, string path, byte[] bytes, string intent, bool allowed, string phase) =>
-        ingress.Add(new(request, actor.Principal, actor.Kind, actor.Hash, actor.Organization, method, path, AuditPermissionContract.RawHash(bytes), intent, allowed, phase, root!.From.AddSeconds(ingress.Count + 1)));
+        ingress.Add(new(request, Actor: actor.Principal, actor.Kind, CredentialHash: actor.Hash, actor.Organization, method, path, BodyHash: AuditPermissionContract.RawHash(bytes), IntentHash: intent, allowed, phase, root!.From.AddSeconds(ingress.Count + 1)));
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || actors.Length == 0 || closed || closing) return (403, new { });
@@ -48,12 +48,12 @@ internal sealed partial class InfisicalAuditPermissionFixture
             string role = plan!.Slug;
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
-                if (create) CommitCreation(plan!.PolicyKey, request);
+                if (create) CommitCreation(key: plan!.PolicyKey, request);
                 string old = revision; revision = "policy-2";
-                policy = new(Id(plan!.PolicyKey), revision, principal, actors[0].Kind, Organization, organization ? "" : Id(AuditPermissionPlan.Project),
-                    permission.GetProperty("subject").GetString()!, Fault == "partial" ? [] : selected, Fault == "wrong-condition" ? ["forged-condition"] : names, Fault == "incomplete-policy" ? "" : role, template ? Configuration(body) : "");
+                policy = new(Resource: Id(plan!.PolicyKey), revision, Actor: principal, actors[0].Kind, Organization, Project: organization ? "" : Id(AuditPermissionPlan.Project),
+                    permission.GetProperty("subject").GetString()!, Actions: Fault == "partial" ? [] : selected, Names: Fault == "wrong-condition" ? ["forged-condition"] : names, Role: Fault == "incomplete-policy" ? "" : role, Configuration: template ? Configuration(body) : "");
                 if (template) templateConfiguration = JsonNode.Parse(body.GetRawText())!.AsObject();
-                commits.Add(new(request, old, policy)); if (privilege) assigned = true;
+                commits.Add(new(request, PreviousRevision: old, policy)); if (privilege) assigned = true;
             }
             var result = new JsonObject
             {
@@ -85,7 +85,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
         if (path == "/api/v1/projects")
         {
             if (copied || method != "POST" || body.GetProperty("template").GetString() != plan!.Slug || body.GetProperty("slug").GetString() != plan.CopySlug) return (403, new { });
-            CommitCreation(AuditPermissionPlan.CopyProject, request); CommitCreation(AuditPermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, true));
+            CommitCreation(key: AuditPermissionPlan.CopyProject, request); CommitCreation(AuditPermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, copy: true));
             copied = true; assigned = true;
             copiedConfiguration = (JsonObject)templateConfiguration!.DeepClone();
             if (Fault == "template-configuration") copiedConfiguration["environments"]![0]!["position"] = 2;
@@ -97,8 +97,8 @@ internal sealed partial class InfisicalAuditPermissionFixture
                 Names = policy.Names.ToArray(),
                 Configuration = Configuration(JsonSerializer.SerializeToElement(copiedConfiguration))
             };
-            Record(request, actor, method, path, bytes, AuditPermissionContract.RawHash(bytes), true, "activation");
-            commits.Add(new(request, revision, copiedPolicy));
+            Record(request, actor, method, path, bytes, AuditPermissionContract.RawHash(bytes), allowed: true, "activation");
+            commits.Add(new(request, PreviousRevision: revision, copiedPolicy));
             return (200, new
             {
                 project = new
@@ -121,9 +121,9 @@ internal sealed partial class InfisicalAuditPermissionFixture
         string selected = org ? body.GetProperty("role").GetString()! : body.GetProperty("roles")[0].GetProperty("role").GetString()!;
         if (selected != plan!.Slug) return (403, new { });
         assigned = Fault != "assignment-echo";
-        if (!org && assigned) CommitCreation(AuditPermissionPlan.Assignment, request);
-        Record(request, actor, method, path, bytes, org ? AuditPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), true, "activation");
-        commits.Add(new(request, revision, policy!));
+        if (!org && assigned) CommitCreation(key: AuditPermissionPlan.Assignment, request);
+        Record(request, actor, method, path, bytes, org ? AuditPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), allowed: true, "activation");
+        commits.Add(new(request, PreviousRevision: revision, policy!));
         if (Fault.StartsWith("undecodable-activation-", StringComparison.Ordinal)) return (200, new { });
         return org ? (200, new
         {
@@ -139,7 +139,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
                 updatedAt = "2026-01-01T00:00:00Z"
             }
         }) :
-            (200, new { roles = new[] { Role(Id(plan.ActorMembership(0)), selected) } });
+            (200, new { roles = new[] { Role(membership: Id(plan.ActorMembership(0)), role: selected) } });
     }
     private object Role(string membership, string role) => new
     {

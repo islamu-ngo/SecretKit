@@ -158,7 +158,7 @@ internal static class InfisicalDynamicAlternativeProfileInputs
             case "Kubernetes.static-account" when input.KubernetesStaticAccount is { } p &&
                 p.NameSpace is not null && p.ServiceAccountName is not null && p.Audiences is not null:
                 using (var gateway = p.Gateway is { } g
-                    ? new NativeGatewayOptions(g.GatewayId, g.GatewayPoolId, g.ClearGatewayId, g.ClearGatewayPoolId) : null)
+                    ? new NativeGatewayOptions(g.GatewayId, g.GatewayPoolId, new() { GatewayId = g.ClearGatewayId, GatewayPoolId = g.ClearGatewayPoolId }) : null)
                     return NativeKubernetesDefinitionProfile.ForStaticAccount(p.NameSpace, p.ServiceAccountName,
                         p.Audiences, p.ClusterToken, p.Url, p.Ca, p.Authentication, gateway, p.SslEnabled);
             case "Ldap.static-account" when input.LdapStaticAccount is { } p &&
@@ -202,5 +202,5 @@ internal static class InfisicalDynamicAlternativeProfileInputs
     }
 
     private static NativeTailscaleOptions? Tailscale(DynamicTailscaleOptionsInput? input) => input is { } p
-        ? new(p.Tailnet, p.Tags, p.Description, p.Audience, p.Reusable, p.Preauthorized) : null;
+        ? new(p.Tailnet, p.Tags, p.Description, p.Audience, new() { Reusable = p.Reusable, Preauthorized = p.Preauthorized }) : null;
 }

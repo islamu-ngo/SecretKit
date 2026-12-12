@@ -32,7 +32,14 @@ public sealed class InfisicalProjectTypeGateTests
         await using var provider = new InfisicalProjectTypeFixture();
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
         const string execute = "i.management.ManagementClient.ExecuteAsync";
-        var d = new NativeCaseDefinition(new("Infisical", execute, "factory." + ProjectTypeContract.Operation, "local", boundary),
+        var d = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = execute,
+            Variant = "factory." + ProjectTypeContract.Operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[execute].Member);
         var selected = ManagementClientEffects.Resolve(d);
         await Assert.That(selected?.Key.Operation).IsEqualTo(ProjectTypeContract.Operation);
@@ -53,8 +60,14 @@ public sealed class InfisicalProjectTypeGateTests
     public async Task OriginalGenericReadOnlyLostResponseRemainsGated()
     {
         const string execute = "i.management.ManagementClient.ExecuteAsync";
-        var d = new NativeCaseDefinition(new("Infisical", execute, "factory." + ProjectTypeContract.Operation,
-            "local", "lost-response-no-replay"), InfisicalGovernanceFamilies.Bindings[execute].Member);
+        var d = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = execute,
+            Variant = "factory." + ProjectTypeContract.Operation,
+            Scope = "local",
+            Case = "lost-response-no-replay"
+        }, InfisicalGovernanceFamilies.Bindings[execute].Member);
         await Assert.That(ManagementClientEffects.Resolve(d)).IsNull();
         await Assert.That(ManagementClientEffects.UnavailableReason(d)).IsEqualTo("read-only-factory-has-no-mutation-receipt");
     }
@@ -74,9 +87,15 @@ public sealed class InfisicalProjectTypeGateTests
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
         const string execute = "i.management.ManagementClient.ExecuteAsync";
         var d = generic ?
-            new NativeCaseDefinition(new("Infisical", execute, "factory." + ProjectTypeContract.Operation,
-                "local", "independent-effect"), InfisicalGovernanceFamilies.Bindings[execute].Member) :
-            InfisicalProjectTypeCalibrationTests.Definition("type.CertificateManager", "independent-effect");
+            new NativeCaseDefinition(new()
+            {
+                Provider = "Infisical",
+                Operation = execute,
+                Variant = "factory." + ProjectTypeContract.Operation,
+                Scope = "local",
+                Case = "independent-effect"
+            }, InfisicalGovernanceFamilies.Bindings[execute].Member) :
+            InfisicalProjectTypeCalibrationTests.Definition(variant: "type.CertificateManager", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         var source = provider.Source.CreateClient();
         if (generic)

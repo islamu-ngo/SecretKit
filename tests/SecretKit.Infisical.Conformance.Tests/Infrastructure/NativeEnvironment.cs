@@ -100,7 +100,7 @@ internal sealed class NativeEnvironment : IDisposable
         string organizationId, string? projectId = null) =>
         new(client.Authority, Tokens(role), organizationId, projectId);
     public void ConfirmPrerequisite(string scope, string prerequisite, NativeObservation observation) =>
-        prerequisites.Confirm("Infisical", scope, prerequisite, observation);
+        prerequisites.Confirm(provider: "Infisical", scope, prerequisite, observation);
     public NativePrerequisiteResult[] PrerequisiteResults(IReadOnlyList<NativePrerequisiteKey> expected) =>
         prerequisites.Results(expected);
     public void Dispose()

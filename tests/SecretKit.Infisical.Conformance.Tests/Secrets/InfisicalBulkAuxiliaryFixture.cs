@@ -30,7 +30,7 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
     internal string SecondaryFault { get; set; } = "";
     internal Uri Origin { get; }
     internal InfisicalBulkAuxiliaryFixtureSource Source { get; }
-    internal DateTimeOffset Now => new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    internal DateTimeOffset Now => new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private long sequence;
     internal long Tick() => ++sequence;
     internal List<RequestEvent> Requests { get; } = [];
@@ -43,12 +43,32 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
     internal int ResidualCount { get { lock (Gate) return storage.Count; } }
     internal bool BorrowedPreserved { get { lock (Gate) return borrowed.Count == 1 && borrowed.GetValueOrDefault("outside-root") == "preserved"; } }
 
-    internal sealed record RequestEvent(string Id, string Root, string Method, string Shape,
-        string Project, string Environment, string Folder, NativeIdentityRole Role, int Count);
+    internal sealed record RequestEvent
+    {
+        public required string Id { get; init; }
+        public required string Root { get; init; }
+        public required string Method { get; init; }
+        public required string Shape { get; init; }
+        public required string Project { get; init; }
+        public required string Environment { get; init; }
+        public required string Folder { get; init; }
+        public required NativeIdentityRole Role { get; init; }
+        public required int Count { get; init; }
+    }
     private sealed record StoredMetadata(string Key, byte[] Bytes, bool Encrypted);
-    private sealed record StoredRow(string Key, byte[] Material, byte[] Comment,
-        StoredMetadata[] Metadata, string[] Tags, Dictionary<string, string> Creation,
-        bool? Multiline, byte[]? Reminder, double? Days, int Version);
+    private sealed record StoredRow
+    {
+        public required string Key { get; init; }
+        public required byte[] Material { get; init; }
+        public required byte[] Comment { get; init; }
+        public required StoredMetadata[] Metadata { get; init; }
+        public required string[] Tags { get; init; }
+        public required Dictionary<string, string> Creation { get; init; }
+        public required bool? Multiline { get; init; }
+        public required byte[]? Reminder { get; init; }
+        public required double? Days { get; init; }
+        public required int Version { get; init; }
+    }
 
     internal InfisicalBulkAuxiliaryFixture(string fault = "")
     {
@@ -101,8 +121,18 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
         lock (Gate)
         {
             if (roots.TryGetValue(rootId, out var root))
-                Requests.Add(new(Guid.NewGuid().ToString("D"), root.Id, root.Method, root.Shape,
-                    root.ProjectId, root.Environment, root.Folder, root.Role, 1));
+                Requests.Add(new()
+                {
+                    Id = Guid.NewGuid().ToString("D"),
+                    Root = root.Id,
+                    Method = root.Method,
+                    Shape = root.Shape,
+                    Project = root.ProjectId,
+                    Environment = root.Environment,
+                    Folder = root.Folder,
+                    Role = root.Role,
+                    Count = 1
+                });
         }
     }
     internal void RecordBorrowedDamage()
@@ -124,14 +154,22 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
         Cleanups.Add((root.Id, true));
         return true;
     }
-    private StoredRow Store(BulkAuxiliaryRow row, bool applyFault = false) => new(row.Key,
-        Encrypt(row.Material), Encrypt(row.Comment),
-        row.Metadata.Select(m => new StoredMetadata(m.Key,
-            m.Encrypted && !(applyFault && Fault == "plaintext-storage") ? Encrypt(m.Plaintext) : m.Plaintext.ToArray(),
-            m.Encrypted && !(applyFault && Fault == "plaintext-storage"))).ToArray(),
-        row.TagIds.ToArray(), new(row.CreationMetadata), row.SkipMultilineEncoding,
-        row.ReminderNote is null ? null : Encrypt(row.ReminderNote), row.ReminderRepeatDays, row.Version);
-    private BulkAuxiliaryRow Read(StoredRow row) => new(row.Key, Decrypt(row.Material), Decrypt(row.Comment),
+    private StoredRow Store(BulkAuxiliaryRow row, bool applyFault = false) => new()
+    {
+        Key = row.Key,
+        Material = Encrypt(row.Material),
+        Comment = Encrypt(row.Comment),
+        Metadata = row.Metadata.Select(m => new StoredMetadata(m.Key,
+        m.Encrypted && !(applyFault && Fault == "plaintext-storage") ? Encrypt(m.Plaintext) : m.Plaintext.ToArray(),
+        m.Encrypted && !(applyFault && Fault == "plaintext-storage"))).ToArray(),
+        Tags = row.TagIds.ToArray(),
+        Creation = new(row.CreationMetadata),
+        Multiline = row.SkipMultilineEncoding,
+        Reminder = row.ReminderNote is null ? null : Encrypt(row.ReminderNote),
+        Days = row.ReminderRepeatDays,
+        Version = row.Version
+    };
+    private BulkAuxiliaryRow Read(StoredRow row) => new(row.Key, Material: Decrypt(row.Material), Comment: Decrypt(row.Comment),
         row.Metadata.Select(m => new BulkAuxiliaryMetadata(m.Key,
             m.Encrypted ? Decrypt(m.Bytes) : m.Bytes.ToArray(), m.Encrypted, m.Bytes.ToArray(), m.Encrypted)).ToArray(),
         row.Tags.ToArray(), new(row.Creation), row.Multiline,
@@ -139,9 +177,9 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
     private byte[] Encrypt(byte[] plain)
     {
         byte[] stored = new byte[checked(plain.Length + 28)];
-        RandomNumberGenerator.Fill(stored.AsSpan(0, 12));
+        RandomNumberGenerator.Fill(stored.AsSpan(start: 0, length: 12));
         using var aes = new AesGcm(storageKey, 16);
-        aes.Encrypt(stored.AsSpan(0, 12), plain, stored.AsSpan(28), stored.AsSpan(12, 16));
+        aes.Encrypt(nonce: stored.AsSpan(start: 0, length: 12), plaintext: plain, ciphertext: stored.AsSpan(28), tag: stored.AsSpan(start: 12, length: 16));
         return stored;
     }
     private byte[] Decrypt(byte[] stored)
@@ -149,7 +187,7 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
         if (stored.Length < 28) throw new CryptographicException("invalid-stored-payload");
         byte[] plain = new byte[stored.Length - 28];
         using var aes = new AesGcm(storageKey, 16);
-        aes.Decrypt(stored.AsSpan(0, 12), stored.AsSpan(28), stored.AsSpan(12, 16), plain);
+        aes.Decrypt(nonce: stored.AsSpan(start: 0, length: 12), ciphertext: stored.AsSpan(28), tag: stored.AsSpan(start: 12, length: 16), plain);
         return plain;
     }
     private static void Erase(StoredRow row)
@@ -275,10 +313,18 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
         var actualRole = role == "denied" ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime;
         bool exactPaths = body.GetProperty("secrets").EnumerateArray().All(row =>
             !row.TryGetProperty("secretPath", out var path) || path.GetString() == selectedFolder);
-        Requests.Add(new(Guid.NewGuid().ToString("D"), root.Id, method,
-            exactPaths ? BulkAuxiliaryContract.Shape(inputs, mode) : "foreign-row-path",
-            body.GetProperty("projectId").GetString()!,
-            body.GetProperty("environment").GetString()!, selectedFolder, actualRole, Fault == "replay" ? 2 : 1));
+        Requests.Add(new()
+        {
+            Id = Guid.NewGuid().ToString("D"),
+            Root = root.Id,
+            Method = method,
+            Shape = exactPaths ? BulkAuxiliaryContract.Shape(inputs, mode) : "foreign-row-path",
+            Project = body.GetProperty("projectId").GetString()!,
+            Environment = body.GetProperty("environment").GetString()!,
+            Folder = selectedFolder,
+            Role = actualRole,
+            Count = Fault == "replay" ? 2 : 1
+        });
         if (denied) return (403, new { });
         var owned = storage[selectedFolder];
         if (method == "PATCH" && mode == InfisicalBulkUpdateMode.FailOnNotFound && inputs.Any(i => !owned.ContainsKey(i.Key)))
@@ -299,12 +345,12 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
                 using var before = new RowLease(previous is null ? null : Read(previous));
                 var old = before.Row;
                 var next = new BulkAuxiliaryRow(input.NewName ?? input.Key,
-                    BulkAuxiliaryContract.Bytes(input.Value ?? (old is null ? "" : Encoding.UTF8.GetString(old.Material))),
-                    BulkAuxiliaryContract.Bytes(Fault == "ignored-comment" ? "" :
+                    Material: BulkAuxiliaryContract.Bytes(input.Value ?? (old is null ? "" : Encoding.UTF8.GetString(old.Material))),
+                    Comment: BulkAuxiliaryContract.Bytes(Fault == "ignored-comment" ? "" :
                         input.Comment ?? (old is null ? "" : Encoding.UTF8.GetString(old.Comment))),
                     input.Metadata is null ? CopyMetadata(old?.Metadata ?? []) :
                         input.Metadata.Select(x => new BulkAuxiliaryMetadata(x.Key, BulkAuxiliaryContract.Bytes(x.Value ?? ""),
-                            x.Encrypted, [], false)).ToArray(),
+                            x.Encrypted, [], AuthenticatedDecryption: false)).ToArray(),
                     input.TagIds ?? old?.TagIds.ToArray() ?? [],
                     input.CreationMetadata is null ? new(old?.CreationMetadata ?? []) : new(input.CreationMetadata),
                     input.SkipMultilineEncoding ?? old?.SkipMultilineEncoding ?? false,
@@ -314,7 +360,7 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
                 if (Fault == "retained-reminder" && old is not null)
                     next = next with { ReminderNote = old.ReminderNote?.ToArray(), ReminderRepeatDays = old.ReminderRepeatDays };
                 if (previous is not null) { owned.Remove(input.Key); Erase(previous); }
-                owned[next.Key] = Store(next, true);
+                owned[next.Key] = Store(next, applyFault: true);
                 next.Erase();
                 committed++;
             }
@@ -332,7 +378,7 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
         return (200, new { secrets = results });
     }
     private static BulkAuxiliaryMetadata[] CopyMetadata(BulkAuxiliaryMetadata[] fields) =>
-        fields.Select(m => new BulkAuxiliaryMetadata(m.Key, m.Plaintext.ToArray(), m.Encrypted, [], false)).ToArray();
+        fields.Select(m => new BulkAuxiliaryMetadata(m.Key, m.Plaintext.ToArray(), m.Encrypted, [], AuthenticatedDecryption: false)).ToArray();
     private sealed class RowLease(BulkAuxiliaryRow? row) : IDisposable
     {
         internal BulkAuxiliaryRow? Row => row;
@@ -344,8 +390,8 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
     {
         static string? Text(JsonElement r, string name) =>
             r.TryGetProperty(name, out var v) && v.ValueKind != JsonValueKind.Null ? v.GetString() : null;
-        return new(row.GetProperty("secretKey").GetString()!, Text(row, "secretValue"), Text(row, "newSecretName"),
-            Text(row, "secretComment"),
+        return new(row.GetProperty("secretKey").GetString()!, Value: Text(row, "secretValue"), NewName: Text(row, "newSecretName"),
+            Comment: Text(row, "secretComment"),
             row.TryGetProperty("secretMetadata", out var fields) ? fields.EnumerateArray().Select(m =>
                 new NativeBulkEffects.BulkMetadataInput(m.GetProperty("key").GetString()!, Text(m, "value"),
                     m.TryGetProperty("isEncrypted", out var encrypted) && encrypted.GetBoolean())).ToArray() : null,
@@ -354,10 +400,10 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
             row.TryGetProperty("skipMultilineEncoding", out var multiline) ? multiline.GetBoolean() : null,
             Text(row, "secretReminderNote"),
             row.TryGetProperty("secretReminderRepeatDays", out var days) && days.ValueKind != JsonValueKind.Null ? days.GetDouble() : null,
-            row.TryGetProperty("secretReminderNote", out var note) && note.ValueKind == JsonValueKind.Null,
-            row.TryGetProperty("secretReminderRepeatDays", out var repeat) && repeat.ValueKind == JsonValueKind.Null,
+            ClearReminderNote: row.TryGetProperty("secretReminderNote", out var note) && note.ValueKind == JsonValueKind.Null,
+            ClearReminderRepeatDays: row.TryGetProperty("secretReminderRepeatDays", out var repeat) && repeat.ValueKind == JsonValueKind.Null,
             row.TryGetProperty("metadata", out var creation) ?
-                creation.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!) : null,
+                creation.EnumerateObject().ToDictionary(keySelector: p => p.Name, elementSelector: p => p.Value.GetString()!) : null,
             Text(row, "type") == "personal" ? InfisicalSecretType.Personal : InfisicalSecretType.Shared);
     }
     private static string Query(Uri uri, string key) => uri.Query.TrimStart('?').Split('&')

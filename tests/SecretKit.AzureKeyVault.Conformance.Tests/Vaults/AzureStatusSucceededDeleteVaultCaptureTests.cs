@@ -9,7 +9,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCaptureRetainsActualAppliedStartAndCachedTask()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", statusSucceededDeleteVault: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", statusSucceededDeleteVault: true);
         ConfigureSucceededDelete(f);
         Task? start = null, check = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -46,7 +46,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultRawInstrumentationCannotIssueProfileProof()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded");
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded");
         ConfigureSucceededDelete(f);
         Task? start = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -68,7 +68,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("empty")]
     public async Task StatusSucceededDeleteVaultCaptureCannotInferProfileFromRequestedLabel(string fault)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", statusSucceededDeleteVault: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", statusSucceededDeleteVault: true);
         ConfigureSucceededDelete(f);
         switch (fault)
         {
@@ -98,7 +98,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusSucceededDeleteVaultCaptureRejectsPartialOrRetryFraming(string header)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", statusSucceededDeleteVault: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", statusSucceededDeleteVault: true);
         ConfigureSucceededDelete(f);
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" : header == "Content-Encoding" ? "gzip" : "bytes 0-1/2"));
         Task? start = null;
@@ -112,7 +112,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCaptureForeignHandleDoesNotAcquireCheckSlot()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", statusSucceededDeleteVault: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", statusSucceededDeleteVault: true);
         using var other = new Fixture("DeleteVault");
         ConfigureSucceededDelete(f);
         ConfigureCancellationDelete(other);
@@ -131,7 +131,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCaptureFailedRetentionCannotMintCompletion()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", statusSucceededDeleteVault: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", statusSucceededDeleteVault: true);
         ConfigureSucceededDelete(f);
         Task? start = null, check = null;
         await f.Start(retained: t => start = t);
@@ -149,7 +149,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCaptureSealJoinsRealCredentialDespiteForgedDrain()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", statusSucceededDeleteVault: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", statusSucceededDeleteVault: true);
         ConfigureSucceededDelete(f);
         f.Credential.Block = true;
         using var stop = new CancellationTokenSource();
@@ -179,7 +179,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         Fixture? fixture = null;
         PrivateDeleteSelectedSubstitution? tap = null;
-        using (fixture = new Fixture("DeleteVault", "status.Succeeded", statusSucceededDeleteVault: true,
+        using (fixture = new Fixture(name: "DeleteVault", variant: "status.Succeeded", statusSucceededDeleteVault: true,
             decorate: inner => tap = new(inner, change, () => fixture!.Backend.StartBody)))
         {
             ConfigureSucceededDelete(fixture);

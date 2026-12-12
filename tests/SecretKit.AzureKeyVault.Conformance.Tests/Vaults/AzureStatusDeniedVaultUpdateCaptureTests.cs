@@ -8,11 +8,11 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusDeniedVaultUpdateGenericCaptureCannotGrantQualifiedMembership()
     {
-        using var f = new Fixture("CreateOrUpdateVault", boundary: "denied-authority");
+        using var f = new Fixture(name: "CreateOrUpdateVault", boundary: "denied-authority");
         string body = f.Backend.StartBody;
         f.AsyncStart();
         f.Backend.StartStatus = 201;
-        f.Backend.StartBody = body.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        f.Backend.StartBody = body.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         f.Backend.StatusStatus = 403;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
         Task? start = null, check = null;
@@ -31,7 +31,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(403)]
     public async Task StatusDeniedVaultUpdateOwnsOriginalStartAndDeniedTask(int denied)
     {
-        using var f = new Fixture("CreateOrUpdateVault", boundary: "denied-authority", statusDeniedVaultUpdate: true);
+        using var f = new Fixture(name: "CreateOrUpdateVault", boundary: "denied-authority", statusDeniedVaultUpdate: true);
         f.Backend.StatusStatus = denied;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
         Task? start = null, check = null;
@@ -69,7 +69,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusDeniedVaultUpdateRequiresOriginalQualified201(string fault)
     {
-        using var f = new Fixture("CreateOrUpdateVault", boundary: "denied-authority", statusDeniedVaultUpdate: true);
+        using var f = new Fixture(name: "CreateOrUpdateVault", boundary: "denied-authority", statusDeniedVaultUpdate: true);
         if (fault == "synchronous") f.Backend.StartStatus = 200;
         if (fault == "202") f.Backend.StartStatus = 202;
         if (fault == "empty") f.Backend.StartBody = "";
@@ -101,7 +101,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusDeniedVaultUpdateUnqualifiedPollCannotMintDenial(string fault)
     {
-        using var f = new Fixture("CreateOrUpdateVault", boundary: "denied-authority", statusDeniedVaultUpdate: true);
+        using var f = new Fixture(name: "CreateOrUpdateVault", boundary: "denied-authority", statusDeniedVaultUpdate: true);
         Task? start = null, check = null;
         await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         f.Backend.StatusStatus = fault == "success" ? 200 : 403;

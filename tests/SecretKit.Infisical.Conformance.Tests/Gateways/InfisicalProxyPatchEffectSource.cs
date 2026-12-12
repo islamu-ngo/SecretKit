@@ -20,7 +20,7 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
     internal bool PrivateCopiesDestroyed => sessions.Count == 0 && fixture.PrivateCopiesDestroyed;
     internal readonly List<ProxyPatchFence> Fences = [];
     internal InfisicalLifecycleObservers.Settings Settings => new(new("https://source.invalid/"),
-        "private-source-token", Identity, 15);
+        Token: "private-source-token", Identity, 15);
     internal IProxyPatchObserver CreateObserver() => new InfisicalProxyPatchObserver(
         new InfisicalLifecycleObservers(Settings, this), Identity, ProxyPatchSource.ControlledFixture);
 
@@ -47,7 +47,7 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
                     var role = row["role"]!.GetValue<string>() == "header-rewrite" ?
                         ProxiedServiceCredentialRole.HeaderRewrite : ProxiedServiceCredentialRole.CredentialSubstitution;
                     var surface = Enum.Parse<ProxiedServiceSubstitutionSurface>(
-                        row["substitutionSurfaces"]?[0]?.GetValue<string>() ?? "header", true);
+                        row["substitutionSurfaces"]?[0]?.GetValue<string>() ?? "header", ignoreCase: true);
                     string challenge = Guid.NewGuid().ToString("N");
                     using var allowed = await fixture.SendThroughAsync(fence.ServiceId, challenge, role, surface, new Tokens("runtime-token"), token);
                     using var denied = await fixture.SendThroughAsync(fence.ServiceId, challenge, role, surface, new Tokens("denied-token"), token);
@@ -60,7 +60,7 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
                     wrongChallenge = Guid.NewGuid().ToString("N");
                     if (fixture.Mode != "missing-wrong-field" || fence.Arm.Operation != "Update")
                     {
-                        using var negative = await fixture.SendThroughAsync(fence.ServiceId, wrongChallenge,
+                        using var negative = await fixture.SendThroughAsync(fence.ServiceId, challenge: wrongChallenge,
                             ProxiedServiceCredentialRole.CredentialSubstitution, surface, new Tokens("runtime-token"), token);
                     }
                     break;
@@ -99,9 +99,9 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
         Opens++;
         if (sessions.ContainsKey(attempt.Id)) throw new NativeCaseFailureException("observer-unavailable");
         bool absent = fixture.ServiceCount == 0;
-        var binding = new ProxyPatchBinding(attempt, Guid.NewGuid().ToString("N"),
-            fixture.Mode == "source-foreign" ? "foreign-source" : Identity, "provider-application-clock", "epoch-2040",
-            fixture.Now, fixture.Tick(), absent, true, true, true, true, true, fixture.BorrowedStatePreserved);
+        var binding = new ProxyPatchBinding(attempt, RegistrationId: Guid.NewGuid().ToString("N"),
+            SourceIdentity: fixture.Mode == "source-foreign" ? "foreign-source" : Identity, ClockAuthority: "provider-application-clock", ClockEpoch: "epoch-2040",
+            fixture.Now, fixture.Tick(), RootInitiallyAbsent: absent, OwnedRootCreated: true, IndependentStorageQualified: true, ReferenceValidationQualified: true, RuntimeDeliveryQualified: true, DistinctContrasts: true, fixture.BorrowedStatePreserved);
         sessions.Add(attempt.Id, new(binding));
         return binding;
     }
@@ -112,11 +112,11 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
         var session = Get(binding);
         string? serviceId = command["serviceId"]?.GetValue<string>();
         JsonObject? baseline = serviceId is null ? null : fixture.Storage(serviceId);
-        var arm = new ProxyPatchArm(binding, command["attemptId"]!.GetValue<string>(),
-            Guid.NewGuid().ToString("N"), command["operation"]!.GetValue<string>(),
-            command["variant"]!.GetValue<string>(), command["case"]!.GetValue<string>(),
-            serviceId, fixture.Tick(), fixture.Now, true);
-        session.Arms.Add(arm.AttemptId, new(arm, baseline, Expected(arm, baseline)));
+        var arm = new ProxyPatchArm(binding, AttemptId: command["attemptId"]!.GetValue<string>(),
+            RegistrationId: Guid.NewGuid().ToString("N"), Operation: command["operation"]!.GetValue<string>(),
+            Variant: command["variant"]!.GetValue<string>(), Case: command["case"]!.GetValue<string>(),
+            serviceId, fixture.Tick(), fixture.Now, CaptureArmed: true);
+        session.Arms.Add(arm.AttemptId, new(arm, baseline, expected: Expected(arm, baseline)));
         return arm;
     }
 
@@ -135,11 +135,11 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
         bool validated = noDispatch || selected is { Validated: true } &&
             fixture.Validations.Any(v => v.Sequence > arm.Cursor && v.ServiceId == serviceId &&
                 v.Action == (arm.Operation == "Create" ? "Create" : "Edit"));
-        var fence = new ProxyPatchFence(arm, receipt, selected?.EventId ?? Guid.NewGuid().ToString("N"),
-            selected?.EventId, serviceId, fixture.Tick(), fixture.Now, count,
-            fixture.Commits.Count(c => requests.Any(r => r.EventId == c.RequestEventId)), selected?.Applied ?? false,
-            noDispatch || selected is { Settled: true }, noDispatch || selected is { Settled: true },
-            noDispatch || selected is { NoReplay: true } && count == 1, validated, fixture.PendingActions);
+        var fence = new ProxyPatchFence(arm, receipt, EventId: selected?.EventId ?? Guid.NewGuid().ToString("N"),
+            ProviderRequestId: selected?.EventId, serviceId, fixture.Tick(), fixture.Now, MatchedRequests: count,
+            MatchedCommits: fixture.Commits.Count(c => requests.Any(r => r.EventId == c.RequestEventId)), Applied: selected?.Applied ?? false,
+            OriginalAttemptSettled: noDispatch || selected is { Settled: true }, ExcludesLateCommit: noDispatch || selected is { Settled: true },
+            NoReplay: noDispatch || selected is { NoReplay: true } && count == 1, OriginalReferencesValidated: validated, fixture.PendingActions);
         captured.Fence = fence;
         Fences.Add(fence);
         return fence;
@@ -165,7 +165,7 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
         bool rows = actual is not null && expected is not null && Same(actual, expected);
         bool options = rows;
         bool omitted = patch is null || patch.SuppliedArray || captured.Baseline is not null && actual is not null &&
-            JsonNode.DeepEquals(actual["credentials"], captured.Baseline["credentials"]);
+            JsonNode.DeepEquals(node1: actual["credentials"], node2: captured.Baseline["credentials"]);
         bool removed = !fence.Applied || fence.Arm.Operation == "Create" || patch is null || !patch.SuppliedArray ||
             actual is not null && captured.Baseline is not null &&
             !actual["credentials"]!.AsArray().Any(r => r!["id"]!.GetValue<string>() ==
@@ -198,9 +198,9 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
                 .All(v => v.Action == (fence.Arm.Operation == "Create" ? "Create" : "Edit") &&
                     v.Privilege is "None" or "ReadValue" or "Lease" &&
                     (!v.Accepted || v.Privilege != "Lease" || v.Brokerable && v.Entitled));
-        return LastObservation = new(binding, fence.ServiceId, fence.Arm.AttemptId, Guid.NewGuid().ToString("N"),
-            fixture.Tick(), fixture.Now, true, rows, options, omitted, removed, runtime, wrong,
-            deniedAbsent, authority, fixture.BorrowedStatePreserved);
+        return LastObservation = new(binding, fence.ServiceId, Phase: fence.Arm.AttemptId, EventId: Guid.NewGuid().ToString("N"),
+            fixture.Tick(), fixture.Now, IndependentStorageRead: true, ExactCredentialRowsMatch: rows, SuppliedRowOptionalsMatch: options, OmittedArrayRetained: omitted, RemovedRowAbsent: removed, RuntimeSubstitutionMatches: runtime, WrongValueRejected: wrong,
+            DeniedDeliveryAbsent: deniedAbsent, ReferenceAuthorityMatches: authority, fixture.BorrowedStatePreserved);
     }
 
     private ProxyPatchCleanup Close(ProxyPatchRootAttempt attempt)
@@ -209,21 +209,21 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
         bool settled = session.Arms.Values.All(a => a.Completed && a.Fence is { OriginalAttemptSettled: true, NoReplay: true });
         session.Arms.Clear();
         fixture.DestroyJournalCopies();
-        return new(attempt, true, fixture.ResidualCount == 0, fixture.ReferenceCount == 0,
-            fixture.ServiceCount == 0, fixture.BorrowedStatePreserved, fixture.PrivateCopiesDestroyed,
-            settled, settled && fixture.Mode != "late", sessions.Count, fixture.PendingActions);
+        return new(attempt, Closed: true, OwnedRootRemoved: fixture.ResidualCount == 0, OwnedReferencesRemoved: fixture.ReferenceCount == 0,
+            ServicesAbsent: fixture.ServiceCount == 0, fixture.BorrowedStatePreserved, fixture.PrivateCopiesDestroyed,
+            OriginalAttemptsSettled: settled, LateCreationFenced: settled && fixture.Mode != "late", RemainingRegistrations: sessions.Count, PendingDeliveries: fixture.PendingActions);
     }
 
     internal static bool Same(JsonObject actual, JsonObject expected)
     {
         foreach (string field in new[] { "name", "hostPattern", "isEnabled" })
-            if (!JsonNode.DeepEquals(actual[field], expected[field])) return false;
+            if (!JsonNode.DeepEquals(node1: actual[field], node2: expected[field])) return false;
         var a = actual["credentials"]!.AsArray();
         var e = expected["credentials"]!.AsArray();
         if (a.Count != e.Count) return false;
         for (int i = 0; i < a.Count; i++)
             foreach (string field in InfisicalProxyPatchEffectFixture.OptionalFields.Prepend("role"))
-                if (!JsonNode.DeepEquals(a[i]![field], e[i]![field])) return false;
+                if (!JsonNode.DeepEquals(node1: a[i]![field], node2: e[i]![field])) return false;
         return true;
     }
 
@@ -241,10 +241,10 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
                 ["isEnabled"] = true,
                 ["credentials"] = new JsonArray(
                     arm.Variant == "calibration-seed" ?
-                        Row("header-rewrite", first[0], first[1], "password", "X-First", "First ", "password",
-                            "SK_FIRST", "BASELINE", "header") :
-                        Row("header-rewrite", first[0], header: "X-First", prefix: "First ", purpose: "password"),
-                    Row("credential-substitution", second[0], placeholderKey: "SK_SECOND", surface: "query"))
+                        Row(role: "header-rewrite", key: first[0], dynamic: first[1], field: "password", header: "X-First", prefix: "First ", purpose: "password",
+                            placeholderKey: "SK_FIRST", placeholder: "BASELINE", surface: "header") :
+                        Row(role: "header-rewrite", key: first[0], header: "X-First", prefix: "First ", purpose: "password"),
+                    Row(role: "credential-substitution", key: second[0], placeholderKey: "SK_SECOND", surface: "query"))
             };
         var expected = baseline!.DeepClone().AsObject();
         string v = arm.Variant;
@@ -259,16 +259,16 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
         if (v == "ProxiedServiceUpdate.isEnabled.false") expected["isEnabled"] = false;
         if (v == "ProxiedServiceUpdate.isEnabled.true") expected["isEnabled"] = true;
         if (v is not ("patch.empty" or "credentials.omitted" or "ProxiedServiceUpdate.credentials.omitted"))
-            expected["credentials"] = new JsonArray(Row(substitution ? "credential-substitution" : "header-rewrite",
-                !dynamic && !Omitted("secretKey") ? selected[0] : null,
-                dynamic && !Omitted("dynamicSecretName") ? selected[1] : null,
-                dynamic && !Omitted("dynamicSecretField") ? "password" : null,
-                Omitted("headerName") ? null : "X-Selected",
-                v == "ProxiedServiceCredentialInput.headerPrefix.value" ? "Selected " : null,
-                Omitted("headerPurpose") ? null : v.EndsWith(".Username", StringComparison.Ordinal) ? "username" : "password",
-                substitution && !Omitted("placeholderKey") ? "SK_SELECTED" : null,
-                v == "ProxiedServiceCredentialInput.placeholderValue.value" ? "SK_SELECTED" : null,
-                substitution && !Omitted("substitutionSurfaces") ? surface : null));
+            expected["credentials"] = new JsonArray(Row(role: substitution ? "credential-substitution" : "header-rewrite",
+                key: !dynamic && !Omitted("secretKey") ? selected[0] : null,
+                dynamic: dynamic && !Omitted("dynamicSecretName") ? selected[1] : null,
+                field: dynamic && !Omitted("dynamicSecretField") ? "password" : null,
+                header: Omitted("headerName") ? null : "X-Selected",
+                prefix: v == "ProxiedServiceCredentialInput.headerPrefix.value" ? "Selected " : null,
+                purpose: Omitted("headerPurpose") ? null : v.EndsWith(".Username", StringComparison.Ordinal) ? "username" : "password",
+                placeholderKey: substitution && !Omitted("placeholderKey") ? "SK_SELECTED" : null,
+                placeholder: v == "ProxiedServiceCredentialInput.placeholderValue.value" ? "SK_SELECTED" : null,
+                surface: substitution && !Omitted("substitutionSurfaces") ? surface : null));
         return expected;
     }
 

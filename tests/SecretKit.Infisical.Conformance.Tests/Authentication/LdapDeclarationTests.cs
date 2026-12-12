@@ -10,7 +10,7 @@ public sealed class LdapDeclarationTests
     private const string Deployment = "ldap-declaration-fixture";
     private const string RootNonce = "fixture-root";
     private static readonly InfisicalLifecycleObservers.Settings Channel =
-        new(new("https://directory-observer.invalid/"), "fixture-channel", "fixture-ldap-source", 15);
+        new(new("https://directory-observer.invalid/"), Token: "fixture-channel", Identity: "fixture-ldap-source", 15);
     private static readonly JsonSerializerOptions Json = new(InfisicalLifecycleFamilies.Options)
     { IgnoreReadOnlyProperties = false };
 
@@ -30,11 +30,27 @@ public sealed class LdapDeclarationTests
     {
         string release = await ManagementRelease();
         string operationId = "i.management." + operation;
-        var row = new NativeCaseDefinition(new("Infisical", operationId, variant, "local", "independent-effect"),
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operationId,
+            Variant = variant,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalIdentityFamilies.Bindings[operationId].Member);
-        var scope = new NativeProviderScope(declaration == "other-scope" ? "other" : row.Key.Scope, "Infisical",
-            declaration == "other-deployment" ? "other" : Deployment, declaration == "stale" ? "v0.166.3" : release,
-            "runtime", "observer", "setup", "denied", "administrative");
+        var scope = new NativeProviderScope
+        {
+            Label = declaration == "other-scope" ? "other" : row.Key.Scope,
+            Provider = "Infisical",
+            Deployment = declaration == "other-deployment" ? "other" : Deployment,
+            ApiVersion = declaration == "stale" ? "v0.166.3" : release,
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         using var provider = new ProviderTripwire();
         using var observer = new LostOpen();
         using var environment = NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
@@ -148,7 +164,7 @@ public sealed class LdapDeclarationTests
                     nonce = body.RootElement.GetProperty("nonce").GetString(),
                     observerIdentity = Channel.Identity,
                     observedAt = DateTimeOffset.UtcNow,
-                    facts = new LdapDirectoryCleanup(original, true, true, true, true, true, true, 0, 0)
+                    facts = new LdapDirectoryCleanup(original, Closed: true, OwnedRootRemoved: true, UnrelatedRootsPreserved: true, CredentialsDestroyed: true, MutationSettled: true, LateCreationFenced: true, RemainingRegistrations: 0, PendingDeliveries: 0)
                 }, options: Json)
             };
         }

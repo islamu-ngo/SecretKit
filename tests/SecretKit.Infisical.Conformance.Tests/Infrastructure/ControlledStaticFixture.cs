@@ -14,7 +14,7 @@ internal static class ControlledStaticFixture
     };
 
     internal static StaticFixtureInput Fixture(params StaticSeed[] seeds) =>
-        new("project", "env", EnvironmentId, "/owned", seeds, StaticApiRevision.SecretsV4FoldersV2);
+        new(ProjectId: "project", Environment: "env", EnvironmentId, OwnedNamespace: "/owned", seeds, StaticApiRevision.SecretsV4FoldersV2);
 
     internal static JsonNode Node<T>(T input) => JsonSerializer.SerializeToNode(input, InputOptions)!;
 

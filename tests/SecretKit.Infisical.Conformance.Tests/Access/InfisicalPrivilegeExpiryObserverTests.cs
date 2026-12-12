@@ -14,12 +14,12 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
+        new(new("https://observer.invalid/owned/"), Token: "service-token", Identity: "independent-service", 30);
     private static readonly DateTimeOffset Clock = DateTimeOffset.UnixEpoch.AddDays(1);
     private static PrivilegeExpiryIntent Intent(string? existing = "privilege", string duration = "1m") =>
-        new(new("attempt", "case", "operation", PrivilegeExpiryVersion.ProjectV2,
-            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment", "organization", "project",
-            "project-slug", "identity", "membership", "privilege-slug", existing,
+        new(new(Id: "attempt", CaseIdentity: "case", Operation: "operation", PrivilegeExpiryVersion.ProjectV2,
+            ProviderVersion: NativeEnvironment.AdmittedManagementRelease, DeploymentId: "fixture-deployment", OrganizationId: "organization", ProjectId: "project",
+            ProjectSlug: "project-slug", IdentityId: "identity", MembershipId: "membership", PrivilegeSlug: "privilege-slug", ExistingPrivilegeId: existing,
             PrivilegeExpirySource.ControlledFixture), duration, 10);
 
     private static int Seconds(string duration) => duration switch
@@ -374,7 +374,7 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
         // This is a local infrastructure seam only. The parent must supply the
         // actual pre-dispatch receipt before constructing this evidence.
         var binding = new PrivilegeExpiryFence(arm, null, PrivilegeExpiryDisposition.NotDispatched,
-            arm.Intent.Attempt.ExistingPrivilegeId, arm.Intent.Attempt.PrivilegeSlug, arm.Cursor + 1, true);
+            PrivilegeId: arm.Intent.Attempt.ExistingPrivilegeId, arm.Intent.Attempt.PrivilegeSlug, arm.Cursor + 1, ExcludesLateCommit: true);
         await observer.ObserveAsync(binding, PrivilegeExpiryPhase.BeforeActivation, Sample, CancellationToken.None);
         await observer.CloseAsync(arm.Intent.Attempt, CancellationToken.None);
         await Assert.That(service.Registered).IsFalse();
@@ -426,17 +426,17 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
     [Arguments("close")]
     public async Task EveryEvidenceFieldIncludingNestedFieldsIsRequired(string route)
     {
-        PrivilegeExpiryArm arm = new(Intent(), "registration", Settings.Identity, "fixture-clock", "epoch",
-            Clock, Clock.AddSeconds(10), Clock.AddSeconds(70), 1, true);
+        PrivilegeExpiryArm arm = new(Intent(), RegistrationId: "registration", SourceIdentity: Settings.Identity, ClockAuthority: "fixture-clock", ClockEpoch: "epoch",
+            ArmedAt: Clock, StartsAt: Clock.AddSeconds(10), EndsAt: Clock.AddSeconds(70), 1, CaptureArmed: true);
         PrivilegeExpiryFence fence = new(arm, "provider-request", PrivilegeExpiryDisposition.Applied,
-            "privilege", "privilege-slug", 2, true);
+            PrivilegeId: "privilege", PrivilegeSlug: "privilege-slug", 2, ExcludesLateCommit: true);
         object evidence = route switch
         {
             "arm" => arm,
             "complete" => fence,
             "open" or "close-window" => new PrivilegeExpiryWindow(fence, PrivilegeExpiryPhase.BeforeActivation,
-                "window", "event", 3, Clock, Clock, true, true),
-            _ => new PrivilegeExpiryCleanup(Intent().Attempt, true, true, true, true, 0, 0)
+                WindowId: "window", EventId: "event", 3, OpenedAt: Clock, ClosedAt: Clock, Authoritative: true, EventObserved: true),
+            _ => new PrivilegeExpiryCleanup(Intent().Attempt, Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, RemainingRegistrations: 0, PendingDeliveries: 0)
         };
         foreach (string[] path in FieldPaths(JsonSerializer.SerializeToNode(evidence, Json)!.AsObject(), []))
         {
@@ -629,7 +629,7 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
         var observer = service.CreateObserver();
         var arm = await observer.ArmAsync(Intent(), CancellationToken.None);
         var binding = new PrivilegeExpiryFence(arm, null, PrivilegeExpiryDisposition.NotDispatched,
-            arm.Intent.Attempt.ExistingPrivilegeId, arm.Intent.Attempt.PrivilegeSlug, 2, true);
+            PrivilegeId: arm.Intent.Attempt.ExistingPrivilegeId, arm.Intent.Attempt.PrivilegeSlug, 2, ExcludesLateCommit: true);
         binding = mode switch
         {
             "request" => binding with { ProviderRequestId = "request" },
@@ -814,16 +814,16 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
                 case "arm":
                     var intent = body["intent"]!.Deserialize<PrivilegeExpiryIntent>(Json)!;
                     Registered = true;
-                    arm = new(intent, "registration", Settings.Identity, "fixture-clock", "epoch",
-                        Clock, Clock.AddSeconds(intent.ActivationLeadSeconds),
-                        Clock.AddSeconds(intent.ActivationLeadSeconds + Seconds(intent.RelativeDuration)), 1, true);
+                    arm = new(intent, RegistrationId: "registration", SourceIdentity: Settings.Identity, ClockAuthority: "fixture-clock", ClockEpoch: "epoch",
+                        ArmedAt: Clock, StartsAt: Clock.AddSeconds(intent.ActivationLeadSeconds),
+                        EndsAt: Clock.AddSeconds(intent.ActivationLeadSeconds + Seconds(intent.RelativeDuration)), 1, CaptureArmed: true);
                     evidence = arm;
                     break;
                 case "complete":
                     await Assert.That(body["arm"]!.Deserialize<PrivilegeExpiryArm>(Json)).IsEqualTo(arm);
                     evidence = new PrivilegeExpiryFence(arm!, "provider-request", Disposition,
-                        arm!.Intent.Attempt.ExistingPrivilegeId ?? (Disposition == PrivilegeExpiryDisposition.Applied ? "created" : null),
-                        arm.Intent.Attempt.PrivilegeSlug, sequence, true);
+                        PrivilegeId: arm!.Intent.Attempt.ExistingPrivilegeId ?? (Disposition == PrivilegeExpiryDisposition.Applied ? "created" : null),
+                        arm.Intent.Attempt.PrivilegeSlug, sequence, ExcludesLateCommit: true);
                     break;
                 case "open":
                     var binding = body["binding"]!.Deserialize<PrivilegeExpiryFence>(Json)!;
@@ -836,7 +836,7 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
                         _ => arm!.ArmedAt
                     };
                     WindowOpen = true;
-                    window = new(binding, phase, "window-" + phase, "event-" + phase, ++sequence, Time, Time, true, true);
+                    window = new(binding, phase, WindowId: "window-" + phase, EventId: "event-" + phase, ++sequence, OpenedAt: Time, ClosedAt: Time, Authoritative: true, EventObserved: true);
                     evidence = window;
                     break;
                 case "close-window":
@@ -849,7 +849,7 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
                     Registered = false;
                     WindowOpen = false;
                     evidence = new PrivilegeExpiryCleanup(body["attempt"]!.Deserialize<PrivilegeExpiryAttempt>(Json)!,
-                        true, true, true, true, 0, 0);
+                        Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, RemainingRegistrations: 0, PendingDeliveries: 0);
                     break;
                 default: throw new InvalidOperationException("unexpected-route");
             }

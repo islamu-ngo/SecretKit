@@ -14,9 +14,9 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
 {
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal static DynamicPermissionAuthorities Authorities { get; } =
-        new("20000000-0000-0000-0000-000000000001", "20000000-0000-0000-0000-000000000002",
-            "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
-            "20000000-0000-0000-0000-000000000005");
+        new(Setup: "20000000-0000-0000-0000-000000000001", Runtime: "20000000-0000-0000-0000-000000000002",
+            Denied: "20000000-0000-0000-0000-000000000003", Administrative: "20000000-0000-0000-0000-000000000004",
+            Observer: "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
     private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<DynamicPermissionJournal, DynamicPermissionWriter> writers = [];
@@ -40,7 +40,14 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
     private readonly List<DynamicPermissionSigned<DynamicPermissionLease>> leases = [];
     private readonly HashSet<Guid> bootstrapped = [], measured = [];
     private sealed record StoredDefinition(DynamicPermissionRow Row, DynamicPermissionSqlProfile Sql, int Ttl, int Version);
-    private sealed record Policy(string Subject, string[] Actions, string Environment, string Path, string Principal);
+    private sealed record Policy
+    {
+        public required string Subject { get; init; }
+        public required string[] Actions { get; init; }
+        public required string Environment { get; init; }
+        public required string Path { get; init; }
+        public required string Principal { get; init; }
+    }
     private DynamicPermissionRoot? root;
     private DynamicPermissionIssued? issued;
     private Policy? policy, template, copy;
@@ -71,7 +78,7 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
         Fault = fault; borrowed = Borrowed(); backend = new(fault);
         foreach (var journal in Enum.GetValues<DynamicPermissionJournal>().Where(j => j != DynamicPermissionJournal.Backend))
             writers.Add(journal, new(journal, journal + "-writer"));
-        Profile = new("controlled-dynamic", "controlled-epoch", "controlled-v1",
+        Profile = new(Deployment: "controlled-dynamic", Epoch: "controlled-epoch", Revision: "controlled-v1",
             writers.Values.Select(w => w.Pin).Append(backend.Pin).ToArray());
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
@@ -80,7 +87,7 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal DynamicPermissionInput Input(DynamicPermissionAction action) =>
-        new(new(new("https://dynamic-source.invalid/"), "coordinator-token", "dynamic-coordinator", 30),
+        new(new(new("https://dynamic-source.invalid/"), Token: "coordinator-token", Identity: "dynamic-coordinator", 30),
             "dynamic-capability", Profile, action, 30);
     internal NativeEnvironment Environment(DynamicPermissionAction action = DynamicPermissionAction.Read)
     {
@@ -119,17 +126,17 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
         }, DynamicPermissionContract.Options));
     }
     internal DynamicPermissionRoot Root(string operation, DynamicPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization,
-            operation, DynamicPermissionContract.Variant(operation, action), boundary, "local", "dynamic-coordinator",
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization,
+            operation, Variant: DynamicPermissionContract.Variant(operation, action), boundary, Scope: "local", Source: "dynamic-coordinator",
             DynamicPermissionSourceKind.ControlledFixture, action, Authorities, Profile);
     private DynamicPermissionSigned<T> Sign<T>(DynamicPermissionJournal journal, string selectedWindow, T value) =>
         writers[journal].Sign(root!, selectedWindow, value);
     private DynamicPermissionBorrowed[] Borrowed() => hostTokens.Select(p =>
-        new DynamicPermissionBorrowed("host-token", p.Key, DynamicPermissionContract.Hash(p.Value))).ToArray();
+        new DynamicPermissionBorrowed(Kind: "host-token", Id: p.Key, Revision: DynamicPermissionContract.Hash(p.Value))).ToArray();
     private void Enroll(string kind, string id)
     {
         DynamicPermissionContract.Require(root is not null && !closed);
-        var entry = new DynamicPermissionResource(kind, id, root!.Id, root.Nonce);
+        var entry = new DynamicPermissionResource(kind, id, Root: root!.Id, root.Nonce);
         DynamicPermissionContract.Require(!enrolled.Any(e => e.Kind == kind && e.Id == id) &&
             !borrowed.Any(e => e.Kind == kind && e.Id == id));
         enrolled.Add(entry);
@@ -156,19 +163,19 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
                     foreach (string boundary in principal == Authorities.Runtime ? new[] { "selected", "project", "environment", "path" } : ["selected"])
                     {
                         bool outside = boundary == "project", copiedProject = phase == "copy";
-                        rows.Add(new("d" + rows.Count, outside ? control : copiedProject ? copyProject : project,
-                            outside ? "outside" + selected.Id : copiedProject ? copySlug : slug,
-                            boundary == "environment" ? "outside" : "witness", boundary == "path" ? "/outside" : "/",
-                            Guid.NewGuid(), Guid.NewGuid(), phase, principal, boundary, action));
+                        rows.Add(new(Name: "d" + rows.Count, Project: outside ? control : copiedProject ? copyProject : project,
+                            Slug: outside ? "outside" + selected.Id : copiedProject ? copySlug : slug,
+                            Environment: boundary == "environment" ? "outside" : "witness", Path: boundary == "path" ? "/outside" : "/",
+                            Folder: Guid.NewGuid(), Definition: Guid.NewGuid(), Window: phase, principal, Control: boundary, action));
                     }
-        issued = new(project, slug, control, copyProject, copySlug, Guid.NewGuid().ToString(), "role" + selected.Id,
-            Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), revision, backend.ProtectedHash, rows.ToArray(),
-            new(NativeSqlEngine.Postgres, "controlled.invalid", 5432, "root",
-                Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), "controlled", "CREATE {{username}}", "DROP {{username}}"));
-        foreach (string id in new[] { project, control, copyProject }) Enroll("project", id);
-        foreach (var row in rows) { Enroll("definition", row.Definition.ToString()); Enroll("folder", row.Folder.ToString()); }
-        Enroll("policy", issued.PolicyId); Enroll("template", issued.TemplateId);
-        Enroll("membership", issued.Membership); Enroll("sql-root", selected.Id); Enroll("issuer-work", selected.Id);
+        issued = new(project, slug, ControlProject: control, copyProject, copySlug, PolicyId: Guid.NewGuid().ToString(), PolicySlug: "role" + selected.Id,
+            Membership: Guid.NewGuid().ToString(), TemplateId: Guid.NewGuid().ToString(), BaselineRevision: revision, backend.ProtectedHash, rows.ToArray(),
+            new(NativeSqlEngine.Postgres, "controlled.invalid", 5432, Username: "root",
+                Password: Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Database: "controlled", Creation: "CREATE {{username}}", Revocation: "DROP {{username}}"));
+        foreach (string id in new[] { project, control, copyProject }) Enroll(kind: "project", id);
+        foreach (var row in rows) { Enroll(kind: "definition", id: row.Definition.ToString()); Enroll(kind: "folder", id: row.Folder.ToString()); }
+        Enroll(kind: "policy", id: issued.PolicyId); Enroll(kind: "template", id: issued.TemplateId);
+        Enroll(kind: "membership", id: issued.Membership); Enroll(kind: "sql-root", selected.Id); Enroll(kind: "issuer-work", selected.Id);
         // Complete plan, including future copying and issuer work, precedes Open.
         if (!selected.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal))
         {
@@ -180,7 +187,14 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
                 3 => "delete-root-credential",
                 _ => "lease"
             };
-            policy = new("dynamic-secrets", [baseline], "witness", "/", Authorities.Runtime);
+            policy = new()
+            {
+                Subject = "dynamic-secrets",
+                Actions = [baseline],
+                Environment = "witness",
+                Path = "/",
+                Principal = Authorities.Runtime
+            };
             if (selected.Operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal)) template = policy;
         }
         assigned = !selected.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal);
@@ -231,9 +245,9 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
             }
             bool observe = step is DynamicPermissionStep.ObserveBefore or DynamicPermissionStep.ObserveAfter;
             string selectedWindow = step == DynamicPermissionStep.Settle ? "original" : "after";
-            var owner = new DynamicPermissionOwner(step, true, true, true,
-                step is DynamicPermissionStep.Settle or DynamicPermissionStep.Close, 0, closed ? 0 : 1,
-                step == DynamicPermissionStep.Open ? issued : null, enrolled.ToArray(), resources.Values.ToArray(), Borrowed());
+            var owner = new DynamicPermissionOwner(step, CollisionChecked: true, PreEnrolled: true, Exclusive: true,
+                Terminal: step is DynamicPermissionStep.Settle or DynamicPermissionStep.Close, Pending: 0, Registrations: closed ? 0 : 1,
+                step == DynamicPermissionStep.Open ? issued : null, Enrolled: enrolled.ToArray(), Remaining: resources.Values.ToArray(), Borrowed());
             var packet = new DynamicPermissionPacket(Sign(DynamicPermissionJournal.Ownership, step.ToString(), owner),
                 observe ? ingress.Where(i => i.Payload.Header.Window == (step == DynamicPermissionStep.ObserveBefore ? "before" : "after")).ToArray() :
                     step == DynamicPermissionStep.Settle ? ingress.Where(i => i.Payload.Header.Window == "original").ToArray() : [],
@@ -249,17 +263,17 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
                     DynamicPermissionJournal.Resources, DynamicPermissionJournal.Issuance }.Select(j =>
                 {
                     var content = DynamicPermissionContract.Contents(packet, j);
-                    return Sign(j, step.ToString(), new DynamicPermissionSeal(content.Hash, content.Headers.Length, true, 0));
+                    return Sign(j, step.ToString(), new DynamicPermissionSeal(content.Hash, content.Headers.Length, Terminal: true, 0));
                 }).ToArray()
             };
         }
     }
     private void Bootstrap(DynamicPermissionRow row)
     {
-        Create("folder", row.Folder.ToString());
+        Create(kind: "folder", id: row.Folder.ToString());
         if (row.Action == DynamicPermissionAction.Create) return;
-        Create("definition", row.Definition.ToString());
-        definitions.Add(row.Definition, new(row, issued!.Sql, 300, 1));
+        Create(kind: "definition", id: row.Definition.ToString());
+        definitions.Add(row.Definition, new(row, issued!.Sql, Ttl: 300, Version: 1));
     }
     private void ClearActions() { decisions.Clear(); changes.Clear(); leases.Clear(); bootstrapped.Clear(); measured.Clear(); }
     internal DynamicPermissionSigned<DynamicPermissionSql> Measure(DynamicPermissionRoot selected, Guid lease,
@@ -294,12 +308,12 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
             byte[] intent = JsonSerializer.SerializeToUtf8Bytes(new object?[] { null, body });
             try
             {
-                Ingress(request, principal, bearer, method, uri.AbsolutePath, bytes,
-                DynamicPermissionContract.RawHash(intent), null, false, true, "after");
+                Ingress(request, principal, bearer, method, path: uri.AbsolutePath, bytes,
+                DynamicPermissionContract.RawHash(intent), null, bootstrap: false, allowed: true, "after");
             }
             finally { CryptographicOperations.ZeroMemory(intent); }
-            commits.Add(Sign(DynamicPermissionJournal.Policy, "after", new DynamicPermissionCommit(request, issued.Membership,
-                "unassigned", "assigned", assigned ? PolicyHash(policy) : "empty", Authorities.Runtime, issued.Project, revision)));
+            commits.Add(Sign(DynamicPermissionJournal.Policy, "after", new DynamicPermissionCommit(request, Resource: issued.Membership,
+                PreviousRevision: "unassigned", Revision: "assigned", PolicyHash: assigned ? PolicyHash(policy) : "empty", Principal: Authorities.Runtime, issued.Project, SourceRevision: revision)));
             return (200, new
             {
                 identityMembership = new
@@ -330,7 +344,7 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
             finally { CryptographicOperations.ZeroMemory(intent); }
         }
         bool authorized = principal == Authorities.Administrative;
-        Ingress(requestId, principal, bearer, method, uri.AbsolutePath, bytes, intentHash, null, false, authorized, "original");
+        Ingress(request: requestId, principal, bearer, method, path: uri.AbsolutePath, bytes, intentHash, null, bootstrap: false, allowed: authorized, "original");
         if (!authorized) return (403, new { });
         var permissions = isTemplate ? body.GetProperty("roles")[0].GetProperty("permissions") : body.GetProperty("permissions");
         string selectedPrincipal = isTemplate ? body.GetProperty("identities")[0].GetProperty("identityId").GetString()! :
@@ -344,9 +358,9 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
             if (isTemplate) { template = stored; templateRevision = "policy-2"; }
             else { policy = stored; policyRevision = "policy-2"; }
             string previous = revision; revision = "policy-2";
-            commits.Add(Sign(DynamicPermissionJournal.Policy, "original", new DynamicPermissionCommit(requestId,
-                isTemplate ? issued.TemplateId : issued.PolicyId, previous, revision, PolicyHash(stored),
-                selectedPrincipal, issued.Project, null)));
+            commits.Add(Sign(DynamicPermissionJournal.Policy, "original", new DynamicPermissionCommit(Request: requestId,
+                Resource: isTemplate ? issued.TemplateId : issued.PolicyId, PreviousRevision: previous, revision, PolicyHash: PolicyHash(stored),
+                Principal: selectedPrincipal, issued.Project, null)));
         }
         // Echo only acknowledges metadata; decisions read persisted policy above.
         var row = new JsonObject
@@ -377,13 +391,13 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
             body.GetProperty("slug").GetString() != issued.CopySlug) return (403, new { });
         copied = true; copy = Fault == "template-echo" ? null : template with { Actions = template.Actions.ToArray() };
         copyRevision = templateRevision;
-        Create("project", issued.CopyProject);
+        Create(kind: "project", id: issued.CopyProject);
         foreach (var row in issued.Rows.Where(r => r.Window == "copy" && r.Control != "project")) Bootstrap(row);
         string request = Guid.NewGuid().ToString("N");
-        Ingress(request, principal, bearer, "POST", "/api/v1/projects", bytes, DynamicPermissionContract.RawHash(bytes),
-            null, false, true, "after");
-        commits.Add(Sign(DynamicPermissionJournal.Policy, "after", new DynamicPermissionCommit(request, issued.CopyProject,
-            "absent", "copied", copy is null ? "empty" : PolicyHash(copy), template.Principal, issued.CopyProject, revision)));
+        Ingress(request, principal, bearer, method: "POST", path: "/api/v1/projects", bytes, DynamicPermissionContract.RawHash(bytes),
+            null, bootstrap: false, allowed: true, "after");
+        commits.Add(Sign(DynamicPermissionJournal.Policy, "after", new DynamicPermissionCommit(request, Resource: issued.CopyProject,
+            PreviousRevision: "absent", Revision: "copied", PolicyHash: copy is null ? "empty" : PolicyHash(copy), template.Principal, Project: issued.CopyProject, SourceRevision: revision)));
         return (200, new
         {
             project = new
@@ -404,8 +418,8 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
     private void Ingress(string request, string principal, string bearer, string method, string path, byte[] body,
         string intent, Guid? definition, bool bootstrap, bool allowed, string selectedWindow) =>
         ingress.Add(Sign(DynamicPermissionJournal.Ingress, selectedWindow, new DynamicPermissionIngress(request,
-            principal, DynamicPermissionContract.Hash(bearer), method, path, DynamicPermissionContract.RawHash(body),
-            intent, definition, bootstrap, allowed)));
+            principal, TokenHash: DynamicPermissionContract.Hash(bearer), method, path, BodyHash: DynamicPermissionContract.RawHash(body),
+            IntentHash: intent, definition, bootstrap, Authorized: allowed)));
     private (int, object) Dynamic(string method, Uri uri, string principal, string bearer, JsonElement body, byte[] bytes)
     {
         if (window is not ("before" or "after") || principal == "unknown") return (403, new { });
@@ -413,7 +427,7 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
         if (method == "GET")
         {
             var query = uri.Query.TrimStart('?').Split('&').Select(s => s.Split('=', 2))
-                .ToDictionary(s => s[0], s => Uri.UnescapeDataString(s[1]));
+                .ToDictionary(keySelector: s => s[0], elementSelector: s => Uri.UnescapeDataString(s[1]));
             name = Uri.UnescapeDataString(uri.Segments.Last()); slug = query["projectSlug"];
             environment = query["environmentSlug"]; path = query["path"];
         }
@@ -433,7 +447,7 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
         {
             bool accepted = method == "GET" && !measured.Contains(row.Definition) &&
                 bootstrapped.Add(row.Definition) && definitions.ContainsKey(row.Definition);
-            Ingress(request, principal, bearer, method, uri.AbsolutePath, bytes, "", row.Definition, true, accepted, window);
+            Ingress(request, principal, bearer, method, path: uri.AbsolutePath, bytes, "", row.Definition, bootstrap: true, allowed: accepted, window);
             return accepted ? (200, new { dynamicSecret = Definition(definitions[row.Definition]) }) : (403, new { });
         }
         DynamicPermissionAction action = method switch
@@ -462,9 +476,9 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
         if (Fault == "scope-leak" && revision == "policy-2" && principal == Authorities.Runtime &&
             effective is not null && effective.Actions.Contains(wire)) allowed = true;
         string journalPrincipal = Fault == "wrong-principal" && allowed && principal == Authorities.Runtime ? Authorities.Observer : principal;
-        Ingress(request, journalPrincipal, bearer, method, uri.AbsolutePath, bytes, "", row.Definition, false, allowed, window);
-        var decision = Sign(DynamicPermissionJournal.Policy, window, new DynamicPermissionDecision(request, journalPrincipal,
-            DynamicPermissionContract.Hash(bearer), row.Project, row.Definition, revision, action, allowed));
+        Ingress(request, principal: journalPrincipal, bearer, method, path: uri.AbsolutePath, bytes, "", row.Definition, bootstrap: false, allowed, window);
+        var decision = Sign(DynamicPermissionJournal.Policy, window, new DynamicPermissionDecision(request, Principal: journalPrincipal,
+            TokenHash: DynamicPermissionContract.Hash(bearer), row.Project, row.Definition, revision, action, allowed));
         decisions.Add(decision);
         var previous = State(row.Definition);
         object result = new { };
@@ -481,8 +495,8 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
                         inputs.GetProperty("port").GetInt32(), inputs.GetProperty("username").GetString()!, inputs.GetProperty("password").GetString()!,
                         inputs.GetProperty("database").GetString()!, inputs.GetProperty("creationStatement").GetString()!,
                         inputs.GetProperty("revocationStatement").GetString()!);
-                    Create("definition", row.Definition.ToString());
-                    definitions.Add(row.Definition, new(row, sql, 300, 1));
+                    Create(kind: "definition", id: row.Definition.ToString());
+                    definitions.Add(row.Definition, new(row, sql, Ttl: 300, Version: 1));
                     result = new { dynamicSecret = Definition(definitions[row.Definition]) }; break;
                 case DynamicPermissionAction.Edit:
                     DynamicPermissionContract.Require(body.GetProperty("data").GetProperty("defaultTTL").GetString() == "240s");
@@ -498,11 +512,11 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
                     string material = DynamicPermissionContract.MaterialHash(username, password);
                     // Issuer work was pre-enrolled at Reserve. Each concrete result is
                     // enrolled under the same transaction lock BEFORE material creation.
-                    Enroll("lease", lease.ToString()); Enroll("credential", material);
-                    Create("lease", lease.ToString()); Create("credential", material);
-                    backend.Issue(lease, material, principal, row.Project);
+                    Enroll(kind: "lease", id: lease.ToString()); Enroll(kind: "credential", id: material);
+                    Create(kind: "lease", id: lease.ToString()); Create(kind: "credential", id: material);
+                    backend.Issue(lease, hash: material, principal, row.Project);
                     leases.Add(Sign(DynamicPermissionJournal.Issuance, window, new DynamicPermissionLease(request,
-                        decision.Payload.Header.Event, principal, row.Project, row.Definition, revision, lease, material)));
+                        Decision: decision.Payload.Header.Event, principal, row.Project, row.Definition, revision, lease, material)));
                     DateTimeOffset now = DateTimeOffset.UtcNow;
                     result = new
                     {
@@ -522,16 +536,21 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
                     break;
             }
         }
-        changes.Add(Sign(DynamicPermissionJournal.Resources, window, new DynamicPermissionChange(request, previous, State(row.Definition))));
+        changes.Add(Sign(DynamicPermissionJournal.Resources, window, new DynamicPermissionChange(request, Before: previous, After: State(row.Definition))));
         return (allowed ? 200 : 403, result);
     }
     private static Policy ParsePolicy(JsonElement permissions, string principal)
     {
         DynamicPermissionContract.Require(permissions.GetArrayLength() == 1);
         var p = permissions[0]; var action = p.GetProperty("action"); var conditions = p.GetProperty("conditions");
-        return new(p.GetProperty("subject").GetString()!,
-            action.ValueKind == JsonValueKind.Array ? action.EnumerateArray().Select(a => a.GetString()!).ToArray() : [action.GetString()!],
-            conditions.GetProperty("environment").GetString()!, conditions.GetProperty("secretPath").GetString()!, principal);
+        return new()
+        {
+            Subject = p.GetProperty("subject").GetString()!,
+            Actions = action.ValueKind == JsonValueKind.Array ? action.EnumerateArray().Select(a => a.GetString()!).ToArray() : [action.GetString()!],
+            Environment = conditions.GetProperty("environment").GetString()!,
+            Path = conditions.GetProperty("secretPath").GetString()!,
+            Principal = principal
+        };
     }
     private static string PolicyHash(Policy p) => p.Actions.Length == 1 ?
         DynamicPermissionContract.Hash(new[] { p.Subject, p.Actions[0], p.Environment, p.Path }) : "partial";
@@ -539,16 +558,16 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
     {
         var result = new List<DynamicPermissionPolicyState>();
         if (policy is not null && resources.ContainsKey("project/" + issued!.Project))
-            result.Add(new(issued!.PolicyId, policy.Principal, issued.Project, policyRevision, PolicyHash(policy)));
+            result.Add(new(Resource: issued!.PolicyId, policy.Principal, issued.Project, Revision: policyRevision, PolicyHash: PolicyHash(policy)));
         if (template is not null && (resources.ContainsKey("template/" + issued!.TemplateId) || closed && Fault == "policy-cleanup"))
-            result.Add(new(issued!.TemplateId, template.Principal, issued.Project, templateRevision, PolicyHash(template)));
-        if (copy is not null) result.Add(new(issued!.CopyProject, copy.Principal, issued.CopyProject, copyRevision, PolicyHash(copy)));
+            result.Add(new(Resource: issued!.TemplateId, template.Principal, issued.Project, Revision: templateRevision, PolicyHash: PolicyHash(template)));
+        if (copy is not null) result.Add(new(Resource: issued!.CopyProject, copy.Principal, Project: issued.CopyProject, Revision: copyRevision, PolicyHash: PolicyHash(copy)));
         if (closed && Fault == "policy-cleanup" && policy is not null)
-            result.Add(new(issued!.PolicyId, policy.Principal, issued.Project, policyRevision, PolicyHash(policy)));
+            result.Add(new(Resource: issued!.PolicyId, policy.Principal, issued.Project, Revision: policyRevision, PolicyHash: PolicyHash(policy)));
         return result.OrderBy(p => p.Resource).ToArray();
     }
-    private DynamicPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, false, 0, "");
-    private static DynamicPermissionState State(StoredDefinition value) => new(value.Row.Definition, true, value.Version,
+    private DynamicPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, Exists: false, 0, "");
+    private static DynamicPermissionState State(StoredDefinition value) => new(value.Row.Definition, Exists: true, value.Version,
         DynamicPermissionContract.Hash(new { Sql = value.Sql, Ttl = value.Ttl }));
     private static object Definition(StoredDefinition value) => new
     {

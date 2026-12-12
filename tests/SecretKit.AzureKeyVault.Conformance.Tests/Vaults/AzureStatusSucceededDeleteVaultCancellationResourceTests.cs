@@ -17,7 +17,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     public async Task StatusSucceededDeleteVaultCancellationResourceProofRequiresActualPhaseAndReadTask(string phaseName)
     {
         var phase = Enum.Parse<R.StatusSucceededDeleteVaultCancellationReadPhase>(phaseName);
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary");
         ConfigureSucceededCancellationResource(f, phase);
         var binding = SucceededCancellationResourceBinding(f, phase);
         var window = f.Collector.ArmStatusSucceededDeleteVaultCancellation(binding, SucceededCancellationResourceBaseline(), phase);
@@ -39,7 +39,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationRawResourceWindowCannotMintProfileProof()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary");
         ConfigureSucceededCancellationResource(f, R.StatusSucceededDeleteVaultCancellationReadPhase.BaselineActive);
         var window = f.Collector.Arm(f.Binding);
         var task = f.Collector.CollectAsync(window, f.Binding).AsTask();
@@ -54,7 +54,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("contradictory")]
     public async Task StatusSucceededDeleteVaultCancellationResourceAbsenceRequiresNativeErrorAgreement(string fault)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary");
         ConfigureSucceededCancellationResource(f, R.StatusSucceededDeleteVaultCancellationReadPhase.SelectedActive);
         f.Body = fault switch
         {
@@ -80,7 +80,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("network")]
     public async Task StatusSucceededDeleteVaultCancellationResourceBaselineCannotProjectMissingOrForeignFields(string field)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary");
         ConfigureSucceededCancellationResource(f, R.StatusSucceededDeleteVaultCancellationReadPhase.BaselineActive);
         var body = JsonNode.Parse(f.Body)!;
         switch (field)
@@ -108,7 +108,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("protection")]
     public async Task StatusSucceededDeleteVaultCancellationResourceDeletedCounterpartRequiresOriginalOwnership(string field)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary");
         ConfigureSucceededCancellationResource(f, R.StatusSucceededDeleteVaultCancellationReadPhase.SelectedDeleted);
         var body = JsonNode.Parse(f.Body)!;
         switch (field)
@@ -129,12 +129,12 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     }
 
     private static VaultAdministrationEffects.Configuration SucceededCancellationResourceBaseline() =>
-        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, true, false, 7, true, []);
+        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, Rbac: true, PurgeProtection: false, 7, PublicNetworkAccess: true, []);
 
     private static ManagementOperationNativeCapture.Binding SucceededCancellationResourceBinding(Fixture f,
         R.StatusSucceededDeleteVaultCancellationReadPhase phase) => phase is R.StatusSucceededDeleteVaultCancellationReadPhase.BaselineDeleted or
             R.StatusSucceededDeleteVaultCancellationReadPhase.SelectedDeleted
-        ? f.Binding with { Resource = new DeletedVaultScope(((VaultScope)f.Binding.Resource).ResourceGroup.Subscription, "eastus", "resource-vault") }
+        ? f.Binding with { Resource = new DeletedVaultScope(((VaultScope)f.Binding.Resource).ResourceGroup.Subscription, location: "eastus", vaultName: "resource-vault") }
         : f.Binding;
 
     private static void ConfigureSucceededCancellationResource(Fixture f, R.StatusSucceededDeleteVaultCancellationReadPhase phase)

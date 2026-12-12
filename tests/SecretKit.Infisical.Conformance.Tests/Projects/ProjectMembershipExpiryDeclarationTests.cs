@@ -20,11 +20,20 @@ public sealed partial class InfisicalProjectFamilyTests
     public async Task NativeProjectMembershipExpiryRequiresDeclaredManagementScopeBeforeSetup(bool user, string declaration)
     {
         string release = await ExpiryManagementRelease();
-        var row = Definition(user ? "ProjectMembershipOperations.UpdateProjectMembershipRoles" :
-            "MembershipOperations.AddProjectGroup.Selection", "roles.relative-time");
-        var scope = new NativeProviderScope(declaration == "other-scope" ? "other" : row.Key.Scope, "Infisical",
-            declaration == "other-deployment" ? "other" : ProjectExpiryDeployment,
-            declaration == "stale" ? "v0.166.3" : release, "runtime", "observer", "setup", "denied", "administrative");
+        var row = Definition(operation: user ? "ProjectMembershipOperations.UpdateProjectMembershipRoles" :
+            "MembershipOperations.AddProjectGroup.Selection", variant: "roles.relative-time");
+        var scope = new NativeProviderScope
+        {
+            Label = declaration == "other-scope" ? "other" : row.Key.Scope,
+            Provider = "Infisical",
+            Deployment = declaration == "other-deployment" ? "other" : ProjectExpiryDeployment,
+            ApiVersion = declaration == "stale" ? "v0.166.3" : release,
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         var clock = new AuthorizationClock();
         await using var backend = new Backend("temporal-good", clock);
         using var observer = new LostProjectArm(backend);
@@ -89,7 +98,7 @@ public sealed partial class InfisicalProjectFamilyTests
                 ProjectsAtArm = backend.ProjectCount;
                 throw new HttpRequestException("fixture-lost-arm-reply");
             }
-            if (path != "/membership-expiry/close" || Armed is null || !JsonNode.DeepEquals(original, body["attempt"]))
+            if (path != "/membership-expiry/close" || Armed is null || !JsonNode.DeepEquals(node1: original, node2: body["attempt"]))
                 return new(HttpStatusCode.BadRequest);
 
             var attempt = body["attempt"].Deserialize<MembershipExpiryAttempt>(ExpiryJson)!;
@@ -102,7 +111,7 @@ public sealed partial class InfisicalProjectFamilyTests
                     nonce = body["nonce"]!.GetValue<string>(),
                     observerIdentity = ExpiryChannel.Identity,
                     observedAt = DateTimeOffset.UtcNow,
-                    facts = new MembershipExpiryCleanup(attempt, true, true, true, true, 0, 0)
+                    facts = new MembershipExpiryCleanup(attempt, Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, RemainingRegistrations: 0, PendingDeliveries: 0)
                 }, options: ExpiryJson)
             };
         }

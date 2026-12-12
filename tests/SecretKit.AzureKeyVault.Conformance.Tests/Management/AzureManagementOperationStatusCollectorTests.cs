@@ -30,8 +30,8 @@ public sealed class AzureManagementOperationStatusCollectorTests
         "/providers/Microsoft.KeyVault/locations/eastus/operations/" + OperationId;
     private const string StatusUri = Origin + OperationPath + "?api-version=2026-02-01";
     private const string Protected = "private-status-material";
-    private static readonly DateTimeOffset Now = new(2026, 10, 15, 0, 0, 0, TimeSpan.Zero);
-    private static readonly C.Limits Limits = new(65536, 8192, 512, TimeSpan.FromSeconds(20));
+    private static readonly DateTimeOffset Now = new(year: 2026, month: 10, day: 15, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
+    private static readonly C.Limits Limits = new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20));
 
     [Test]
     [Arguments("CreateOrUpdateVault", true)]
@@ -122,7 +122,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
     [Arguments("new-state", "Unknown")]
     public async Task SelectedResourceTargetReadsOnlyNativeProvisioningStatus(string state, string expected)
     {
-        using var f = new Fixture("CreateOrUpdateNotification", "status.Succeeded");
+        using var f = new Fixture(operation: "CreateOrUpdateNotification", variant: "status.Succeeded");
         var target = await f.Target();
         f.ReadState.Body = NotificationBody(state);
         var result = await f.Read(target);
@@ -148,11 +148,11 @@ public sealed class AzureManagementOperationStatusCollectorTests
         string body = NotificationBody("Succeeded");
         f.ReadState.Body = fault switch
         {
-            "id" => body.Replace(Notification, Notification + "-foreign", StringComparison.Ordinal),
-            "name" => body.Replace("\"name\":\"status-notification\"", "\"name\":\"foreign\"", StringComparison.Ordinal),
-            "type" => body.Replace("Microsoft.EventGrid/eventSubscriptions", "Microsoft.KeyVault/vaults", StringComparison.Ordinal),
-            "topic" => body.Replace("\"topic\":\"" + Vault + "\"", "\"topic\":\"/foreign\"", StringComparison.Ordinal),
-            "missing-state" => body.Replace("\"provisioningState\":\"Succeeded\"", "\"unrelated\":\"Succeeded\"", StringComparison.Ordinal),
+            "id" => body.Replace(oldValue: Notification, newValue: Notification + "-foreign", StringComparison.Ordinal),
+            "name" => body.Replace(oldValue: "\"name\":\"status-notification\"", newValue: "\"name\":\"foreign\"", StringComparison.Ordinal),
+            "type" => body.Replace(oldValue: "Microsoft.EventGrid/eventSubscriptions", newValue: "Microsoft.KeyVault/vaults", StringComparison.Ordinal),
+            "topic" => body.Replace(oldValue: "\"topic\":\"" + Vault + "\"", newValue: "\"topic\":\"/foreign\"", StringComparison.Ordinal),
+            "missing-state" => body.Replace(oldValue: "\"provisioningState\":\"Succeeded\"", newValue: "\"unrelated\":\"Succeeded\"", StringComparison.Ordinal),
             _ => body.Insert(1, "\"status\":\"Succeeded\",")
         };
         var result = await f.Read(target);
@@ -206,7 +206,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
     {
         using var f = new Fixture();
         f.StartState.Headers.Clear();
-        string uri = StatusUri.Replace("/operations/", "/operationResults/", StringComparison.Ordinal);
+        string uri = StatusUri.Replace(oldValue: "/operations/", newValue: "/operationResults/", StringComparison.Ordinal);
         f.StartState.Headers.Add(("Location", uri));
         var target = await f.Target();
         f.ReadState.Body = """{"status":"Succeeded"}""";
@@ -238,7 +238,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
             "selector-variant" => f.Binding with { Selector = f.Binding.Selector with { Variant = "status.Failed" } },
             "selector-case" => f.Binding with { Selector = f.Binding.Selector with { Case = "foreign-case" } },
             "lease" => f.Binding with { LeaseId = Guid.NewGuid() },
-            "resource" => f.Binding with { Resource = new DeletedVaultScope(new(Guid.Parse(Subscription)), "eastus", "foreign-vault") },
+            "resource" => f.Binding with { Resource = new DeletedVaultScope(new(Guid.Parse(Subscription)), location: "eastus", vaultName: "foreign-vault") },
             "operation" => f.Binding with { Operation = ManagementMutation.DeleteVault },
             "location" => f.Binding with { Location = "westus" },
             _ => f.Binding with { ApiRevision = "2022-04-01" }
@@ -268,8 +268,8 @@ public sealed class AzureManagementOperationStatusCollectorTests
             field == "dispatch" ? Guid.NewGuid() : target.StartDispatch,
             field == "kind" ? Capture.StatusTargetKind.SelectedResource : target.Kind,
             field == "hostile-uri" ? new Uri("https://foreign.invalid/" + Protected) : target.TargetUri,
-            field == "target-hash" ? new string('0', 64) : target.TargetSha256,
-            field == "response-hash" ? new string('0', 64) : target.StartResponseSha256);
+            targetSha256: field == "target-hash" ? new string('0', 64) : target.TargetSha256,
+            startResponseSha256: field == "response-hash" ? new string('0', 64) : target.StartResponseSha256);
         await Assert.That(() => f.Collector.Arm(copy, copy.Binding)).Throws<InvalidOperationException>();
         await Assert.That(f.Reader.Requests.Count).IsEqualTo(0);
     }
@@ -479,16 +479,16 @@ public sealed class AzureManagementOperationStatusCollectorTests
         using var f = new Fixture();
         string uri = fault switch
         {
-            "http" => StatusUri.Replace("https:", "http:", StringComparison.Ordinal),
-            "host" => StatusUri.Replace("management.azure.com", "foreign.invalid", StringComparison.Ordinal),
-            "port" => StatusUri.Replace("management.azure.com", "management.azure.com:444", StringComparison.Ordinal),
-            "userinfo" => StatusUri.Replace("https://", "https://private@", StringComparison.Ordinal),
+            "http" => StatusUri.Replace(oldValue: "https:", newValue: "http:", StringComparison.Ordinal),
+            "host" => StatusUri.Replace(oldValue: "management.azure.com", newValue: "foreign.invalid", StringComparison.Ordinal),
+            "port" => StatusUri.Replace(oldValue: "management.azure.com", newValue: "management.azure.com:444", StringComparison.Ordinal),
+            "userinfo" => StatusUri.Replace(oldValue: "https://", newValue: "https://private@", StringComparison.Ordinal),
             "fragment" => StatusUri + "#private",
-            "revision" => StatusUri.Replace("2026-02-01", "2022-04-01", StringComparison.Ordinal),
+            "revision" => StatusUri.Replace(oldValue: "2026-02-01", newValue: "2022-04-01", StringComparison.Ordinal),
             "query" => StatusUri + "&private=material",
-            "subscription" => StatusUri.Replace(Subscription, Tenant, StringComparison.Ordinal),
-            "location" => StatusUri.Replace("eastus", "westus", StringComparison.Ordinal),
-            _ => StatusUri.Replace(OperationId, "not-an-operation", StringComparison.Ordinal)
+            "subscription" => StatusUri.Replace(oldValue: Subscription, newValue: Tenant, StringComparison.Ordinal),
+            "location" => StatusUri.Replace(oldValue: "eastus", newValue: "westus", StringComparison.Ordinal),
+            _ => StatusUri.Replace(oldValue: OperationId, newValue: "not-an-operation", StringComparison.Ordinal)
         };
         f.StartState.Headers.Clear();
         f.StartState.Headers.Add(("Location", uri));
@@ -525,9 +525,9 @@ public sealed class AzureManagementOperationStatusCollectorTests
         if (fault == "depth") f.ReadState.Body = new string('[', 18) + "0" + new string(']', 18);
         if (fault == "header-length") f.ReadState.Headers.Add(("x-private", new string('x', 4097)));
         if (fault == "header-count")
-            f.ReadState.Headers.AddRange(Enumerable.Range(0, 33).Select(i => ("x-private-" + i, "v")));
+            f.ReadState.Headers.AddRange(Enumerable.Range(start: 0, count: 33).Select(i => ("x-private-" + i, "v")));
         if (fault == "header-total")
-            f.ReadState.Headers.AddRange(Enumerable.Range(0, 5).Select(i => ("x-private-" + i, new string('x', 4000))));
+            f.ReadState.Headers.AddRange(Enumerable.Range(start: 0, count: 5).Select(i => ("x-private-" + i, new string('x', 4000))));
         if (fault == "declared-overflow") f.ReadState.DeclaredLength = "65537";
         if (fault == "declared-negative") f.ReadState.DeclaredLength = "-1";
         if (fault == "declared-invalid") f.ReadState.DeclaredLength = "invalid";
@@ -560,8 +560,8 @@ public sealed class AzureManagementOperationStatusCollectorTests
             var request = f.Reader.LastRequest!;
             if (fault == "method") request.Method = RequestMethod.Post;
             else if (fault == "body") request.Content = RequestContent.Create(Encoding.UTF8.GetBytes(Protected));
-            else if (fault == "headers") request.Headers.SetValue("x-private", new string('x', 4097));
-            else if (fault == "host") request.Headers.SetValue("Host", "foreign.invalid");
+            else if (fault == "headers") request.Headers.SetValue(name: "x-private", value: new string('x', 4097));
+            else if (fault == "host") request.Headers.SetValue(name: "Host", value: "foreign.invalid");
             else request.Uri.Reset(new Uri(fault == "query" ? StatusUri + "&private=material" : "https://foreign.invalid/private"));
         };
         var result = await f.Read(target);
@@ -904,7 +904,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
             var vault = new VaultScope(new(new(Guid.Parse(Subscription)), "status-group"), "status-vault");
             ManagementScope resource = mutation switch
             {
-                ManagementMutation.PurgeDeletedVault => new DeletedVaultScope(vault.ResourceGroup.Subscription, "eastus", vault.VaultName),
+                ManagementMutation.PurgeDeletedVault => new DeletedVaultScope(vault.ResourceGroup.Subscription, location: "eastus", vault.VaultName),
                 ManagementMutation.UpdatePrivateConnection or ManagementMutation.DeletePrivateConnection => new PrivateConnectionScope(vault, "status-connection"),
                 ManagementMutation.DeleteRoleAssignment => new RoleAssignmentScope(vault, Guid.Parse(Assignment)),
                 ManagementMutation.CreateOrUpdateNotification or ManagementMutation.UpdateNotification or
@@ -912,9 +912,9 @@ public sealed class AzureManagementOperationStatusCollectorTests
                 _ => vault
             };
             string revision = resource is NotificationScope ? "2025-02-15" : resource is RoleAssignmentScope ? "2022-04-01" : "2026-02-01";
-            Binding = new(new(Guid.NewGuid(), "controlled-native-case", ManagementOperationEffects.Members[0].Operation,
-                variant ?? "operation." + operation, "selected-contract"), Guid.NewGuid(), resource, mutation, "eastus", revision);
-            Input = new(null!, null!, Guid.Parse(Subscription), "status-group", "eastus", Guid.Parse(Tenant),
+            Binding = new(new(Guid.NewGuid(), Scope: "controlled-native-case", ManagementOperationEffects.Members[0].Operation,
+                Variant: variant ?? "operation." + operation, Case: "selected-contract"), Guid.NewGuid(), resource, mutation, Location: "eastus", ApiRevision: revision);
+            Input = new(null!, null!, Guid.Parse(Subscription), ResourceGroup: "status-group", Location: "eastus", Guid.Parse(Tenant),
                 VaultSku.Standard, 7, mutation, "https://delivery.invalid/" + Protected, Guid.Parse(Assignment));
             StartState.Status = mutation switch
             {
@@ -1044,8 +1044,8 @@ public sealed class AzureManagementOperationStatusCollectorTests
         {
             http = new(new Handler(async (request, token) =>
             {
-                Requests.Add(new(request.Method.Method, request.RequestUri!.AbsoluteUri,
-                    request.Headers.Authorization?.ToString(), request.Content is null ? null : await request.Content.ReadAsStringAsync(token)));
+                Requests.Add(new(request.Method.Method, Uri: request.RequestUri!.AbsoluteUri,
+                    Authorization: request.Headers.Authorization?.ToString(), Body: request.Content is null ? null : await request.Content.ReadAsStringAsync(token)));
                 using var registration = token.Register(() => CancellationObserved.TrySetResult());
                 SendEntered.TrySetResult();
                 if (state.Barrier == "send")
@@ -1060,8 +1060,8 @@ public sealed class AzureManagementOperationStatusCollectorTests
                 };
                 response.Content.Headers.ContentType = new(state.ContentType);
                 if (state.DeclaredLength is not null)
-                    response.Content.Headers.TryAddWithoutValidation("Content-Length", state.DeclaredLength);
-                response.Headers.TryAddWithoutValidation("x-ms-request-id", "native-status-read");
+                    response.Content.Headers.TryAddWithoutValidation(name: "Content-Length", value: state.DeclaredLength);
+                response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: "native-status-read");
                 foreach (var (name, value) in state.Headers)
                     if (name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase)) response.Content.Headers.TryAddWithoutValidation(name, value);
                     else response.Headers.TryAddWithoutValidation(name, value);
@@ -1108,7 +1108,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
 
     private sealed class ReadStream(byte[] bytes, Backend backend, bool barrier, CancellationToken actualToken) : Stream
     {
-        private readonly MemoryStream input = new(bytes, false);
+        private readonly MemoryStream input = new(bytes, writable: false);
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
@@ -1120,7 +1120,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer, out var segment) && segment.Array is { } storage)

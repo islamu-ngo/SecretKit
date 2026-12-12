@@ -24,7 +24,7 @@ public sealed class InfisicalSettingsPermissionEffectTests
     public async Task ConfiguredEditRetainsEveryOriginalGenericFactoryLabel(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalSettingsPermissionFixture();
-        var result = await RunAsync(provider, operation, SettingsPermissionContract.Variant((SettingsPermissionAction)action), boundary, true);
+        var result = await RunAsync(provider, operation, variant: SettingsPermissionContract.Variant((SettingsPermissionAction)action), boundary, generic: true);
         await Assert.That(result.Passed).IsEqualTo(SettingsPermissionContract.Gate(SettingsPermissionContract.Scope(operation), (SettingsPermissionAction)action) is null).Because(result.ReasonCode + ";" + provider.Progress);
         await Assert.That(result.Variant).IsEqualTo("factory." + operation); await Clean(provider);
     }
@@ -40,7 +40,7 @@ public sealed class InfisicalSettingsPermissionEffectTests
     public async Task IndependentEffectsAndCleanupRejectActualAdversarialFailures(string operation, string fault, bool generic)
     {
         await using var provider = new InfisicalSettingsPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.Settings.edit", "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: "permission.Settings.edit", boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse().Because(fault + ";" + provider.Progress);
         await Assert.That(provider.Closes).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change") await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
@@ -55,7 +55,7 @@ public sealed class InfisicalSettingsPermissionEffectTests
     public async Task TemplateCopyNeedsActualConfigurationAndCanonicalNativeBindings(string operation, string fault)
     {
         await using var provider = new InfisicalSettingsPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.Settings.edit", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.Settings.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse(); await Clean(provider);
     }
     [Test]
@@ -63,7 +63,7 @@ public sealed class InfisicalSettingsPermissionEffectTests
     {
         string operation = SettingsPermissionContract.Operations.Single(o => o.EndsWith(".CreateProjectRole", StringComparison.Ordinal));
         await using var provider = new InfisicalSettingsPermissionFixture("assignment-echo");
-        var result = await RunAsync(provider, operation, "permission.Settings.edit", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.Settings.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse(); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, int Outcome)> Lost() =>
@@ -81,13 +81,13 @@ public sealed class InfisicalSettingsPermissionEffectTests
         try
         {
             var trial = await SettingsPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await SettingsPermissionEffects.WitnessAsync(env, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await SettingsPermissionEffects.WitnessAsync(env, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             var receipt = await SettingsPermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome);
             await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();
             await Assert.That(receipt.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await SettingsPermissionEffects.WitnessAsync(env, trial, true, deadline.Token);
+            if (outcome == 0) await SettingsPermissionEffects.WitnessAsync(env, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1); await Clean(provider);
@@ -98,8 +98,14 @@ public sealed class InfisicalSettingsPermissionEffectTests
         using var env = provider.Environment(operation, InfisicalSettingsPermissionGateTests.Action(variant), configured);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var selected = InfisicalSettingsPermissionGateTests.Definition(operation, variant, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalSettingsPermissionGateTests.Execute,
-            "factory." + operation, "local", boundary), InfisicalGovernanceFamilies.Bindings[InfisicalSettingsPermissionGateTests.Execute].Member) : selected;
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalSettingsPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        }, InfisicalGovernanceFamilies.Bindings[InfisicalSettingsPermissionGateTests.Execute].Member) : selected;
         var registry = new NativeCaseRegistry(); registry.Add(new(definition, async (probe, token) =>
         {
             probe.Contract(SettingsPermissionContract.Owns(selected), NativeFailure.ContractMismatch);

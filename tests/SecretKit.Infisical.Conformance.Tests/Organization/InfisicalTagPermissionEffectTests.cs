@@ -35,8 +35,8 @@ public sealed class InfisicalTagPermissionEffectTests
     public async Task IndependentProviderPolicyJournalBackendAndCleanupFaultsFail(string operation, string fault)
     {
         await using var fixture = new InfisicalTagPermissionFixture(fault);
-        var result = await RunAsync(fixture, operation, TagPermissionContract.Variant(operation, TagPermissionAction.Edit),
-            "independent-effect");
+        var result = await RunAsync(fixture, operation, variant: TagPermissionContract.Variant(operation, TagPermissionAction.Edit),
+            boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Opens).IsEqualTo(fault == "collision" ? 0 : 1);
         await Assert.That(fixture.Closes).IsEqualTo(1);
@@ -74,7 +74,7 @@ public sealed class InfisicalTagPermissionEffectTests
         try
         {
             var trial = await TagPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await TagPermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token);
+            await TagPermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
             var receipt = await TagPermissionEffects.DispatchAsync(env, root, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
@@ -83,7 +83,7 @@ public sealed class InfisicalTagPermissionEffectTests
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             await Assert.That(receipt.Cancelled).IsTrue();
             if (fault == "lost-nonapplied")
-                await TagPermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+                await TagPermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(fixture.Originals).IsEqualTo(1);
@@ -95,7 +95,14 @@ public sealed class InfisicalTagPermissionEffectTests
         foreach (var pair in InfisicalPermissionFamilies.Bindings.Concat(InfisicalProjectFamilies.Bindings))
             foreach (string variant in pair.Value.Variants)
             {
-                var d = new NativeCaseDefinition(new("Infisical", pair.Key, variant, "local", "independent-effect"), pair.Value.Member);
+                var d = new NativeCaseDefinition(new()
+                {
+                    Provider = "Infisical",
+                    Operation = pair.Key,
+                    Variant = variant,
+                    Scope = "local",
+                    Case = "independent-effect"
+                }, pair.Value.Member);
                 bool expected = TagPermissionContract.Operations.Contains(pair.Key) &&
                     Enum.GetValues<TagPermissionAction>().Any(a => TagPermissionContract.Variant(pair.Key, a) == variant);
                 await Assert.That(TagPermissionContract.Owns(d)).IsEqualTo(expected);

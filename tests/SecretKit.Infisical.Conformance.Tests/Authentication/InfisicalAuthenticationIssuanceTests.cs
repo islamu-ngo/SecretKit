@@ -75,7 +75,7 @@ public sealed class InfisicalAuthenticationIssuanceTests
     {
         await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = fault };
         string? observed = null;
-        try { await ExerciseAsync(fixture, fixture.Root(), false); }
+        try { await ExerciseAsync(fixture, fixture.Root(), proof: false); }
         catch (NativeCaseFailureException error) { observed = error.Message; }
         await Assert.That(observed).IsEqualTo(reason);
         await Assert.That(fixture.FaultReached).IsTrue();
@@ -93,7 +93,7 @@ public sealed class InfisicalAuthenticationIssuanceTests
     {
         await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = fault };
         string? reason = null;
-        try { await ExerciseAsync(fixture, fixture.Root(), false); }
+        try { await ExerciseAsync(fixture, fixture.Root(), proof: false); }
         catch (NativeCaseFailureException error) { reason = error.Message; }
         await Assert.That(reason).IsEqualTo("cleanup-incomplete");
         await Assert.That(fixture.FaultReached).IsTrue();
@@ -191,7 +191,7 @@ public sealed class InfisicalAuthenticationIssuanceTests
         await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = fault };
         var root = fixture.Root();
         string? reason = null;
-        try { await ExerciseAsync(fixture, root, false); }
+        try { await ExerciseAsync(fixture, root, proof: false); }
         catch (NativeCaseFailureException error) { reason = error.Message; }
         await Assert.That(reason).IsEqualTo("cleanup-incomplete");
         await Assert.That(fixture.FaultReached).IsTrue();
@@ -218,7 +218,7 @@ public sealed class InfisicalAuthenticationIssuanceTests
             else fixture.RecordBorrowedDamage();
         };
         string? reason = null;
-        try { await ExerciseAsync(fixture, fixture.Root(), false); }
+        try { await ExerciseAsync(fixture, fixture.Root(), proof: false); }
         catch (NativeCaseFailureException error) { reason = error.Message; }
         await Assert.That(reason).IsEqualTo("cleanup-incomplete");
         await Assert.That(fixture.Recoveries).IsEqualTo(1);
@@ -241,7 +241,7 @@ public sealed class InfisicalAuthenticationIssuanceTests
     {
         await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = fault };
         string? reason = null;
-        try { await ExerciseAsync(fixture, fixture.Root(), false); }
+        try { await ExerciseAsync(fixture, fixture.Root(), proof: false); }
         catch (NativeCaseFailureException error) { reason = error.Message; }
         await Assert.That(reason).IsEqualTo("cleanup-incomplete");
         await Assert.That(fixture.FaultReached).IsTrue();
@@ -322,7 +322,7 @@ public sealed class InfisicalAuthenticationIssuanceTests
         await using (var lost = new InfisicalAuthenticationIssuanceFixture { Fault = "lost-release" })
         {
             string? reason = null;
-            try { await ExerciseAsync(lost, lost.Root(), false); }
+            try { await ExerciseAsync(lost, lost.Root(), proof: false); }
             catch (NativeCaseFailureException error) { reason = error.Message; }
             await Assert.That(reason).IsEqualTo("cleanup-incomplete");
             await Assert.That(lost.FaultReached).IsTrue();
@@ -338,17 +338,17 @@ public sealed class InfisicalAuthenticationIssuanceTests
     {
         using var client = new HttpClient(fixture.Transport, disposeHandler: false);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://issuance.invalid/authentication-issuance/step");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "private-channel");
+        request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "private-channel");
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
-            writer.WriteString("nonce", Guid.NewGuid().ToString("N"));
+            writer.WriteString(propertyName: "nonce", value: Guid.NewGuid().ToString("N"));
             writer.WritePropertyName("root");
             JsonSerializer.Serialize(writer, root, AuthenticationIssuanceContract.Options);
             writer.WriteNumber("step", (int)step);
-            if (recoverEvent is not null) writer.WriteString("recoverEvent", recoverEvent);
-            if (censusHash is not null) writer.WriteString("censusHash", censusHash);
+            if (recoverEvent is not null) writer.WriteString(propertyName: "recoverEvent", value: recoverEvent);
+            if (censusHash is not null) writer.WriteString(propertyName: "censusHash", value: censusHash);
             writer.WriteEndObject();
         }
         request.Content = new StringContent(Encoding.UTF8.GetString(stream.ToArray()), Encoding.UTF8, "application/json");
@@ -359,7 +359,7 @@ public sealed class InfisicalAuthenticationIssuanceTests
     [Test]
     public async Task RetainedInventoryKeepsTwentyOnePairsAndAllOneHundredFiveBoundaries()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using var document = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         var definitions = document.RootElement.GetProperty("operations").EnumerateArray().Where(o =>
@@ -367,7 +367,14 @@ public sealed class InfisicalAuthenticationIssuanceTests
                 InfisicalProofAuthenticationEffects.Operation).SelectMany(o =>
                 o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                     o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                        new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
+                        new()
+                        {
+                            Provider = "Infisical",
+                            Operation = o.GetProperty("id").GetString()!,
+                            Variant = v.GetString()!,
+                            Scope = "local",
+                            Case = c.GetString()!
+                        },
                         o.GetProperty("member").GetString()!)))).ToArray();
         await Assert.That(definitions.Length).IsEqualTo(105);
         await Assert.That(definitions.Select(d => (d.Key.Operation, d.Key.Variant)).Distinct().Count()).IsEqualTo(21);
@@ -445,21 +452,21 @@ public sealed class InfisicalAuthenticationIssuanceTests
         string? slug = variant == "organizationSlug.value" ? "owned" : null;
         return variant switch
         {
-            "proof.AliCloud" => InfisicalLoginProof.AliCloud(identity, credential, credential, credential,
-                "2026-10-14T00:00:00Z", "2015-04-01", slug),
-            "proof.Aws.method-omitted" => InfisicalLoginProof.Aws(identity, credential, credential, null, slug),
-            "proof.Aws.method-value" => InfisicalLoginProof.Aws(identity, credential, credential, "POST", slug),
+            "proof.AliCloud" => InfisicalLoginProof.AliCloud(identity, accessKeyId: credential, signature: credential, signatureNonce: credential,
+                timestamp: "2026-10-14T00:00:00Z", version: "2015-04-01", organizationSlug: slug),
+            "proof.Aws.method-omitted" => InfisicalLoginProof.Aws(identity, iamRequestBody: credential, iamRequestHeaders: credential, null, organizationSlug: slug),
+            "proof.Aws.method-value" => InfisicalLoginProof.Aws(identity, iamRequestBody: credential, iamRequestHeaders: credential, iamHttpRequestMethod: "POST", organizationSlug: slug),
             "proof.Azure" => InfisicalLoginProof.Azure(identity, credential, slug),
             "proof.Gcp" => InfisicalLoginProof.Gcp(identity, credential, slug),
             "proof.Kubernetes" => InfisicalLoginProof.Kubernetes(identity, credential, slug),
             "proof.Oidc" => InfisicalLoginProof.Oidc(identity, credential, slug),
             "proof.Spiffe.JWT-SVID" => InfisicalLoginProof.Spiffe(identity, credential, slug),
-            "proof.Ldap" => InfisicalLoginProof.Ldap(identity, "owned-user", credential, slug),
-            "proof.Oci.date" => InfisicalLoginProof.Oci(identity, "owned-user", credential, "issuer", "date", null, slug),
-            "proof.Oci.x-date" => InfisicalLoginProof.Oci(identity, "owned-user", credential, "issuer", null, "x-date", slug),
-            "proof.Oci.date-and-x-date" => InfisicalLoginProof.Oci(identity, "owned-user", credential, "issuer", "date", "x-date", slug),
-            "proof.Oci.dates-omitted" => InfisicalLoginProof.Oci(identity, "owned-user", credential, "issuer", null, null, slug),
-            "proof.TlsCertificate.host-mtls" => InfisicalLoginProof.TlsCertificate(identity, slug),
+            "proof.Ldap" => InfisicalLoginProof.Ldap(identityId: identity, username: "owned-user", credential, slug),
+            "proof.Oci.date" => InfisicalLoginProof.Oci(identityId: identity, userOcid: "owned-user", credential, host: "issuer", date: "date", null, organizationSlug: slug),
+            "proof.Oci.x-date" => InfisicalLoginProof.Oci(identityId: identity, userOcid: "owned-user", credential, host: "issuer", null, xDate: "x-date", organizationSlug: slug),
+            "proof.Oci.date-and-x-date" => InfisicalLoginProof.Oci(identityId: identity, userOcid: "owned-user", credential, host: "issuer", date: "date", xDate: "x-date", organizationSlug: slug),
+            "proof.Oci.dates-omitted" => InfisicalLoginProof.Oci(identityId: identity, userOcid: "owned-user", credential, host: "issuer", date: null, xDate: null, organizationSlug: slug),
+            "proof.TlsCertificate.host-mtls" => InfisicalLoginProof.TlsCertificate(identityId: identity, organizationSlug: slug),
             _ => InfisicalLoginProof.Jwt(identity, credential, slug)
         };
     }

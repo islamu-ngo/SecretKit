@@ -15,7 +15,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
 {
     private const string Subscription = "11111111-1111-1111-1111-111111111111";
     private const string Group = "/subscriptions/" + Subscription + "/resourceGroups/endpoint-group";
-    private static readonly R.Limits Bounds = new(65536, 32768, 4096, 64, 16, TimeSpan.FromSeconds(20));
+    private static readonly R.Limits Bounds = new(MaximumResponseBytes: 65536, MaximumRowBytes: 32768, MaximumNodes: 4096, MaximumRows: 64, MaximumDepth: 16, TimeSpan.FromSeconds(20));
 
     [Test]
     [Arguments(204, false)]
@@ -126,11 +126,11 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
                 target = fault switch
                 {
                     "relative-target" => new Uri(target).PathAndQuery,
-                    "foreign-target" => target.Replace("management.azure.com", "foreign.invalid", StringComparison.Ordinal),
-                    "wrong-revision" => target.Replace("2026-01-01", "2025-01-01", StringComparison.Ordinal),
+                    "foreign-target" => target.Replace(oldValue: "management.azure.com", newValue: "foreign.invalid", StringComparison.Ordinal),
+                    "wrong-revision" => target.Replace(oldValue: "2026-01-01", newValue: "2025-01-01", StringComparison.Ordinal),
                     _ => target
                 };
-                if (fault != "missing-target") response.Headers.Add("Azure-AsyncOperation", target);
+                if (fault != "missing-target") response.Headers.Add(name: "Azure-AsyncOperation", value: target);
             }
             if (fault == "nonempty204") response.Content = new StringContent("unexpected", Encoding.UTF8, "application/json");
             if (response.StatusCode == HttpStatusCode.OK && asynchronous && fault.EndsWith("-status", StringComparison.Ordinal))
@@ -199,7 +199,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
     [Arguments("dispose")]
     public async Task InterruptedDeletionStatusWaitsForTheOriginalUncooperativeStatusTask(string kind)
     {
-        await using var f = new Fixture(202, true);
+        await using var f = new Fixture(202, asynchronous: true);
         await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -258,7 +258,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
     [Test]
     public async Task DeletionStatusDisposalKeepsTheActualBodyBufferUntilItsBorrowerDrains()
     {
-        await using var f = new Fixture(202, true);
+        await using var f = new Fixture(202, asynchronous: true);
         await f.Start();
         var body = new BarrierStream(Encoding.UTF8.GetBytes("""{"status":"Succeeded"}"""));
         f.Native.AfterReply = response =>
@@ -326,13 +326,13 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
     {
         internal readonly Native.Fixture Native;
         internal readonly P.Binding Binding = new(
-            new(Guid.NewGuid(), "controlled", ManagementOperationEffects.Members[0].Operation,
-                "operation.UpdatePrivateConnection", "selected-contract"), Guid.NewGuid(),
-            Group + "/providers/Microsoft.Network/privateEndpoints/generated-endpoint",
-            Group + "/providers/Microsoft.KeyVault/vaults/owned-vault",
-            Group + "/providers/Microsoft.Network/virtualNetworks/borrowed-network/subnets/borrowed-subnet",
-            Group + "/providers/Microsoft.Network/networkInterfaces/generated-nic",
-            "network-side-name", "eastus", "fixture-owner", "controlled-owner");
+            new(Guid.NewGuid(), Scope: "controlled", ManagementOperationEffects.Members[0].Operation,
+                Variant: "operation.UpdatePrivateConnection", Case: "selected-contract"), Guid.NewGuid(),
+            EndpointId: Group + "/providers/Microsoft.Network/privateEndpoints/generated-endpoint",
+            VaultId: Group + "/providers/Microsoft.KeyVault/vaults/owned-vault",
+            SubnetId: Group + "/providers/Microsoft.Network/virtualNetworks/borrowed-network/subnets/borrowed-subnet",
+            NicId: Group + "/providers/Microsoft.Network/networkInterfaces/generated-nic",
+            ConnectionName: "network-side-name", Location: "eastus", OwnerTagName: "fixture-owner", OwnerTagValue: "controlled-owner");
         internal readonly C Source;
         internal readonly C.DeleteWindow Window;
         internal readonly Guid Dispatch = Guid.NewGuid();
@@ -357,7 +357,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
     {
         internal Action? BeforeRead;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override DateTimeOffset GetUtcNow() { BeforeRead?.Invoke(); return new(2026, 10, 16, 0, 0, 0, TimeSpan.Zero); }
+        public override DateTimeOffset GetUtcNow() { BeforeRead?.Invoke(); return new(year: 2026, month: 10, day: 16, hour: 0, minute: 0, second: 0, TimeSpan.Zero); }
         public override long GetTimestamp() { BeforeRead?.Invoke(); return 0; }
     }
 }

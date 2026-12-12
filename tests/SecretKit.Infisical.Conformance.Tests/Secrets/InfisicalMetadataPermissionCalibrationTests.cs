@@ -28,21 +28,21 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
             bool create = operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal);
             var issued = trial.Issued;
             MetadataPermissionReceipt receipt;
-            var metadata = new RoleMetadataMatch(RoleStringClause.Compare(equal: "team"), RoleStringClause.Compare(equal: "blue"));
+            var metadata = new RoleMetadataMatch(key: RoleStringClause.Compare(equal: "team"), value: RoleStringClause.Compare(equal: "blue"));
             ProjectRolePermission[] permissions = [new(ProjectRoleSubject.DynamicSecrets, ProjectRoleAction.Lease,
                 conditions: [new(RoleConditionField.Environment, RoleStringClause.Literal("witness")),
                     new(RoleConditionField.SecretPath, RoleStringClause.Literal("/"))], metadata: metadata)];
             if (operation.Contains(".RoleChangeOperations.", StringComparison.Ordinal))
             {
-                var change = new ProjectRoleChange(issued.PolicySlug, issued.PolicySlug, permissions: permissions);
+                var change = new ProjectRoleChange(name: issued.PolicySlug, slug: issued.PolicySlug, permissions: permissions);
                 receipt = await Original(() => create ?
-                    RoleChangeOperations.CreateProjectRole(root.Organization, issued.Project, change) :
-                    RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Project, issued.PolicyId, change));
+                    RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: issued.Project, change) :
+                    RoleChangeOperations.UpdateProjectRole(organizationId: root.Organization, projectId: issued.Project, roleId: issued.PolicyId, change));
             }
             else if (operation.Contains(".IdentityPrivilegeChangeOperations.", StringComparison.Ordinal))
             {
-                var selection = new LegacyPrivilegeSelection(root.Organization, issued.Project, issued.ProjectSlug,
-                    root.Authorities.Runtime, issued.Membership);
+                var selection = new LegacyPrivilegeSelection(organizationId: root.Organization, projectId: issued.Project, issued.ProjectSlug,
+                    identityId: root.Authorities.Runtime, membershipId: issued.Membership);
                 var change = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), issued.PolicySlug);
                 receipt = await Original(() => create ?
                     IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, change) :
@@ -51,18 +51,18 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
             else
             {
                 var configuration = new ProjectTemplateConfiguration(
-                    [new(issued.PolicySlug, issued.PolicySlug,
+                    [new(name: issued.PolicySlug, slug: issued.PolicySlug,
                         [new(ProjectRoleSubject.DynamicSecrets, ProjectRoleAction.Lease,
                             conditions: [new(RoleConditionField.Environment, ProjectTemplateStringClause.Literal("witness")),
                                 new(RoleConditionField.SecretPath, ProjectTemplateStringClause.Literal("/"))],
-                            metadata: new(ProjectTemplateStringClause.Compare(equal: "team"),
-                                ProjectTemplateStringClause.Compare(equal: "blue"))),
+                            metadata: new(key: ProjectTemplateStringClause.Compare(equal: "team"),
+                                value: ProjectTemplateStringClause.Compare(equal: "blue"))),
                          new(ProjectRoleSubject.DynamicSecrets, ProjectRoleAction.ReadRootCredential)])],
-                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Witness", "witness", 1)]),
+                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Witness", slug: "witness", 1)]),
                     identities: ProjectTemplateCollection<ProjectTemplateIdentity>.FromValues([new(root.Authorities.Runtime, [issued.PolicySlug])]));
                 receipt = await Original(() => create ?
-                    ProjectTemplateOperations.CreateProjectTemplate(root.Organization, issued.PolicySlug, configuration: configuration) :
-                    ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.TemplateId, configuration: configuration));
+                    ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: issued.PolicySlug, configuration: configuration) :
+                    ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, issued.TemplateId, configuration: configuration));
             }
             await Assert.That(receipt.Evidence).IsEqualTo(boundary == "cancellation-boundary" ? DispatchEvidence.NotDispatched :
                 boundary == "lost-response-no-replay" ? DispatchEvidence.PossiblyDispatched :
@@ -73,27 +73,31 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
             if (operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal) && applied)
             {
                 var client = env.CreateManagementClient();
-                using var request = MembershipOperations.UpdateProjectIdentityRoles(root.Organization, issued.Project,
-                    root.Authorities.Runtime, [new(issued.PolicySlug)]);
-                var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization, issued.Project);
+                using var request = MembershipOperations.UpdateProjectIdentityRoles(organizationId: root.Organization, projectId: issued.Project,
+                    identityId: root.Authorities.Runtime, [new(issued.PolicySlug)]);
+                var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, organizationId: root.Organization, projectId: issued.Project);
                 var original = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     original, timeout.Token);
                 await Assert.That(result.IsSuccess && original.Evidence == DispatchEvidence.Applied).IsTrue();
-                trial.Activated(new(original.Evidence, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(original.Evidence, result.Error?.Category, Cancelled: false, request.Target.SecondaryId ?? ""));
             }
             if (operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal) && applied)
             {
                 var client = env.CreateManagementClient();
-                using var request = ProjectOperations.CreateProject(root.Organization, issued.CopySlug, issued.CopySlug,
-                    createDefaultEnvironments: false, template: issued.PolicySlug);
+                using var request = ProjectOperations.CreateProject(organizationId: root.Organization,
+                    new ProjectCreation(name: issued.CopySlug, slug: issued.CopySlug)
+                    {
+                        CreateDefaultEnvironments = false,
+                        Template = issued.PolicySlug
+                    });
                 var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization);
                 var original = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     original, timeout.Token);
                 await Assert.That(result.IsSuccess && result.Value.Id == issued.CopyRows[0].Project &&
                     original.Evidence == DispatchEvidence.Applied).IsTrue();
-                trial.Activated(new(original.Evidence, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(original.Evidence, result.Error?.Category, Cancelled: false, request.Target.SecondaryId ?? ""));
             }
             await DirectWitness(true);
 
@@ -105,7 +109,7 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
                 var role = boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
                 var barrier = boundary == "cancellation-boundary" ? new ProjectTokenBarrier(env.Tokens(role)) : null;
                 using var cancel = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), root.Organization,
+                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), organizationId: root.Organization,
                     request.Target.ProjectId);
                 using var loss = boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancel) : null;
                 using var scope = loss?.Enter();
@@ -148,7 +152,7 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
                         bool allowed = role == NativeIdentityRole.Observer || role == NativeIdentityRole.Runtime &&
                             applied && row.Name == "same-entry";
                         await using var clientConnection = new InfisicalConnection(env.Origin, env.Tokens(role), new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-                        await using var client = new InfisicalDynamicClient(clientConnection, new(row.ProjectSlug, row.Environment, row.Path, row.Folder));
+                        await using var client = new InfisicalDynamicClient(clientConnection, new(row.ProjectSlug, environmentSlug: row.Environment, row.Path, row.Folder));
                         var target = client.Definition(row.Name);
                         var definition = await client.InspectDefinitionAsync(target, timeout.Token);
                         await Assert.That(definition.IsSuccess && definition.Value.Id == row.Definition).IsTrue();

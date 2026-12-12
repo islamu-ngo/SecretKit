@@ -32,7 +32,7 @@ public sealed class AzureRoleFixtureObserverHostTests
             {
                 Content = new StringContent("{\"state\":\"controlled\"}", Encoding.UTF8, "application/json")
             };
-            response.Headers.TryAddWithoutValidation("X-Observer-Result", "exact-result");
+            response.Headers.TryAddWithoutValidation(name: "X-Observer-Result", value: "exact-result");
             return response;
         });
         using var client = Client(certificate);
@@ -40,7 +40,7 @@ public sealed class AzureRoleFixtureObserverHostTests
         {
             Content = new StringContent("{\"selector\":\"controlled\"}", Encoding.UTF8, "application/json")
         };
-        outbound.Headers.TryAddWithoutValidation("Authorization", "Bearer protected-test-token");
+        outbound.Headers.TryAddWithoutValidation(name: "Authorization", value: "Bearer protected-test-token");
         // When: the native HTTP stack negotiates actual TLS.
         using var reply = await client.SendAsync(outbound);
         // Then: dispatch and response preserve the exact protected inputs.
@@ -141,8 +141,8 @@ public sealed class AzureRoleFixtureObserverHostTests
             {
                 Content = new ByteArrayContent(new byte[fault == "body" ? 17 : 1])
             };
-            if (fault == "headers") response.Headers.TryAddWithoutValidation("X-Large", new string('x', 512));
-            if (fault == "injection") response.Headers.TryAddWithoutValidation("X-Result", "good\r\nInjected: bad");
+            if (fault == "headers") response.Headers.TryAddWithoutValidation(name: "X-Large", value: new string('x', 512));
+            if (fault == "injection") response.Headers.TryAddWithoutValidation(name: "X-Result", value: "good\r\nInjected: bad");
             if (fault == "length") response.Content.Headers.ContentLength = 9;
             return Task.FromResult(response);
         }, maximumHeaderBytes: 512, maximumBodyBytes: 16);
@@ -202,7 +202,7 @@ public sealed class AzureRoleFixtureObserverHostTests
         using RSA key = certificate.GetRSAPrivateKey()!;
         byte[] signature = key.SignData([1, 2, 3], HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using RSA publicKey = certificate.GetRSAPublicKey()!;
-        await Assert.That(publicKey.VerifyData(new byte[] { 1, 2, 3 }, signature,
+        await Assert.That(publicKey.VerifyData(data: new byte[] { 1, 2, 3 }, signature,
             HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)).IsTrue();
     }
 
@@ -310,11 +310,11 @@ public sealed class AzureRoleFixtureObserverHostTests
         names.AddDnsName("localhost");
         names.AddIpAddress(IPAddress.Loopback);
         request.CertificateExtensions.Add(names.Build());
-        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: false, hasPathLengthConstraint: false, 0, critical: true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, true));
-        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: true));
+        return request.CreateSelfSigned(notBefore: DateTimeOffset.UtcNow.AddMinutes(-1), notAfter: DateTimeOffset.UtcNow.AddHours(1));
     }
 
     private static HttpClient Client(X509Certificate2 certificate) => new(new HttpClientHandler
@@ -332,7 +332,7 @@ public sealed class AzureRoleFixtureObserverHostTests
         using var cancellation = new CancellationTokenSource(Bound);
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, origin.Port, cancellation.Token);
-        using var tls = new SslStream(client.GetStream(), false, (_, leaf, _, _) =>
+        using var tls = new SslStream(client.GetStream(), leaveInnerStreamOpen: false, (_, leaf, _, _) =>
             leaf is not null && leaf.GetRawCertData().AsSpan().SequenceEqual(certificate.RawData));
         await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
         {
@@ -349,7 +349,7 @@ public sealed class AzureRoleFixtureObserverHostTests
             while ((read = await tls.ReadAsync(buffer, cancellation.Token)) != 0)
             {
                 if (response.Length + read > 4096) throw new InvalidOperationException("Controlled response exceeded bound.");
-                response.Write(buffer, 0, read);
+                response.Write(buffer, offset: 0, count: read);
             }
             return response.ToArray();
         }

@@ -74,7 +74,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
     {
         Fault = fault;
         foreach (var journal in Enum.GetValues<RolePermissionJournal>()) writers.Add(journal, new(journal));
-        Profile = new("controlled-roles", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
+        Profile = new(Deployment: "controlled-roles", Epoch: "controlled-epoch", Revision: "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
         borrowed = Borrowed();
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
@@ -83,7 +83,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal RolePermissionInput Input(string operation, RolePermissionAction action) =>
-        new(new(new("https://role-source.invalid/"), "coordinator-token", "role-coordinator", 30), "role-capability", Profile,
+        new(new(new("https://role-source.invalid/"), Token: "coordinator-token", Identity: "role-coordinator", 30), "role-capability", Profile,
             RolePermissionContract.Scope(operation), RolePermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, RolePermissionAction action, bool configured = true)
     {
@@ -123,12 +123,12 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         }, RolePermissionContract.Options));
     }
     internal RolePermissionRoot Root(string operation, RolePermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            RolePermissionContract.Variant(action), boundary, "local", "role-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: RolePermissionContract.Variant(action), boundary, Scope: "local", Source: "role-coordinator", MemberPermissionSourceKind.ControlledFixture,
             RolePermissionContract.Scope(operation), RolePermissionContract.ActorKind(operation), action, Authorities, Profile);
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key, RolePermissionContract.Hash(p.Value)))
-        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed("host-key", w.Pin.Writer, RolePermissionContract.Hash(w.Pin.Spki))))
-        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(p.Value, p.Key, RolePermissionContract.Hash(p.Value)))).ToArray();
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: RolePermissionContract.Hash(p.Value)))
+        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed(Kind: "host-key", Id: w.Pin.Writer, Digest: RolePermissionContract.Hash(w.Pin.Spki))))
+        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(Kind: p.Value, Id: p.Key, Digest: RolePermissionContract.Hash(p.Value)))).ToArray();
     private RolePermissionIssued Issued => new(actors, storageBindings.ToArray());
     private string Id(string key) => Issued.Id(key);
     private string CommitCreation(string key, string? request = null, bool admitted = false)
@@ -139,9 +139,9 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         RolePermissionContract.Require(Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         // There is deliberately no ID-generation path in Reserve or plan construction.
         string canonical = Guid.NewGuid().ToString();
-        var binding = new RolePermissionBinding(key, RolePermissionContract.Hash(intent), intent.Work, intent.Kind, Id(intent.Scope),
-            RolePermissionPlan.InputHash(intent, Id), canonical, request ?? Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
-        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(key, canonical));
+        var binding = new RolePermissionBinding(Intent: key, IntentHash: RolePermissionContract.Hash(intent), intent.Work, intent.Kind, Scope: Id(intent.Scope),
+            InputHash: RolePermissionPlan.InputHash(intent, Id), CanonicalId: canonical, Request: request ?? Guid.NewGuid().ToString("N"), Commit: Guid.NewGuid().ToString("N"));
+        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(Intent: key, CanonicalId: canonical));
         return canonical;
     }
     private RolePermissionActor IssueActor(int i)
@@ -152,17 +152,17 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         string principal = Id(key); RolePermissionCredential credential; byte[] bytes;
         if (owned)
         {
-            (credential, bytes) = IssueCredential("actor-credential-" + i, principal, kind, scope);
+            (credential, bytes) = IssueCredential(key: "actor-credential-" + i, principal, kind, scope);
         }
         else
         {
             bytes = Encoding.UTF8.GetBytes(hostTokens[principal]);
-            credential = new("host-" + principal, principal, kind, scope, RolePermissionContract.RawHash(bytes), false);
+            credential = new(Id: "host-" + principal, principal, kind, Organization: scope, Hash: RolePermissionContract.RawHash(bytes), Owned: false);
             CryptographicOperations.ZeroMemory(bytes); bytes = [];
             if (!credentials.Any(c => c.Id == credential.Id)) credentials.Add(credential);
         }
         CommitCreation(plan.ActorMembership(i));
-        return new(principal, kind, scope, credential.Id, credential.Hash, bytes, owned);
+        return new(principal, kind, Organization: scope, CredentialId: credential.Id, CredentialHash: credential.Hash, bytes, owned);
     }
     private (RolePermissionCredential Credential, byte[] Bytes) IssueCredential(string key, string principal, MemberPermissionActorKind kind, string scope)
     {
@@ -170,7 +170,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes);
-        var credential = new RolePermissionCredential(id, principal, kind, scope, RolePermissionContract.RawHash(bytes), true);
+        var credential = new RolePermissionCredential(id, principal, kind, Organization: scope, Hash: RolePermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(credential); tokens.Add(Encoding.ASCII.GetString(bytes), credential); return (credential, bytes);
     }
     private void Open()
@@ -180,7 +180,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         CommitCreation(RolePermissionPlan.Project); CommitCreation(RolePermissionPlan.OtherProject);
         foreach (string key in new[] { "issuer-work", "dispatch-work", "registration", "canary", "owned-key" }) CommitCreation(key);
         ownedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        actors = Enumerable.Range(0, root!.ScopeProfile == RolePermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
+        actors = Enumerable.Range(start: 0, count: root!.ScopeProfile == RolePermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
         foreach (var row in plan!.Rows.Where(r => r.Window != "copy")) Bootstrap(row);
         assigned = !root.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal);
         if (assigned)
@@ -188,8 +188,8 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
             CommitCreation(plan.PolicyKey);
             string[] actions = ["read", "create", "edit", "delete"];
             string baseline = actions[(Array.IndexOf(actions, RolePermissionContract.Wire(root.Action)) + 1) % actions.Length];
-            policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, actors[0].Kind, Organization,
-                root.ScopeProfile == RolePermissionScope.Project ? Id(RolePermissionPlan.Project) : "", "role", [baseline], [], plan.Slug);
+            policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, actors[0].Kind, Organization,
+                Project: root.ScopeProfile == RolePermissionScope.Project ? Id(RolePermissionPlan.Project) : "", Subject: "role", Actions: [baseline], Names: [], plan.Slug);
         }
         if (Fault == "delayed-issuer")
         {
@@ -251,7 +251,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
                     states.Clear(); credentials.Clear(); tokens.Clear(); policy = copiedPolicy = null;
                     foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
                     ownedKey?.Dispose(); ownedKey = null; closed = settled = true; armed = false; window = "";
-                    if (Fault == "cleanup") resources.Add("residual", new("canary", Id("canary")));
+                    if (Fault == "cleanup") resources.Add("residual", new(Intent: "canary", CanonicalId: Id("canary")));
                     if (Fault == "borrowed-change") borrowedObjects[borrowedObjects.Keys.First()] = "modified";
                     break;
             }
@@ -264,12 +264,12 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
     {
         if (closed) return [];
         var joins = actors.Select((actor, i) => new RolePermissionJoin(actor.Principal,
-            actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization,
-            root!.ScopeProfile == RolePermissionScope.Project ? Id(RolePermissionPlan.Project) : "", Id(plan!.ActorMembership(i)),
-            i == 0 && (!RolePermissionContract.Create(root.Operation) || assigned && !copied), i == 0 && (!RolePermissionContract.Create(root.Operation) || assigned && !copied) ? Id(plan.PolicyKey) : "",
-            i == 0 && (!RolePermissionContract.Create(root.Operation) || assigned && !copied) ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", true, "accepted")).ToList();
-        if (copied) joins.Add(new(actors[0].Principal, "user", Organization, Id(RolePermissionPlan.CopyProject), Id(plan!.ActorMembership(0, true)),
-            true, Id(RolePermissionPlan.CopiedRole), Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug, true, "accepted"));
+            Kind: actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization,
+            Project: root!.ScopeProfile == RolePermissionScope.Project ? Id(RolePermissionPlan.Project) : "", Membership: Id(plan!.ActorMembership(i)),
+            i == 0 && (!RolePermissionContract.Create(root.Operation) || assigned && !copied), RoleId: i == 0 && (!RolePermissionContract.Create(root.Operation) || assigned && !copied) ? Id(plan.PolicyKey) : "",
+            RoleSlug: i == 0 && (!RolePermissionContract.Create(root.Operation) || assigned && !copied) ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", Active: true, "accepted")).ToList();
+        if (copied) joins.Add(new(actors[0].Principal, Kind: "user", Organization, Project: Id(RolePermissionPlan.CopyProject), Membership: Id(plan!.ActorMembership(0, copy: true)),
+            Assigned: true, RoleId: Id(RolePermissionPlan.CopiedRole), RoleSlug: Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug, Active: true, "accepted"));
         return joins.ToArray();
     }
     private RolePermissionPacket Packet(RolePermissionStep step)
@@ -316,15 +316,15 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         }
         if (step == RolePermissionStep.ObserveBefore && Fault == "reuse-create-ingress")
         {
-            var rows = plan.Window(false, RolePermissionOutcome.NonApplied);
+            var rows = plan.Window(after: false, RolePermissionOutcome.NonApplied);
             int actor = Array.FindIndex(rows, row => row.Action == RolePermissionAction.Create && row.Control == "actor");
             int credential = Array.FindIndex(rows, row => row.Action == RolePermissionAction.Create && row.Control == "credential");
             access[credential] = access[credential] with { Request = access[actor].Request };
             storageChanges[credential] = storageChanges[credential] with { Request = access[actor].Request };
         }
         var packet = new RolePermissionPacket(
-            Sign(step, RolePermissionJournal.Ownership, new RolePermissionOwner(intents, resources.Values.ToArray(), Borrowed(), true, true,
-                settled || closed, settled || closed, open && Fault == "pending-issuer" ? 1 : 0, closed ? 0 : 1, open ? actors : [])),
+            Sign(step, RolePermissionJournal.Ownership, new RolePermissionOwner(intents, resources.Values.ToArray(), Borrowed(), CollisionChecked: true, Exclusive: true,
+                IssuerFence: settled || closed, IngressFence: settled || closed, Pending: open && Fault == "pending-issuer" ? 1 : 0, Registrations: closed ? 0 : 1, open ? actors : [])),
             Sign(step, RolePermissionJournal.Ingress, actionIngress),
             Sign(step, RolePermissionJournal.Policy, new RolePermissionPolicies(allPolicies, committed)),
             Sign(step, RolePermissionJournal.Storage, new RolePermissionStorage(storage, inventory, storageChanges)),
@@ -336,18 +336,18 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         Add(RolePermissionJournal.Issuer, packet.Issuer.Payload); Add(RolePermissionJournal.Membership, packet.Membership.Payload); Add(RolePermissionJournal.Access, packet.Access.Payload);
         return packet with { Seals = open && Fault == "missing-seal" ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(RolePermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
-            new MemberPermissionSeal(RolePermissionContract.Hash(payload), !(open && Fault == "nonterminal"), 0, 1)));
+            new MemberPermissionSeal(RolePermissionContract.Hash(payload), !(open && Fault == "nonterminal"), Pending: 0, Count: 1)));
     }
     private RolePermissionCredential Authenticate(string bearer)
     {
         if (tokens.TryGetValue(bearer, out var credential)) return credential;
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, RolePermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, Hash: RolePermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, RolePermissionCredential actor, string method, string path, byte[] bytes, string intent, bool allowed, string phase) =>
-        ingress.Add(new(request, actor.Principal, actor.Kind, actor.Hash, actor.Organization, method, path, RolePermissionContract.RawHash(bytes), intent, allowed, phase));
+        ingress.Add(new(request, Actor: actor.Principal, actor.Kind, CredentialHash: actor.Hash, actor.Organization, method, path, BodyHash: RolePermissionContract.RawHash(bytes), IntentHash: intent, allowed, phase));
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || actors.Length == 0 || closed || closing) return (403, new { });
@@ -375,11 +375,11 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
             string role = plan!.Slug;
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
-                if (create) CommitCreation(plan!.PolicyKey, request);
+                if (create) CommitCreation(key: plan!.PolicyKey, request);
                 string old = revision; revision = "policy-2";
-                policy = new(Id(plan!.PolicyKey), revision, principal, actors[0].Kind, Organization, organization ? "" : Id(RolePermissionPlan.Project),
-                    permission.GetProperty("subject").GetString()!, Fault == "partial" ? [] : selected, Fault == "wrong-condition" ? ["forged-condition"] : names, Fault == "incomplete-policy" ? "" : role);
-                commits.Add(new(request, old, policy)); if (privilege) assigned = true;
+                policy = new(Resource: Id(plan!.PolicyKey), revision, Actor: principal, actors[0].Kind, Organization, Project: organization ? "" : Id(RolePermissionPlan.Project),
+                    permission.GetProperty("subject").GetString()!, Actions: Fault == "partial" ? [] : selected, Names: Fault == "wrong-condition" ? ["forged-condition"] : names, Fault == "incomplete-policy" ? "" : role);
+                commits.Add(new(request, PreviousRevision: old, policy)); if (privilege) assigned = true;
             }
             var result = new JsonObject
             {
@@ -410,7 +410,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         if (path == "/api/v1/projects")
         {
             if (copied || method != "POST" || body.GetProperty("template").GetString() != plan!.Slug || body.GetProperty("slug").GetString() != plan.CopySlug) return (403, new { });
-            CommitCreation(RolePermissionPlan.CopyProject, request); CommitCreation(RolePermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, true));
+            CommitCreation(key: RolePermissionPlan.CopyProject, request); CommitCreation(RolePermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, copy: true));
             copied = true; assigned = true;
             foreach (var row in plan.Rows.Where(r => r.Window == "copy")) Bootstrap(row);
             copiedPolicy = policy! with
@@ -419,8 +419,8 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
                 Project = Id(RolePermissionPlan.CopyProject),
                 Actions = Fault == "template-echo" ? [] : policy.Actions
             };
-            Record(request, actor, method, path, bytes, RolePermissionContract.RawHash(bytes), true, "activation");
-            commits.Add(new(request, revision, copiedPolicy));
+            Record(request, actor, method, path, bytes, RolePermissionContract.RawHash(bytes), allowed: true, "activation");
+            commits.Add(new(request, PreviousRevision: revision, copiedPolicy));
             return (200, new
             {
                 project = new
@@ -443,9 +443,9 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         string selected = org ? body.GetProperty("role").GetString()! : body.GetProperty("roles")[0].GetProperty("role").GetString()!;
         if (selected != plan!.Slug) return (403, new { });
         assigned = Fault != "assignment-echo";
-        if (!org && assigned) CommitCreation(RolePermissionPlan.Assignment, request);
-        Record(request, actor, method, path, bytes, org ? RolePermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), true, "activation");
-        commits.Add(new(request, revision, policy!));
+        if (!org && assigned) CommitCreation(key: RolePermissionPlan.Assignment, request);
+        Record(request, actor, method, path, bytes, org ? RolePermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), allowed: true, "activation");
+        commits.Add(new(request, PreviousRevision: revision, policy!));
         return org ? (200, new
         {
             membership = new
@@ -460,7 +460,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
                 updatedAt = "2026-01-01T00:00:00Z"
             }
         }) :
-            (200, new { roles = new[] { Role(Id(plan.ActorMembership(0)), selected) } });
+            (200, new { roles = new[] { Role(membership: Id(plan.ActorMembership(0)), role: selected) } });
     }
     private (int, object) TargetAction(RolePermissionCredential actor, string method, string path, JsonElement body, byte[] bytes)
     {
@@ -473,7 +473,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
             {
                 var inventory = states.Values.Where(s => projectScope ? s.Project == project : s.Organization == Organization && s.Project == "");
                 // Native collection shape omits permissions. It is metadata only.
-                return (200, new { roles = inventory.Select(s => TargetRow(s, true)).ToArray() });
+                return (200, new { roles = inventory.Select(s => TargetRow(s, inventory: true)).ToArray() });
             }
             bool slug = parts.Contains("slug");
             var stored = states.Values.SingleOrDefault(s => slug ? s.Slug == parts.Last() && s.Project == project : s.Target == parts.Last());
@@ -513,7 +513,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
             switch (action)
             {
                 case RolePermissionAction.Create:
-                    CommitCreation(row.Target, request); states.Add(row.Key, Persist(row, body, 1)); response = new { role = TargetRow(states[row.Key]) }; break;
+                    CommitCreation(key: row.Target, request); states.Add(row.Key, Persist(row, body, 1)); response = new { role = TargetRow(states[row.Key]) }; break;
                 case RolePermissionAction.Edit:
                     states[row.Key] = Persist(row, body, 2); response = new { role = TargetRow(states[row.Key]) }; break;
                 case RolePermissionAction.Delete:
@@ -524,8 +524,8 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
             if (Fault == "wrong-target-role" && states.TryGetValue(row.Key, out var wrong)) states[row.Key] = wrong with { Target = Guid.NewGuid().ToString() };
             if (Fault == "self-policy-overwrite" && policy is not null) policy = policy with { Actions = ["delete"] };
         }
-        decisions.Add(new(request, recorded.Principal, recorded.Kind, recorded.Id, recorded.Hash, org, project, Id(row.Target), revision, action, allowed));
-        changes.Add(new(request, row.Key, previous, states.GetValueOrDefault(row.Key)));
+        decisions.Add(new(request, Actor: recorded.Principal, recorded.Kind, CredentialId: recorded.Id, CredentialHash: recorded.Hash, Organization: org, project, Target: Id(row.Target), revision, action, allowed));
+        changes.Add(new(request, Row: row.Key, Before: previous, After: states.GetValueOrDefault(row.Key)));
         return (allowed ? 200 : 403, response);
     }
     private RolePermissionState Persist(RolePermissionRow row, JsonElement body, int version)
@@ -533,9 +533,9 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         string permissions = body.GetProperty("permissions").GetRawText();
         if (Fault == "wrong-permissions") permissions = "[{\"subject\":\"role\",\"action\":\"read\"}]";
         if (Fault == "unprojected-conditions") permissions = "[{\"subject\":\"role\",\"action\":\"read\",\"conditions\":{}}]";
-        return new(row.Key, Id(row.Target), Id(row.Organization), Id(row.Project), body.GetProperty("name").GetString()!,
-            Fault == "wrong-slug" ? "foreign-slug" : body.GetProperty("slug").GetString()!,
-            Fault == "wrong-description" ? "foreign-description" : body.GetProperty("description").GetString()!, permissions, version);
+        return new(Row: row.Key, Target: Id(row.Target), Organization: Id(row.Organization), Project: Id(row.Project), body.GetProperty("name").GetString()!,
+            Slug: Fault == "wrong-slug" ? "foreign-slug" : body.GetProperty("slug").GetString()!,
+            Description: Fault == "wrong-description" ? "foreign-description" : body.GetProperty("description").GetString()!, permissions, version);
     }
     private static object TargetRow(RolePermissionState state, bool inventory = false)
     {

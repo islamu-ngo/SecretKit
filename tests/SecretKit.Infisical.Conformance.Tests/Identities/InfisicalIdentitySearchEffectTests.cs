@@ -21,7 +21,7 @@ public sealed class InfisicalIdentitySearchEffectTests
     public async Task LdapLastLoginRequiresIssuedTokensCanariesAndBothDirections(string mode, string caseName)
     {
         await using var fixture = new LdapIdentityFixture(mode);
-        var result = await fixture.RunAsync("SearchIdentities", "order.LastLogin", caseName);
+        var result = await fixture.RunAsync(operation: "SearchIdentities", variant: "order.LastLogin", caseName);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(fixture.Source.SuccessfulIdentityCount).IsEqualTo(2);
         await Assert.That(fixture.LoginNamesOpposeOrder).IsTrue();
@@ -54,7 +54,7 @@ public sealed class InfisicalIdentitySearchEffectTests
     public async Task LdapLastLoginRejectsPoisonedSourceAndFullResults(string mode)
     {
         await using var fixture = new LdapIdentityFixture(mode);
-        var result = await fixture.RunAsync("SearchIdentities", "order.LastLogin");
+        var result = await fixture.RunAsync(operation: "SearchIdentities", variant: "order.LastLogin");
         await Assert.That(result.Passed).IsFalse();
         // Unavailability alone is not a regression oracle: the qualified profile must be exercised.
         await Assert.That(fixture.Source.Opened).IsTrue();
@@ -68,7 +68,7 @@ public sealed class InfisicalIdentitySearchEffectTests
     public async Task LdapLastLoginSelectedPageMatchesIndependentEnd(int matching, int reported, string reason)
     {
         await using var fixture = new LdapIdentityFixture("good", (matching, reported));
-        var result = await fixture.RunAsync("SearchIdentities", "order.LastLogin", "selected-contract");
+        var result = await fixture.RunAsync(operation: "SearchIdentities", variant: "order.LastLogin", caseName: "selected-contract");
         await Assert.That(fixture.SelectedPage).IsEqualTo((matching, 100, reported))
             .Because($"case={result.ReasonCode}, successful logins={fixture.Source.SuccessfulIdentityCount}, sealed={fixture.Source.Sealed}");
         await Assert.That(fixture.Source.SuccessfulIdentityCount).IsEqualTo(2);
@@ -96,20 +96,27 @@ public sealed class InfisicalIdentitySearchEffectTests
     {
         await using var backend = new Backend("good");
         using var environment = Environment(backend.Origin);
-        var definition = new NativeCaseDefinition(new("Infisical", Operation("SearchIdentities"), "name.eq", "local", "independent-effect"),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Operation("SearchIdentities"),
+            Variant = "name.eq",
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalIdentityFamilies.Bindings[Operation("SearchIdentities")].Member);
         var c = new ProjectFamilyContext(environment, "IdentitySearch", definition, new());
-        var project = await c.ExecuteAsync(() => ProjectOperations.CreateProject(Org, "fixture", "fixture",
-            createDefaultEnvironments: false), NativeIdentityRole.Setup, CancellationToken.None);
+        var project = await c.ExecuteAsync(() => ProjectOperations.CreateProject(organizationId: Org,
+            new ProjectCreation(name: "fixture", slug: "fixture") { CreateDefaultEnvironments = false }), NativeIdentityRole.Setup, CancellationToken.None);
         await Assert.That(project.IsSuccess).IsTrue();
-        var member = await c.ExecuteAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(Org, project.Value.Id,
-            c.Required("observerIdentityId"), new MembershipRoleSelection(roles: [new("viewer")])),
+        var member = await c.ExecuteAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(organizationId: Org, projectId: project.Value.Id,
+            identityId: c.Required("observerIdentityId"), new MembershipRoleSelection(roles: [new("viewer")])),
             NativeIdentityRole.Setup, CancellationToken.None);
         await Assert.That(member.IsSuccess).IsTrue();
-        var identity = await c.ExecuteAsync(() => IdentityOperations.CreateOrganizationIdentity(Org, "identity", "member"),
+        var identity = await c.ExecuteAsync(() => IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name: "identity", role: "member"),
             NativeIdentityRole.Setup, CancellationToken.None);
         await Assert.That(identity.IsSuccess).IsTrue();
-        var read = await c.ExecuteAsync(() => IdentityOperations.GetOrganizationIdentity(Org, identity.Value.Id),
+        var read = await c.ExecuteAsync(() => IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: identity.Value.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(read.IsSuccess).IsTrue();
     }
@@ -140,7 +147,7 @@ public sealed class InfisicalIdentitySearchEffectTests
     {
         await using var backend = new Backend(mode);
         using var environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, "SearchIdentities", variant);
+        var result = await RunAsync(environment, operation: "SearchIdentities", variant);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode is "effect-mismatch" or "contract-mismatch").IsTrue();
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
@@ -153,13 +160,13 @@ public sealed class InfisicalIdentitySearchEffectTests
     {
         await using var backend = new Backend(mode);
         using var environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, "SearchIdentities", "name.eq");
+        var result = await RunAsync(environment, operation: "SearchIdentities", variant: "name.eq");
         bool persistent = mode == "read-name-persistent";
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(result.CleanupIncomplete).IsEqualTo(persistent);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!persistent);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!persistent);
         await Assert.That(backend.CreatedIdentities.Count).IsEqualTo(3);
         await Assert.That(backend.ProjectsRemaining).IsEqualTo(0);
         await Assert.That(backend.UnownedPresent).IsTrue();
@@ -190,7 +197,7 @@ public sealed class InfisicalIdentitySearchEffectTests
     {
         await using var backend = new Backend(mode);
         using var environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, "CountIdentities", variant);
+        var result = await RunAsync(environment, operation: "CountIdentities", variant);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode is "effect-mismatch" or "contract-mismatch").IsTrue();
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
@@ -206,7 +213,7 @@ public sealed class InfisicalIdentitySearchEffectTests
     {
         await using var backend = new Backend(mode);
         using var environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, "SearchIdentities", variant);
+        var result = await RunAsync(environment, operation: "SearchIdentities", variant);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode is "observer-unavailable" or "effect-mismatch").IsTrue();
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
@@ -239,7 +246,7 @@ public sealed class InfisicalIdentitySearchEffectTests
     {
         await using var backend = new Backend("name-order");
         using var environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, "SearchIdentities", "order.LastLogin", caseName);
+        var result = await RunAsync(environment, operation: "SearchIdentities", variant: "order.LastLogin", caseName);
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
@@ -254,7 +261,7 @@ public sealed class InfisicalIdentitySearchEffectTests
     {
         await using var backend = new Backend("good");
         using var environment = Environment(backend.Origin, missing: input);
-        var result = await RunAsync(environment, "SearchIdentities", variant);
+        var result = await RunAsync(environment, operation: "SearchIdentities", variant);
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
@@ -264,7 +271,7 @@ public sealed class InfisicalIdentitySearchEffectTests
     {
         await using var backend = new Backend("good");
         using var environment = Environment(backend.Origin, alternateRole: "member");
-        var result = await RunAsync(environment, "SearchIdentities", "order.Role");
+        var result = await RunAsync(environment, operation: "SearchIdentities", variant: "order.Role");
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
@@ -272,14 +279,21 @@ public sealed class InfisicalIdentitySearchEffectTests
     [Test]
     public async Task SearchDenominatorAndMissingInputClassificationRemainIntact()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         var expected = inventory.RootElement.GetProperty("operations").EnumerateArray()
             .Where(o => o.GetProperty("id").GetString()!.StartsWith("i.management.IdentitySearchOperations.", StringComparison.Ordinal))
             .SelectMany(o => o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                    new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
+                    new()
+                    {
+                        Provider = "Infisical",
+                        Operation = o.GetProperty("id").GetString()!,
+                        Variant = v.GetString()!,
+                        Scope = "local",
+                        Case = c.GetString()!
+                    },
                     o.GetProperty("member").GetString()!)))).ToArray();
         await Assert.That(expected.Length).IsEqualTo(156);
         await Assert.That(expected.All(InfisicalIdentityFamilies.Valid)).IsTrue();
@@ -296,7 +310,14 @@ public sealed class InfisicalIdentitySearchEffectTests
     private static async Task<NativeCaseResult> RunAsync(NativeEnvironment environment,
         string operation, string variant, string caseName = "independent-effect")
     {
-        var definition = new NativeCaseDefinition(new("Infisical", Operation(operation), variant, "local", caseName),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Operation(operation),
+            Variant = variant,
+            Scope = "local",
+            Case = caseName
+        },
             InfisicalIdentityFamilies.Bindings[Operation(operation)].Member);
         var registry = new NativeCaseRegistry();
         InfisicalIdentityFamilies.Register(registry, environment, [definition]);
@@ -388,7 +409,7 @@ public sealed class InfisicalIdentitySearchEffectTests
         internal Backend(string mode)
         {
             this.mode = mode;
-            identities[Unowned] = Identity(Unowned, "unrelated", "member");
+            identities[Unowned] = Identity(id: Unowned, name: "unrelated", role: "member");
             listener.Start();
             Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
             accept = AcceptAsync();
@@ -462,7 +483,7 @@ public sealed class InfisicalIdentitySearchEffectTests
                 string id = path.Length == 3 ? Guid.NewGuid().ToString() : path[^1];
                 if (method == "POST")
                 {
-                    identities[id] = Identity(id, Text(body, "name"), Text(body, "role"));
+                    identities[id] = Identity(id, name: Text(body, "name"), role: Text(body, "role"));
                     if (CorruptsIdentityReads) CreatedIdentities.Add((id, Text(body, "name")));
                     if (LastLoginBoundary is { } boundary && extraProjects.Count == 0)
                     {
@@ -478,7 +499,7 @@ public sealed class InfisicalIdentitySearchEffectTests
                             extraProject["slug"] = "page-fixture-" + extra;
                             projects.Add(extra, extraProject);
                             extraProjects.Add(extra);
-                            memberships.Add((extra, id), NewMembership(extra, id, ["viewer"]));
+                            memberships.Add((extra, id), NewMembership(project: extra, identity: id, ["viewer"]));
                         }
                     }
                 }
@@ -547,7 +568,7 @@ public sealed class InfisicalIdentitySearchEffectTests
                 string identityId = path[^1];
                 var key = (projectId, identityId);
                 if (method == "POST")
-                    memberships[key] = NewMembership(projectId, identityId,
+                    memberships[key] = NewMembership(project: projectId, identity: identityId,
                         body["roles"]!.AsArray().Select(r => r!["role"]!.GetValue<string>()));
                 if (!memberships.TryGetValue(key, out var member)) return (404, new JsonObject());
                 var returnedMember = method == "GET" ? MembershipRead(member) : (JsonObject)member.DeepClone();
@@ -642,12 +663,12 @@ public sealed class InfisicalIdentitySearchEffectTests
             string[] scopes = body["scope"]!.AsArray().Select(s => s!.GetValue<string>()).ToArray();
             foreach (var identity in identities.Values)
             {
-                if (scopes.Contains("organization")) rows.Add(SearchRow(identity, OrganizationMembership(identity), null));
+                if (scopes.Contains("organization")) rows.Add(SearchRow(identity, membership: OrganizationMembership(identity), null));
                 if (scopes.Contains("project"))
                     foreach (var member in memberships.Where(m => m.Key.Identity == Text(identity, "id")))
-                        rows.Add(SearchRow(identity, member.Value, member.Key.Project));
+                        rows.Add(SearchRow(identity, membership: member.Value, member.Key.Project));
             }
-            rows = rows.Where(r => mode == "ignore-filter" || Matches(r, body["search"] as JsonObject)).ToList();
+            rows = rows.Where(r => mode == "ignore-filter" || Matches(row: r, filter: body["search"] as JsonObject)).ToList();
             if (mode == "duplicate" && rows.Count != 0) rows.Add((JsonObject)rows[0].DeepClone());
             if (mode == "drop-owned")
             {

@@ -50,7 +50,7 @@ internal sealed class OwnedSqlBackend : IDisposable
             AppContext.BaseDirectory, new Dictionary<string, string> { ["POSTGRES_PASSWORD"] = Password },
             cancellationToken);
         if (created.ExitCode != 0) throw new InvalidOperationException("Owned SQL creation failed.");
-        record("sql-container", Container);
+        record(arg1: "sql-container", arg2: Container);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool listening = false;
         _attached.ErrorDataReceived += (_, line) =>
@@ -70,8 +70,8 @@ internal sealed class OwnedSqlBackend : IDisposable
         _attached.BeginOutputReadLine();
         _attached.BeginErrorReadLine();
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
-        var initialized = await QueryAsync("postgres", Password,
-            "CREATE TABLE sdk_probe (value integer NOT NULL); INSERT INTO sdk_probe VALUES (731);", cancellationToken);
+        var initialized = await QueryAsync(username: "postgres", Password,
+            statement: "CREATE TABLE sdk_probe (value integer NOT NULL); INSERT INTO sdk_probe VALUES (731);", cancellationToken);
         if (initialized.ExitCode != 0) throw new InvalidOperationException("Owned SQL fixture initialization failed.");
     }
 

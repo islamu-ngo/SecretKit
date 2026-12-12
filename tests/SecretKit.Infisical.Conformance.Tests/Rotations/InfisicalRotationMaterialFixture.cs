@@ -21,7 +21,7 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
     internal const string Rotation = "cccccccc-cccc-cccc-cccc-cccccccccccc";
     private const string EnvironmentSlug = "testing";
     private const string FolderPath = "/owned-material";
-    internal static readonly DateTimeOffset Clock = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    internal static readonly DateTimeOffset Clock = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     internal static readonly JsonSerializerOptions Json = new(InfisicalLifecycleFamilies.Options)
     { IgnoreReadOnlyProperties = false };
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
@@ -109,8 +109,8 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
             _ => RotationMaterialKind.Token
         };
         Fields = nativeFields.Select((field, index) => new RotationMaterialFieldInput(field,
-            "owned-" + field, (index + 11).ToString(System.Globalization.CultureInfo.InvariantCulture),
-            field == "serviceAccountKey" ?
+            Destination: "owned-" + field, Version: (index + 11).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Value: field == "serviceAccountKey" ?
                 "{\"type\":\"service_account\",\"private_key_id\":\"controlled-key-id\",\"private_key\":\"controlled-key\",\"client_email\":\"owned@example.invalid\"}" :
                 profile + "-" + field + "-protected-material")).ToArray();
         // Independent protected/native input journal exists before source Open.
@@ -122,10 +122,10 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
         accept = AcceptAsync();
     }
 
-    internal RotationMaterialInput Input() => new("controlled-rotation", "rotation-material-source",
-        "rotation-clock-epoch", RotationMaterialSource.ControlledFixture, Project, EnvironmentSlug, FolderPath,
-        Rotation, Profile, MaterialKind, 7, Fields, "private-setup-capability",
-        ["read"], ["write"], 128, 15);
+    internal RotationMaterialInput Input() => new(DeploymentId: "controlled-rotation", SourceIdentity: "rotation-material-source",
+        ClockEpoch: "rotation-clock-epoch", RotationMaterialSource.ControlledFixture, ProjectId: Project, Environment: EnvironmentSlug, Folder: FolderPath,
+        RotationId: Rotation, Profile, MaterialKind, 7, Fields, "private-setup-capability",
+        AllowedActions: ["read"], DeniedActions: ["write"], MaximumItems: 128, TimeoutSeconds: 15);
 
     internal void Provision(RotationMaterialRoot root, JsonElement material, string capability)
     {
@@ -245,13 +245,13 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
                         using var writer = new Utf8JsonWriter(jsonBuffer);
                         writer.WriteStartObject();
                         writer.WriteStartObject("secret");
-                        writer.WriteString("id", destination);
-                        writer.WriteString("_id", destination);
-                        writer.WriteString("workspace", Project);
-                        writer.WriteString("environment", EnvironmentSlug);
-                        writer.WriteString("type", "shared");
-                        writer.WriteString("secretPath", FolderPath);
-                        writer.WriteString("secretKey", destination);
+                        writer.WriteString(propertyName: "id", value: destination);
+                        writer.WriteString(propertyName: "_id", value: destination);
+                        writer.WriteString(propertyName: "workspace", value: Project);
+                        writer.WriteString(propertyName: "environment", value: EnvironmentSlug);
+                        writer.WriteString(propertyName: "type", value: "shared");
+                        writer.WriteString(propertyName: "secretPath", value: FolderPath);
+                        writer.WriteString(propertyName: "secretKey", value: destination);
                         bool wrongMaterial = Mode == "wrong-material" && role == "runtime";
                         secret.Value.UseUtf8((Writer: writer, Wrong: wrongMaterial), static (utf8, state) =>
                         {
@@ -269,8 +269,8 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
                             }
                             finally { CryptographicOperations.ZeroMemory(prefixed); }
                         });
-                        writer.WriteBoolean("secretValueHidden", false);
-                        writer.WriteString("secretComment", "");
+                        writer.WriteBoolean("secretValueHidden", value: false);
+                        writer.WriteString(propertyName: "secretComment", value: "");
                         writer.WriteString("createdAt", Clock);
                         writer.WriteString("updatedAt", Clock);
                         writer.WriteNumber("version", version);
@@ -286,7 +286,7 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
                         writer.Flush();
                     }
                 }
-                responseBytes = jsonBuffer.Buffer.AsSpan(0, jsonBuffer.WrittenCount).ToArray();
+                responseBytes = jsonBuffer.Buffer.AsSpan(start: 0, length: jsonBuffer.WrittenCount).ToArray();
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(
                     $"HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {responseBytes.Length}\r\nConnection: close\r\n\r\n"),
                     shutdown.Token);
@@ -316,7 +316,7 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
                 object projection = InfisicalRotationResponseProjection.CreateControlled(
                     (Rotation, Project, EnvironmentSlug, FolderPath), "controlled-rotation",
                     (owner.Profile, InfisicalRotationResponseProjection.WireType(owner.Profile)), Clock,
-                    owner.Fields.ToDictionary(field => field.Field, field => field.Destination), false);
+                    owner.Fields.ToDictionary(keySelector: field => field.Field, elementSelector: field => field.Destination), isAutoRotationEnabled: false);
                 object payload = request.RequestUri!.AbsolutePath.EndsWith("/" + Rotation, StringComparison.Ordinal) ?
                     new { secretRotation = projection } : new { secretRotations = new[] { projection } };
                 var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(payload));
@@ -332,7 +332,7 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
         try
         {
             return material.UseUtf8(expected, static (actual, want) =>
-                actual.Length == want.Length && CryptographicOperations.FixedTimeEquals(actual, want));
+                actual.Length == want.Length && CryptographicOperations.FixedTimeEquals(left: actual, right: want));
         }
         finally { CryptographicOperations.ZeroMemory(expected); }
     }

@@ -17,7 +17,7 @@ public sealed class InfisicalProxyPermissionCalibrationTests
     public async Task IndependentGenericCalibrationRetainsOriginalFactory(string operation, string boundary, int action)
     {
         await Assert.That(InfisicalGovernanceFamilies.Bindings[InfisicalProxyPermissionGateTests.Execute].Variants.Contains("factory." + operation)).IsTrue();
-        await Calibrate(operation, ProxyPermissionContract.Variant((ProxyPermissionAction)action), boundary);
+        await Calibrate(operation, variant: ProxyPermissionContract.Variant((ProxyPermissionAction)action), boundary);
     }
     private static async Task Calibrate(string operation, string variant, string boundary)
     {
@@ -48,11 +48,11 @@ public sealed class InfisicalProxyPermissionCalibrationTests
             if (template)
             {
                 var config = new ProjectTemplateConfiguration(
-                    [new(plan.Slug, plan.Slug, [new(ProjectRoleSubject.ProxiedServices, selected, conditions: [new(RoleConditionField.Environment, ProjectTemplateStringClause.Literal("witness")), new(RoleConditionField.SecretPath, ProjectTemplateStringClause.Literal("/closed"))])])],
-                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Witness", "witness", 1.5)]),
+                    [new(name: plan.Slug, plan.Slug, [new(ProjectRoleSubject.ProxiedServices, selected, conditions: [new(RoleConditionField.Environment, ProjectTemplateStringClause.Literal("witness")), new(RoleConditionField.SecretPath, ProjectTemplateStringClause.Literal("/closed"))])])],
+                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Witness", slug: "witness", 1.5)]),
                     users: ProjectTemplateCollection<ProjectTemplateUser>.FromValues([new(plan.Username(plan.ActorKey(0)), [plan.Slug])]));
-                original = await Original(create ? ProjectTemplateOperations.CreateProjectTemplate(root.Organization, plan.Slug, configuration: config) :
-                    ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.Id(plan.PolicyKey), configuration: config));
+                original = await Original(create ? ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: plan.Slug, configuration: config) :
+                    ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, templateId: issued.Id(plan.PolicyKey), configuration: config));
             }
             else
             {
@@ -61,17 +61,17 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                 {
                     await Assert.That(issued.Actors[0].Principal).IsEqualTo(InfisicalProxyPermissionFixture.Authorities.Runtime);
                     await Assert.That(issued.Actors[0].Kind).IsEqualTo(MemberPermissionActorKind.Machine);
-                    var selection = new LegacyPrivilegeSelection(root.Organization, issued.Id(ProxyPermissionPlan.Project), plan.ProjectSlug,
-                        issued.Actors[0].Principal, issued.Id(plan.ActorMembership(0)));
+                    var selection = new LegacyPrivilegeSelection(organizationId: root.Organization, projectId: issued.Id(ProxyPermissionPlan.Project), plan.ProjectSlug,
+                        identityId: issued.Actors[0].Principal, membershipId: issued.Id(plan.ActorMembership(0)));
                     var change = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), plan.Slug);
                     original = await Original(create ? IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, change) :
                         IdentityPrivilegeChangeOperations.UpdateProjectPrivilege(selection, issued.Id(plan.PolicyKey), change));
                 }
                 else
                 {
-                    var change = new ProjectRoleChange(plan.Slug, plan.Slug, permissions: permissions);
-                    original = await Original(create ? RoleChangeOperations.CreateProjectRole(root.Organization, issued.Id(ProxyPermissionPlan.Project), change) :
-                        RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Id(ProxyPermissionPlan.Project), issued.Id(plan.PolicyKey), change));
+                    var change = new ProjectRoleChange(name: plan.Slug, plan.Slug, permissions: permissions);
+                    original = await Original(create ? RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: issued.Id(ProxyPermissionPlan.Project), change) :
+                        RoleChangeOperations.UpdateProjectRole(organizationId: root.Organization, projectId: issued.Id(ProxyPermissionPlan.Project), roleId: issued.Id(plan.PolicyKey), change));
                 }
             }
             var settled = await source.StepAsync(root, ProxyPermissionStep.Settle, null, deadline.Token); Check(settled, ProxyPermissionStep.Settle);
@@ -97,12 +97,16 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                 "lost-response-no-replay" => DispatchEvidence.PossiblyDispatched,
                 _ => DispatchEvidence.Applied
             });
-            if (applied && template) _ = await Original(ProjectOperations.CreateProject(root.Organization, plan.CopySlug, plan.CopySlug,
-                template: plan.Slug, createDefaultEnvironments: false), true);
+            if (applied && template) _ = await Original(ProjectOperations.CreateProject(organizationId: root.Organization,
+                new ProjectCreation(name: plan.CopySlug, slug: plan.CopySlug)
+                {
+                    Template = plan.Slug,
+                    CreateDefaultEnvironments = false
+                }), setup: true);
             else if (applied && create && !privilege)
             {
-                _ = await Original(ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization, issued.Id(ProxyPermissionPlan.Project),
-                    issued.Id(plan.ActorMembership(0)), [new(plan.Slug)]), true);
+                _ = await Original(ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: root.Organization, projectId: issued.Id(ProxyPermissionPlan.Project),
+                    membershipId: issued.Id(plan.ActorMembership(0)), [new(plan.Slug)]), setup: true);
             }
             var retainedEvidence = original.Native.Evidence; await Witness(true);
             await Assert.That(original.Native.Evidence).IsEqualTo(retainedEvidence);
@@ -129,7 +133,7 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 using var loss = !setup && boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancellation) : null;
                 using var scope = loss?.Enter(); Task? signal = barrier?.Entered;
-                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(identity), root.Organization, request.Target.ProjectId);
+                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(identity), organizationId: root.Organization, request.Target.ProjectId);
                 var execution = client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, cancellation.Token).AsTask();
                 SecretOutcome<T>? result = null; bool cancelled = false;
                 try
@@ -186,10 +190,10 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                     c.SubstitutionSurfaces is { IsPresent: true, IsNull: false } && c.SubstitutionSurfaces.Value.SequenceEqual(["header", "query"]) &&
                     c.DynamicSecretName.IsNull && c.DynamicSecretField.IsNull && c.HeaderName.IsNull &&
                     c.HeaderPrefix.IsNull && c.HeaderPurpose.IsNull, "effect-mismatch");
-                return new(slot, c.Id, c.ServiceId, Fingerprint(row, version, slot));
+                return new(slot, c.Id, c.ServiceId, Fingerprint: Fingerprint(row, version, slot));
             }
-            return new(row.Key, summary.Id, issued!.Id(row.Organization), issued.Id(row.Project), summary.Name, summary.HostPattern,
-                row.Environment, row.SecretPath, summary.FolderId, summary.IsEnabled.Value, version, Credential(0), Credential(1));
+            return new(Row: row.Key, Target: summary.Id, Organization: issued!.Id(row.Organization), Project: issued.Id(row.Project), summary.Name, Host: summary.HostPattern,
+                row.Environment, row.SecretPath, Folder: summary.FolderId, summary.IsEnabled.Value, version, First: Credential(0), Second: Credential(1));
         }
         async Task Witness(bool after)
         {
@@ -210,25 +214,25 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                 using var tokens = actor.Owned ? new MemberPermissionTokens(actor.Credential) : new MemberPermissionTokens(env.Tokens(
                     actor.Principal == root.Authorities.Runtime ? NativeIdentityRole.Runtime : NativeIdentityRole.Denied));
                 int version = row.Action == ProxyPermissionAction.Edit ? 2 : 1;
-                using var m0 = SecretMaterial.FromText(Marker(row, version, 0)); using var m1 = SecretMaterial.FromText(Marker(row, version, 1));
+                using var m0 = SecretMaterial.FromText(Marker(row, version, slot: 0)); using var m1 = SecretMaterial.FromText(Marker(row, version, slot: 1));
                 using var c0 = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.CredentialSubstitution, secretKey: "TARGET_0_V" + version,
                     placeholderKey: "TOKEN_0", placeholderValue: m0, substitutionSurfaces: [ProxiedServiceSubstitutionSurface.Header, ProxiedServiceSubstitutionSurface.Query]);
                 using var c1 = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.CredentialSubstitution, secretKey: "TARGET_1_V" + version,
                     placeholderKey: "TOKEN_1", placeholderValue: m1, substitutionSurfaces: [ProxiedServiceSubstitutionSurface.Header, ProxiedServiceSubstitutionSurface.Query]);
-                using var creation = new ProxiedServiceCreation(project, row.Environment, row.Name, "api-v1.example.invalid", [c0, c1], row.SecretPath, true);
-                using var update = new ProxiedServiceUpdate(row.Name + "-v2", "api-v2.example.invalid", false, [c0, c1]);
+                using var creation = new ProxiedServiceCreation(projectId: project, row.Environment, row.Name, hostPattern: "api-v1.example.invalid", [c0, c1], row.SecretPath, isEnabled: true);
+                using var update = new ProxiedServiceUpdate(name: row.Name + "-v2", hostPattern: "api-v2.example.invalid", isEnabled: false, [c0, c1]);
                 using var request = row.Action switch
                 {
-                    ProxyPermissionAction.Read => ProxiedServiceAdministrationOperations.Get(organization, project, target),
+                    ProxyPermissionAction.Read => ProxiedServiceAdministrationOperations.Get(organizationId: organization, projectId: project, serviceId: target),
                     ProxyPermissionAction.Create => ProxiedServiceAdministrationOperations.Create(organization, creation),
-                    ProxyPermissionAction.Edit => ProxiedServiceAdministrationOperations.Update(organization, project, target, update),
-                    ProxyPermissionAction.Delete => ProxiedServiceAdministrationOperations.Delete(organization, project, target),
+                    ProxyPermissionAction.Edit => ProxiedServiceAdministrationOperations.Update(organizationId: organization, projectId: project, serviceId: target, update),
+                    ProxyPermissionAction.Delete => ProxiedServiceAdministrationOperations.Delete(organizationId: organization, projectId: project, serviceId: target),
                     _ => throw new InvalidOperationException()
                 };
-                submitted.Add(row.Key, row.Action is ProxyPermissionAction.Create or ProxyPermissionAction.Edit ? request.Target.SecondaryId! : ProxyPermissionContract.RawHash([]));
-                paths.Add(row.Key, "/api/v1/proxied-services" + (row.Action == ProxyPermissionAction.Create ? "" : "/" + target));
+                submitted.Add(row.Key, value: row.Action is ProxyPermissionAction.Create or ProxyPermissionAction.Edit ? request.Target.SecondaryId! : ProxyPermissionContract.RawHash([]));
+                paths.Add(row.Key, value: "/api/v1/proxied-services" + (row.Action == ProxyPermissionAction.Create ? "" : "/" + target));
                 bool allowed = row.Control == "selected" && (after && applied ? row.Action == action : !create && (int)row.Action == ((int)action + 1) % 4);
-                var client = env.CreateManagementClient(); var authority = new ManagementAuthority(client.Authority, tokens, organization, project);
+                var client = env.CreateManagementClient(); var authority = new ManagementAuthority(client.Authority, tokens, organizationId: organization, projectId: project);
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
                 await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
@@ -263,14 +267,14 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                 await Assert.That(packet.Issuer.Payload.Content.Credentials.Any(c => c.Id == decision.CredentialId && c.Principal == decision.Actor && c.Kind == decision.Kind && c.Hash == decision.CredentialHash)).IsTrue();
                 var before = expected.GetValueOrDefault(row.Key); var next = returned.TryGetValue(row.Key, out var value) ? value : before;
                 if (next is not null) ValidateState(next);
-                await Assert.That(packet.Storage.Payload.Content.Changes.Single(c => c.Request == decision.Request)).IsEqualTo(new ProxyPermissionChange(decision.Request, row.Key, before, next));
+                await Assert.That(packet.Storage.Payload.Content.Changes.Single(c => c.Request == decision.Request)).IsEqualTo(new ProxyPermissionChange(decision.Request, Row: row.Key, before, After: next));
                 if (next is null) expected.Remove(row.Key); else expected[row.Key] = next;
             }
             await Assert.That(packet.Storage.Payload.Content.Inventory.OrderBy(s => s.Row).SequenceEqual(expected.Values.OrderBy(s => s.Row))).IsTrue();
             foreach (var scope in plan.Rows.Select(r => (Project: issued!.Id(r.Project), r.Environment, r.SecretPath)).Where(s => s.Project.Length > 0).Distinct())
             {
-                var client = env.CreateManagementClient(); var authority = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), root.Organization, scope.Project);
-                using var list = ProxiedServiceAdministrationOperations.List(root.Organization, scope.Project, scope.Environment, scope.SecretPath);
+                var client = env.CreateManagementClient(); var authority = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), organizationId: root.Organization, projectId: scope.Project);
+                using var list = ProxiedServiceAdministrationOperations.List(organizationId: root.Organization, projectId: scope.Project, scope.Environment, scope.SecretPath);
                 var result = await client.ExecuteAsync(list, authority, authority.IssueGrant(list.OperationId, list.Target), cancellationToken: deadline.Token);
                 await Assert.That(result.IsSuccess).IsTrue(); using var inventory = result.Value;
                 var selected = expected.Values.Where(s => s.Project == scope.Project && s.Environment == scope.Environment && s.SecretPath == scope.SecretPath).ToArray();
@@ -279,11 +283,11 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                 {
                     var row = plan.Rows.Single(r => r.Key == state.Row);
                     await Assert.That(Snapshot(row, inventory.Services.Single(s => s.Id == state.Target), state.Version)).IsEqualTo(state);
-                    using var get = ProxiedServiceAdministrationOperations.Get(root.Organization, state.Project, state.Target);
+                    using var get = ProxiedServiceAdministrationOperations.Get(organizationId: root.Organization, projectId: state.Project, serviceId: state.Target);
                     var fetched = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
                     await Assert.That(fetched.IsSuccess).IsTrue(); using var summary = fetched.Value;
                     await Assert.That(Snapshot(row, summary, state.Version)).IsEqualTo(state);
-                    using var named = ProxiedServiceAdministrationOperations.GetByName(root.Organization, state.Project, state.Environment, state.Name, state.SecretPath);
+                    using var named = ProxiedServiceAdministrationOperations.GetByName(organizationId: root.Organization, projectId: state.Project, state.Environment, state.Name, state.SecretPath);
                     var found = await client.ExecuteAsync(named, authority, authority.IssueGrant(named.OperationId, named.Target), cancellationToken: deadline.Token);
                     await Assert.That(found.IsSuccess).IsTrue(); using var byName = found.Value;
                     await Assert.That(Snapshot(row, byName, state.Version)).IsEqualTo(state);

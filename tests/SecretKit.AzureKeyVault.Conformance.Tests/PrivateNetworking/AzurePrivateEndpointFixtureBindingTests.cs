@@ -102,7 +102,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var root = f.Read();
             var row = root.Resources.Single(r => r.Id == wire.Binding.EndpointId);
-            try { f.Journal.EndDispatch(Owner, f.Selector, row.Id, row.ActiveDispatch, true); }
+            try { f.Journal.EndDispatch(Owner, f.Selector, row.Id, row.ActiveDispatch, nativeSettled: true); }
             catch (InvalidOperationException) { rejected = true; }
         };
         await using var source = wire.Service();
@@ -329,17 +329,17 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             this.parent = parent;
             var root = parent.Read();
             var d = root.PrivateEndpoint?.Declaration ?? throw new InvalidOperationException("missing-endpoint-declaration");
-            Binding = new(parent.Selector, root.LeaseId, d.EndpointId, d.VaultId, d.BorrowedSubnetId, d.ExpectedNicId,
-                d.NetworkConnectionName, parent.Source.Host.Location, d.OwnerTagName, d.OwnerTagValue);
+            Binding = new(parent.Selector, root.LeaseId, d.EndpointId, d.VaultId, SubnetId: d.BorrowedSubnetId, NicId: d.ExpectedNicId,
+                ConnectionName: d.NetworkConnectionName, parent.Source.Host.Location, d.OwnerTagName, d.OwnerTagValue);
         }
 
         internal PrivateEndpointFixtureProvisioner Service(Provisioner? parentSource = null) =>
             new(parentSource ?? parent.Source,
-                new("endpoint-setup", new EndpointWireCredential { BeforeToken = BeforeSetupCredential }, Transport()),
-                new("endpoint-reader", new EndpointWireCredential(), Transport()),
+                endpointSetup: new("endpoint-setup", new EndpointWireCredential { BeforeToken = BeforeSetupCredential }, Transport()),
+                endpointReader: new("endpoint-reader", new EndpointWireCredential(), Transport()),
                 new("connection-reader", new EndpointWireCredential(), Transport()),
-                new(65536, 32768, 4096, 64, 16, TimeSpan.FromSeconds(20)),
-                new(1, 4, 65536, 32768, TimeSpan.FromSeconds(20)));
+                new(MaximumResponseBytes: 65536, MaximumRowBytes: 32768, MaximumNodes: 4096, MaximumRows: 64, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                new(MaximumPages: 1, MaximumItems: 4, MaximumResponseBytes: 65536, MaximumRowBytes: 32768, TimeSpan.FromSeconds(20)));
 
         private HttpPipelineTransport Transport()
         {
@@ -368,7 +368,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (!PreserveNicAfterDelete) NicExists = false;
                 if (Fault == "lost-delete") throw new IOException("controlled-lost-endpoint-delete");
                 var response = new HttpResponseMessage(HttpStatusCode.NoContent) { Content = new ByteArrayContent([]) };
-                response.Headers.Add("x-ms-request-id", "controlled-endpoint-delete");
+                response.Headers.Add(name: "x-ms-request-id", value: "controlled-endpoint-delete");
                 return response;
             }
             if (request.Method != HttpMethod.Get) throw new InvalidOperationException("unexpected-endpoint-mutation");
@@ -458,7 +458,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             {
                 Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
             };
-            reply.Headers.Add("x-ms-request-id", "endpoint-binding-native");
+            reply.Headers.Add(name: "x-ms-request-id", value: "endpoint-binding-native");
             return reply;
         }
         public void Dispose() { foreach (var client in clients) client.Dispose(); }

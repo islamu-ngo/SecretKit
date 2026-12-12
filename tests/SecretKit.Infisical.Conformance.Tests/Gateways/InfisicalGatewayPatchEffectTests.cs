@@ -19,7 +19,7 @@ public sealed class InfisicalGatewayPatchEffectTests
     public async Task RejectedIdentitySeedCannotAuthorizeGatewayRemoval()
     {
         await using var fixture = new InfisicalGatewayPatchEffectFixture("identity-seed-replaced");
-        var result = await Calibrate(fixture, "response.auth.Identity", "independent-effect");
+        var result = await Calibrate(fixture, variant: "response.auth.Identity", boundary: "independent-effect");
 
         await Assert.That(fixture.ReplacementId).IsNotNull();
         await Assert.That(fixture.Requests.Count).IsEqualTo(0);
@@ -34,7 +34,7 @@ public sealed class InfisicalGatewayPatchEffectTests
     {
         await using var fixture = new InfisicalGatewayPatchEffectFixture("seed-acknowledgement-id");
         using var environment = fixture.Environment("patch.persistence-unestablished");
-        var definition = Definition("patch.persistence-unestablished", "independent-effect");
+        var definition = Definition(v: "patch.persistence-unestablished", b: "independent-effect");
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, environment, [definition], new() { Gateway = fixture });
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None))[0];
@@ -82,7 +82,7 @@ public sealed class InfisicalGatewayPatchEffectTests
     {
         await using var fixture = new InfisicalGatewayPatchEffectFixture();
         using var environment = fixture.Environment(variant);
-        var definition = Definition(variant, boundary);
+        var definition = Definition(v: variant, b: boundary);
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, environment, [definition], new() { Gateway = fixture });
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None))[0];
@@ -111,7 +111,7 @@ public sealed class InfisicalGatewayPatchEffectTests
     public async Task CalibrationRejectsConcreteStorageRuntimeAndCleanupFaults(string fault)
     {
         await using var fixture = new InfisicalGatewayPatchEffectFixture(fault);
-        var result = await Calibrate(fixture, "patch.persistence-unestablished", "independent-effect");
+        var result = await Calibrate(fixture, variant: "patch.persistence-unestablished", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode is "effect-mismatch" or "observer-unavailable" or "cleanup-incomplete").IsTrue();
         // Unqualified terminality is quarantined, not repaired by forced delete.
@@ -134,7 +134,7 @@ public sealed class InfisicalGatewayPatchEffectTests
     public async Task DirectInjectedEvidenceIsValidatedByHost(string fault)
     {
         await using var fixture = new InfisicalGatewayPatchEffectFixture();
-        var result = await Calibrate(fixture, "patch.persistence-unestablished", "independent-effect",
+        var result = await Calibrate(fixture, variant: "patch.persistence-unestablished", boundary: "independent-effect",
             new Tampered(fixture.Source.CreateObserver(), fault));
         await Assert.That(result.Passed).IsFalse();
         bool uncertainCustody = fault is "missing-request-id" or "duplicate-request-id" or "request-count";
@@ -163,7 +163,7 @@ public sealed class InfisicalGatewayPatchEffectTests
     public async Task LostResponseSeparatelyFencesAuthenticationWithoutRename()
     {
         await using var fixture = new InfisicalGatewayPatchEffectFixture("auth-only");
-        var result = await Calibrate(fixture, "patch.persistence-unestablished", "lost-response-no-replay");
+        var result = await Calibrate(fixture, variant: "patch.persistence-unestablished", boundary: "lost-response-no-replay");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         var fence = fixture.Source.Fences[^1];
         await Assert.That(fence.Disposition).IsEqualTo(DispatchEvidence.PossiblyDispatched);
@@ -197,7 +197,7 @@ public sealed class InfisicalGatewayPatchEffectTests
         {
             var trial = await GatewayPatchTrial.OpenAsync(observer, root, baseline, selected, 15, value => retained = value, CancellationToken.None);
             using var original = baseline.Create();
-            await trial.ArmAsync("Create", "seed", "selected-contract", null, CancellationToken.None);
+            await trial.ArmAsync(operation: "Create", variant: "seed", boundary: "selected-contract", null, CancellationToken.None);
             using var create = GatewayAdministrationOperations.Create(root.OrganizationId, new(root.OriginalName, original));
             var receipt = fixture.Client.CreateReceipt(create);
             trial.Dispatching();
@@ -207,8 +207,8 @@ public sealed class InfisicalGatewayPatchEffectTests
             await trial.CompleteSeedAsync(id, CancellationToken.None);
             await trial.ObserveAsync(CancellationToken.None);
             using var changed = selected.Create();
-            await trial.ArmAsync("Update", "name.omitted", "selected-contract", id, CancellationToken.None);
-            using var patch = GatewayAdministrationOperations.Update(root.OrganizationId, id, new(authentication: changed));
+            await trial.ArmAsync(operation: "Update", variant: "name.omitted", boundary: "selected-contract", id, CancellationToken.None);
+            using var patch = GatewayAdministrationOperations.Update(root.OrganizationId, gatewayId: id, new(authentication: changed));
             var patchReceipt = fixture.Client.CreateReceipt(patch);
             trial.Dispatching();
             var updated = await Execute(fixture.Client, environment, patch, patchReceipt);
@@ -223,7 +223,7 @@ public sealed class InfisicalGatewayPatchEffectTests
         finally
         {
             if (id is not null)
-                await fixture.RemoveOwnedAsync(root.OrganizationId, root.OriginalName, id,
+                await fixture.RemoveOwnedAsync(root.OrganizationId, name: root.OriginalName, expectedGatewayId: id,
                     environment.Tokens(NativeIdentityRole.Setup), CancellationToken.None);
             if (retained is not null) await retained.DisposeAsync();
         }
@@ -236,8 +236,8 @@ public sealed class InfisicalGatewayPatchEffectTests
     {
         var baseline = InfisicalGatewayPatchEffectFixture.Baseline("name.omitted");
         var selected = baseline with { KubernetesHost = "" };
-        await Assert.That(() => new GatewayPatchPrivateProfiles(baseline, selected)).Throws<ArgumentException>();
-        using var profiles = new GatewayPatchPrivateProfiles(baseline, baseline with { AllowedAudience = "" });
+        await Assert.That(() => new GatewayPatchPrivateProfiles(original: baseline, changed: selected)).Throws<ArgumentException>();
+        using var profiles = new GatewayPatchPrivateProfiles(original: baseline, changed: baseline with { AllowedAudience = "" });
         profiles.Dispose();
         using var stream = new MemoryStream();
         using var writer = new Utf8JsonWriter(stream);
@@ -250,7 +250,7 @@ public sealed class InfisicalGatewayPatchEffectTests
         var baseline = InfisicalGatewayPatchEffectFixture.Baseline("name.omitted");
         byte[] first = [1, 2, 3, 4];
         int encodings = 0;
-        await Assert.That(() => new GatewayPatchPrivateProfiles(baseline, baseline with { AllowedAudience = "" },
+        await Assert.That(() => new GatewayPatchPrivateProfiles(original: baseline, changed: baseline with { AllowedAudience = "" },
             _ => ++encodings == 1 ? first : throw new NativeCaseFailureException("observer-unavailable")))
             .Throws<NativeCaseFailureException>();
         await Assert.That(first.All(value => value == 0)).IsTrue();
@@ -261,8 +261,8 @@ public sealed class InfisicalGatewayPatchEffectTests
     {
         await using var fixture = new InfisicalGatewayPatchEffectFixture();
         var source = fixture.Source.CreateObserver();
-        var first = await Calibrate(fixture, "Aws.allowedAccountIds.omitted", "independent-effect", source);
-        var second = await Calibrate(fixture, "Kubernetes.tokenReviewerJwt.omitted", "independent-effect", source);
+        var first = await Calibrate(fixture, variant: "Aws.allowedAccountIds.omitted", boundary: "independent-effect", source);
+        var second = await Calibrate(fixture, variant: "Kubernetes.tokenReviewerJwt.omitted", boundary: "independent-effect", source);
         await Assert.That(first.Passed && second.Passed).IsTrue().Because(first.ReasonCode + "/" + second.ReasonCode);
         await Assert.That(fixture.Source.Opens).IsEqualTo(2);
         await Assert.That(fixture.Source.Fences.Select(f => f.Arm.AttemptId).Distinct().Count()).IsEqualTo(4);
@@ -274,7 +274,7 @@ public sealed class InfisicalGatewayPatchEffectTests
     public async Task LostOpenRecoversTheSourceOwnedResponseOnlyIdentityBaseline()
     {
         await using var fixture = new InfisicalGatewayPatchEffectFixture("lost-open");
-        var result = await Calibrate(fixture, "response.auth.Identity", "independent-effect");
+        var result = await Calibrate(fixture, variant: "response.auth.Identity", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(fixture.ResidualCount).IsEqualTo(0);
@@ -282,13 +282,20 @@ public sealed class InfisicalGatewayPatchEffectTests
     }
 
     internal static NativeCaseDefinition Definition(string v, string b) => new(
-        new("Infisical", GatewayPatchEffects.Operation, v, "local", b),
+        new()
+        {
+            Provider = "Infisical",
+            Operation = GatewayPatchEffects.Operation,
+            Variant = v,
+            Scope = "local",
+            Case = b
+        },
         InfisicalGovernanceFamilies.Bindings[GatewayPatchEffects.Operation].Member);
-    private static GatewayPatchRootAttempt Root(string variant) => new(Guid.NewGuid().ToString("D"),
-        GatewayPatchEffects.Operation + "/" + variant + "/selected-contract", NativeEnvironment.AdmittedManagementRelease,
-        "controlled-gateway", "controlled-fixture", Guid.NewGuid().ToString("D"),
-        InfisicalGatewayPatchEffectFixture.Organization, "sk" + Guid.NewGuid().ToString("N"),
-        "sk" + Guid.NewGuid().ToString("N"), GatewayPatchSource.ControlledFixture);
+    private static GatewayPatchRootAttempt Root(string variant) => new(Id: Guid.NewGuid().ToString("D"),
+        CaseIdentity: GatewayPatchEffects.Operation + "/" + variant + "/selected-contract", ProviderVersion: NativeEnvironment.AdmittedManagementRelease,
+        DeploymentId: "controlled-gateway", SourceProfile: "controlled-fixture", RootNonce: Guid.NewGuid().ToString("D"),
+        OrganizationId: InfisicalGatewayPatchEffectFixture.Organization, OriginalName: "sk" + Guid.NewGuid().ToString("N"),
+        Renamed: "sk" + Guid.NewGuid().ToString("N"), GatewayPatchSource.ControlledFixture);
     private static async ValueTask<SecretOutcome<GatewaySummary>> Execute(ManagementClient client, NativeEnvironment env,
         ManagementRequest<GatewaySummary> request, ManagementReceipt receipt)
     {
@@ -299,7 +306,7 @@ public sealed class InfisicalGatewayPatchEffectTests
         string variant, string boundary, IGatewayPatchObserver? source = null)
     {
         using var environment = fixture.Environment(variant);
-        var d = Definition(variant, boundary);
+        var d = Definition(v: variant, b: boundary);
         var registry = new NativeCaseRegistry();
         registry.Add(new(d, async (probe, token) =>
         {
@@ -322,7 +329,7 @@ public sealed class InfisicalGatewayPatchEffectTests
         public async ValueTask<GatewayPatchArm> ArmAsync(GatewayPatchBinding binding, string attempt, string operation,
             string variant, string boundary, string? id, CancellationToken token)
         {
-            var result = await inner.ArmAsync(binding, attempt, operation, variant, boundary, id, token);
+            var result = await inner.ArmAsync(binding, attemptId: attempt, operation, variant, boundary, gatewayId: id, token);
             return fault == "arm-attempt" ? result with { AttemptId = "foreign" } : result;
         }
         public async ValueTask<GatewayPatchFence> CompleteAsync(GatewayPatchArm arm, DispatchEvidence receipt, CancellationToken token)

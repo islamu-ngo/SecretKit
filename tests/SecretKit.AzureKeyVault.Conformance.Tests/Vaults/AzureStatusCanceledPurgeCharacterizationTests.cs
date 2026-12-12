@@ -10,7 +10,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(true)]
     public async Task StatusCanceledPurgeNonemptyStartRetainsActualNativeCanceledState(bool includeError)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", statusCanceledPurge: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Canceled", statusCanceledPurge: true);
         f.Backend.StartBody = "{\"status\":\"InProgress\"}";
         f.Backend.StatusBody = includeError
             ? "{\"status\":\"Canceled\",\"error\":{\"code\":\"OperationCanceled\",\"message\":\"controlled cancellation\"}}"

@@ -11,7 +11,7 @@ public sealed class ProcessLifetimeTests
         DirectoryInfo directory = Directory.CreateTempSubdirectory("secretkit-process-drain-");
         string readyPath = Path.Combine(directory.FullName, "ready");
         using var cancellation = new CancellationTokenSource();
-        using var watcher = new FileSystemWatcher(directory.FullName, "ready");
+        using var watcher = new FileSystemWatcher(path: directory.FullName, filter: "ready");
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         watcher.Created += (_, _) => ready.TrySetResult();
         watcher.Renamed += (_, _) => ready.TrySetResult();
@@ -97,7 +97,7 @@ public sealed class ProcessLifetimeTests
     {
         // A generated marker models an ambient credential without using any real account.
         string name = "SECRETKIT_TEST_AMBIENT_" + Guid.NewGuid().ToString("N");
-        Environment.SetEnvironmentVariable(name, Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable(variable: name, value: Guid.NewGuid().ToString("N"));
         try
         {
             var result = await OwnedProcess.RunAsync("/bin/sh",
@@ -106,6 +106,6 @@ public sealed class ProcessLifetimeTests
             await Assert.That(result.ExitCode).IsEqualTo(0);
             await Assert.That(result.Output).IsEqualTo("AMBIENT_EMPTY\n");
         }
-        finally { Environment.SetEnvironmentVariable(name, null); }
+        finally { Environment.SetEnvironmentVariable(variable: name, null); }
     }
 }

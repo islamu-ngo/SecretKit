@@ -29,7 +29,14 @@ public sealed class InfisicalRolePermissionOriginalTests
     public async Task OriginalGenericRetainsAllEightFactoriesAndConfiguredAction(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalRolePermissionFixture(); using var env = provider.Environment(operation, (RolePermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalRolePermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalRolePermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalRolePermissionGateTests.Execute].Member);
         var selected = ManagementClientEffects.Resolve(definition, env);
         await Assert.That(selected?.Key.Variant).IsEqualTo(RolePermissionContract.Variant((RolePermissionAction)action));
@@ -53,10 +60,16 @@ public sealed class InfisicalRolePermissionOriginalTests
     {
         await using var provider = new InfisicalRolePermissionFixture(fault);
         using var env = provider.Environment(operation, RolePermissionAction.Read);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalRolePermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalRolePermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalRolePermissionGateTests.Execute].Member) :
-            InfisicalRolePermissionGateTests.Definition(operation, "permission.Role.read", "independent-effect");
+            InfisicalRolePermissionGateTests.Definition(operation, variant: "permission.Role.read", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, env, [definition],

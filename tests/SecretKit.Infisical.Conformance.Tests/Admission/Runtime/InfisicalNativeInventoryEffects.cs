@@ -82,7 +82,8 @@ internal static class InfisicalNativeInventoryEffects
 
         InfisicalInventorySelection Selection(InfisicalConnection owner, int maximumItems) =>
             new(owner.Authority, fixture.Input.ProjectId, fixture.Input.Environment, fixture.Folder,
-                recursive, recursive ? fixture.Input.EnvironmentId : null, imports, maximumItems);
+                recursive ? InfisicalInventoryTraversal.Recursive : InfisicalInventoryTraversal.Direct,
+                recursive ? fixture.Input.EnvironmentId : null, imports, maximumItems);
 
         bool Matches(InfisicalInventory inventory, InfisicalConnection owner, bool partial)
         {

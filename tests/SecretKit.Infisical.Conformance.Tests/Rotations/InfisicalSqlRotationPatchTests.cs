@@ -83,8 +83,8 @@ public sealed class InfisicalSqlRotationPatchTests
     public async Task SubstitutedSourceAndUnchangedStorageCannotQualify(string mode)
     {
         await using var fixture = new InfisicalSqlRotationPatchFixture(mode);
-        var result = await fixture.RunAsync(InfisicalSqlRotationPatchFixture.Definition("Postgres",
-            "SqlSecretRotationUpdate.name.value"));
+        var result = await fixture.RunAsync(InfisicalSqlRotationPatchFixture.Definition(profile: "Postgres",
+            variant: "SqlSecretRotationUpdate.name.value"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Residual).IsEqualTo(0);
         await Assert.That(fixture.Sources.Single().Registrations).IsEqualTo(0);
@@ -104,12 +104,12 @@ public sealed class InfisicalSqlRotationPatchTests
     public async Task UnmatchedSeedCannotSelectAnObservationOrPatch(string profile, string mode)
     {
         await using var fixture = new InfisicalSqlRotationPatchFixture(mode);
-        var result = await fixture.RunAsync(InfisicalSqlRotationPatchFixture.Definition(profile, "patch.empty"));
+        var result = await fixture.RunAsync(InfisicalSqlRotationPatchFixture.Definition(profile, variant: "patch.empty"));
         var source = fixture.Sources.Single();
         string committed = source.SeedCommits.Single();
         await Assert.That(source.SeedStarts).IsEqualTo(1);
         await Assert.That(source.SeedReceipt).IsEqualTo(DispatchEvidence.Applied);
-        await Assert.That(Guid.TryParseExact(fixture.SeedReplyId, "D", out _)).IsTrue();
+        await Assert.That(Guid.TryParseExact(input: fixture.SeedReplyId, format: "D", out _)).IsTrue();
         await Assert.That(committed == fixture.SeedReplyId).IsEqualTo(mode != "seed-reply-id");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
@@ -130,7 +130,7 @@ public sealed class InfisicalSqlRotationPatchTests
     public async Task LostBootstrapRepliesRecoverOnlyTheOriginalRoot(string mode)
     {
         await using var fixture = new InfisicalSqlRotationPatchFixture(mode);
-        var result = await fixture.RunAsync(InfisicalSqlRotationPatchFixture.Definition("MySql", "patch.empty"));
+        var result = await fixture.RunAsync(InfisicalSqlRotationPatchFixture.Definition(profile: "MySql", variant: "patch.empty"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Residual).IsEqualTo(0);
         await Assert.That(fixture.Patches.Count).IsEqualTo(0);
@@ -153,8 +153,8 @@ public sealed class InfisicalSqlRotationPatchTests
     public async Task UnsettledWorkOrBorrowedDamageCannotBeForceCleaned(string profile, string mode)
     {
         await using var fixture = new InfisicalSqlRotationPatchFixture(mode);
-        var result = await fixture.RunAsync(InfisicalSqlRotationPatchFixture.Definition(profile, "patch.empty",
-            "lost-response-no-replay"));
+        var result = await fixture.RunAsync(InfisicalSqlRotationPatchFixture.Definition(profile, variant: "patch.empty",
+            boundary: "lost-response-no-replay"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         await Assert.That(fixture.Patches.Count).IsEqualTo(1);

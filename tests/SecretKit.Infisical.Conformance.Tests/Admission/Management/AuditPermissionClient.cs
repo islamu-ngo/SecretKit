@@ -29,7 +29,7 @@ internal static class AuditPermissionClient
             result.Value.Permissions is { Count: 0 }, "effect-mismatch");
     }
     internal static AuditSelectors Selectors(AuditPermissionRoot root, AuditPermissionPlan plan) => new(actor: root.Authorities.Setup,
-        actorType: "identity", eventClass: AuditEventFilter.Classes([AuditEventClass.Management]), eventType: AuditEventFilter.Types([plan.EventType]));
+        actorType: new AuditActorType("identity"), eventClass: AuditEventFilter.Classes([AuditEventClass.Management]), eventType: AuditEventFilter.Types([plan.EventType]));
     internal static ManagementRequest<ManagementPage<AuditRow>> Request(AuditPermissionRoot root, AuditPermissionPlan plan,
         AuditPermissionIssued issued, AuditPermissionRow row, int offset) => GovernanceOperations.ReadAudit(issued.Id(row.Organization),
             root.From, root.Until, row.Project.Length == 0 ? null : issued.Id(row.Project), offset, PageSize, Selectors(root, plan));

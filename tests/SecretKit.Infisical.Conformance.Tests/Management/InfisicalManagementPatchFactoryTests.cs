@@ -16,7 +16,14 @@ public sealed class InfisicalManagementPatchFactoryTests
         using var environment = fixture.Environment();
         const string operation = "i.management.ManagementClient.ExecuteAsync";
         var definition = new NativeCaseDefinition(
-            new("Infisical", operation, "factory." + InfisicalProxyPatchEffectTests.Operation, "local", boundary),
+            new()
+            {
+                Provider = "Infisical",
+                Operation = operation,
+                Variant = "factory." + InfisicalProxyPatchEffectTests.Operation,
+                Scope = "local",
+                Case = boundary
+            },
             InfisicalGovernanceFamilies.Bindings[operation].Member);
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, environment, [definition], fixture.Observers);

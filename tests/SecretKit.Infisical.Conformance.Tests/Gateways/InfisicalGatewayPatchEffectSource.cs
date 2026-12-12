@@ -19,7 +19,7 @@ internal sealed class InfisicalGatewayPatchEffectSource(InfisicalGatewayPatchEff
     internal bool PrivateCopiesDestroyed => sessions.Count == 0 && fixture.Destroyed && fixture.GatewayCount == 0;
     internal List<GatewayPatchFence> Fences { get; } = [];
     internal IGatewayPatchObserver CreateObserver(Func<int, byte[]>? allocate = null) => new InfisicalGatewayPatchObserver(
-        new InfisicalLifecycleObservers(new(new("https://source.invalid/"), "private-source-token", Identity, 15), this, allocate),
+        new InfisicalLifecycleObservers(new(new("https://source.invalid/"), Token: "private-source-token", Identity, 15), this, allocate),
         Identity, GatewayPatchSource.ControlledFixture);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -37,8 +37,8 @@ internal sealed class InfisicalGatewayPatchEffectSource(InfisicalGatewayPatchEff
             facts = request.RequestUri!.AbsolutePath.Split('/').Last() switch
             {
                 "open" => Open(Read<GatewayPatchRootAttempt>(command, "attempt"),
-                    Read<GatewayPatchAuthenticationInput>(command["profiles"]!.AsObject(), "baseline"),
-                    Read<GatewayPatchAuthenticationInput>(command["profiles"]!.AsObject(), "selected")),
+                    baseline: Read<GatewayPatchAuthenticationInput>(command["profiles"]!.AsObject(), "baseline"),
+                    selected: Read<GatewayPatchAuthenticationInput>(command["profiles"]!.AsObject(), "selected")),
                 "arm" => Arm(command),
                 "complete" => Complete(Read<GatewayPatchArm>(command, "arm"), Read<DispatchEvidence>(command, "receipt")),
                 "observe" => Observe(Read<GatewayPatchBinding>(command, "binding"), Read<GatewayPatchFence>(command, "fence")),
@@ -66,10 +66,10 @@ internal sealed class InfisicalGatewayPatchEffectSource(InfisicalGatewayPatchEff
         if (sessions.ContainsKey(root.Id)) throw new NativeCaseFailureException("observer-unavailable");
         bool absent = fixture.ResidualCount == 0;
         fixture.RegisterRoot(root, baseline);
-        var binding = new GatewayPatchBinding(root, Guid.NewGuid().ToString("D"),
-            fixture.Fault == "foreign-source" ? "foreign-source" : Identity,
-            "provider-application-clock", "epoch-2040", fixture.Now, fixture.Tick(),
-            absent, true, true, true, true, baseline != selected, fixture.BorrowedPreserved);
+        var binding = new GatewayPatchBinding(root, RegistrationId: Guid.NewGuid().ToString("D"),
+            SourceIdentity: fixture.Fault == "foreign-source" ? "foreign-source" : Identity,
+            ClockAuthority: "provider-application-clock", ClockEpoch: "epoch-2040", fixture.Now, fixture.Tick(),
+            RootInitiallyAbsent: absent, OwnedRootCreated: true, IndependentProtectedStorageQualified: true, EffectiveAuthenticationQualified: true, DestinationValidationQualified: true, DistinctContrasts: baseline != selected, BorrowedStatePreserved: fixture.BorrowedPreserved);
         sessions.Add(root.Id, new(binding, baseline, selected));
         if (fixture.Fault == "lost-open") throw new NativeCaseFailureException("observer-unavailable");
         return binding;
@@ -84,9 +84,9 @@ internal sealed class InfisicalGatewayPatchEffectSource(InfisicalGatewayPatchEff
         if (operation == "Update" && (before is null ||
             InfisicalGatewayPatchEffectFixture.Text(before, "name") != binding.Attempt.OriginalName))
             throw new NativeCaseFailureException("observer-unavailable");
-        var arm = new GatewayPatchArm(binding, command["attemptId"]!.GetValue<string>(), Guid.NewGuid().ToString("D"),
-            operation, command["variant"]!.GetValue<string>(), command["case"]!.GetValue<string>(),
-            id, fixture.Tick(), fixture.Now, true);
+        var arm = new GatewayPatchArm(binding, AttemptId: command["attemptId"]!.GetValue<string>(), RegistrationId: Guid.NewGuid().ToString("D"),
+            operation, Variant: command["variant"]!.GetValue<string>(), Case: command["case"]!.GetValue<string>(),
+            GatewayId: id, fixture.Tick(), fixture.Now, CaptureArmed: true);
         session.Arms.Add(arm.AttemptId, new(arm, before));
         return arm;
     }
@@ -102,10 +102,10 @@ internal sealed class InfisicalGatewayPatchEffectSource(InfisicalGatewayPatchEff
         int count = events.Sum(e => e.Count);
         string id = arm.GatewayId ?? original?.GatewayId ?? session.Binding.Attempt.OriginalName;
         bool notSent = receipt == DispatchEvidence.NotDispatched && count == 0;
-        var result = new GatewayPatchFence(arm, receipt, original?.Id ?? Guid.NewGuid().ToString("D"),
-            original?.Id, id, fixture.Tick(), fixture.Now, count, original?.AuthApplied ?? false,
-            original?.NameApplied ?? false, notSent || original is { Settled: true },
-            notSent || original is { Settled: true }, count <= 1, notSent || original is { Settled: true });
+        var result = new GatewayPatchFence(arm, receipt, EventId: original?.Id ?? Guid.NewGuid().ToString("D"),
+            ProviderRequestId: original?.Id, GatewayId: id, fixture.Tick(), fixture.Now, count, AuthenticationApplied: original?.AuthApplied ?? false,
+            NameApplied: original?.NameApplied ?? false, OriginalAttemptSettled: notSent || original is { Settled: true },
+            ExcludesLateApplication: notSent || original is { Settled: true }, NoReplay: count <= 1, ValidationActionsTerminal: notSent || original is { Settled: true });
         capture.Fence = result;
         Fences.Add(result);
         return result;
@@ -120,7 +120,7 @@ internal sealed class InfisicalGatewayPatchEffectSource(InfisicalGatewayPatchEff
         var selected = fence.Arm.Operation == "Create" ? session.Baseline! : session.Selected!;
         var old = capture.Before?["authMethod"]?.AsObject();
         var expected = fence.AuthenticationApplied ? Expected(selected, old) : old?.DeepClone().AsObject();
-        bool config = actual is not null && expected is not null && Compare(actual["authMethod"]!.AsObject(), expected);
+        bool config = actual is not null && expected is not null && Compare(actual: actual["authMethod"]!.AsObject(), expected);
         string expectedName = fence.NameApplied && fence.Arm.Operation == "Update" && GatewayPatchEffects.Renames(fence.Arm.Variant) ?
             binding.Attempt.Renamed : binding.Attempt.OriginalName;
         bool name = actual is not null && InfisicalGatewayPatchEffectFixture.Text(actual, "name") == expectedName;
@@ -128,15 +128,15 @@ internal sealed class InfisicalGatewayPatchEffectSource(InfisicalGatewayPatchEff
         InfisicalGatewayPatchEffectFixture.AuthenticationEvent? positive = null, negative = null;
         if (actual is not null)
         {
-            positive = fixture.Authenticate(fence.GatewayId, false, expected!);
-            negative = fixture.Authenticate(fence.GatewayId, true, expected!);
+            positive = fixture.Authenticate(fence.GatewayId, denied: false, expected!);
+            negative = fixture.Authenticate(fence.GatewayId, denied: true, expected!);
         }
         bool runtime = positive is not null && positive.Sequence > fence.Sequence &&
             positive.GatewayId == fence.GatewayId && positive.Accepted == allowed;
         bool tokenReview = positive is not null && positive.TokenReview == allowed;
-        return new(binding, fence.GatewayId, fence.Arm.AttemptId, Guid.NewGuid().ToString("D"),
-            fixture.Tick(), fixture.Now, actual is not null, config, config, config, config, name, runtime,
-            negative is { Accepted: false }, tokenReview, fixture.BorrowedPreserved);
+        return new(binding, fence.GatewayId, Phase: fence.Arm.AttemptId, EventId: Guid.NewGuid().ToString("D"),
+            fixture.Tick(), fixture.Now, IndependentProtectedStorageRead: actual is not null, MethodDefaultsAndOmissionsMatch: config, ReviewerRetentionOrDropMatches: config, CaRetentionOrClearMatches: config, AttachmentsMatch: config, ExactNameMatches: name, EffectiveAuthenticationMatches: runtime,
+            WrongAuthorityRejected: negative is { Accepted: false }, ActualTokenReviewMatches: tokenReview, BorrowedStatePreserved: fixture.BorrowedPreserved);
     }
     private GatewayPatchCleanup Close(GatewayPatchRootAttempt root)
     {
@@ -146,9 +146,9 @@ internal sealed class InfisicalGatewayPatchEffectSource(InfisicalGatewayPatchEff
         foreach (var capture in session.Arms.Values) capture.Before?.Clear();
         session.Arms.Clear(); session.Baseline = null; session.Selected = null;
         fixture.RemoveRoot(root.Id, settled); fixture.Erase();
-        return new(root, true, fixture.ResidualCount == 0, fixture.ResidualCount == 0,
-            true, PrivateCopiesDestroyed, fixture.BorrowedPreserved, settled, settled,
-            sessions.Count, fixture.Fault == "cleanup-pending" ? 1 : 0);
+        return new(root, Closed: true, OwnedRootRemoved: fixture.ResidualCount == 0, GatewaysAbsent: fixture.ResidualCount == 0,
+            AgentsAndTokensAbsent: true, PrivateCopiesDestroyed, BorrowedAttachmentsPreserved: fixture.BorrowedPreserved, OriginalAttemptsSettled: settled, LateCreationFenced: settled,
+            RemainingRegistrations: sessions.Count, PendingDeliveries: fixture.Fault == "cleanup-pending" ? 1 : 0);
     }
     private Session Get(GatewayPatchBinding binding)
     {
@@ -201,7 +201,7 @@ internal sealed class InfisicalGatewayPatchEffectSource(InfisicalGatewayPatchEff
         foreach (string metadata in new[] { "id", "createdAt", "updatedAt" }) a.Remove(metadata);
         var e = expected["config"]!.DeepClone().AsObject();
         foreach (string metadata in new[] { "id", "createdAt", "updatedAt" }) e.Remove(metadata);
-        return JsonNode.DeepEquals(a, e);
+        return JsonNode.DeepEquals(node1: a, node2: e);
     }
     private static bool ExpectedAuthentication(JsonObject expected)
     {

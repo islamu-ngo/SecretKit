@@ -98,7 +98,7 @@ public sealed class InfisicalScopedAccessEffectTests
                 foreach (string caseName in new[] { "selected-contract", "independent-effect", "denied-authority", "cancellation-boundary" })
                 {
                     await using var backend = new Backend("good");
-                    var result = await RunAsync(backend, operation.Split('.').Last(), variant, caseName);
+                    var result = await RunAsync(backend, operation: operation.Split('.').Last(), variant, caseName);
                     await Assert.That(result.Passed).IsTrue().Because(operation + "|" + variant + "|" + caseName + "|" + result.ReasonCode);
                     await Assert.That(backend.OwnedCount).IsEqualTo(0);
                 }
@@ -119,7 +119,7 @@ public sealed class InfisicalScopedAccessEffectTests
     public async Task InactiveNativeUserWitnessIsUnavailable()
     {
         await using var backend = new Backend("inactive-user");
-        var result = await RunAsync(backend, "ListGroupMembers", "memberTypes.value");
+        var result = await RunAsync(backend, operation: "ListGroupMembers", variant: "memberTypes.value");
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
@@ -142,7 +142,7 @@ public sealed class InfisicalScopedAccessEffectTests
         string mode, int writes, int deletes, int roles, int groups, string reason, bool observed, bool cleanupCredit)
     {
         await using var backend = new Backend(mode);
-        var result = await RunAsync(backend, operation, "role.value", boundary, cleanupCredit: cleanupCredit);
+        var result = await RunAsync(backend, operation, variant: "role.value", caseName: boundary, cleanupCredit: cleanupCredit);
         await Assert.That(backend.RoleCreateAttempts).IsEqualTo(1);
         await Assert.That(backend.RoleBearingGroupAttempts).IsEqualTo(writes);
         await Assert.That(backend.RoleDeleteAttempts).IsEqualTo(deletes);
@@ -174,7 +174,7 @@ public sealed class InfisicalScopedAccessEffectTests
         string mode, int creates, int omitted, int memberships, int deletes, int remaining, string reason, bool incomplete)
     {
         await using var backend = new Backend(mode);
-        var result = await RunAsync(backend, operation, variant, boundary);
+        var result = await RunAsync(backend, operation, variant, caseName: boundary);
         await Assert.That(backend.GroupCreates).IsEqualTo(creates);
         await Assert.That(backend.OmittedGroupSlugs).IsEqualTo(omitted);
         await Assert.That(backend.GroupMembershipWriteAttempts).IsEqualTo(memberships);
@@ -189,7 +189,7 @@ public sealed class InfisicalScopedAccessEffectTests
     public async Task OmittedGroupSlugStillFencesCleanupByObservedSlug()
     {
         await using var backend = new Backend("reuse-generated-slug");
-        var result = await RunAsync(backend, "CreateGroup", "slug.omitted");
+        var result = await RunAsync(backend, operation: "CreateGroup", variant: "slug.omitted");
         await Assert.That(backend.OmittedGroupSlugs).IsEqualTo(1);
         await Assert.That(backend.GroupMembershipWriteAttempts).IsEqualTo(2);
         await Assert.That(backend.GroupDeleteAttempts).IsEqualTo(1);
@@ -206,7 +206,7 @@ public sealed class InfisicalScopedAccessEffectTests
     public async Task DeniedGroupMutationsStillCountAtIngress(string operation, string variant, int memberships, int deletes)
     {
         await using var backend = new Backend("good");
-        var result = await RunAsync(backend, operation, variant, "denied-authority");
+        var result = await RunAsync(backend, operation, variant, caseName: "denied-authority");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(backend.GroupMembershipWriteAttempts).IsEqualTo(memberships);
         await Assert.That(backend.GroupDeleteAttempts).IsEqualTo(deletes);
@@ -223,8 +223,8 @@ public sealed class InfisicalScopedAccessEffectTests
     public async Task OriginalScopedGroupProjectsRequireCorroboratedOwnership(int ordinal, string fault)
     {
         await using var backend = new Backend("good", ordinal, fault);
-        var result = await RunAsync(backend, ordinal == 2 ? "GetGroup" : "ListGroupProjects",
-            ordinal == 2 ? "selector.exact" : "selection.OrganizationAll");
+        var result = await RunAsync(backend, operation: ordinal == 2 ? "GetGroup" : "ListGroupProjects",
+            variant: ordinal == 2 ? "selector.exact" : "selection.OrganizationAll");
         bool healthy = fault == "good";
         await Assert.That(backend.ProjectCreates).IsEqualTo(ordinal);
         await Assert.That(backend.DisputedProjectWrites).IsEqualTo(0);
@@ -249,7 +249,7 @@ public sealed class InfisicalScopedAccessEffectTests
     {
         await using var backend = new Backend(mode);
         var result = await RunAsync(backend, operation,
-            operation == "ListGroupIdentities" ? "filter.Unassigned" : "identityName.value",
+            variant: operation == "ListGroupIdentities" ? "filter.Unassigned" : "identityName.value",
             cleanupCredit: cleanupCredit);
         await Assert.That(backend.IdentityCreates).IsEqualTo(creates);
         await Assert.That(backend.NoAccessSetupCreates).IsEqualTo(creates);
@@ -297,7 +297,14 @@ public sealed class InfisicalScopedAccessEffectTests
             }
         }));
         string key = "i.management.ScopedAccessOperations." + operation;
-        var definition = new NativeCaseDefinition(new("Infisical", key, variant, "local", caseName),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = key,
+            Variant = variant,
+            Scope = "local",
+            Case = caseName
+        },
             InfisicalPermissionFamilies.Bindings[key].Member);
         var registry = new NativeCaseRegistry();
         InfisicalPermissionFamilies.Register(registry, environment, [definition]);
@@ -305,7 +312,7 @@ public sealed class InfisicalScopedAccessEffectTests
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
         if (cleanupCredit is { } expected)
             await Assert.That(environment.PrerequisiteResults([
-                new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(expected);
+                new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(expected);
         return result;
     }
 
@@ -367,7 +374,7 @@ public sealed class InfisicalScopedAccessEffectTests
             this.mode = mode;
             this.projectOrdinal = projectOrdinal;
             this.projectFault = projectFault;
-            identities[Runtime] = Identity(Runtime, "alpha-runtime");
+            identities[Runtime] = Identity(id: Runtime, name: "alpha-runtime");
             listener.Start();
             Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
             accept = AcceptAsync();
@@ -421,7 +428,7 @@ public sealed class InfisicalScopedAccessEffectTests
         {
             string[] p = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
             var q = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Split('=', 2))
-                .ToLookup(s => s[0], s => Uri.UnescapeDataString(s[1]));
+                .ToLookup(keySelector: s => s[0], elementSelector: s => Uri.UnescapeDataString(s[1]));
             if (disputedProject is not null && method != "GET" && p is [_, _, "projects", var target, ..] &&
                 (target == disputedProject || target == Replacement)) DisputedProjectWrites++;
             if ((method is "POST" or "DELETE" && p is ["api", "v1", "groups", _, "users" or "machine-identities", _]) ||
@@ -473,14 +480,14 @@ public sealed class InfisicalScopedAccessEffectTests
                     if (mode == "identity-duplicate" ||
                         (mode == "identity-duplicate-after-delete" && IdentityDeleteOrdinals.Count > 0))
                         rows = rows.Append(identities[Runtime]);
-                    return Page("identities", rows.Select(i => IdentityMembership(i, false)));
+                    return Page("identities", rows.Select(i => IdentityMembership(i, details: false)));
                 }
                 string id = p.Length == 3 ? Guid.NewGuid().ToString() : p[3];
                 if (method == "POST")
                 {
                     identityOrdinals.Add(id, IdentityCreates);
                     if (mode == "identity-uncertain-empty") return (503, new JsonObject());
-                    identities[id] = Identity(id, Text(body, "name"));
+                    identities[id] = Identity(id, name: Text(body, "name"));
                     if (mode == "identity-uncertain-second" && IdentityCreates == 2) return (503, new JsonObject());
                 }
                 if (!identities.TryGetValue(id, out var identity)) return (404, new JsonObject());
@@ -488,13 +495,13 @@ public sealed class InfisicalScopedAccessEffectTests
                     identityOrdinals.GetValueOrDefault(id) == 2 && SelectedIdentityReads == 0 &&
                     SecondSeedRoleDisagreements == 0)
                 {
-                    JsonObject exact = IdentityMembership(identity, true);
+                    JsonObject exact = IdentityMembership(identity, details: true);
                     exact["role"] = "member";
                     SecondSeedRoleDisagreements++;
                     return (200, Wrap("identity", exact));
                 }
                 if (method == "DELETE") identities.Remove(id);
-                return (200, Wrap("identity", method == "GET" ? IdentityMembership(identity, true) :
+                return (200, Wrap("identity", method == "GET" ? IdentityMembership(identity, details: true) :
                     method == "POST" ? Without(identity, "activeLockoutAuthMethods") : Fields(identity, "id", "orgId", "name", "createdAt", "updatedAt")));
             }
             if (p[2] == "organization" && p[3].StartsWith("available-", StringComparison.Ordinal))
@@ -790,7 +797,7 @@ public sealed class InfisicalScopedAccessEffectTests
             else
             {
                 bool user = field == "users";
-                foreach (var (id, name) in user ? users : identities.ToDictionary(i => i.Key, i => Text(i.Value, "name")))
+                foreach (var (id, name) in user ? users : identities.ToDictionary(keySelector: i => i.Key, elementSelector: i => Text(i.Value, "name")))
                 {
                     bool member = groupMembers.Contains((group, id, user));
                     if (filter is "nonMembers" or "nonAssignedMachineIdentities" && member ||

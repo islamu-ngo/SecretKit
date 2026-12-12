@@ -42,7 +42,7 @@ public sealed class InfisicalMemberPermissionCalibrationTests
             MemberPermissionReceipt original;
             if (organization)
             {
-                var change = new OrganizationRoleChange(issued.PolicySlug, issued.PolicySlug, permissions:
+                var change = new OrganizationRoleChange(name: issued.PolicySlug, slug: issued.PolicySlug, permissions:
                     [new(OrganizationRoleSubject.Member, action switch
                     {
                         MemberPermissionAction.Read => OrganizationRoleAction.Read,
@@ -52,7 +52,7 @@ public sealed class InfisicalMemberPermissionCalibrationTests
                         _ => throw new InvalidOperationException()
                     })]);
                 original = await Original(create ? RoleChangeOperations.CreateOrganizationRole(root.Organization, change) :
-                    RoleChangeOperations.UpdateOrganizationRole(root.Organization, issued.PolicyId, change));
+                    RoleChangeOperations.UpdateOrganizationRole(organizationId: root.Organization, roleId: issued.PolicyId, change));
             }
             else
             {
@@ -71,12 +71,12 @@ public sealed class InfisicalMemberPermissionCalibrationTests
                         [new(RoleConditionField.UserEmail, ProjectTemplateStringClause.Compare(included: emails)),
                             new(RoleConditionField.AssignableRole, ProjectTemplateStringClause.Literal(issued.AssignedRole))] : null;
                     var config = new ProjectTemplateConfiguration(
-                        [new(issued.PolicySlug, issued.PolicySlug, [new(ProjectRoleSubject.Member, selected, conditions: conditions)])],
-                        ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Witness", "witness", 1)]),
+                        [new(name: issued.PolicySlug, slug: issued.PolicySlug, [new(ProjectRoleSubject.Member, selected, conditions: conditions)])],
+                        ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Witness", slug: "witness", 1)]),
                         users: ProjectTemplateCollection<ProjectTemplateUser>.FromValues([new(issued.Principals[0].Username, [issued.PolicySlug])]));
                     original = await Original(create ?
-                        ProjectTemplateOperations.CreateProjectTemplate(root.Organization, issued.PolicySlug, configuration: config) :
-                        ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.TemplateId, configuration: config));
+                        ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: issued.PolicySlug, configuration: config) :
+                        ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, issued.TemplateId, configuration: config));
                 }
                 else
                 {
@@ -89,16 +89,16 @@ public sealed class InfisicalMemberPermissionCalibrationTests
                         var actor = issued.Principals[0];
                         await Assert.That(actor.Kind).IsEqualTo(MemberPermissionActorKind.Machine);
                         await Assert.That(actor.Id).IsEqualTo(InfisicalMemberPermissionFixture.Authorities.Runtime);
-                        var selection = new LegacyPrivilegeSelection(root.Organization, issued.Project, issued.ProjectSlug, actor.Id, actor.ProjectMembership);
+                        var selection = new LegacyPrivilegeSelection(organizationId: root.Organization, projectId: issued.Project, issued.ProjectSlug, identityId: actor.Id, membershipId: actor.ProjectMembership);
                         var change = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), issued.PolicySlug);
                         original = await Original(create ? IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, change) :
                             IdentityPrivilegeChangeOperations.UpdateProjectPrivilege(selection, issued.PolicyId, change));
                     }
                     else
                     {
-                        var change = new ProjectRoleChange(issued.PolicySlug, issued.PolicySlug, permissions: permissions);
-                        original = await Original(create ? RoleChangeOperations.CreateProjectRole(root.Organization, issued.Project, change) :
-                            RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Project, issued.PolicyId, change));
+                        var change = new ProjectRoleChange(name: issued.PolicySlug, slug: issued.PolicySlug, permissions: permissions);
+                        original = await Original(create ? RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: issued.Project, change) :
+                            RoleChangeOperations.UpdateProjectRole(organizationId: root.Organization, projectId: issued.Project, roleId: issued.PolicyId, change));
                     }
                 }
             }
@@ -121,16 +121,20 @@ public sealed class InfisicalMemberPermissionCalibrationTests
                 _ => DispatchEvidence.Applied
             });
             if (applied && template)
-                _ = await Original(ProjectOperations.CreateProject(root.Organization, issued.CopySlug, issued.CopySlug,
-                    template: issued.PolicySlug, createDefaultEnvironments: false), setup: true);
+                _ = await Original(ProjectOperations.CreateProject(organizationId: root.Organization,
+                    new ProjectCreation(name: issued.CopySlug, slug: issued.CopySlug)
+                    {
+                        Template = issued.PolicySlug,
+                        CreateDefaultEnvironments = false
+                    }), setup: true);
             else if (applied && create && !privilege)
             {
                 if (organization)
-                    _ = await Original(OrganizationMembershipOperations.UpdateOrganizationMembership(root.Organization,
-                        issued.Principals[0].OrganizationMembership, role: issued.PolicySlug), setup: true);
+                    _ = await Original(OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: root.Organization,
+                        membershipId: issued.Principals[0].OrganizationMembership, role: issued.PolicySlug), setup: true);
                 else
-                    _ = await Original(ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization, issued.Project,
-                        issued.Principals[0].ProjectMembership, [new(issued.PolicySlug)]), setup: true);
+                    _ = await Original(ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: root.Organization, projectId: issued.Project,
+                        membershipId: issued.Principals[0].ProjectMembership, [new(issued.PolicySlug)]), setup: true);
             }
             await Witness(true);
         }
@@ -168,7 +172,7 @@ public sealed class InfisicalMemberPermissionCalibrationTests
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 using var loss = !setup && boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancellation) : null;
                 using var scope = loss?.Enter();
-                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), root.Organization, request.Target.ProjectId);
+                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), organizationId: root.Organization, request.Target.ProjectId);
                 Task? signal = barrier?.Entered;
                 var execution = client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, cancellation.Token).AsTask();
                 SecretOutcome<T>? result = null; bool cancelled = false;
@@ -219,31 +223,31 @@ public sealed class InfisicalMemberPermissionCalibrationTests
                     else
                     {
                         using var request = row.Action == MemberPermissionAction.Edit ?
-                            OrganizationMembershipOperations.UpdateOrganizationMembership(row.Organization, row.Membership, isActive: false) :
+                            OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: row.Organization, membershipId: row.Membership, isActive: false) :
                             row.Action == MemberPermissionAction.GrantPrivileges ?
-                                OrganizationMembershipOperations.UpdateOrganizationMembership(row.Organization, row.Membership, role: issued.AssignedRole) :
-                                OrganizationMembershipOperations.DeleteOrganizationMembership(row.Organization, row.Membership);
+                                OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: row.Organization, membershipId: row.Membership, role: issued.AssignedRole) :
+                                OrganizationMembershipOperations.DeleteOrganizationMembership(organizationId: row.Organization, membershipId: row.Membership);
                         var result = await Send(request);
                         if (result.IsSuccess) await Assert.That(result.Value.UserId).IsEqualTo(row.User.Id);
                     }
                 }
                 else if (row.Action == MemberPermissionAction.Read)
                 {
-                    using var request = ProjectMembershipOperations.InspectProjectMembershipByUsername(row.Organization, row.Project, row.User.Username);
+                    using var request = ProjectMembershipOperations.InspectProjectMembershipByUsername(organizationId: row.Organization, projectId: row.Project, row.User.Username);
                     var result = await Send(request);
                     if (result.IsSuccess) await Assert.That(result.Value.UserId).IsEqualTo(row.User.Id);
                 }
                 else if (row.Action == MemberPermissionAction.AssignRole)
                 {
-                    using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(row.Organization, row.Project, row.Membership, [new(issued.AssignedRole)]);
+                    using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: row.Organization, projectId: row.Project, membershipId: row.Membership, [new(issued.AssignedRole)]);
                     var result = await Send(request);
                     if (result.IsSuccess) await Assert.That(result.Value.Items.Single().Role).IsEqualTo(issued.AssignedRole);
                 }
                 else
                 {
                     using var request = row.Action == MemberPermissionAction.Create ?
-                        MembershipMutationOperations.InviteProjectMembers(row.Organization, row.Project, new(usernames: [row.User.Username]), ["no-access"]) :
-                        MembershipMutationOperations.RemoveProjectMembers(row.Organization, row.Project, new(usernames: [row.User.Username]));
+                        MembershipMutationOperations.InviteProjectMembers(organizationId: row.Organization, projectId: row.Project, new(usernames: [row.User.Username]), ["no-access"]) :
+                        MembershipMutationOperations.RemoveProjectMembers(organizationId: row.Organization, projectId: row.Project, new(usernames: [row.User.Username]));
                     var result = await Send(request);
                     if (result.IsSuccess) await Assert.That(result.Value.Items.Single().UserId).IsEqualTo(row.User.Id);
                 }
@@ -260,7 +264,7 @@ public sealed class InfisicalMemberPermissionCalibrationTests
                 }
                 async ValueTask<SecretOutcome<T>> Send<T>(ManagementRequest<T> request) where T : notnull
                 {
-                    var authority = new ManagementAuthority(client.Authority, tokens, row.Organization, organization ? null : row.Project);
+                    var authority = new ManagementAuthority(client.Authority, tokens, organizationId: row.Organization, projectId: organization ? null : row.Project);
                     var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                     var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
                     await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
@@ -275,8 +279,8 @@ public sealed class InfisicalMemberPermissionCalibrationTests
                 .SequenceEqual(states.Values.OrderBy(s => s.Membership))).IsTrue();
             await Assert.That(packet.Access.Payload.Content.Length).IsEqualTo(rows.Length);
             foreach (var decision in packet.Access.Payload.Content)
-                await Assert.That(packet.Issuer.Payload.Content.Contains(new(decision.CredentialId,
-                    decision.ActorId, decision.ActorKind, decision.CredentialHash, decision.ActorKind == MemberPermissionActorKind.User))).IsTrue();
+                await Assert.That(packet.Issuer.Payload.Content.Contains(new(Id: decision.CredentialId,
+                    Principal: decision.ActorId, decision.ActorKind, decision.CredentialHash, decision.ActorKind == MemberPermissionActorKind.User))).IsTrue();
         }
     }
 }

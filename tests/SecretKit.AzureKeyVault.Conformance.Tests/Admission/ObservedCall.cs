@@ -19,8 +19,8 @@ internal readonly record struct ObservedCall
     [JsonRequired] public bool IsSuccess { get; init; }
     [JsonRequired] public SecretErrorCategory? FailureCategory { get; init; }
 
-    internal static ObservedCall Accepted => new(true, null);
-    internal static ObservedCall Rejected(SecretErrorCategory category) => new(false, category);
+    internal static ObservedCall Accepted => new(isSuccess: true, null);
+    internal static ObservedCall Rejected(SecretErrorCategory category) => new(isSuccess: false, category);
     internal static ObservedCall From<T>(SecretOutcome<T> result) where T : notnull =>
         new(result.IsSuccess, result.Error?.Category);
 }

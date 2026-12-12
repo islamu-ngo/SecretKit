@@ -91,7 +91,7 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
         Fault = fault;
         foreach (var journal in Enum.GetValues<AuditPermissionJournal>()) writers.Add(journal, new(journal));
         borrowed = Borrowed();
-        Profile = new("controlled-audit", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToImmutableArray(), AuditPermissionContract.Hash(borrowed));
+        Profile = new(Deployment: "controlled-audit", Epoch: "controlled-epoch", Revision: "controlled-v1", writers.Values.Select(w => w.Pin).ToImmutableArray(), AuditPermissionContract.Hash(borrowed));
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
         {
@@ -99,9 +99,9 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal AuditPermissionInput Input(string operation, AuditPermissionAction action) =>
-        new(new(new("https://role-source.invalid/"), "coordinator-token", "audit-coordinator", 30), "audit-capability", Profile,
-            AuditPermissionContract.Scope(operation), AuditPermissionContract.ActorKind(operation), action, 30, DateTimeOffset.Parse("2026-10-14T12:00:00Z", CultureInfo.InvariantCulture),
-            DateTimeOffset.Parse("2026-10-14T12:05:00Z", CultureInfo.InvariantCulture), DateTimeOffset.Parse("2026-10-15T12:05:00Z", CultureInfo.InvariantCulture));
+        new(new(new("https://role-source.invalid/"), Token: "coordinator-token", Identity: "audit-coordinator", 30), "audit-capability", Profile,
+            AuditPermissionContract.Scope(operation), AuditPermissionContract.ActorKind(operation), action, 30, From: DateTimeOffset.Parse("2026-10-14T12:00:00Z", CultureInfo.InvariantCulture),
+            Until: DateTimeOffset.Parse("2026-10-14T12:05:00Z", CultureInfo.InvariantCulture), RetainUntil: DateTimeOffset.Parse("2026-10-15T12:05:00Z", CultureInfo.InvariantCulture));
     internal NativeEnvironment Environment(string operation, AuditPermissionAction action, bool configured = true)
     {
         var scope = JsonSerializer.SerializeToNode(new
@@ -140,12 +140,12 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
         }, AuditPermissionContract.Options));
     }
     internal AuditPermissionRoot Root(string operation, AuditPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            AuditPermissionContract.Variant(action), boundary, "local", "audit-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: AuditPermissionContract.Variant(action), boundary, Scope: "local", Source: "audit-coordinator", MemberPermissionSourceKind.ControlledFixture,
             AuditPermissionContract.Scope(operation), AuditPermissionContract.ActorKind(operation), action, Authorities, Profile, Input(operation, action).From, Input(operation, action).Until, Input(operation, action).RetainUntil);
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key, AuditPermissionContract.Hash(p.Value)))
-        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed("host-key", w.Pin.Writer, AuditPermissionContract.Hash(w.Pin.Spki))))
-        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(p.Value, p.Key, AuditPermissionContract.Hash(p.Value)))).ToArray();
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: AuditPermissionContract.Hash(p.Value)))
+        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed(Kind: "host-key", Id: w.Pin.Writer, Digest: AuditPermissionContract.Hash(w.Pin.Spki))))
+        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(Kind: p.Value, Id: p.Key, Digest: AuditPermissionContract.Hash(p.Value)))).ToArray();
     private AuditPermissionIssued Issued => new(actors, storageBindings.ToArray());
     private string Id(string key) => Issued.Id(key);
     private string CommitCreation(string key, string? request = null, bool admitted = false)
@@ -156,10 +156,10 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
         AuditPermissionContract.Require(Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         // There is deliberately no ID-generation path in Reserve or plan construction.
         string canonical = Guid.NewGuid().ToString();
-        var binding = new AuditPermissionBinding(key, AuditPermissionContract.Hash(intent), intent.Work, intent.Kind, Id(intent.Scope),
-            AuditPermissionPlan.InputHash(intent, Id), canonical, request ?? Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        var binding = new AuditPermissionBinding(Intent: key, IntentHash: AuditPermissionContract.Hash(intent), intent.Work, intent.Kind, Scope: Id(intent.Scope),
+            InputHash: AuditPermissionPlan.InputHash(intent, Id), CanonicalId: canonical, Request: request ?? Guid.NewGuid().ToString("N"), Commit: Guid.NewGuid().ToString("N"));
         issuanceBindings.Add(binding); storageBindings.Add(binding);
-        if (intent.Kind != "audit-row") resources.Add(key, new(key, canonical));
+        if (intent.Kind != "audit-row") resources.Add(key, new(Intent: key, CanonicalId: canonical));
         return canonical;
     }
     private AuditPermissionActor IssueActor(int i)
@@ -170,17 +170,17 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
         string principal = Id(key); AuditPermissionCredential credential; byte[] bytes;
         if (owned)
         {
-            (credential, bytes) = IssueCredential("actor-credential-" + i, principal, kind, scope);
+            (credential, bytes) = IssueCredential(key: "actor-credential-" + i, principal, kind, scope);
         }
         else
         {
             bytes = Encoding.UTF8.GetBytes(hostTokens[principal]);
-            credential = new("host-" + principal, principal, kind, scope, AuditPermissionContract.RawHash(bytes), false);
+            credential = new(Id: "host-" + principal, principal, kind, Organization: scope, Hash: AuditPermissionContract.RawHash(bytes), Owned: false);
             CryptographicOperations.ZeroMemory(bytes); bytes = [];
             if (!credentials.Any(c => c.Id == credential.Id)) { credentials.Add(credential); credentialHistory.Add(credential); }
         }
         CommitCreation(plan.ActorMembership(i));
-        return new(principal, kind, scope, credential.Id, credential.Hash, bytes, owned);
+        return new(principal, kind, Organization: scope, CredentialId: credential.Id, CredentialHash: credential.Hash, bytes, owned);
     }
     private (AuditPermissionCredential Credential, byte[] Bytes) IssueCredential(string key, string principal, MemberPermissionActorKind kind, string scope)
     {
@@ -188,7 +188,7 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes);
-        var credential = new AuditPermissionCredential(id, principal, kind, scope, AuditPermissionContract.RawHash(bytes), true);
+        var credential = new AuditPermissionCredential(id, principal, kind, Organization: scope, Hash: AuditPermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(credential); credentialHistory.Add(credential); tokens.Add(Encoding.ASCII.GetString(bytes), credential); return (credential, bytes);
     }
     private void Open()
@@ -201,16 +201,16 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
         foreach (var host in hostTokens)
         {
             byte[] material = Encoding.UTF8.GetBytes(host.Value);
-            try { var c = new AuditPermissionCredential("host-" + host.Key, host.Key, MemberPermissionActorKind.Machine, Organization, AuditPermissionContract.RawHash(material), false); credentials.Add(c); credentialHistory.Add(c); }
+            try { var c = new AuditPermissionCredential(Id: "host-" + host.Key, Principal: host.Key, MemberPermissionActorKind.Machine, Organization, Hash: AuditPermissionContract.RawHash(material), Owned: false); credentials.Add(c); credentialHistory.Add(c); }
             finally { CryptographicOperations.ZeroMemory(material); }
         }
-        actors = Enumerable.Range(0, root!.ScopeProfile == AuditPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
+        actors = Enumerable.Range(start: 0, count: root!.ScopeProfile == AuditPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
         assigned = !root.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal);
         if (assigned)
         {
             CommitCreation(plan!.PolicyKey);
-            policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, actors[0].Kind, Organization,
-                root.ScopeProfile == AuditPermissionScope.Project ? Id(AuditPermissionPlan.Project) : "", "audit-logs", [], [], plan.Slug, AuditPermissionContract.Template(root.Operation) ? plan.Configuration : "");
+            policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, actors[0].Kind, Organization,
+                Project: root.ScopeProfile == AuditPermissionScope.Project ? Id(AuditPermissionPlan.Project) : "", Subject: "audit-logs", Actions: [], Names: [], Role: plan.Slug, Configuration: AuditPermissionContract.Template(root.Operation) ? plan.Configuration : "");
         }
         if (Fault == "delayed-issuer")
         {
@@ -273,7 +273,7 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
                     credentials.Clear(); tokens.Clear(); policy = copiedPolicy = null; templateConfiguration = copiedConfiguration = null;
                     foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
                     ownedKey?.Dispose(); ownedKey = null; closed = settled = true; armed = false; window = "";
-                    if (Fault == "cleanup") resources.Add("residual", new("owned-key", Id("owned-key")));
+                    if (Fault == "cleanup") resources.Add("residual", new(Intent: "owned-key", CanonicalId: Id("owned-key")));
                     if (Fault is "borrowed-change" or "borrowed-history") borrowedObjects[borrowedObjects.Keys.Last()] = "modified";
                     if (Fault == "history-rewrite" && states.Count > 0) states[0] = states[0] with { InputHash = "rewritten" };
                     break;

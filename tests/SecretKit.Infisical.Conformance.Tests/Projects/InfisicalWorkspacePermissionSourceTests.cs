@@ -75,7 +75,7 @@ public sealed class InfisicalWorkspacePermissionSourceTests
         try
         {
             var trial = await WorkspacePermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await WorkspacePermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await WorkspacePermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             dispatch = WorkspacePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token).AsTask();
             await admitted.WaitAsync(deadline.Token);
             cleanup = trial.DisposeAsync().AsTask();

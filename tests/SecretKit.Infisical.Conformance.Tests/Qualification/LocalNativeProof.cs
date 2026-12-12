@@ -44,7 +44,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         setup = new(material.Reveal());
         transport = new(sandbox.Origin, new() { AllowLoopbackDevelopmentHttp = true });
         management = new(transport, time);
-        Ledger = new(selection.Owner, RunId, ledgerPath);
+        Ledger = new(selection.Owner, run: RunId, path: ledgerPath);
     }
 
     internal async Task<byte[]> ProduceAsync(CancellationToken token)
@@ -54,39 +54,41 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         string readKey = prefix + "_READ";
         string writeKey = prefix + "_WRITE";
         string slug = "sdk-proof-" + RunId;
-        using var projectRequest = ProjectOperations.CreateProject(selection.OrganizationId, "Owned proof isolation", slug);
+        using var projectRequest = ProjectOperations.CreateProject(selection.OrganizationId,
+            new ProjectCreation(name: "Owned proof isolation", slug));
         ProjectSummary foreign = await Apply(projectRequest,
-            ProjectOperations.ProjectCreateTarget(selection.OrganizationId, "Owned proof isolation", slug),
-            "project", 10, null, p => p.Id, id => ProjectOperations.DeleteProject(selection.OrganizationId, id), token);
+            ProjectOperations.ProjectCreateTarget(selection.OrganizationId,
+                new ProjectCreation(name: "Owned proof isolation", slug)),
+            "project", 10, null, p => p.Id, id => ProjectOperations.DeleteProject(selection.OrganizationId, projectId: id), token);
         string foreignKey = prefix + "_FOREIGN";
         string expected = RandomValue();
         string foreignValue = RandomValue();
-        int readVersion = await CreateFixture(selection.ProjectId, selection.Environment, selection.Folder, readKey, expected, null, token);
-        int foreignVersion = await CreateFixture(foreign.Id, "dev", "/", foreignKey, foreignValue, "project:" + foreign.Id, token);
-        var runtime = await Actor("runtime", "viewer", selection.ProjectId, null, 3600, 7200, 0, 0, 0, token);
-        var denied = await Actor("denied", null, null, null, 3600, 7200, 0, 0, 0, token);
-        var writer = await Actor("writer", "member", selection.ProjectId, null, 3600, 7200, 0, 0, 0, token);
-        var observer = await Actor("observer", "viewer", selection.ProjectId, foreign.Id, 3600, 7200, 0, 0, 0, token);
+        int readVersion = await CreateFixture(project: selection.ProjectId, selection.Environment, selection.Folder, key: readKey, value: expected, null, token);
+        int foreignVersion = await CreateFixture(project: foreign.Id, environment: "dev", folder: "/", key: foreignKey, value: foreignValue, parent: "project:" + foreign.Id, token);
+        var runtime = await Actor(purpose: "runtime", role: "viewer", project: selection.ProjectId, null, ttl: 3600, maximum: 7200, period: 0, uses: 0, bootstrapUses: 0, token);
+        var denied = await Actor(purpose: "denied", role: null, project: null, otherProject: null, ttl: 3600, maximum: 7200, period: 0, uses: 0, bootstrapUses: 0, token);
+        var writer = await Actor(purpose: "writer", role: "member", project: selection.ProjectId, null, ttl: 3600, maximum: 7200, period: 0, uses: 0, bootstrapUses: 0, token);
+        var observer = await Actor(purpose: "observer", role: "viewer", project: selection.ProjectId, otherProject: foreign.Id, ttl: 3600, maximum: 7200, period: 0, uses: 0, bootstrapUses: 0, token);
         produced = selection with
         {
             ReadKey = readKey,
             WriteKey = writeKey,
             SelectedVersion = readVersion,
             Authentication = null,
-            Runtime = new(runtime.Identity, runtime.Issued.Token),
-            Denied = new(denied.Identity, denied.Issued.Token),
-            Writer = new(writer.Identity, writer.Issued.Token),
-            Observer = new(observer.Identity, observer.Issued.Token),
-            Issuance = new("owned-causal-issuance-v1", RunId, binding.RecordSha256, selection.Owner, selection.ProjectId,
-                selection.Environment, selection.Folder, foreign.Id, "dev", "/", foreignKey, expected, foreignValue,
+            Runtime = new(Id: runtime.Identity, runtime.Issued.Token),
+            Denied = new(Id: denied.Identity, denied.Issued.Token),
+            Writer = new(Id: writer.Identity, writer.Issued.Token),
+            Observer = new(Id: observer.Identity, observer.Issued.Token),
+            Issuance = new(Kind: "owned-causal-issuance-v1", RunId, binding.RecordSha256, selection.Owner, selection.ProjectId,
+                selection.Environment, selection.Folder, ForeignProjectId: foreign.Id, ForeignEnvironment: "dev", ForeignFolder: "/", foreignKey, ExpectedReadValue: expected, foreignValue,
                 [.. NativeLifetimeTrials.Ids])
         };
         challengesObserved = await ChallengeAsync(produced, readVersion, foreignVersion, token);
         // The setup token is never handed to the installed child. This slot remains
         // structurally distinct but unusable; setup operations stay in this host.
-        produced = produced with { Setup = new(selection.Setup.Id, "host-only-" + RunId) };
-        envelope = JsonSerializer.SerializeToUtf8Bytes(new LocalNativeWire(1, "local-native-run", "infisical-runtime",
-            "owned-local-native-execution", binding, JsonSerializer.SerializeToElement(produced, NativeWorkflow.JsonOptions)),
+        produced = produced with { Setup = new(selection.Setup.Id, Token: "host-only-" + RunId) };
+        envelope = JsonSerializer.SerializeToUtf8Bytes(new LocalNativeWire(1, Kind: "local-native-run", ProfileId: "infisical-runtime",
+            Authority: "owned-local-native-execution", binding, JsonSerializer.SerializeToElement(produced, NativeWorkflow.JsonOptions)),
             NativeWorkflow.JsonOptions);
         AdmitProduced(envelope);
         return envelope.ToArray();
@@ -97,14 +99,14 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         NativeWorkflow.Require(envelope is not null && bytes.AsSpan().SequenceEqual(envelope));
         LocalNativeInput input = NativeWorkflow.Parse(bytes);
         NativeWorkflow.Require(input.Settings.Issuance?.RunId == RunId &&
-            LocalProfileConformance.SameBinding(input.Binding, binding));
+            LocalProfileConformance.SameBinding(left: input.Binding, right: binding));
         return input;
     }
 
     internal void ValidateReport(LocalNativeReport report)
     {
         NativeWorkflow.Require(produced is not null && report.ProofRun == RunId &&
-            LocalProfileConformance.SameBinding(report.Binding, binding));
+            LocalProfileConformance.SameBinding(left: report.Binding, right: binding));
         // Local execution does not observe the provider's deployed API revision.
         NativeWorkflow.Require(report.Cases.Single(c => c.Id == "deployment-binding") is
         { Status: "unavailable", Reason: "authoritative-proof-unavailable" });
@@ -151,7 +153,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         var readerSecrets = new InfisicalSecretClient(reader);
         await using var witness = new InfisicalConnection(sandbox.Origin, observer, network, time);
         var allowed = await readerSecrets.ReadNativeAsync(new(reader.Authority,
-            new InfisicalSecretAddress(settings.ProjectId, settings.Environment, settings.Folder, settings.ReadKey)), token);
+            new InfisicalSecretAddress(settings.ProjectId, settings.Environment, settings.Folder, key: settings.ReadKey)), token);
         bool readable = false;
         if (allowed.IsSuccess)
         {
@@ -160,7 +162,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
                 value.Material.Use(issued.ExpectedReadValue, static (actual, expected) => actual.SequenceEqual(expected));
         }
         var populated = await new InfisicalSecretClient(witness).ReadNativeAsync(new(witness.Authority, new InfisicalSecretAddress(
-            issued.ForeignProjectId, issued.ForeignEnvironment, issued.ForeignFolder, issued.ForeignKey)), token);
+            projectId: issued.ForeignProjectId, environment: issued.ForeignEnvironment, folder: issued.ForeignFolder, key: issued.ForeignKey)), token);
         bool exists = false;
         if (populated.IsSuccess)
         {
@@ -169,7 +171,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
                 value.Material.Use(issued.ForeignValue, static (actual, expected) => actual.SequenceEqual(expected));
         }
         var foreign = await readerSecrets.ReadNativeAsync(new(reader.Authority, new InfisicalSecretAddress(
-            issued.ForeignProjectId, issued.ForeignEnvironment, issued.ForeignFolder, issued.ForeignKey)), token);
+            projectId: issued.ForeignProjectId, environment: issued.ForeignEnvironment, folder: issued.ForeignFolder, key: issued.ForeignKey)), token);
         if (foreign.IsSuccess) foreign.Value.Dispose();
         return readable && exists && foreign.Error?.Category == SecretErrorCategory.Denied;
     }
@@ -183,8 +185,8 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
             NativeWorkflow.Require(!trials.ContainsKey(id));
             NativeWorkflow.Require(trials.Count < NativeLifetimeTrials.Ids.Length &&
                 NativeLifetimeTrials.Ids[trials.Count] == id);
-            var actor = await Actor(id, "viewer", produced.ProjectId, null, 10, 20, id == "Q02" ? 60 : 0,
-                id == "Q05" ? 1 : 0, id is "Q04" or "Q06" ? 1 : 0, token);
+            var actor = await Actor(purpose: id, role: "viewer", project: produced.ProjectId, null, ttl: 10, maximum: 20, period: id == "Q02" ? 60 : 0,
+                uses: id == "Q05" ? 1 : 0, bootstrapUses: id is "Q04" or "Q06" ? 1 : 0, token);
             trials.Add(id, actor);
             return new(null, DispatchEvidence.Applied, actor.Issued);
         }
@@ -218,7 +220,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         NativeWorkflow.Require(effect == DispatchEvidence.Applied || value is null);
         if (effect == DispatchEvidence.PossiblyDispatched && !renewals.ContainsKey(id))
         {
-            int operation = Ledger.Begin("renewal", "configuration:" + trials[id].Identity);
+            int operation = Ledger.Begin(kind: "renewal", parent: "configuration:" + trials[id].Identity);
             renewals.Add(id, operation);
             Ledger.Effect(operation, effect);
             return Task.CompletedTask;
@@ -239,14 +241,14 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
     internal async Task RecreateAsync(LocalNativeSettings settings, CancellationToken token)
     {
         NativeWorkflow.Require(produced is not null && settings.ReadKey == produced.ReadKey);
-        NativeWorkflow.Require(await RemoveSecretAsync(settings.ProjectId, settings.Environment,
-            settings.Folder, settings.ReadKey, token));
+        NativeWorkflow.Require(await RemoveSecretAsync(project: settings.ProjectId, settings.Environment,
+            settings.Folder, key: settings.ReadKey, token));
         await using var client = new InfisicalConnection(sandbox.Origin, setup,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
         var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(settings.ProjectId,
-            settings.Environment, settings.Folder, settings.ReadKey));
+            settings.Environment, settings.Folder, key: settings.ReadKey));
         var receipt = client.CreateReceipt(reference);
-        int operation = Ledger.Begin("recreate", "fixture:" + settings.ProjectId + ":" + settings.ReadKey);
+        int operation = Ledger.Begin(kind: "recreate", parent: "fixture:" + settings.ProjectId + ":" + settings.ReadKey);
         Ledger.Effect(operation, DispatchEvidence.PossiblyDispatched);
         try
         {
@@ -264,43 +266,43 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
     {
         string org = selection.OrganizationId;
         string name = "sdk-" + purpose + "-" + RunId;
-        using var request = IdentityOperations.CreateOrganizationIdentity(org, name, "no-access");
+        using var request = IdentityOperations.CreateOrganizationIdentity(organizationId: org, name, role: "no-access");
         IdentitySummary identity = await Apply(request,
-            IdentityOperations.OrganizationIdentityCreateTarget(org, name, "no-access"), "identity", 20, null,
-            result => result.Id, id => IdentityOperations.DeleteOrganizationIdentity(org, id), token);
-        using var getIdentity = IdentityOperations.GetOrganizationIdentity(org, identity.Id);
+            IdentityOperations.OrganizationIdentityCreateTarget(organizationId: org, name, role: "no-access"), "identity", 20, null,
+            result => result.Id, id => IdentityOperations.DeleteOrganizationIdentity(organizationId: org, identityId: id), token);
+        using var getIdentity = IdentityOperations.GetOrganizationIdentity(organizationId: org, identityId: identity.Id);
         IdentitySummary observed = await Read(getIdentity, token);
         NativeWorkflow.Require(observed.Membership.IsPresent && observed.Membership.Value.Role.Value == "no-access");
         foreach (string target in new[] { project, otherProject }.OfType<string>())
         {
-            using var membership = MembershipOperations.AddProjectIdentity(org, target, identity.Id, [new MembershipRole(role!)]);
-            var added = await Apply(membership, MembershipOperations.RoleChangeTarget(org, target, identity.Id,
+            using var membership = MembershipOperations.AddProjectIdentity(organizationId: org, projectId: target, identityId: identity.Id, [new MembershipRole(role!)]);
+            var added = await Apply(membership, MembershipOperations.RoleChangeTarget(organizationId: org, projectId: target, principalId: identity.Id,
                 [new MembershipRole(role!)]), "membership", 30, "identity:" + identity.Id, r => r.Id,
-                _ => MembershipOperations.RemoveProjectIdentity(org, target, identity.Id), token,
+                _ => MembershipOperations.RemoveProjectIdentity(organizationId: org, projectId: target, identityId: identity.Id), token,
                 additionalParent: "project:" + target);
-            Ledger.Depend("membership:" + added.Id, "project:" + target);
-            using var inspect = MembershipOperations.GetProjectIdentityMembership(org, target, identity.Id);
+            Ledger.Depend(handle: "membership:" + added.Id, parent: "project:" + target);
+            using var inspect = MembershipOperations.GetProjectIdentityMembership(organizationId: org, projectId: target, identityId: identity.Id);
             var membershipObserved = await Read(inspect, token);
             NativeWorkflow.Require(membershipObserved.Roles.Count == 1 &&
                 membershipObserved.Roles[0].Role == role && membershipObserved.Roles[0].IsTemporary == false &&
                 (!membershipObserved.Roles[0].CustomRoleId.IsPresent || membershipObserved.Roles[0].CustomRoleId.IsNull));
-            using var privileges = IdentityPrivilegeOperations.ListProjectPrivileges(org, target, identity.Id);
+            using var privileges = IdentityPrivilegeOperations.ListProjectPrivileges(organizationId: org, projectId: target, identityId: identity.Id);
             var additional = await Read(privileges, token);
             NativeWorkflow.Require(additional.IsComplete && additional.Items.Count == 0);
         }
-        var policy = new UniversalAuthConfigurationInput(ttl, maximum, uses, period);
-        using var attach = IdentityAuthenticationOperations.AttachUniversalAuth(org, identity.Id, policy);
+        var policy = new UniversalAuthConfigurationInput(accessTokenTTL: ttl, accessTokenMaxTTL: maximum, uses, period);
+        using var attach = IdentityAuthenticationOperations.AttachUniversalAuth(organizationId: org, identityId: identity.Id, policy);
         var configuration = await Apply(attach,
-            IdentityAuthenticationOperations.UniversalAuthConfigurationTarget(org, identity.Id, policy),
+            IdentityAuthenticationOperations.UniversalAuthConfigurationTarget(organizationId: org, identityId: identity.Id, policy),
             "configuration", 40, "identity:" + identity.Id, _ => identity.Id,
-            id => IdentityAuthenticationOperations.DeleteUniversalAuth(org, id), token);
-        using var inspectConfiguration = IdentityAuthenticationOperations.GetUniversalAuth(org, identity.Id);
+            id => IdentityAuthenticationOperations.DeleteUniversalAuth(organizationId: org, identityId: id), token);
+        using var inspectConfiguration = IdentityAuthenticationOperations.GetUniversalAuth(organizationId: org, identityId: identity.Id);
         var observedConfiguration = await Read(inspectConfiguration, token);
         NativeWorkflow.Require(configuration.Id == observedConfiguration.Id &&
             configuration.ClientId == observedConfiguration.ClientId &&
             observedConfiguration.AccessTokenTTL?.GetDecimal() == ttl && observedConfiguration.AccessTokenMaxTTL?.GetDecimal() == maximum &&
             observedConfiguration.AccessTokenPeriod?.GetDecimal() == period && observedConfiguration.AccessTokenNumUsesLimit?.GetDecimal() == uses);
-        var actor = new TrialActor(identity.Id, observedConfiguration.Id, observedConfiguration.ClientId!, purpose,
+        var actor = new TrialActor(identity: identity.Id, configurationId: observedConfiguration.Id, observedConfiguration.ClientId!, purpose,
             ttl, maximum, period, uses, bootstrapUses);
         await Bootstrap(actor, bootstrapUses, token);
         var login = await Login(actor, token);
@@ -315,14 +317,14 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
     private async Task Bootstrap(TrialActor actor, long uses, CancellationToken token)
     {
         string org = selection.OrganizationId;
-        using var create = IdentityAuthenticationOperations.CreateUniversalClientSecret(org, actor.Identity, ttl: 600, numUsesLimit: uses);
+        using var create = IdentityAuthenticationOperations.CreateUniversalClientSecret(organizationId: org, identityId: actor.Identity, ttl: 600, numUsesLimit: uses);
         using var secret = await Apply(create,
-            IdentityAuthenticationOperations.ClientSecretCreateTarget(org, actor.Identity, ttl: 600, numUsesLimit: uses),
+            IdentityAuthenticationOperations.ClientSecretCreateTarget(organizationId: org, identityId: actor.Identity, ttl: 600, numUsesLimit: uses),
             "bootstrap", 50, "configuration:" + actor.Identity, s => s.Metadata.Id,
-            id => IdentityAuthenticationOperations.RevokeUniversalClientSecret(org, actor.Identity, id), token);
+            id => IdentityAuthenticationOperations.RevokeUniversalClientSecret(organizationId: org, identityId: actor.Identity, clientSecretId: id), token);
         actor.SecretId = secret.Metadata.Id;
         credentials.Add("bootstrap:" + actor.SecretId, secret.ClientSecret.Copy());
-        using var inspect = IdentityAuthenticationOperations.GetUniversalClientSecret(org, actor.Identity, actor.SecretId);
+        using var inspect = IdentityAuthenticationOperations.GetUniversalClientSecret(organizationId: org, identityId: actor.Identity, clientSecretId: actor.SecretId);
         var observed = await Read(inspect, token);
         NativeWorkflow.Require(secret.Metadata.IdentityUAId == actor.ConfigurationId &&
             observed.IdentityUAId == actor.ConfigurationId && observed.ClientSecretNumUsesLimit?.GetDecimal() == uses &&
@@ -334,7 +336,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         using var authentication = new InfisicalUniversalAuthentication(sandbox.Origin,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true }, time);
         var receipt = authentication.CreateReceipt();
-        int operation = Ledger.Begin("login", "bootstrap:" + actor.SecretId);
+        int operation = Ledger.Begin(kind: "login", parent: "bootstrap:" + actor.SecretId);
         Ledger.Effect(operation, DispatchEvidence.PossiblyDispatched);
         try
         {
@@ -342,11 +344,11 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
                 receipt, cancellationToken: token);
             if (!result.IsSuccess) return new(result.Error?.Code, receipt.Evidence, null);
             using var issued = result.Value;
-            RetainToken(issued.Token.Material.Reveal(), "bootstrap:" + actor.SecretId);
+            RetainToken(value: issued.Token.Material.Reveal(), parent: "bootstrap:" + actor.SecretId);
             Ledger.Acknowledged(operation);
-            var trial = new LocalNativeTrial(actor.Purpose, actor.Identity, actor.ClientId, issued.Token.Material.Reveal(),
-                issued.RequestStartedAt, time.GetUtcNow(), issued.ExpiresIn.TotalSeconds, issued.AccessTokenMaxTtl.TotalSeconds,
-                actor.Ttl, actor.Maximum, actor.Period, actor.Uses, actor.BootstrapUses,
+            var trial = new LocalNativeTrial(Id: actor.Purpose, ActorId: actor.Identity, actor.ClientId, Token: issued.Token.Material.Reveal(),
+                IssuedAt: issued.RequestStartedAt, CompletedAt: time.GetUtcNow(), ExpiresIn: issued.ExpiresIn.TotalSeconds, MaximumTtl: issued.AccessTokenMaxTtl.TotalSeconds,
+                ConfiguredTtl: actor.Ttl, ConfiguredMaximum: actor.Maximum, PeriodSeconds: actor.Period, TokenUseLimit: actor.Uses, BootstrapUseLimit: actor.BootstrapUses,
                 new(RunId, binding.RecordSha256, selection.ProjectId, selection.Environment, selection.Folder));
             return new(null, receipt.Evidence, trial);
         }
@@ -365,7 +367,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
             using var proof = new InfisicalProofAuthentication(sandbox.Origin,
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
             var receipt = proof.CreateRevocationReceipt();
-            int operation = Ledger.Begin("revoke-token", key);
+            int operation = Ledger.Begin(kind: "revoke-token", parent: key);
             Ledger.Effect(operation, DispatchEvidence.PossiblyDispatched);
             try
             {
@@ -405,7 +407,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
                 var removalAuthority = new ManagementAuthority(management.Authority, setup,
                     selection.OrganizationId, deletion.Target.ProjectId);
                 var removalReceipt = management.CreateReceipt(deletion);
-                int removalOperation = Ledger.Begin("remove-" + kind, key);
+                int removalOperation = Ledger.Begin(kind: "remove-" + kind, parent: key);
                 Ledger.Effect(removalOperation, DispatchEvidence.PossiblyDispatched);
                 try
                 {
@@ -435,7 +437,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         await using var client = new InfisicalConnection(sandbox.Origin, setup,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
         var clientSecrets = new InfisicalSecretClient(client);
-        var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(project, environment, folder, key));
+        var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: project, environment, folder, key));
         var prior = await clientSecrets.ReadNativeAsync(reference, token);
         if (prior.IsSuccess) prior.Value.Dispose();
         // This is not absence proof. Only the explicit create-only operation
@@ -443,7 +445,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         NativeWorkflow.Require(prior.Error?.Category == SecretErrorCategory.Unknown &&
             prior.Error?.Code == SecretErrorCode.NotFoundOrInaccessible);
         var receipt = client.CreateReceipt(reference);
-        int operation = Ledger.Begin("fixture", parent, [selection.OrganizationId, project, environment, folder, key]);
+        int operation = Ledger.Begin(kind: "fixture", parent, [selection.OrganizationId, project, environment, folder, key]);
         Ledger.Effect(operation, DispatchEvidence.PossiblyDispatched);
         try
         {
@@ -467,11 +469,11 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
     {
         await using var client = new InfisicalConnection(sandbox.Origin, setup,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-        var reference = new SecretReference(client.Authority, new InfisicalBulkAddress(project, environment, folder));
-        var authority = new InfisicalNativeAuthority(client.Authority, setup, project, environment, folder);
+        var reference = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: project, environment, folder));
+        var authority = new InfisicalNativeAuthority(client.Authority, setup, projectId: project, environment, folder);
         InfisicalBulkSecret[] items = [new InfisicalBulkSecret(key)];
         var receipt = new InfisicalBulkReceipt(client, reference, items, InfisicalBulkOperation.Delete);
-        int operation = Ledger.Begin("remove-fixture", "fixture:" + project + ":" + key);
+        int operation = Ledger.Begin(kind: "remove-fixture", parent: "fixture:" + project + ":" + key);
         Ledger.Effect(operation, DispatchEvidence.PossiblyDispatched);
         bool removed = false;
         try
@@ -492,8 +494,8 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         NativeWorkflow.Require(produced is not null && childCreate < 0 && !Ledger.CleanupStarted);
         string target = "fixture:" + produced.ProjectId + ":" + produced.WriteKey;
         string?[] coordinates = [selection.OrganizationId, produced.ProjectId, produced.Environment, produced.Folder, produced.WriteKey];
-        childCreate = Ledger.Begin("child-create", target, coordinates);
-        childUpdate = Ledger.Begin("child-update", target, coordinates);
+        childCreate = Ledger.Begin(kind: "child-create", parent: target, coordinates);
+        childUpdate = Ledger.Begin(kind: "child-update", parent: target, coordinates);
         if (produced.ApprovalKey is { } approvalKey)
             childApproval = Ledger.Begin("child-approval",
                 coordinates: [selection.OrganizationId, produced.ProjectId, produced.Environment, produced.Folder, approvalKey]);
@@ -658,7 +660,7 @@ internal sealed class LocalProducerLedger : IDisposable
         }
         int known = resources.Count(r => !r.Removed);
         int uncertain = operations.Count(Uncertain);
-        return new(known == 0 && uncertain == 0 ? "complete" : "incomplete", known, uncertain);
+        return new(known == 0 && uncertain == 0 ? "complete" : "incomplete", OutstandingKnown: known, uncertain);
 
         void Block(IEnumerable<string> handles)
         {

@@ -31,22 +31,22 @@ public sealed class InfisicalImportPermissionMaterialTests
             var row = trial.Issued.Rows.First(r => r.Principal == root.Authorities.Setup && r.Window == "before" && r.List);
             await using var setup = new InfisicalConnection(fixture.Origin, env.Tokens(SecretKit.TestFixtures.NativeIdentityRole.Setup),
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-            var target = new SecretReference(setup.Authority, new InfisicalImportAddress(row.Project,
-                row.Environment, row.Path, row.FolderId.ToString()));
+            var target = new SecretReference(setup.Authority, new InfisicalImportAddress(projectId: row.Project,
+                row.Environment, folder: row.Path, folderId: row.FolderId.ToString()));
             var result = await new InfisicalImportClient(setup).ReadImportedSecretsAsync(target, cancellationToken: deadline.Token);
             await Assert.That(result.IsSuccess).IsTrue();
             owned = result.Value;
             var links = trial.Issued.Rows.Where(r => r.Project == row.Project && r.Environment == row.Environment &&
                 r.Path == row.Path && r.Action != ImportPermissionAction.Create).ToArray();
             var expectedGroups = links.Select(r => (r.SourceFolderId.ToString(),
-                ImportPermissionContract.SourcePath(r, false), "source-a")).ToHashSet();
+                ImportPermissionContract.SourcePath(r, changed: false), "source-a")).ToHashSet();
             matched = owned.IsComplete && owned.Items.Count == links.Length && links.Length > 0 &&
                 owned.Items.Select(i => i.Path).Distinct().Count() == owned.Items.Count;
             matched &= owned.Groups.Count == owned.Items.Count && owned.Groups.All(g => g.Items.Count == 1) &&
                 owned.Groups.Select(g => (g.FolderId, g.Path, g.Environment)).ToHashSet().SetEquals(expectedGroups);
             foreach (var item in owned.Items)
             {
-                var sourceRow = links.SingleOrDefault(r => ImportPermissionContract.SourcePath(r, false) == item.Path);
+                var sourceRow = links.SingleOrDefault(r => ImportPermissionContract.SourcePath(r, changed: false) == item.Path);
                 exported = item.Material.ExportCharacters(); bytes = Encoding.UTF8.GetBytes(exported);
                 try
                 {
@@ -100,7 +100,7 @@ public sealed class InfisicalImportPermissionMaterialTests
             var root = fixture.Root(ImportPermissionContract.Operations[0], ImportPermissionAction.Read, "independent-effect");
             var trial = await ImportPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, cap,
                 t => retained = t, CancellationToken.None);
-            await trial.BeginAsync(false, CancellationToken.None);
+            await trial.BeginAsync(after: false, CancellationToken.None);
             var row = trial.Issued.Rows.First(r => r.Window == "before" && r.Principal == root.Authorities.Setup &&
                 r.Action == ImportPermissionAction.Read && !r.List);
             await using var client = new InfisicalConnection(fixture.Origin, env.Tokens(SecretKit.TestFixtures.NativeIdentityRole.Setup),
@@ -111,17 +111,17 @@ public sealed class InfisicalImportPermissionMaterialTests
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
             foreach (var reader in new[] { clientSecrets, new InfisicalSecretClient(observer) })
             {
-                var direct = new SecretReference(reader.Authority, new InfisicalSecretAddress(row.Project, row.Environment, row.Path, "IMPORTED"));
+                var direct = new SecretReference(reader.Authority, new InfisicalSecretAddress(projectId: row.Project, row.Environment, folder: row.Path, key: "IMPORTED"));
                 var missing = await reader.ReadAsync(direct);
                 using var unexpected = missing.IsSuccess ? missing.Value : null;
                 await Assert.That(missing.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 await Assert.That(missing.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
             }
             var inventory = await new InfisicalInventoryClient(observer).InspectAsync(
-                new InfisicalInventoryScope(observer.Authority, row.Project, row.Environment, row.Path));
+                new InfisicalInventoryScope(observer.Authority, projectId: row.Project, row.Environment, folder: row.Path));
             await Assert.That(inventory.IsSuccess && inventory.Value.IsComplete && inventory.Value.Items.Count == 0).IsTrue();
             var imported = new SecretReference(client.Authority,
-                new InfisicalSecretAddress(row.Project, row.Environment, row.Path, "IMPORTED", includeImports: true));
+                new InfisicalSecretAddress(projectId: row.Project, row.Environment, folder: row.Path, key: "IMPORTED", includeImports: true));
             var expectedRow = trial.Issued.Rows.First(r => r.Project == row.Project && r.Environment == row.Environment &&
                 r.Path == row.Path && r.Action != ImportPermissionAction.Create);
             var delivered = await clientSecrets.ReadAsync(imported);
@@ -135,7 +135,7 @@ public sealed class InfisicalImportPermissionMaterialTests
                 finally { Array.Clear(chars); CryptographicOperations.ZeroMemory(bytes); CryptographicOperations.ZeroMemory(expected); }
             }
             var observation = await clientImports.ObserveImportEffectsAsync(new(client.Authority,
-                new InfisicalImportAddress(row.Project, row.Environment, row.Path, row.FolderId.ToString(), row.Id.ToString())),
+                new InfisicalImportAddress(projectId: row.Project, row.Environment, folder: row.Path, folderId: row.FolderId.ToString(), importId: row.Id.ToString())),
                 clientSecrets, imported);
             await Assert.That(observation.IsSuccess && observation.Value.FreshIntendedReadSucceeded).IsTrue();
             await Assert.That(observation.Value.VisibilityError?.Category).IsNull();
@@ -143,12 +143,12 @@ public sealed class InfisicalImportPermissionMaterialTests
             await Assert.That(observation.Value.Import!.SourceProjectId).IsNull();
             var changedRow = trial.Issued.Rows.First(r => r.Window == "before" && r.Principal == root.Authorities.Setup &&
                 r.Action == ImportPermissionAction.Edit);
-            var changeTarget = new SecretReference(client.Authority, new InfisicalImportAddress(changedRow.Project,
-                changedRow.Environment, changedRow.Path, changedRow.FolderId.ToString(), changedRow.Id.ToString()));
+            var changeTarget = new SecretReference(client.Authority, new InfisicalImportAddress(projectId: changedRow.Project,
+                changedRow.Environment, folder: changedRow.Path, folderId: changedRow.FolderId.ToString(), importId: changedRow.Id.ToString()));
             var receipt = client.CreateReceipt(changeTarget);
             var change = await clientImports.UpdateImportAsync(changeTarget, new(client.Authority,
-                env.Tokens(SecretKit.TestFixtures.NativeIdentityRole.Setup), changedRow.Project, changedRow.Environment, changedRow.Path),
-                receipt, "source-b", ImportPermissionContract.SourcePath(changedRow, true), 7.5);
+                env.Tokens(SecretKit.TestFixtures.NativeIdentityRole.Setup), projectId: changedRow.Project, changedRow.Environment, folder: changedRow.Path),
+                receipt, sourceEnvironment: "source-b", sourcePath: ImportPermissionContract.SourcePath(changedRow, changed: true), 7.5);
             await Assert.That(change.IsSuccess && change.Value.Position == 7.5).IsTrue();
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             var nextDelivery = await clientSecrets.ReadAsync(imported);
@@ -161,7 +161,7 @@ public sealed class InfisicalImportPermissionMaterialTests
                 finally { Array.Clear(chars); CryptographicOperations.ZeroMemory(bytes); CryptographicOperations.ZeroMemory(expected); }
             }
             var bounded = await clientImports.ReadImportedSecretsAsync(new(client.Authority,
-                new InfisicalImportAddress(row.Project, row.Environment, row.Path, row.FolderId.ToString())), maximumItems: 1);
+                new InfisicalImportAddress(projectId: row.Project, row.Environment, folder: row.Path, folderId: row.FolderId.ToString())), maximumItems: 1);
             await Assert.That(bounded.IsSuccess).IsTrue();
             using (var material = bounded.Value) await Assert.That(material.IsComplete).IsFalse();
         }
@@ -185,7 +185,7 @@ public sealed class InfisicalImportPermissionMaterialTests
             var row = trial.Issued.Rows[0];
             await using var client = new InfisicalConnection(fixture.Origin, env.Tokens((SecretKit.TestFixtures.NativeIdentityRole)role), new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
             var result = await new InfisicalImportClient(client).ReadImportedSecretsAsync(new(client.Authority,
-                new InfisicalImportAddress(row.Project, row.Environment, row.Path, row.FolderId.ToString())));
+                new InfisicalImportAddress(projectId: row.Project, row.Environment, folder: row.Path, folderId: row.FolderId.ToString())));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }

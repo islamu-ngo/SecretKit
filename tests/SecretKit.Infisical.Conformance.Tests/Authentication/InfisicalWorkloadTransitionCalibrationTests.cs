@@ -10,11 +10,11 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
         InfisicalWorkloadTransitionGateTests.Cases().Where(c => c.Variant != "publicKeys.empty");
     internal static WorkloadTransitionProfile Profile(string revision = "controlled-workload-v1",
         string deployment = "controlled-deployment") => new(revision, deployment,
-        "controlled-epoch", WorkloadTransitionContract.Journals.Select(j => new WorkloadTransitionJournal(j,
-            "controlled-" + j + "-writer", j + "-v1")).ToArray(), true, true, true);
+        Epoch: "controlled-epoch", WorkloadTransitionContract.Journals.Select(j => new WorkloadTransitionJournal(Kind: j,
+            Writer: "controlled-" + j + "-writer", Schema: j + "-v1")).ToArray(), CopiedTemplateRetention: true, ReviewerNullUsesClient: true, OmittedReviewerUsesClient: true);
     internal static WorkloadTransitionInput Input(string revision = "controlled-workload-v1",
         string deployment = "controlled-deployment") => new(new(new("https://workload-source.invalid/"),
-        "source-channel-token", "controlled-workload-source", 15), "workload-capability", Profile(revision, deployment), 15);
+        Token: "source-channel-token", Identity: "controlled-workload-source", 15), "workload-capability", Profile(revision, deployment), 15);
     internal static object Families(WorkloadTransitionInput? customInput = null) => new Dictionary<string, object>
     {
         ["C08-IM-WorkloadIdentityAuthentication"] = Scope(customInput),
@@ -38,12 +38,12 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
         }
     };
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary),
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary },
             InfisicalIdentityAuthenticationFamilies.Bindings[operation].Member);
     internal static WorkloadTransitionRoot Root(NativeEnvironment env, string operation, string variant, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), env.Origin.AbsoluteUri,
-            InfisicalWorkloadTransitionFixture.Organization, operation, variant, boundary, "local",
-            "controlled-workload-source", WorkloadTransitionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: env.Origin.AbsoluteUri,
+            InfisicalWorkloadTransitionFixture.Organization, operation, variant, boundary, Scope: "local",
+            Source: "controlled-workload-source", WorkloadTransitionSourceKind.ControlledFixture,
             InfisicalWorkloadTransitionFixture.Authorities, Profile());
 
     [Test]
@@ -65,12 +65,12 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
         var input = new JwtAuthConfigurationInput(JwtAuthConfigurationType.Static, publicKeys: [],
             boundClaims: new Dictionary<string, string>());
         using var request = attach ?
-            WorkloadIdentityAuthenticationOperations.AttachJwtAuth(InfisicalWorkloadTransitionFixture.Organization,
-                "20000000-0000-0000-0000-000000000002", input) :
-            WorkloadIdentityAuthenticationOperations.UpdateJwtAuth(InfisicalWorkloadTransitionFixture.Organization,
-                "20000000-0000-0000-0000-000000000002", input);
-        var d = Definition(WorkloadTransitionContract.Prefix + (attach ? "AttachJwtAuth" : "UpdateJwtAuth"),
-            "publicKeys.empty", "independent-effect");
+            WorkloadIdentityAuthenticationOperations.AttachJwtAuth(organizationId: InfisicalWorkloadTransitionFixture.Organization,
+                identityId: "20000000-0000-0000-0000-000000000002", input) :
+            WorkloadIdentityAuthenticationOperations.UpdateJwtAuth(organizationId: InfisicalWorkloadTransitionFixture.Organization,
+                identityId: "20000000-0000-0000-0000-000000000002", input);
+        var d = Definition(operation: WorkloadTransitionContract.Prefix + (attach ? "AttachJwtAuth" : "UpdateJwtAuth"),
+            variant: "publicKeys.empty", boundary: "independent-effect");
         await Assert.That(request.IsMutation).IsTrue();
         await Assert.That(WorkloadTransitionContract.Gate(d, Input())).IsNotNull();
         await Assert.That(input.PublicKeys!.Count).IsEqualTo(0);
@@ -123,10 +123,10 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                     tokenReviewerJwt: variant.EndsWith("tokenReviewerJwt.value", StringComparison.Ordinal) ? reviewer : null,
                     clearTokenReviewerJwt: variant == "reviewerJwt.null" || variant.EndsWith("clearTokenReviewerJwt.true", StringComparison.Ordinal),
                     tokenReviewMode: attach ? KubernetesTokenReviewMode.Api : null,
-                    verifyTlsCertificate: attach ? true : null, policy: new(600, 1800, 2000));
+                    verifyTlsCertificate: attach ? KubernetesCertificateVerification.Required : null, policy: new(accessTokenTTL: 600, accessTokenMaxTTL: 1800, 2000));
                 receipt = await Send(() => attach ?
-                    WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(root.Organization, issued.Target.Identity, input) :
-                    WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(root.Organization, issued.Target.Identity, input));
+                    WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(organizationId: root.Organization, identityId: issued.Target.Identity, input) :
+                    WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(organizationId: root.Organization, identityId: issued.Target.Identity, input));
             }
             else
             {
@@ -135,10 +135,10 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                     boundIssuer: attach && template is null ? issued.Issuer : null,
                     boundAudiences: attach && template is null ? "workload-audience" : null,
                     boundSubject: attach && template is null ? "workload-subject" : null,
-                    templateId: template, policy: new(600, 1800, 2000));
+                    templateId: template, policy: new(accessTokenTTL: 600, accessTokenMaxTTL: 1800, 2000));
                 receipt = await Send(() => attach ?
-                    WorkloadIdentityAuthenticationOperations.AttachOidcAuth(root.Organization, issued.Target.Identity, input) :
-                    WorkloadIdentityAuthenticationOperations.UpdateOidcAuth(root.Organization, issued.Target.Identity, input));
+                    WorkloadIdentityAuthenticationOperations.AttachOidcAuth(organizationId: root.Organization, identityId: issued.Target.Identity, input) :
+                    WorkloadIdentityAuthenticationOperations.UpdateOidcAuth(organizationId: root.Organization, identityId: issued.Target.Identity, input));
             }
             await trial.SettleAsync(receipt, deadline.Token);
             await DirectProofs(true);
@@ -212,10 +212,10 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                         {
                             bool readable = canary.Identity == principal.Identity;
                             await DirectRead(login.Token.Material, canary, readable);
-                            reads.Add(new(hash, principal.Identity, canary.Project, canary.CanaryKey, readable));
+                            reads.Add(new(TokenHash: hash, principal.Identity, canary.Project, Key: canary.CanaryKey, readable));
                         }
                     }
-                    attempts.Add(new(principal.Identity, WorkloadTransitionContract.Hash(signed.Jwt), allowed, hash, reads.ToArray()));
+                    attempts.Add(new(principal.Identity, ProofHash: WorkloadTransitionContract.Hash(signed.Jwt), allowed, hash, reads.ToArray()));
                 }
                 var controls = new List<WorkloadTransitionRead>();
                 foreach (var role in new[] { NativeIdentityRole.Runtime, NativeIdentityRole.Denied, NativeIdentityRole.Observer })
@@ -224,10 +224,10 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                     using var credential = result.Value;
                     bool allowed = role == NativeIdentityRole.Observer;
                     await DirectRead(credential.Material, packet.Target, allowed);
-                    controls.Add(new(WorkloadTransitionContract.HashMaterial(credential.Material),
-                        role == NativeIdentityRole.Runtime ? root.Authorities.Runtime :
+                    controls.Add(new(TokenHash: WorkloadTransitionContract.HashMaterial(credential.Material),
+                        Identity: role == NativeIdentityRole.Runtime ? root.Authorities.Runtime :
                             role == NativeIdentityRole.Denied ? root.Authorities.Denied : root.Authorities.Observer,
-                        packet.Target.Project, packet.Target.CanaryKey, allowed));
+                        packet.Target.Project, Key: packet.Target.CanaryKey, allowed));
                 }
                 await trial.ObserveAsync(phase, attempts.ToArray(), controls.ToArray(), deadline.Token);
             }
@@ -236,7 +236,7 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                 await using var client = new InfisicalConnection(env.Origin, new DirectTokens(material),
                     new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
                 var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
-                    new InfisicalSecretAddress(canary.Project, "witness", "/", canary.CanaryKey)), deadline.Token);
+                    new InfisicalSecretAddress(projectId: canary.Project, environment: "witness", folder: "/", key: canary.CanaryKey)), deadline.Token);
                 using var read = result.IsSuccess ? result.Value : null;
                 await Assert.That(allowed ? read is not null && WorkloadTransitionContract.SameMaterial(read.Material, canary.CanaryValue) : result.Error?.Category == SecretErrorCategory.Denied).IsTrue();
             }

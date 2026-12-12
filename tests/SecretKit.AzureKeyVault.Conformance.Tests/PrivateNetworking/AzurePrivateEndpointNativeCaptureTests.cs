@@ -16,7 +16,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
 {
     private const string Subscription = "11111111-1111-1111-1111-111111111111";
     private const string Group = "/subscriptions/" + Subscription + "/resourceGroups/endpoint-group";
-    private static readonly R.Limits Bounds = new(65536, 32768, 4096, 64, 16, TimeSpan.FromSeconds(20));
+    private static readonly R.Limits Bounds = new(MaximumResponseBytes: 65536, MaximumRowBytes: 32768, MaximumNodes: 4096, MaximumRows: 64, MaximumDepth: 16, TimeSpan.FromSeconds(20));
 
     [Test]
     [Arguments(200, false)]
@@ -91,15 +91,15 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             {
                 string target = response.Headers.GetValues("Azure-AsyncOperation").Single();
                 response.Headers.Remove("Azure-AsyncOperation");
-                response.Headers.Add("Azure-AsyncOperation", fault switch
+                response.Headers.Add(name: "Azure-AsyncOperation", value: fault switch
                 {
                     "relative-target" => new Uri(target).PathAndQuery,
-                    "foreign-target" => target.Replace("management.azure.com", "foreign.invalid", StringComparison.Ordinal),
-                    _ => target.Replace("2026-01-01", "2024-01-01", StringComparison.Ordinal)
+                    "foreign-target" => target.Replace(oldValue: "management.azure.com", newValue: "foreign.invalid", StringComparison.Ordinal),
+                    _ => target.Replace(oldValue: "2026-01-01", newValue: "2024-01-01", StringComparison.Ordinal)
                 });
             }
-            if (fault == "ambiguous-target") response.Headers.Add("Location", "https://foreign.invalid/next");
-            if (fault == "retry") response.Headers.Add("Retry-After", "1");
+            if (fault == "ambiguous-target") response.Headers.Add(name: "Location", value: "https://foreign.invalid/next");
+            if (fault == "retry") response.Headers.Add(name: "Retry-After", value: "1");
             if (fault == "encoding") response.Content.Headers.ContentEncoding.Add("gzip");
             if (fault == "status") response.StatusCode = HttpStatusCode.Accepted;
         };
@@ -116,7 +116,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
     [Arguments("future-state")]
     public async Task NonterminalOrFailedNativeStatusCannotBeReplayedIntoCreationProof(string state)
     {
-        await using var f = new Fixture(201, true);
+        await using var f = new Fixture(201, asynchronous: true);
         await f.Start();
         f.Native.AfterReply = response =>
         {
@@ -298,7 +298,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
     [Test]
     public async Task CanceledActualStatusTaskCannotIssueACompletionProof()
     {
-        await using var f = new Fixture(201, true);
+        await using var f = new Fixture(201, asynchronous: true);
         await f.Start();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -335,14 +335,14 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
     private sealed class Fixture : IAsyncDisposable
     {
         internal readonly Native.Fixture Native;
-        internal readonly P.Binding Binding = new(new(Guid.NewGuid(), "controlled-endpoint",
-            ManagementOperationEffects.Members[0].Operation, "operation.UpdatePrivateConnection", "selected-contract"),
+        internal readonly P.Binding Binding = new(new(Guid.NewGuid(), Scope: "controlled-endpoint",
+            ManagementOperationEffects.Members[0].Operation, Variant: "operation.UpdatePrivateConnection", Case: "selected-contract"),
             Guid.NewGuid(),
-            Group + "/providers/Microsoft.Network/privateEndpoints/generated-endpoint",
-            Group + "/providers/Microsoft.KeyVault/vaults/owned-vault",
-            Group + "/providers/Microsoft.Network/virtualNetworks/borrowed-network/subnets/borrowed-subnet",
-            Group + "/providers/Microsoft.Network/networkInterfaces/generated-nic",
-            "network-side-name", "eastus", "fixture-owner", "controlled-owner");
+            EndpointId: Group + "/providers/Microsoft.Network/privateEndpoints/generated-endpoint",
+            VaultId: Group + "/providers/Microsoft.KeyVault/vaults/owned-vault",
+            SubnetId: Group + "/providers/Microsoft.Network/virtualNetworks/borrowed-network/subnets/borrowed-subnet",
+            NicId: Group + "/providers/Microsoft.Network/networkInterfaces/generated-nic",
+            ConnectionName: "network-side-name", Location: "eastus", OwnerTagName: "fixture-owner", OwnerTagValue: "controlled-owner");
         internal readonly C Source;
         internal readonly C.Window Window;
         internal readonly Guid Dispatch = Guid.NewGuid();
@@ -366,7 +366,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
     {
         internal Action? BeforeRead;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override DateTimeOffset GetUtcNow() { BeforeRead?.Invoke(); return new(2026, 10, 16, 0, 0, 0, TimeSpan.Zero); }
+        public override DateTimeOffset GetUtcNow() { BeforeRead?.Invoke(); return new(year: 2026, month: 10, day: 16, hour: 0, minute: 0, second: 0, TimeSpan.Zero); }
         public override long GetTimestamp() { BeforeRead?.Invoke(); return 0; }
     }
 

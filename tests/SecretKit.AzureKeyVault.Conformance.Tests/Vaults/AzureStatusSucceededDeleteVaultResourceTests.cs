@@ -17,7 +17,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     public async Task StatusSucceededDeleteVaultResourceProofRequiresActualPhaseAndReadTask(string phaseName)
     {
         var phase = Enum.Parse<R.StatusSucceededDeleteVaultReadPhase>(phaseName);
-        using var f = new Fixture("DeleteVault", "status.Succeeded");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded");
         ConfigureSucceededResource(f, phase);
         var binding = SucceededResourceBinding(f, phase);
         var window = f.Collector.ArmStatusSucceededDeleteVault(binding, SucceededResourceBaseline(), phase);
@@ -39,7 +39,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Test]
     public async Task StatusSucceededDeleteVaultRawResourceWindowCannotMintProfileProof()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded");
         ConfigureSucceededResource(f, R.StatusSucceededDeleteVaultReadPhase.BaselineActive);
         var window = f.Collector.Arm(f.Binding);
         var task = f.Collector.CollectAsync(window, f.Binding).AsTask();
@@ -54,7 +54,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("contradictory")]
     public async Task StatusSucceededDeleteVaultResourceAbsenceRequiresNativeErrorAgreement(string fault)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded");
         ConfigureSucceededResource(f, R.StatusSucceededDeleteVaultReadPhase.SelectedActive);
         f.Body = fault switch
         {
@@ -80,7 +80,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("network")]
     public async Task StatusSucceededDeleteVaultResourceBaselineCannotProjectMissingOrForeignFields(string field)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded");
         ConfigureSucceededResource(f, R.StatusSucceededDeleteVaultReadPhase.BaselineActive);
         var body = JsonNode.Parse(f.Body)!;
         switch (field)
@@ -108,7 +108,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("protection")]
     public async Task StatusSucceededDeleteVaultResourceDeletedCounterpartRequiresOriginalOwnership(string field)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded");
         ConfigureSucceededResource(f, R.StatusSucceededDeleteVaultReadPhase.SelectedDeleted);
         var body = JsonNode.Parse(f.Body)!;
         switch (field)
@@ -129,12 +129,12 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     }
 
     private static VaultAdministrationEffects.Configuration SucceededResourceBaseline() =>
-        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, true, false, 7, true, []);
+        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, Rbac: true, PurgeProtection: false, 7, PublicNetworkAccess: true, []);
 
     private static ManagementOperationNativeCapture.Binding SucceededResourceBinding(Fixture f,
         R.StatusSucceededDeleteVaultReadPhase phase) => phase is R.StatusSucceededDeleteVaultReadPhase.BaselineDeleted or
             R.StatusSucceededDeleteVaultReadPhase.SelectedDeleted
-        ? f.Binding with { Resource = new DeletedVaultScope(((VaultScope)f.Binding.Resource).ResourceGroup.Subscription, "eastus", "resource-vault") }
+        ? f.Binding with { Resource = new DeletedVaultScope(((VaultScope)f.Binding.Resource).ResourceGroup.Subscription, location: "eastus", vaultName: "resource-vault") }
         : f.Binding;
 
     private static void ConfigureSucceededResource(Fixture f, R.StatusSucceededDeleteVaultReadPhase phase)

@@ -35,7 +35,14 @@ public sealed class InfisicalMemberPermissionOriginalTests
     {
         await using var provider = new InfisicalMemberPermissionFixture();
         using var env = provider.Environment(operation, (MemberPermissionAction)action);
-        var d = new NativeCaseDefinition(new("Infisical", InfisicalMemberPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var d = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalMemberPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalMemberPermissionGateTests.Execute].Member);
         var selected = ManagementClientEffects.Resolve(d, env);
         // Do not dispatch a different factory variant as a workaround.
@@ -62,10 +69,16 @@ public sealed class InfisicalMemberPermissionOriginalTests
     {
         await using var provider = new InfisicalMemberPermissionFixture(fault);
         using var env = provider.Environment(operation, MemberPermissionAction.Read);
-        var d = generic ? new NativeCaseDefinition(new("Infisical", InfisicalMemberPermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"),
+        var d = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalMemberPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalMemberPermissionGateTests.Execute].Member) :
-            InfisicalMemberPermissionGateTests.Definition(operation, "permission.Member.read", "independent-effect");
+            InfisicalMemberPermissionGateTests.Definition(operation, variant: "permission.Member.read", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, env, [d],

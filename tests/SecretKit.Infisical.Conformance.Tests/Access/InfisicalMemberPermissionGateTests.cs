@@ -13,7 +13,7 @@ public sealed class InfisicalMemberPermissionGateTests
         from boundary in MemberPermissionContract.Boundaries
         select (pair.Key, variant, boundary);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var p) ?
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var p) ?
             p.Member : InfisicalProjectFamilies.Bindings[operation].Member);
     internal static MemberPermissionAction Action(string variant) =>
         Enum.GetValues<MemberPermissionAction>().Single(a => MemberPermissionContract.Variant(a) == variant);

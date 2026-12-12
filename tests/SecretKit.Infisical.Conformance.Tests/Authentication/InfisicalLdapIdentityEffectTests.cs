@@ -27,8 +27,8 @@ public sealed class InfisicalLdapIdentityEffectTests
     public async Task LdapLostTemplateResponseNeedsTerminalSourceAndOwnedCleanup(string mode)
     {
         await using var fixture = new LdapIdentityFixture(mode);
-        var result = await fixture.RunAsync("UpdateIdentityTemplateConfiguration",
-            "IdentityTemplateLdapFields.bindPassword.value", "lost-response-no-replay");
+        var result = await fixture.RunAsync(operation: "UpdateIdentityTemplateConfiguration",
+            variant: "IdentityTemplateLdapFields.bindPassword.value", caseName: "lost-response-no-replay");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Source.TemplateArms > 0).IsTrue();
         await Assert.That(fixture.SelectedMutations).IsEqualTo(1);
@@ -74,9 +74,27 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
     internal long Sequence { get; private set; }
     internal DateTimeOffset Clock => DateTimeOffset.Parse(Date).AddSeconds(Sequence);
     internal long Tick() => ++Sequence;
-    private sealed record TemplateEvent(long Sequence, string Id, string Name, string Role, bool Applied);
-    internal sealed record LoginEvent(long Sequence, string Identity, bool Service, bool User,
-        string? Metadata, DateTimeOffset? At, SecretErrorCategory? Status, string Name, string Template, string Membership);
+    private sealed record TemplateEvent
+    {
+        public required long Sequence { get; init; }
+        public required string Id { get; init; }
+        public required string Name { get; init; }
+        public required string Role { get; init; }
+        public required bool Applied { get; init; }
+    }
+    internal sealed record LoginEvent
+    {
+        public required long Sequence { get; init; }
+        public required string Identity { get; init; }
+        public required bool Service { get; init; }
+        public required bool User { get; init; }
+        public required string? Metadata { get; init; }
+        public required DateTimeOffset? At { get; init; }
+        public required SecretErrorCategory? Status { get; init; }
+        public required string Name { get; init; }
+        public required string Template { get; init; }
+        public required string Membership { get; init; }
+    }
     internal List<LoginEvent> Logins { get; } = [];
 
     internal (int Matching, int Returned, int Reported) SelectedPage => backend.SelectedPage;
@@ -119,7 +137,14 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
     {
         string family = operation == "SearchIdentities" ? "IdentitySearchOperations" : "IdentityTemplateOperations";
         string id = "i.management." + family + "." + operation;
-        var definition = new NativeCaseDefinition(new("Infisical", id, variant, "local", caseName),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = id,
+            Variant = variant,
+            Scope = "local",
+            Case = caseName
+        },
             InfisicalIdentityFamilies.Bindings[id].Member);
         var input = new Dictionary<string, object>
         {
@@ -183,7 +208,14 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
         {
             if (role == "denied")
             {
-                mutations.Add(new(Tick(), path.Length > 3 ? path[3] : "", Text(body, "name"), role, false));
+                mutations.Add(new()
+                {
+                    Sequence = Tick(),
+                    Id = path.Length > 3 ? path[3] : "",
+                    Name = Text(body, "name"),
+                    Role = role,
+                    Applied = false
+                });
                 return (403, new JsonObject());
             }
             if (path.Length == 3 && method == "POST")
@@ -235,7 +267,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
                     foreach (string identity in consumers.Where(c => c.Value.Template == selected).Select(c => c.Key).ToArray())
                         if (Mode != "linked-consumer-stale") consumers[identity] = (selected, templatePasswords[selected]);
                 }
-                RecordMutation(selected, role);
+                RecordMutation(id: selected, role);
             }
             if (method == "DELETE")
             {
@@ -284,7 +316,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
         {
             string key = Uri.UnescapeDataString(path[^1]);
             var query = uri.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2))
-                .Where(p => p.Length == 2).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
+                .Where(p => p.Length == 2).ToDictionary(keySelector: p => p[0], elementSelector: p => Uri.UnescapeDataString(p[1]));
             string project = body["workspaceId"]?.GetValue<string>() ?? body["projectId"]?.GetValue<string>() ??
                 query.GetValueOrDefault("workspaceId") ?? query.GetValueOrDefault("projectId") ?? "";
             bool tokenIssued = issued.TryGetValue(role, out var token);
@@ -337,7 +369,14 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
     private void RecordMutation(string id, string role)
     {
         if (role == "administrative") SelectedMutations++;
-        mutations.Add(new(Tick(), id, Text(templates[id], "name"), role, true));
+        mutations.Add(new()
+        {
+            Sequence = Tick(),
+            Id = id,
+            Name = Text(templates[id], "name"),
+            Role = role,
+            Applied = true
+        });
     }
 
     private (int, JsonNode) Login(JsonObject body)
@@ -350,12 +389,22 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
         long sequence = Tick();
         string? metadata = user ? Guid.NewGuid().ToString() : null;
         DateTimeOffset? at = user ? Clock : null;
-        Logins.Add(new(sequence, identity, service, user, metadata, at, user ? null : SecretErrorCategory.Denied,
-            backend.identities.TryGetValue(identity, out var configured) ? Text(configured, "name") : "",
-            config.Template ?? "", identity));
+        Logins.Add(new()
+        {
+            Sequence = sequence,
+            Identity = identity,
+            Service = service,
+            User = user,
+            Metadata = metadata,
+            At = at,
+            Status = user ? null : SecretErrorCategory.Denied,
+            Name = backend.identities.TryGetValue(identity, out var configured) ? Text(configured, "name") : "",
+            Template = config.Template ?? "",
+            Membership = identity
+        });
         var successful = Logins.Where(l => l.Metadata is not null).DistinctBy(l => l.Identity).Take(2).ToArray();
         LoginNamesOpposeOrder = successful.Length == 2 &&
-            StringComparer.Ordinal.Compare(successful[0].Name, successful[1].Name) > 0;
+            StringComparer.Ordinal.Compare(x: successful[0].Name, y: successful[1].Name) > 0;
         if (!user) return (403, new JsonObject());
         string material = Guid.NewGuid().ToString("N");
         string? prior = issued.Keys.FirstOrDefault();
@@ -403,7 +452,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
         if (Mode == "omitted-authmethod") foreach (var row in rows) row.Remove("lastLoginAuthMethod");
         if (Mode == "duplicate" && rows.Count > 0) rows.Add(rows[0].DeepClone().AsObject());
         if (Mode == "missing-membership" && rows.Count > 0) rows.RemoveAt(0);
-        if (Mode == "pages" && rows.Count > 1) rows.RemoveRange(1, rows.Count - 1);
+        if (Mode == "pages" && rows.Count > 1) rows.RemoveRange(index: 1, count: rows.Count - 1);
         return rows;
     }
 
@@ -419,7 +468,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
         foreach (string password in new[] { WrongUser, User })
         {
             using var material = SecretMaterial.FromText(password);
-            using var proof = InfisicalLoginProof.Ldap(id, "login-user", material);
+            using var proof = InfisicalLoginProof.Ldap(identityId: id, username: "login-user", material);
             var outcome = await auth.LoginAsync(proof, auth.CreateReceipt());
             await Assert.That(outcome.Error?.Category).IsEqualTo(password == User ? null : SecretErrorCategory.Denied);
             if (!outcome.IsSuccess) continue;
@@ -427,16 +476,16 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
             await using var client = new InfisicalConnection(Origin, new AuthenticationTokenSource(login.Token.Material),
                 new() { AllowLoopbackDevelopmentHttp = true });
             var clientSecrets = new InfisicalSecretClient(client);
-            var allowed = await clientSecrets.ReadAsync(new(client.Authority, new InfisicalSecretAddress(project, "witness", "/", "canary")));
+            var allowed = await clientSecrets.ReadAsync(new(client.Authority, new InfisicalSecretAddress(projectId: project, environment: "witness", folder: "/", key: "canary")));
             await Assert.That(allowed.IsSuccess).IsTrue();
             using var read = allowed.Value;
             await Assert.That(read.Material.Reveal()).IsEqualTo("owned-canary");
-            var denied = await clientSecrets.ReadAsync(new(client.Authority, new InfisicalSecretAddress(outside, "witness", "/", "canary")));
+            var denied = await clientSecrets.ReadAsync(new(client.Authority, new InfisicalSecretAddress(projectId: outside, environment: "witness", folder: "/", key: "canary")));
             await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         ServicePassword = Rotated;
         using var valid = SecretMaterial.FromText(User);
-        using var staleProof = InfisicalLoginProof.Ldap(id, "login-user", valid);
+        using var staleProof = InfisicalLoginProof.Ldap(identityId: id, username: "login-user", valid);
         var stale = await auth.LoginAsync(staleProof, auth.CreateReceipt());
         await Assert.That(stale.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(Logins[^1].Service).IsFalse();
@@ -448,9 +497,9 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
             (e.Id == arm.Attempt.TemplateId || e.Name == arm.Attempt.TemplateName)).ToArray();
         var applied = events.LastOrDefault(e => e.Applied);
         return new(arm, applied is not null ? DispatchEvidence.Applied : events.Length > 0 ? DispatchEvidence.Rejected : DispatchEvidence.NotDispatched,
-            applied?.Id ?? arm.Attempt.TemplateId, events.Length == 0 ? null : "request-" + events[^1].Sequence,
-            events.Length == 0 ? Tick() : events[^1].Sequence, events.Length, applied is not null,
-            Mode is not ("unsettled" or "lost-metadata-only"), events.Length <= 1);
+            TemplateId: applied?.Id ?? arm.Attempt.TemplateId, ProviderRequestId: events.Length == 0 ? null : "request-" + events[^1].Sequence,
+            events.Length == 0 ? Tick() : events[^1].Sequence, events.Length, Applied: applied is not null,
+            ExcludesLateCommit: Mode is not ("unsettled" or "lost-metadata-only"), NoReplay: events.Length <= 1);
     }
 
     private static string Text(JsonObject value, string key) => value[key]?.GetValue<string>() ?? "";
@@ -464,7 +513,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
         byte[]? digest = null;
         try
         {
-            digest = HMACSHA256.HashData(key, message);
+            digest = HMACSHA256.HashData(key, source: message);
             return Convert.ToBase64String(digest);
         }
         finally
@@ -511,11 +560,11 @@ internal sealed class LdapFixtureSource(LdapIdentityFixture backend) : ILdapLogi
         if (passwords.Distinct(StringComparer.Ordinal).Count() != 5) throw new NativeCaseFailureException("missing-input");
         backend.ServicePassword = credentials.Original.Reveal();
         root = true; Opened = true;
-        return ValueTask.FromResult(new LdapDirectoryBinding(attempt, Guid.NewGuid().ToString(), "controlled-source",
-            "provider-application-clock", "controlled-epoch", backend.Clock, backend.Tick(), true, true,
-            backend.ServicePassword == LdapIdentityFixture.Original,
-            credentials.WrongService.Reveal() != backend.ServicePassword,
-            credentials.User.Reveal() == LdapIdentityFixture.User, credentials.WrongUser.Reveal() != LdapIdentityFixture.User));
+        return ValueTask.FromResult(new LdapDirectoryBinding(attempt, RegistrationId: Guid.NewGuid().ToString(), SourceIdentity: "controlled-source",
+            ClockAuthority: "provider-application-clock", ClockEpoch: "controlled-epoch", backend.Clock, backend.Tick(), OwnedRootCreated: true, RootInitiallyAbsent: true,
+            ServiceBindAccepted: backend.ServicePassword == LdapIdentityFixture.Original,
+            WrongServiceBindRejected: credentials.WrongService.Reveal() != backend.ServicePassword,
+            UserBindAccepted: credentials.User.Reveal() == LdapIdentityFixture.User, WrongUserBindRejected: credentials.WrongUser.Reveal() != LdapIdentityFixture.User));
     }
 
     public ValueTask<LdapDirectoryRotation> RotateAsync(LdapDirectoryBinding directory, CancellationToken token)
@@ -523,8 +572,8 @@ internal sealed class LdapFixtureSource(LdapIdentityFixture backend) : ILdapLogi
         token.ThrowIfCancellationRequested();
         backend.ServicePassword = credentials!.Rotated.Reveal();
         return ValueTask.FromResult(new LdapDirectoryRotation(directory, backend.Tick(), Guid.NewGuid().ToString(),
-            credentials.Original.Reveal() != backend.ServicePassword, backend.ServicePassword == LdapIdentityFixture.Rotated,
-            credentials.User.Reveal() == LdapIdentityFixture.User, root));
+            OriginalServiceRejected: credentials.Original.Reveal() != backend.ServicePassword, RotatedServiceAccepted: backend.ServicePassword == LdapIdentityFixture.Rotated,
+            UserCredentialUnchanged: credentials.User.Reveal() == LdapIdentityFixture.User, OwnedRootOnly: root));
     }
 
     public ValueTask<LdapLoginArm> ArmAsync(LdapLoginAttempt attempt, CancellationToken token)
@@ -544,12 +593,12 @@ internal sealed class LdapFixtureSource(LdapIdentityFixture backend) : ILdapLogi
         registrations.Remove(arm.RegistrationId);
         return ValueTask.FromResult(new LdapLoginFence(arm,
             last is null ? DispatchEvidence.NotDispatched : last.Metadata is null ? DispatchEvidence.Rejected : DispatchEvidence.Applied,
-            last is null ? SecretErrorCategory.Unknown : last.Status, last is null ? "" : "request-" + last.Sequence,
-            last is null ? "" : "event-" + last.Sequence, last?.Sequence ?? backend.Tick(),
-            last?.Service ?? false, last?.Service ?? false, last?.User ?? false, last?.Metadata is not null,
+            last is null ? SecretErrorCategory.Unknown : last.Status, ProviderRequestId: last is null ? "" : "request-" + last.Sequence,
+            EventId: last is null ? "" : "event-" + last.Sequence, last?.Sequence ?? backend.Tick(),
+            ServiceBindAccepted: last?.Service ?? false, UserBindAttempted: last?.Service ?? false, UserBindAccepted: last?.User ?? false, TokenIssued: last?.Metadata is not null,
             last?.Metadata, backend.Mode == "source-timestamp-poison" ? last?.At?.AddHours(1) : last?.At,
-            last?.Metadata is null ? null : "ldap-auth", events.Length, events.Count(e => e.Metadata is not null),
-            last is not null, true,
+            last?.Metadata is null ? null : "ldap-auth", MatchedRequests: events.Length, MatchedIssuances: events.Count(e => e.Metadata is not null),
+            ProviderClockObserved: last is not null, ExcludesLateCommit: true,
             last?.Metadata is { } metadata ? backend.CredentialWitness(arm.Attempt, metadata, correlationKey!) : null));
     }
 
@@ -574,7 +623,7 @@ internal sealed class LdapFixtureSource(LdapIdentityFixture backend) : ILdapLogi
         token.ThrowIfCancellationRequested();
         Sealed = true;
         return ValueTask.FromResult(new LdapLoginVisibility(directory, backend.Tick(), "watermark-" + backend.Sequence,
-            backend.Clock, backend.Logins.Count, true, true, backend.Mode != "no-visibility"));
+            backend.Clock, backend.Logins.Count, Complete: true, NoFurtherLogins: true, SearchVisibilityEstablished: backend.Mode != "no-visibility"));
     }
 
     public ValueTask<LdapDirectoryCleanup> CloseAsync(LdapDirectoryAttempt attempt, CancellationToken token)
@@ -583,8 +632,8 @@ internal sealed class LdapFixtureSource(LdapIdentityFixture backend) : ILdapLogi
         completedSuccessfulIdentities = SuccessfulIdentityCount;
         root = false; Closed = true; DestroyCredentials();
         backend.ClearSourceJournal();
-        return ValueTask.FromResult(new LdapDirectoryCleanup(attempt, true, backend.Mode != "cleanup-failure", true, true,
-            backend.Mode != "unsettled", backend.Mode != "unsettled", registrations.Count, 0));
+        return ValueTask.FromResult(new LdapDirectoryCleanup(attempt, Closed: true, OwnedRootRemoved: backend.Mode != "cleanup-failure", UnrelatedRootsPreserved: true, CredentialsDestroyed: true,
+            MutationSettled: backend.Mode != "unsettled", LateCreationFenced: backend.Mode != "unsettled", RemainingRegistrations: registrations.Count, PendingDeliveries: 0));
     }
 
     internal void DestroyCredentials()

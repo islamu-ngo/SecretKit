@@ -23,19 +23,19 @@ internal abstract class InfisicalSettingsPermissionJournal : IDisposable
     internal bool Fenced { get; private set; }
     internal int Pending { get { lock (admission) return pending; } }
     internal InfisicalSettingsPermissionJournal(SettingsPermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-capture", "settings-history-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-capture", Schema: "settings-history-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal void Enroll(SettingsPermissionRoot root)
     {
         SettingsPermissionContract.Require(rootHash.Length == 0);
         byte[] bytes = SettingsPermissionContract.Bytes(root);
         try { Root = JsonSerializer.Deserialize<SettingsPermissionRoot>(bytes, SettingsPermissionContract.Options)!; }
         finally { CryptographicOperations.ZeroMemory(bytes); }
-        Plan = new(Root); rootHash = SettingsPermissionContract.Hash(Root); Append("enroll", rootHash);
+        Plan = new(Root); rootHash = SettingsPermissionContract.Hash(Root); Append(kind: "enroll", value: rootHash);
     }
     protected void Append<T>(string kind, T value)
     {
         SettingsPermissionContract.Require(rootHash.Length != 0);
-        var entry = new SettingsPermissionEvent(events.Count + 1, head, kind, JsonSerializer.SerializeToElement(value, SettingsPermissionContract.Options));
+        var entry = new SettingsPermissionEvent(events.Count + 1, Previous: head, kind, JsonSerializer.SerializeToElement(value, SettingsPermissionContract.Options));
         head = SettingsPermissionContract.Hash(entry); events.Add(SettingsPermissionContract.Bytes(entry));
     }
     internal void Fence()
@@ -61,8 +61,8 @@ internal abstract class InfisicalSettingsPermissionJournal : IDisposable
         SettingsPermissionContract.Require(rootHash == SettingsPermissionContract.Hash(root));
         var history = events.Select(b => JsonSerializer.Deserialize<SettingsPermissionEvent>(b, SettingsPermissionContract.Options)!).ToArray();
         var content = new SettingsPermissionPublication(rootHash, Pin.Journal, Pin.Writer, Pin.Channel, Pin.Schema,
-            SettingsPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), step, ++publications, history.Length, head,
-            Pending == 0, Fenced, Pending, history);
+            KeyHash: SettingsPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), step, ++publications, history.Length, head,
+            Terminal: Pending == 0, Fenced, Pending, history);
         byte[] bytes = SettingsPermissionContract.Bytes(content);
         try { return new(content, Convert.ToBase64String(key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -101,9 +101,9 @@ internal sealed class InfisicalSettingsPermissionStorage(string fault) : Infisic
         SettingsPermissionContract.Require(intent.Kind != "credential" && Id(name).Length == 0 &&
             Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         string input = SettingsPermissionPlan.InputHash(intent, Id);
-        var binding = new SettingsPermissionBinding(name, SettingsPermissionContract.Hash(intent), intent.Kind, Id(intent.Scope),
-            input, Guid.NewGuid().ToString(), request ?? "setup:" + Guid.NewGuid().ToString("N"), requestInput ?? input,
-            Guid.NewGuid().ToString("N"), intent.Scope.StartsWith('@') ? Root.Id : bindings.Single(b => b.Intent == intent.Scope).Commit);
+        var binding = new SettingsPermissionBinding(Intent: name, IntentHash: SettingsPermissionContract.Hash(intent), intent.Kind, Scope: Id(intent.Scope),
+            InputHash: input, CanonicalId: Guid.NewGuid().ToString(), Request: request ?? "setup:" + Guid.NewGuid().ToString("N"), RequestInputHash: requestInput ?? input,
+            Commit: Guid.NewGuid().ToString("N"), ParentCommit: intent.Scope.StartsWith('@') ? Root.Id : bindings.Single(b => b.Intent == intent.Scope).Commit);
         Add(binding); return binding;
     }
     internal void ObserveIssuer(InfisicalSettingsPermissionIssuer issuer)
@@ -121,17 +121,17 @@ internal sealed class InfisicalSettingsPermissionStorage(string fault) : Infisic
     }
     internal void Seed(string project, SettingsPermissionRequest? request = null)
     {
-        Accept(); Create(project + "-env", request?.Id, request?.BodyHash);
+        Accept(); Create(name: project + "-env", request: request?.Id, requestInput: request?.BodyHash);
         string name = project == SettingsPermissionPlan.CopyProject ? Plan.CopySlug : project == SettingsPermissionPlan.Project ? Plan.ProjectSlug : "other-" + Plan.ProjectSlug;
-        var state = new SettingsPermissionState(Id(project), Root.Organization, name, name, "baseline " + Root.Nonce,
-            "secret-manager", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", 1,
-            new(false, false, false, false, false, true, false, 30, 10, 3, "secret-manager", null, null, null,
-                SettingsPermissionContract.Hash(Array.Empty<string>()), SettingsPermissionContract.Hash("owned-empty-workflows"),
-                SettingsPermissionContract.Hash("owned-unselected-configuration"), Id(project + "-env"), "Development", "dev", 1.5,
+        var state = new SettingsPermissionState(Id: Id(project), Root.Organization, name, Slug: name, Description: "baseline " + Root.Nonce,
+            Type: "secret-manager", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z", 1,
+            new(DeleteProtection: false, AutoCapitalization: false, EncryptedMetadata: false, SecretSharing: false, LegacyPrivileges: false, BlindIndex: true, LegacySnapshots: false, AuditRetention: 30, PitLimit: 10, ProjectVersion: 3, DefaultProduct: "secret-manager", UpgradeStatus: null, CertificateKey: null, SecretManagerKey: null,
+                IgnoreValuesHash: SettingsPermissionContract.Hash(Array.Empty<string>()), WorkflowHash: SettingsPermissionContract.Hash("owned-empty-workflows"),
+                UnprojectedHash: SettingsPermissionContract.Hash("owned-unselected-configuration"), Environment: Id(project + "-env"), EnvironmentName: "Development", EnvironmentSlug: "dev", 1.5,
                 SettingsPermissionContract.Hash(Array.Empty<string>())));
         states.Add(state.Id, state);
-        Append("change", new SettingsPermissionChange(request?.Id ?? "bootstrap", "", request?.BodyHash ?? "",
-            Find(state.Id)!.Commit, null, state));
+        Append("change", new SettingsPermissionChange(Request: request?.Id ?? "bootstrap", DecisionHash: "", InputHash: request?.BodyHash ?? "",
+            Find(state.Id)!.Commit, null, After: state));
     }
     internal SettingsPermissionState Apply(SettingsPermissionRequest request, SettingsPermissionDecision decision,
         InfisicalSettingsPermissionIngress ingress, InfisicalSettingsPermissionAccess access, byte[] bytes)
@@ -166,8 +166,8 @@ internal sealed class InfisicalSettingsPermissionStorage(string fault) : Infisic
             _ => after
         };
         states[decision.Project] = after;
-        Append("change", new SettingsPermissionChange(request.Id, SettingsPermissionContract.Hash(decision), request.BodyHash,
-            apply ? Guid.NewGuid().ToString() : "", before, after));
+        Append("change", new SettingsPermissionChange(Request: request.Id, DecisionHash: SettingsPermissionContract.Hash(decision), InputHash: request.BodyHash,
+            Commit: apply ? Guid.NewGuid().ToString() : "", before, after));
         // A forged success body never changes independently persisted state.
         return fault == "authorized-uncommitted" && decision.Allowed ? intended : after;
     }
@@ -180,16 +180,16 @@ internal sealed class InfisicalSettingsPermissionStorage(string fault) : Infisic
         SettingsPermissionContract.Require(environment.GetProperty("name").GetString() == "Development" &&
             environment.GetProperty("slug").GetString() == "dev" && environment.GetProperty("position").GetDouble() == 1.5 &&
             user.GetProperty("username").GetString() == Plan.Username(0) && user.GetProperty("roles")[0].GetString() == Plan.Slug);
-        var project = Create(SettingsPermissionPlan.CopyProject, request.Id, request.BodyHash);
-        var role = Create(SettingsPermissionPlan.CopyPolicy, request.Id, request.BodyHash);
-        var member = Create("copy-member", request.Id, request.BodyHash);
-        var assignment = Create("copy-assignment", request.Id, request.BodyHash);
+        var project = Create(name: SettingsPermissionPlan.CopyProject, request: request.Id, requestInput: request.BodyHash);
+        var role = Create(name: SettingsPermissionPlan.CopyPolicy, request: request.Id, requestInput: request.BodyHash);
+        var member = Create(name: "copy-member", request: request.Id, requestInput: request.BodyHash);
+        var assignment = Create(name: "copy-assignment", request: request.Id, requestInput: request.BodyHash);
         Seed(SettingsPermissionPlan.CopyProject, request);
-        policies.Copy(request, template, role.CanonicalId, project.CanonicalId);
-        memberships.Assign(request.Id, new(member.CanonicalId, actor.Identity.Principal, actor.Identity.Kind, Root.Organization,
-            project.CanonicalId, role.CanonicalId, Plan.Slug, true, "accepted", assignment.CanonicalId));
-        Append("copy", new SettingsPermissionCopy(request.Id, template.Id, fault == "copy-configuration" ? "foreign" : template.Configuration,
-            project.CanonicalId, role.CanonicalId, Id(SettingsPermissionPlan.CopyProject + "-env"), environment.GetProperty("name").GetString()!,
+        policies.Copy(request, template, id: role.CanonicalId, project: project.CanonicalId);
+        memberships.Assign(request.Id, new(Id: member.CanonicalId, actor.Identity.Principal, actor.Identity.Kind, Root.Organization,
+            Project: project.CanonicalId, Role: role.CanonicalId, Plan.Slug, Active: true, Status: "accepted", Assignment: assignment.CanonicalId));
+        Append("copy", new SettingsPermissionCopy(Request: request.Id, Template: template.Id, Configuration: fault == "copy-configuration" ? "foreign" : template.Configuration,
+            Project: project.CanonicalId, Policy: role.CanonicalId, Environment: Id(SettingsPermissionPlan.CopyProject + "-env"), environment.GetProperty("name").GetString()!,
             environment.GetProperty("slug").GetString()!, fault == "copy-environment" ? 9.5 : environment.GetProperty("position").GetDouble(),
             member.CanonicalId, user.GetProperty("username").GetString()!, project.Commit));
     }
@@ -200,10 +200,10 @@ internal sealed class InfisicalSettingsPermissionStorage(string fault) : Infisic
         {
             if (fault == "cleanup" && binding.Intent == SettingsPermissionPlan.Project) continue;
             live.Remove(binding.CanonicalId);
-            var retired = new SettingsPermissionRetirement(binding.CanonicalId, SettingsPermissionContract.Hash(binding));
+            var retired = new SettingsPermissionRetirement(Id: binding.CanonicalId, BindingHash: SettingsPermissionContract.Hash(binding));
             Append("retire", retired); Retired?.Invoke(retired);
         }
-        foreach (var state in states.Values) Append("change", new SettingsPermissionChange("cleanup", "", "", "", state, null));
+        foreach (var state in states.Values) Append("change", new SettingsPermissionChange(Request: "cleanup", DecisionHash: "", InputHash: "", Commit: "", Before: state, null));
         states.Clear();
     }
     public override void Dispose() { states.Clear(); live.Clear(); bindings.Clear(); base.Dispose(); }
@@ -243,7 +243,7 @@ internal sealed class InfisicalSettingsPermissionIssuer : InfisicalSettingsPermi
         try
         {
             var c = new SettingsPermissionCredential(id, principal, MemberPermissionActorKind.Machine, Root.Organization,
-                SettingsPermissionContract.RawHash(bytes), false);
+                Hash: SettingsPermissionContract.RawHash(bytes), Owned: false);
             credentials.Add(id, c); Append("credential", c); return c;
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -253,13 +253,13 @@ internal sealed class InfisicalSettingsPermissionIssuer : InfisicalSettingsPermi
         Accept(); string principal = storage.Id(Plan.ActorKey(actor));
         var intent = Plan.Intents.Single(i => i.Key == "credential-" + actor);
         string input = SettingsPermissionPlan.InputHash(intent, storage.Id);
-        var binding = new SettingsPermissionBinding(intent.Key, SettingsPermissionContract.Hash(intent), "credential",
-            Root.Organization, input, Guid.NewGuid().ToString(), "setup:" + Guid.NewGuid().ToString("N"), input, Guid.NewGuid().ToString("N"), Root.Id);
+        var binding = new SettingsPermissionBinding(Intent: intent.Key, IntentHash: SettingsPermissionContract.Hash(intent), Kind: "credential",
+            Scope: Root.Organization, InputHash: input, CanonicalId: Guid.NewGuid().ToString(), Request: "setup:" + Guid.NewGuid().ToString("N"), RequestInputHash: input, Commit: Guid.NewGuid().ToString("N"), ParentCommit: Root.Id);
         bindings.Add(binding.CanonicalId, binding); Append("bind", binding); Created?.Invoke(binding);
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
-        var c = new SettingsPermissionCredential(binding.CanonicalId, principal, Plan.ActorKind(actor), Root.Organization,
-            SettingsPermissionContract.RawHash(bytes), true);
+        var c = new SettingsPermissionCredential(Id: binding.CanonicalId, principal, Plan.ActorKind(actor), Root.Organization,
+            Hash: SettingsPermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(c.Id, c); material.Add(c.Id, bytes); Append("credential", c);
         return new(c, bytes);
     }
@@ -286,7 +286,7 @@ internal sealed class InfisicalSettingsPermissionOwnership : InfisicalSettingsPe
     internal void Reserve(MemberPermissionBorrowed[] borrowed)
     {
         SettingsPermissionContract.Require(baseline is null);
-        baseline = new(Plan.Intents, borrowed, true); Append("reserve", baseline);
+        baseline = new(Plan.Intents, borrowed, Exclusive: true); Append("reserve", baseline);
     }
     internal void Close(MemberPermissionBorrowed[] borrowed)
     {
@@ -303,8 +303,8 @@ internal sealed class InfisicalSettingsPermissionIngress(InfisicalSettingsPermis
     internal SettingsPermissionRequest Capture(byte[] credential, string method, string path, byte[] body, string intent, string phase)
     {
         Accept(); var actor = issuer.Authenticate(credential);
-        var request = new SettingsPermissionRequest(Guid.NewGuid().ToString("N"), actor.Principal, actor.Kind, actor.Id, actor.Hash,
-            actor.Organization, method, path, SettingsPermissionContract.RawHash(body), intent, phase);
+        var request = new SettingsPermissionRequest(Id: Guid.NewGuid().ToString("N"), Actor: actor.Principal, actor.Kind, CredentialId: actor.Id, CredentialHash: actor.Hash,
+            actor.Organization, method, path, BodyHash: SettingsPermissionContract.RawHash(body), IntentHash: intent, phase);
         requests.Add(request.Id, request); Append("request", request); return request;
     }
     internal bool Contains(SettingsPermissionRequest r) => requests.GetValueOrDefault(r.Id) == r;
@@ -322,8 +322,8 @@ internal sealed class InfisicalSettingsPermissionPolicy(InfisicalSettingsPermiss
     {
         if (SettingsPermissionContract.Create(Root.Operation)) return;
         var binding = storage.Create(Plan.PolicyKey);
-        Commit("bootstrap", new(binding.CanonicalId, "policy-1", actor.Identity.Principal, actor.Identity.Kind, Root.Organization,
-            SettingsPermissionContract.Template(Root.Operation) ? "" : storage.Id(SettingsPermissionPlan.Project), "settings", ["read"], Plan.Slug, "bootstrap", ""));
+        Commit("bootstrap", new(Id: binding.CanonicalId, Revision: "policy-1", Actor: actor.Identity.Principal, actor.Identity.Kind, Root.Organization,
+            Project: SettingsPermissionContract.Template(Root.Operation) ? "" : storage.Id(SettingsPermissionPlan.Project), Subject: "settings", ["read"], Role: Plan.Slug, Configuration: "bootstrap", Template: ""));
     }
     internal void Apply(SettingsPermissionRequest r, byte[] bytes, SettingsPermissionActor actor)
     {
@@ -332,12 +332,12 @@ internal sealed class InfisicalSettingsPermissionPolicy(InfisicalSettingsPermiss
         bool template = SettingsPermissionContract.Template(Root.Operation);
         var permission = (template ? body.GetProperty("roles")[0].GetProperty("permissions") : body.GetProperty("permissions")).EnumerateArray().Single();
         if (fault is "ignored-policy" or "lost-nonapplied") return;
-        if (storage.Id(Plan.PolicyKey).Length == 0) storage.Create(Plan.PolicyKey, r.Id, r.BodyHash);
+        if (storage.Id(Plan.PolicyKey).Length == 0) storage.Create(name: Plan.PolicyKey, request: r.Id, requestInput: r.BodyHash);
         var action = permission.GetProperty("action");
         string[] actions = action.ValueKind == JsonValueKind.Array ? action.EnumerateArray().Select(a => a.GetString()!).ToArray() : [action.GetString()!];
-        var policy = new SettingsPermissionPolicy(storage.Id(Plan.PolicyKey), "policy-2", actor.Identity.Principal, actor.Identity.Kind,
-            Root.Organization, template ? "" : storage.Id(SettingsPermissionPlan.Project), permission.GetProperty("subject").GetString()!,
-            fault == "partial" ? [] : actions, Plan.Slug, r.BodyHash, "");
+        var policy = new SettingsPermissionPolicy(Id: storage.Id(Plan.PolicyKey), Revision: "policy-2", Actor: actor.Identity.Principal, actor.Identity.Kind,
+            Root.Organization, Project: template ? "" : storage.Id(SettingsPermissionPlan.Project), permission.GetProperty("subject").GetString()!,
+            fault == "partial" ? [] : actions, Role: Plan.Slug, Configuration: r.BodyHash, Template: "");
         if (permission.TryGetProperty("conditions", out _) || fault == "wrong-subject") policy = policy with { Subject = "workspace" };
         if (fault == "wrong-actor") policy = policy with { Actor = Root.Authorities.Observer };
         if (fault == "wrong-scope") policy = policy with { Project = storage.Id(SettingsPermissionPlan.OtherProject) };
@@ -354,12 +354,12 @@ internal sealed class InfisicalSettingsPermissionPolicy(InfisicalSettingsPermiss
     {
         var before = policies.GetValueOrDefault(value.Id);
         policies[value.Id] = value;
-        Append("change", new SettingsPermissionPolicyChange(request, SettingsPermissionContract.Hash(before), before, value));
+        Append("change", new SettingsPermissionPolicyChange(request, PreviousHash: SettingsPermissionContract.Hash(before), before, After: value));
     }
     internal void Clear()
     {
         SettingsPermissionContract.Require(Fenced);
-        foreach (var before in policies.Values) Append("change", new SettingsPermissionPolicyChange("cleanup", SettingsPermissionContract.Hash(before), before, null));
+        foreach (var before in policies.Values) Append("change", new SettingsPermissionPolicyChange(Request: "cleanup", PreviousHash: SettingsPermissionContract.Hash(before), before, null));
         policies.Clear(); configuration = default;
     }
     public override void Dispose() { policies.Clear(); configuration = default; base.Dispose(); }
@@ -373,7 +373,7 @@ internal sealed class InfisicalSettingsPermissionMembership : InfisicalSettingsP
     internal void Assign(string request, SettingsPermissionMember member)
     {
         Accept(); var before = members.GetValueOrDefault(member.Id); members[member.Id] = member;
-        Append("change", new SettingsPermissionMemberChange(request, before, member));
+        Append("change", new SettingsPermissionMemberChange(request, before, After: member));
     }
     internal void Clear()
     {
@@ -402,9 +402,9 @@ internal sealed class InfisicalSettingsPermissionAccess(InfisicalSettingsPermiss
             r.Actor == (r.Phase == "original" ? Root.Authorities.Administrative : r.Phase == "observer" ? Root.Authorities.Observer : Root.Authorities.Setup);
         if (fault == "scope-leak" && r.Phase == "patch" && policies.Inventory.Any(p => p.Actor == r.Actor && p.Actions.Contains("edit"))) allowed = true;
         if (fault == "actor-leak" && r.Phase == "patch" && policies.Inventory.Any(p => p.Actions.Contains("edit"))) allowed = true;
-        var decision = new SettingsPermissionDecision(r.Id, SettingsPermissionContract.Hash(r), r.CredentialHash,
-            r.Organization, project, "settings", r.Phase == "patch" ? "edit" : r.Phase,
-            policy is null ? "" : SettingsPermissionContract.Hash(policy), member is null ? "" : SettingsPermissionContract.Hash(member), allowed);
+        var decision = new SettingsPermissionDecision(Request: r.Id, RequestHash: SettingsPermissionContract.Hash(r), r.CredentialHash,
+            r.Organization, project, Subject: "settings", Action: r.Phase == "patch" ? "edit" : r.Phase,
+            PolicyHash: policy is null ? "" : SettingsPermissionContract.Hash(policy), MembershipHash: member is null ? "" : SettingsPermissionContract.Hash(member), allowed);
         if (fault == "wrong-credential" && r.Phase == "patch") decision = decision with { CredentialHash = "foreign" };
         decisions.Add(r.Id, decision); Append("decision", decision); return decision;
     }

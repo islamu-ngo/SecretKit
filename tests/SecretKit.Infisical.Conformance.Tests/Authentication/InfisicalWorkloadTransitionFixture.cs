@@ -17,7 +17,7 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
 {
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal static WorkloadTransitionAuthorities Authorities { get; } =
-        new("setup-principal", "runtime-principal", "denied-principal", "administrative-principal", "observer-principal");
+        new(Setup: "setup-principal", Runtime: "runtime-principal", Denied: "denied-principal", Administrative: "administrative-principal", Observer: "observer-principal");
     internal object Gate { get; } = new();
     internal string Fault { get; }
     internal string SecondaryFault { get; set; } = "";
@@ -41,8 +41,8 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
     private string? window, arm;
     private bool creationFence, dispatchFence;
     private int originals, destructiveCleanupEntries;
-    private readonly WorkloadTransitionBorrowed[] baselineBorrowed = [new("project", "borrowed-project", "revision-1")];
-    private WorkloadTransitionBorrowed[] borrowed = [new("project", "borrowed-project", "revision-1")];
+    private readonly WorkloadTransitionBorrowed[] baselineBorrowed = [new(Kind: "project", Id: "borrowed-project", Revision: "revision-1")];
+    private WorkloadTransitionBorrowed[] borrowed = [new(Kind: "project", Id: "borrowed-project", Revision: "revision-1")];
     internal List<WorkloadTransitionIngress> Ingress { get; } = [];
     internal List<WorkloadTransitionStorage> Storage { get; } = [];
     internal List<WorkloadTransitionReview> Reviews { get; } = [];
@@ -53,14 +53,14 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
     internal ConcurrentBag<byte[]> Copies { get; } = [];
     internal int DestructiveCleanupEntries { get { lock (Gate) return destructiveCleanupEntries; } }
     internal int Remaining { get { lock (Gate) return resources.Count; } }
-    internal bool BorrowedPreserved { get { lock (Gate) return WorkloadTransitionContract.Borrowed(baselineBorrowed, borrowed); } }
+    internal bool BorrowedPreserved { get { lock (Gate) return WorkloadTransitionContract.Borrowed(a: baselineBorrowed, b: borrowed); } }
     internal WorkloadTransitionResource[] Inventory { get { lock (Gate) return enrolled.ToArray(); } }
     internal WorkloadTransitionResource[] RemainingInventory { get { lock (Gate) return resources.Values.ToArray(); } }
     internal WorkloadTransitionBorrowed[] Borrowed { get { lock (Gate) return borrowed.ToArray(); } }
     internal WorkloadTransitionConfiguration Target { get { lock (Gate) return target!; } }
     internal WorkloadTransitionConfiguration Control { get { lock (Gate) return control!; } }
     internal int Originals { get { lock (Gate) return originals; } }
-    internal bool Owns(WorkloadTransitionRoot root) { lock (Gate) return owner is not null && WorkloadTransitionContract.SameRoot(owner, root); }
+    internal bool Owns(WorkloadTransitionRoot root) { lock (Gate) return owner is not null && WorkloadTransitionContract.SameRoot(a: owner, b: root); }
     internal void RecordBorrowedDamage() { lock (Gate) borrowed = [baselineBorrowed[0] with { Revision = "damaged" }]; }
     internal void RecordLateOriginal() { lock (Gate) originals++; }
 
@@ -94,7 +94,7 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
     {
         if (owner is null || creationFence)
         { LateRejections.Add("creation"); throw new NativeCaseFailureException("observer-unavailable"); }
-        var resource = new WorkloadTransitionResource(owner.Id, owner.Nonce, kind, id);
+        var resource = new WorkloadTransitionResource(Root: owner.Id, owner.Nonce, kind, id);
         enrolled.Add(resource); // enrollment precedes physical creation
     }
     private void Create(string kind, string id)
@@ -106,51 +106,51 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
     internal WorkloadTransitionIssuance Bootstrap(WorkloadTransitionStamp stamp)
     {
         var root = owner!;
-        Create("issuer-work", root.Id);
+        Create(kind: "issuer-work", root.Id);
         string[] identity = [Guid.NewGuid().ToString(), Guid.NewGuid().ToString()];
         string[] project = [Guid.NewGuid().ToString(), Guid.NewGuid().ToString()];
         string[] template = [Guid.NewGuid().ToString(), Guid.NewGuid().ToString()];
         string[] reviewer = [Guid.NewGuid().ToString(), Guid.NewGuid().ToString()];
         for (int i = 0; i < 2; i++)
         {
-            Enroll("identity", identity[i]); Create("identity", identity[i]);
+            Enroll(kind: "identity", id: identity[i]); Create(kind: "identity", id: identity[i]);
             if (Fault == "partial-open") throw new NativeCaseFailureException("observer-unavailable");
-            Enroll("project", project[i]); Create("project", project[i]);
-            Enroll("template", template[i]); Create("template", template[i]);
-            Enroll("reviewer", reviewer[i]); Create("reviewer", reviewer[i]);
+            Enroll(kind: "project", id: project[i]); Create(kind: "project", id: project[i]);
+            Enroll(kind: "template", id: template[i]); Create(kind: "template", id: template[i]);
+            Enroll(kind: "reviewer", id: reviewer[i]); Create(kind: "reviewer", id: reviewer[i]);
             reviewerCredentials[reviewer[i]] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         }
         string issuer = Origin.AbsoluteUri + "issuer", audience = "workload-audience", subject = "workload-subject";
         var proofs = new List<WorkloadTransitionProof>();
         foreach (string name in new[] { "old", "new", "wrong" })
         {
-            Enroll("issuer-key", name);
-            var key = RSA.Create(2048); issuerKeys.Add(name, key); Create("issuer-key", name);
-            Enroll("proof", name);
-            string jwt = Sign(key, issuer, audience, subject, Guid.NewGuid().ToString());
-            Create("proof", name);
-            proofs.Add(new(name, jwt, key.ExportSubjectPublicKeyInfoPem(), subject));
+            Enroll(kind: "issuer-key", id: name);
+            var key = RSA.Create(2048); issuerKeys.Add(name, key); Create(kind: "issuer-key", id: name);
+            Enroll(kind: "proof", id: name);
+            string jwt = Sign(key, issuer, audience, subject, nonce: Guid.NewGuid().ToString());
+            Create(kind: "proof", id: name);
+            proofs.Add(new(name, jwt, PublicKey: key.ExportSubjectPublicKeyInfoPem(), subject));
         }
         WorkloadTransitionPrincipal Principal(int index)
         {
             string key = "K" + Guid.NewGuid().ToString("N");
-            Enroll("secret", project[index] + "/" + key); Create("secret", project[index] + "/" + key);
-            return new(identity[index], project[index], key, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+            Enroll(kind: "secret", id: project[index] + "/" + key); Create(kind: "secret", id: project[index] + "/" + key);
+            return new(Identity: identity[index], Project: project[index], CanaryKey: key, CanaryValue: Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         }
         var selected = Principal(0); var contrast = Principal(1);
         bool kubernetes = root.Operation.Contains("Kubernetes", StringComparison.Ordinal);
-        var a = new WorkloadTransitionConfiguration(true, "template-a-1", template[0], proofs[0].PublicKey,
-            subject, kubernetes ? reviewer[0] : null, issuer, audience);
-        var b = new WorkloadTransitionConfiguration(true, "template-b-1", template[1], proofs[1].PublicKey,
-            subject, kubernetes ? reviewer[1] : null, issuer, audience);
+        var a = new WorkloadTransitionConfiguration(Attached: true, Revision: "template-a-1", Template: template[0], proofs[0].PublicKey,
+            subject, Reviewer: kubernetes ? reviewer[0] : null, issuer, audience);
+        var b = new WorkloadTransitionConfiguration(Attached: true, Revision: "template-b-1", Template: template[1], proofs[1].PublicKey,
+            subject, Reviewer: kubernetes ? reviewer[1] : null, issuer, audience);
         bool attach = root.Operation.Contains(".Attach", StringComparison.Ordinal);
         bool linked = root.Variant.Contains("templateId", StringComparison.Ordinal);
         target = a with { Attached = !attach, Revision = "target-0", Template = !attach && linked ? template[0] : null };
         control = b;
-        issuance = new(stamp, true, selected, contrast, template[0], template[1], reviewer[0], reviewer[1],
-            reviewerCredentials[reviewer[1]], WorkloadTransitionContract.Hash(reviewerCredentials[reviewer[0]]),
-            WorkloadTransitionContract.Hash(reviewerCredentials[reviewer[1]]), issuer, audience,
-            target, a, b, proofs.ToArray(), Inventory);
+        issuance = new(stamp, Complete: true, Target: selected, Control: contrast, TemplateA: template[0], TemplateB: template[1], ReviewerA: reviewer[0], ReviewerB: reviewer[1],
+            ReviewerCredentialB: reviewerCredentials[reviewer[1]], ReviewerHashA: WorkloadTransitionContract.Hash(reviewerCredentials[reviewer[0]]),
+            ReviewerHashB: WorkloadTransitionContract.Hash(reviewerCredentials[reviewer[1]]), issuer, audience,
+            Baseline: target, TemplateConfigurationA: a, TemplateConfigurationB: b, proofs.ToArray(), Inventory);
         return issuance;
     }
     internal void Begin(string selectedWindow) => window = selectedWindow;
@@ -166,8 +166,8 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
     {
         var result = new[]
         {
-            new WorkloadTransitionStorage(Event("storage", selectedWindow), "snapshot", issuance!.Target.Identity, target!.Revision, target),
-            new WorkloadTransitionStorage(Event("storage", selectedWindow), "snapshot", issuance.Control.Identity, control!.Revision, control)
+            new WorkloadTransitionStorage(Event(journal: "storage", selectedWindow), CauseRequest: "snapshot", issuance!.Target.Identity, PreviousRevision: target!.Revision, target),
+            new WorkloadTransitionStorage(Event(journal: "storage", selectedWindow), CauseRequest: "snapshot", issuance.Control.Identity, PreviousRevision: control!.Revision, control)
         };
         Storage.AddRange(result);
         return result;
@@ -189,8 +189,8 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
         var root = owner!;
         var profile = root.Profile.Journals.Single(j => j.Kind == journal);
         long sequence = sequences.GetValueOrDefault(journal) + 1; sequences[journal] = sequence;
-        return new(root.Id, root.Nonce, root.Profile.Deployment, root.Profile.Epoch, root.Profile.Revision,
-            journal, profile.Writer, profile.Schema, Guid.NewGuid().ToString(), sequence, selectedWindow);
+        return new(Root: root.Id, root.Nonce, root.Profile.Deployment, root.Profile.Epoch, ProviderRevision: root.Profile.Revision,
+            journal, profile.Writer, profile.Schema, Id: Guid.NewGuid().ToString(), sequence, selectedWindow);
     }
     private async Task AcceptAsync()
     {
@@ -215,11 +215,11 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
                 int length = 0;
                 while (length < header.Length)
                 {
-                    if (await stream.ReadAsync(header.AsMemory(length, 1), shutdown.Token) == 0) return;
+                    if (await stream.ReadAsync(header.AsMemory(start: length, length: 1), shutdown.Token) == 0) return;
                     length++;
-                    if (length >= 4 && header.AsSpan(length - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
+                    if (length >= 4 && header.AsSpan(start: length - 4, length: 4).SequenceEqual("\r\n\r\n"u8)) break;
                 }
-                string[] lines = Encoding.ASCII.GetString(header, 0, length).Split("\r\n");
+                string[] lines = Encoding.ASCII.GetString(header, index: 0, count: length).Split("\r\n");
                 string[] request = lines[0].Split(' ');
                 string? sizeHeader = lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
                     .Split(':', 2)[1].Trim();
@@ -281,7 +281,7 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
         string actor = Actor(bearer), request = Guid.NewGuid().ToString();
         var templateMode = Field(body, "templateId");
         var reviewerMode = Field(body, "tokenReviewerJwt");
-        var intent = new WorkloadTransitionIntent(method, uri.AbsolutePath, templateMode,
+        var intent = new WorkloadTransitionIntent(method, Path: uri.AbsolutePath, templateMode,
             templateMode == WorkloadTransitionField.Value ? body.GetProperty("templateId").GetString() : null,
             reviewerMode, reviewerMode == WorkloadTransitionField.Value ?
                 WorkloadTransitionContract.Hash(body.GetProperty("tokenReviewerJwt").GetString()!) : null,
@@ -305,8 +305,8 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
             fingerprint = Convert.ToHexString(SHA256.HashData(exact.AsSpan(0, checked((int)stream.Position))));
         }
         finally { CryptographicOperations.ZeroMemory(exact); }
-        Ingress.Add(new(Event("ingress", arm), request, actor, issuance.Target.Identity, method, uri.AbsolutePath,
-            intent, null, null, allowed, Fault == "intent-hash" ? "unrelated-intent" : fingerprint));
+        Ingress.Add(new(Event(journal: "ingress", selectedWindow: arm), RequestId: request, actor, issuance.Target.Identity, method, Path: uri.AbsolutePath,
+            intent, ProofHash: null, ConfigurationRevision: null, allowed, Fault == "intent-hash" ? "unrelated-intent" : fingerprint));
         if (!allowed) return (403, new { });
         // No accepted-empty response is manufactured by this fixture.
         if (intent.EmptyKeys) return (400, new { });
@@ -331,7 +331,7 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
         if (Fault is not ("ignored-mutation" or "lost-nonapplied" or "source-echo"))
         {
             target = changed;
-            Storage.Add(new(Event("storage", arm), request, issuance.Target.Identity, previous.Revision, changed));
+            Storage.Add(new(Event(journal: "storage", selectedWindow: arm), CauseRequest: request, issuance.Target.Identity, PreviousRevision: previous.Revision, changed));
         }
         if (Fault == "borrowed-mutated") borrowed = [baselineBorrowed[0] with { Revision = "damaged" }];
         return (200, Wire(changed)); // an echo never supplies independent evidence
@@ -394,7 +394,7 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
             try
             {
                 using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(Origin, "review"));
-                message.Headers.Authorization = new("Bearer", credential);
+                message.Headers.Authorization = new(scheme: "Bearer", parameter: credential);
                 message.Content = new ByteArrayContent(bytes);
                 using var response = await reviewerHttp.SendAsync(message, shutdown.Token);
                 byte[] payload = await response.Content.ReadAsByteArrayAsync(shutdown.Token); Copies.Add(payload);
@@ -412,25 +412,25 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
         {
             lock (Gate)
             {
-                valid = config.Attached && Verify(jwt, config.PublicKey, config.Issuer, config.Audience, config.Subject);
-                var review = new WorkloadTransitionReview(Event("reviewer", selectedWindow), request, identity,
-                    config.Revision, proofHash, "oidc-signature", WorkloadTransitionContract.Hash(config.PublicKey), valid);
+                valid = config.Attached && Verify(jwt, pem: config.PublicKey, config.Issuer, config.Audience, config.Subject);
+                var review = new WorkloadTransitionReview(Event(journal: "reviewer", selectedWindow), LoginRequest: request, identity,
+                    ConfigurationRevision: config.Revision, proofHash, Reviewer: "oidc-signature", CredentialHash: WorkloadTransitionContract.Hash(config.PublicKey), valid);
                 Reviews.Add(review); reviewId = review.Event.Id;
             }
         }
         lock (Gate)
         {
             if (creationFence || window != selectedWindow) return (403, new { });
-            Ingress.Add(new(Event("ingress", selectedWindow), request, identity, identity, "POST", uri.AbsolutePath,
-                null, proofHash, config.Revision, valid));
+            Ingress.Add(new(Event(journal: "ingress", selectedWindow), RequestId: request, Actor: identity, identity, Method: "POST", Path: uri.AbsolutePath,
+                null, proofHash, ConfigurationRevision: config.Revision, valid));
             if (!valid) return (403, new { });
             string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), id = Guid.NewGuid().ToString();
-            Enroll("token", id); Create("token", id);
+            Enroll(kind: "token", id); Create(kind: "token", id);
             string principal = Fault == "wrong-issued-principal" ? issuance!.Control.Identity : identity;
             tokens.Add(token, (principal, id));
-            IssuedTokens.Add(new(Event("issuance", selectedWindow), request,
-                Fault == "issuer-join" ? "unrelated-review" : reviewId, principal, config.Revision,
-                WorkloadTransitionContract.Hash(token), id));
+            IssuedTokens.Add(new(Event(journal: "issuance", selectedWindow), LoginRequest: request,
+                ReviewEvent: Fault == "issuer-join" ? "unrelated-review" : reviewId, Identity: principal, ConfigurationRevision: config.Revision,
+                TokenHash: WorkloadTransitionContract.Hash(token), TokenId: id));
             return (200, new { accessToken = token, tokenType = "Bearer", expiresIn = 600, accessTokenMaxTTL = 1800 });
         }
     }
@@ -444,10 +444,10 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
             reviewer == issuance.ReviewerB ? issuance.TemplateConfigurationB.PublicKey : config.PublicKey;
         bool client = reviewer is null && credential == jwt;
         bool allowed = config.Attached && (reviewer is not null || client) &&
-            Verify(jwt, publicKey, config.Issuer, config.Audience, config.Subject);
-        var fact = new WorkloadTransitionReview(Event("reviewer", selectedWindow), request, identity, config.Revision,
-            WorkloadTransitionContract.Hash(jwt), reviewer ?? (client ? "client-proof" : "unknown"),
-            WorkloadTransitionContract.Hash(credential), allowed);
+            Verify(jwt, pem: publicKey, config.Issuer, config.Audience, config.Subject);
+        var fact = new WorkloadTransitionReview(Event(journal: "reviewer", selectedWindow), LoginRequest: request, identity, ConfigurationRevision: config.Revision,
+            ProofHash: WorkloadTransitionContract.Hash(jwt), Reviewer: reviewer ?? (client ? "client-proof" : "unknown"),
+            CredentialHash: WorkloadTransitionContract.Hash(credential), allowed);
         Reviews.Add(fact);
         return (200, new { allowed, eventId = fact.Event.Id });
     }
@@ -455,14 +455,14 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
     {
         if (window is null || issuance is null || creationFence) return (403, new { });
         var query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Select(v => v.Split('=', 2)).ToDictionary(v => v[0], v => Uri.UnescapeDataString(v[1]));
+            .Select(v => v.Split('=', 2)).ToDictionary(keySelector: v => v[0], elementSelector: v => Uri.UnescapeDataString(v[1]));
         string project = query.GetValueOrDefault("projectId") ?? "", key = Uri.UnescapeDataString(uri.Segments.Last());
         string actor = Actor(bearer);
         var principal = project == issuance.Target.Project ? issuance.Target : issuance.Control;
         bool allowed = actor == Authorities.Observer || actor == principal.Identity;
         if (Fault == "runtime-fallback" && actor == Authorities.Runtime) allowed = true;
-        Access.Add(new(Event("access", window), Guid.NewGuid().ToString(), WorkloadTransitionContract.Hash(bearer),
-            actor, project, key, allowed));
+        Access.Add(new(Event(journal: "access", selectedWindow: window), RequestId: Guid.NewGuid().ToString(), TokenHash: WorkloadTransitionContract.Hash(bearer),
+            Identity: actor, project, key, allowed));
         if (!allowed) return (403, new { });
         string id = Guid.NewGuid().ToString("D");
         return (200, new
@@ -515,8 +515,8 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
             CryptographicOperations.ZeroMemory(payload);
         }
     }
-    private static string Base64(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-    private static byte[] Decode(string value) => Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/').PadRight((value.Length + 3) / 4 * 4, '='));
+    private static string Base64(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace(oldChar: '+', newChar: '-').Replace(oldChar: '/', newChar: '_');
+    private static byte[] Decode(string value) => Convert.FromBase64String(value.Replace(oldChar: '-', newChar: '+').Replace(oldChar: '_', newChar: '/').PadRight((value.Length + 3) / 4 * 4, '='));
     internal Task DrainAsync(CancellationToken token) => Task.WhenAll(connections).WaitAsync(token);
 
     public async ValueTask DisposeAsync()

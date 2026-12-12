@@ -14,9 +14,9 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
 {
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal static MemberPermissionAuthorities Authorities { get; } = new(
-        "20000000-0000-0000-0000-000000000001", "20000000-0000-0000-0000-000000000002",
-        "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
-        "20000000-0000-0000-0000-000000000005");
+        Setup: "20000000-0000-0000-0000-000000000001", Runtime: "20000000-0000-0000-0000-000000000002",
+        Denied: "20000000-0000-0000-0000-000000000003", Administrative: "20000000-0000-0000-0000-000000000004",
+        Observer: "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
     private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<MemberPermissionJournal, InfisicalMemberPermissionWriter> writers = [];
@@ -64,7 +64,7 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
     {
         Fault = fault;
         foreach (var journal in Enum.GetValues<MemberPermissionJournal>()) writers.Add(journal, new(journal));
-        Profile = new("controlled-member", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
+        Profile = new(Deployment: "controlled-member", Epoch: "controlled-epoch", Revision: "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
         borrowed = Borrowed();
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
@@ -73,7 +73,7 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal MemberPermissionInput Input(string operation, MemberPermissionAction action) =>
-        new(new(new("https://member-source.invalid/"), "coordinator-token", "member-coordinator", 30), "member-capability",
+        new(new(new("https://member-source.invalid/"), Token: "coordinator-token", Identity: "member-coordinator", 30), "member-capability",
             Profile, MemberPermissionContract.Scope(operation), MemberPermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, MemberPermissionAction action, bool configured = true)
     {
@@ -113,17 +113,17 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         }, MemberPermissionContract.Options));
     }
     internal MemberPermissionRoot Root(string operation, MemberPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            MemberPermissionContract.Variant(action), boundary, "local", "member-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: MemberPermissionContract.Variant(action), boundary, Scope: "local", Source: "member-coordinator", MemberPermissionSourceKind.ControlledFixture,
             MemberPermissionContract.Scope(operation), MemberPermissionContract.ActorKind(operation), action, Authorities, Profile);
     private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p =>
-        new MemberPermissionBorrowed("host-credential", p.Key, MemberPermissionContract.Hash(p.Value))).Concat(
-            writers.Values.Select(w => new MemberPermissionBorrowed("host-key", w.Pin.Writer, MemberPermissionContract.Hash(w.Pin.Spki)))).ToArray();
+        new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: MemberPermissionContract.Hash(p.Value))).Concat(
+            writers.Values.Select(w => new MemberPermissionBorrowed(Kind: "host-key", Id: w.Pin.Writer, Digest: MemberPermissionContract.Hash(w.Pin.Spki)))).ToArray();
     private void Enroll(string kind, string id)
     {
         MemberPermissionContract.Require(root is not null && !closed &&
             !enrolled.Any(e => e.Kind == kind && e.Id == id) && !borrowed.Any(b => b.Kind == kind && b.Id == id));
-        enrolled.Add(new(kind, id, root!.Id, root.Nonce));
+        enrolled.Add(new(kind, id, Root: root!.Id, root.Nonce));
     }
     private void Create(string kind, string id)
     {
@@ -134,7 +134,7 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
     private (string Id, string Hash, byte[] Bytes) PlanCredential(string principal)
     {
         string id = Id();
-        Enroll("credential", id);
+        Enroll(kind: "credential", id);
         // Inert owned buffer; it is not registered as a usable credential until Open.
         byte[] bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         privateCredentials.Add(bytes); Copies.Add(bytes);
@@ -145,16 +145,16 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         bool owned = kind == MemberPermissionActorKind.User;
         string id = owned ? Id() : machine!, username = owned ? "user-" + id : "machine-" + id;
         string org = Id(), project = Id(), copy = Id();
-        foreach (string membership in new[] { org, project, copy }) Enroll("membership", membership);
+        foreach (string membership in new[] { org, project, copy }) Enroll(kind: "membership", id: membership);
         if (!owned)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(hostTokens[id]);
-            try { return new(id, kind, username, "host-" + id, MemberPermissionContract.RawHash(bytes), [], false, org, project, copy); }
+            try { return new(id, kind, username, CredentialId: "host-" + id, CredentialHash: MemberPermissionContract.RawHash(bytes), [], Owned: false, OrganizationMembership: org, ProjectMembership: project, CopyMembership: copy); }
             finally { CryptographicOperations.ZeroMemory(bytes); }
         }
-        Enroll("user", id);
+        Enroll(kind: "user", id);
         var credential = PlanCredential(id);
-        return new(id, kind, username, credential.Id, credential.Hash, credential.Bytes, true, org, project, copy);
+        return new(id, kind, username, CredentialId: credential.Id, CredentialHash: credential.Hash, credential.Bytes, Owned: true, OrganizationMembership: org, ProjectMembership: project, CopyMembership: copy);
     }
     private void Reserve(MemberPermissionRoot selected)
     {
@@ -179,21 +179,21 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
                     new[] { "selected", "scope", "actor", "kind", "credential", "member" } : ["selected", "scope", "actor", "kind", "credential"])
                 {
                     string user = Id(), membership = Id(), username = "affected-" + user;
-                    Enroll("user", user); Enroll("membership", membership);
+                    Enroll(kind: "user", id: user); Enroll(kind: "membership", id: membership);
                     var credential = PlanCredential(user);
-                    rows.Add(new(Id(), phase, control, action,
-                        control == "scope" && selected.ScopeProfile == MemberPermissionScope.Organization ? otherOrganization : Organization,
-                        selected.ScopeProfile == MemberPermissionScope.Organization ? "" :
+                    rows.Add(new(Id: Id(), Window: phase, control, action,
+                        Organization: control == "scope" && selected.ScopeProfile == MemberPermissionScope.Organization ? otherOrganization : Organization,
+                        Project: selected.ScopeProfile == MemberPermissionScope.Organization ? "" :
                             control == "scope" ? otherProject : phase == "copy" ? copyProject : project,
-                        membership, new(user, username, username + "@example.invalid", credential.Id, credential.Hash),
+                        membership, new(Id: user, username, Email: username + "@example.invalid", CredentialId: credential.Id, CredentialHash: credential.Hash),
                         control is "actor" or "credential" ? 1 : control == "kind" ? 2 : 0));
                 }
-        issued = new(project, "project-" + selected.Id, otherProject, otherOrganization, copyProject, "copy-" + selected.Id,
-            Id(), "policy-" + selected.Id, Id(), "member-reader", revision, actors, rows.ToArray());
-        foreach (string id in new[] { project, otherProject, copyProject }) Enroll("project", id);
-        Enroll("organization", otherOrganization); Enroll("policy", issued.PolicyId); Enroll("template", issued.TemplateId);
-        Enroll("role", issued.AssignedRole); Enroll("issuer-work", selected.Id); Enroll("dispatch-work", selected.Id);
-        Enroll("registration", selected.Id); Enroll("canary", selected.Id);
+        issued = new(project, ProjectSlug: "project-" + selected.Id, otherProject, otherOrganization, copyProject, CopySlug: "copy-" + selected.Id,
+            PolicyId: Id(), PolicySlug: "policy-" + selected.Id, TemplateId: Id(), AssignedRole: "member-reader", BaselineRevision: revision, actors, rows.ToArray());
+        foreach (string id in new[] { project, otherProject, copyProject }) Enroll(kind: "project", id);
+        Enroll(kind: "organization", id: otherOrganization); Enroll(kind: "policy", id: issued.PolicyId); Enroll(kind: "template", id: issued.TemplateId);
+        Enroll(kind: "role", id: issued.AssignedRole); Enroll(kind: "issuer-work", selected.Id); Enroll(kind: "dispatch-work", selected.Id);
+        Enroll(kind: "registration", selected.Id); Enroll(kind: "canary", selected.Id);
         assigned = !selected.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal);
     }
     internal MemberPermissionPacket Step(MemberPermissionRoot selected, MemberPermissionStep step, string? capability)
@@ -220,18 +220,18 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
                     }
                     foreach (var actor in issued!.Principals)
                     {
-                        var c = new MemberPermissionCredential(actor.CredentialId, actor.Id, actor.Kind, actor.CredentialHash, actor.Owned);
+                        var c = new MemberPermissionCredential(Id: actor.CredentialId, Principal: actor.Id, actor.Kind, actor.CredentialHash, actor.Owned);
                         credentials.Add(c);
                         if (actor.Owned) tokens.Add(Encoding.UTF8.GetString(actor.Credential), c);
                         string membership = root!.ScopeProfile == MemberPermissionScope.Organization ? actor.OrganizationMembership : actor.ProjectMembership;
-                        Create("membership", membership);
+                        Create(kind: "membership", id: membership);
                         joins.Add(new(actor.Id, actor.Kind, Organization,
-                            root.ScopeProfile == MemberPermissionScope.Organization ? "" : issued.Project, membership, actor == issued.Principals[0] && assigned));
+                            Project: root.ScopeProfile == MemberPermissionScope.Organization ? "" : issued.Project, membership, actor == issued.Principals[0] && assigned));
                     }
                     foreach (var row in issued.Rows)
                     {
-                        var credential = new MemberPermissionCredential(row.User.CredentialId, row.User.Id,
-                            MemberPermissionActorKind.User, row.User.CredentialHash, true);
+                        var credential = new MemberPermissionCredential(Id: row.User.CredentialId, Principal: row.User.Id,
+                            MemberPermissionActorKind.User, row.User.CredentialHash, Owned: true);
                         credentials.Add(credential);
                         tokens.Add(Encoding.UTF8.GetString(privateCredentials.Single(b =>
                             MemberPermissionContract.RawHash(b) == credential.Hash)), credential);
@@ -243,12 +243,12 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
                             ["read", "create", "delete", "assign-role"] : ["read", "edit", "delete", "grant-privileges"];
                         string selectedAction = MemberPermissionContract.Wire(root.Action);
                         string baseline = supported[(Array.IndexOf(supported, selectedAction) + 1) % supported.Length];
-                        policy = new(root.Operation.Contains("ProjectTemplate", StringComparison.Ordinal) ? issued.TemplateId : issued.PolicyId,
-                            revision, issued.Principals[0].Id, issued.Principals[0].Kind, Organization,
-                            root.ScopeProfile == MemberPermissionScope.Organization ? "" : issued.Project, "member", [baseline],
-                            baseline == "assign-role" ? issued.Rows.Where(r => r.Control == "selected").Select(r => r.User.Email).ToArray() : [],
+                        policy = new(Resource: root.Operation.Contains("ProjectTemplate", StringComparison.Ordinal) ? issued.TemplateId : issued.PolicyId,
+                            revision, ActorId: issued.Principals[0].Id, issued.Principals[0].Kind, Organization,
+                            Project: root.ScopeProfile == MemberPermissionScope.Organization ? "" : issued.Project, Subject: "member", Actions: [baseline],
+                            Emails: baseline == "assign-role" ? issued.Rows.Where(r => r.Control == "selected").Select(r => r.User.Email).ToArray() : [],
                             baseline == "assign-role" ? issued.AssignedRole : "");
-                        Create(root.Operation.Contains("ProjectTemplate", StringComparison.Ordinal) ? "template" : "policy", policy.Resource);
+                        Create(kind: root.Operation.Contains("ProjectTemplate", StringComparison.Ordinal) ? "template" : "policy", id: policy.Resource);
                     }
                     if (Fault == "lost-open") throw new NativeCaseFailureException("observer-unavailable");
                     break;
@@ -277,10 +277,10 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
     }
     private void Bootstrap(MemberPermissionRow row)
     {
-        joins.Add(new(row.User.Id, MemberPermissionActorKind.User, row.Organization, row.Project, row.Membership, false));
+        joins.Add(new(row.User.Id, MemberPermissionActorKind.User, row.Organization, row.Project, row.Membership, Assigned: false));
         if (row.Action == MemberPermissionAction.Create) return;
-        Create("membership", row.Membership);
-        members.Add(row.Membership, new(row.Membership, row.User.Id, row.Organization, row.Project, row.User.Username, "no-access", true, 1));
+        Create(kind: "membership", id: row.Membership);
+        members.Add(row.Membership, new(row.Membership, User: row.User.Id, row.Organization, row.Project, row.User.Username, Role: "no-access", Active: true, 1));
     }
     private void Clear() { ingress.Clear(); commits.Clear(); decisions.Clear(); changes.Clear(); attempt = 0; }
     private MemberPermissionSigned<T> Sign<T>(MemberPermissionStep step, MemberPermissionJournal journal, T value) =>
@@ -340,9 +340,9 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
             policies = [unrelated];
         }
         var packet = new MemberPermissionPacket(
-            Sign(step, MemberPermissionJournal.Ownership, new MemberPermissionOwner(true, true, true,
-                settled || closed, settled || closed, Fault == "pending-issuer" && opened ? 1 : 0, closed ? 0 : 1,
-                opened ? issued : null, enrolled.ToArray(), resources.Values.ToArray(), Borrowed())),
+            Sign(step, MemberPermissionJournal.Ownership, new MemberPermissionOwner(CollisionChecked: true, PreEnrolled: true, Exclusive: true,
+                IssuerFence: settled || closed, IngressFence: settled || closed, Pending: Fault == "pending-issuer" && opened ? 1 : 0, Registrations: closed ? 0 : 1,
+                opened ? issued : null, Enrolled: enrolled.ToArray(), Remaining: resources.Values.ToArray(), Borrowed())),
             Sign(step, MemberPermissionJournal.Ingress, actionIngress),
             Sign(step, MemberPermissionJournal.Policy, new MemberPermissionPolicies(policies, committed)),
             Sign(step, MemberPermissionJournal.Storage, new MemberPermissionStorage(inventory, storageChanges)),
@@ -359,20 +359,20 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         Add(MemberPermissionJournal.Access, packet.Access.Payload);
         return packet with { Seals = Fault == "missing-seal" && opened ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(MemberPermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
-            new MemberPermissionSeal(MemberPermissionContract.Hash(payload), !(Fault == "nonterminal" && opened), 0, 1)));
+            new MemberPermissionSeal(MemberPermissionContract.Hash(payload), !(Fault == "nonterminal" && opened), Pending: 0, Count: 1)));
     }
     private MemberPermissionCredential Authenticate(string bearer)
     {
         if (tokens.TryGetValue(bearer, out var owned)) return owned;
         string id = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + id, id, MemberPermissionActorKind.Machine, MemberPermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + id, Principal: id, MemberPermissionActorKind.Machine, MemberPermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, MemberPermissionCredential actor, string method, string path,
         byte[] body, string intent, bool allowed, string phase) =>
-        ingress.Add(new(request, actor.Principal, actor.Kind, actor.Hash, method, path,
-            MemberPermissionContract.RawHash(body), intent, allowed, phase));
+        ingress.Add(new(request, ActorId: actor.Principal, actor.Kind, CredentialHash: actor.Hash, method, path,
+            BodyHash: MemberPermissionContract.RawHash(body), IntentHash: intent, allowed, phase));
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || issued is null || closed || closing) return (403, new { });
@@ -408,12 +408,12 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
                 string old = revision; revision = "policy-2";
-                policy = new(template ? issued.TemplateId : issued.PolicyId, revision, principal, issued.Principals[0].Kind,
-                    Organization, organization ? "" : issued.Project, permission.GetProperty("subject").GetString()!,
-                    Fault == "partial" ? [] : actions, emails, role);
+                policy = new(Resource: template ? issued.TemplateId : issued.PolicyId, revision, ActorId: principal, issued.Principals[0].Kind,
+                    Organization, Project: organization ? "" : issued.Project, permission.GetProperty("subject").GetString()!,
+                    Actions: Fault == "partial" ? [] : actions, emails, role);
                 string kind = template ? "template" : "policy";
-                if (!resources.ContainsKey(kind + "/" + policy.Resource)) Create(kind, policy.Resource);
-                commits.Add(new(request, old, policy));
+                if (!resources.ContainsKey(kind + "/" + policy.Resource)) Create(kind, id: policy.Resource);
+                commits.Add(new(request, PreviousRevision: old, policy));
                 if (privilege)
                 {
                     assigned = true;
@@ -457,14 +457,14 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
             if (copied || method != "POST" || body.GetProperty("template").GetString() != issued!.PolicySlug ||
                 body.GetProperty("slug").GetString() != issued.CopySlug) return (403, new { });
             copied = true; assigned = true;
-            Create("project", issued.CopyProject);
-            var principal = issued.Principals[0]; Create("membership", principal.CopyMembership);
-            joins.Add(new(principal.Id, principal.Kind, Organization, issued.CopyProject, principal.CopyMembership, true));
+            Create(kind: "project", id: issued.CopyProject);
+            var principal = issued.Principals[0]; Create(kind: "membership", id: principal.CopyMembership);
+            joins.Add(new(principal.Id, principal.Kind, Organization, Project: issued.CopyProject, Membership: principal.CopyMembership, Assigned: true));
             foreach (var row in issued.Rows.Where(r => r.Window == "copy")) Bootstrap(row);
             copiedPolicy = Fault == "template-echo" ? policy! with { Actions = [] } :
                 policy! with { Resource = issued.CopyProject, Project = issued.CopyProject };
-            Record(request, actor, method, path, bytes, MemberPermissionContract.RawHash(bytes), true, "activation");
-            commits.Add(new(request, revision, copiedPolicy));
+            Record(request, actor, method, path, bytes, MemberPermissionContract.RawHash(bytes), allowed: true, "activation");
+            commits.Add(new(request, PreviousRevision: revision, copiedPolicy));
             return (200, new
             {
                 project = new
@@ -490,14 +490,14 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         int index = joins.FindIndex(j => j.Principal == issued.Principals[0].Id && j.Project == (organization ? "" : issued.Project));
         joins[index] = joins[index] with { Assigned = assigned };
         Record(request, actor, method, path, bytes, organization ? MemberPermissionContract.RawHash(bytes) :
-            WireHash(new object?[] { null, body }), true, "activation");
-        commits.Add(new(request, revision, policy!));
+            WireHash(new object?[] { null, body }), allowed: true, "activation");
+        commits.Add(new(request, PreviousRevision: revision, policy!));
         return organization ? (200, new
         {
-            membership = OrgRow(new(issued.Principals[0].OrganizationMembership,
-            issued.Principals[0].Id, Organization, "", issued.Principals[0].Username, role, true, 1))
+            membership = OrgRow(new(Membership: issued.Principals[0].OrganizationMembership,
+            User: issued.Principals[0].Id, Organization, Project: "", issued.Principals[0].Username, role, Active: true, 1))
         }) :
-            (200, new { roles = new[] { Role(issued.Principals[0].ProjectMembership, role) } });
+            (200, new { roles = new[] { Role(membership: issued.Principals[0].ProjectMembership, role) } });
     }
     private (int, object) MemberAction(MemberPermissionCredential actor, string method, string path, JsonElement body, byte[] bytes)
     {
@@ -552,8 +552,8 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         string request = Id();
         Record(request, recordedActor, method, path, bytes, "", allowed, "action");
         bool list = organization && action == MemberPermissionAction.Read;
-        decisions.Add(new(request, recordedActor.Principal, recordedActor.Kind, recordedActor.Id, recordedActor.Hash,
-            org, project, list ? null : row.User.Id, list ? null : row.Membership, revision, action, allowed));
+        decisions.Add(new(request, ActorId: recordedActor.Principal, recordedActor.Kind, CredentialId: recordedActor.Id, CredentialHash: recordedActor.Hash,
+            Organization: org, project, User: list ? null : row.User.Id, Membership: list ? null : row.Membership, revision, action, allowed));
         var previous = members.GetValueOrDefault(row.Membership);
         object response = new { };
         if (allowed)
@@ -561,9 +561,9 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
             switch (action)
             {
                 case MemberPermissionAction.Create:
-                    Create("membership", row.Membership);
-                    members.Add(row.Membership, new(row.Membership, row.User.Id, org, project, row.User.Username,
-                        body.GetProperty("roleSlugs")[0].GetString()!, true, 1));
+                    Create(kind: "membership", id: row.Membership);
+                    members.Add(row.Membership, new(row.Membership, User: row.User.Id, Organization: org, project, row.User.Username,
+                        body.GetProperty("roleSlugs")[0].GetString()!, Active: true, 1));
                     response = new { memberships = new[] { ProjectMutation(members[row.Membership]) } }; break;
                 case MemberPermissionAction.Delete:
                     response = organization ? new { membership = OrgRow(previous!) } :
@@ -577,15 +577,15 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
                     response = new { membership = OrgRow(members[row.Membership]) }; break;
                 case MemberPermissionAction.AssignRole:
                     members[row.Membership] = previous! with { Role = selectedRole, Version = previous.Version + 1 };
-                    response = new { roles = new[] { Role(row.Membership, selectedRole) } }; break;
+                    response = new { roles = new[] { Role(row.Membership, role: selectedRole) } }; break;
                 case MemberPermissionAction.Read:
-                    response = list ? new { users = members.Values.Where(m => m.Organization == org).Select(m => OrgRow(m, true)).ToArray() } :
+                    response = list ? new { users = members.Values.Where(m => m.Organization == org).Select(m => OrgRow(m, list: true)).ToArray() } :
                         new { membership = ProjectRow(previous!) }; break;
             }
             if (Fault == "wrong-member" && previous is not null)
                 members[row.Membership] = (members.GetValueOrDefault(row.Membership) ?? previous) with { User = Id() };
         }
-        changes.Add(new(request, row.Membership, previous, members.GetValueOrDefault(row.Membership)));
+        changes.Add(new(request, row.Membership, Before: previous, After: members.GetValueOrDefault(row.Membership)));
         return (allowed ? 200 : 403, response);
     }
     private static object Role(string membership, string role) => new

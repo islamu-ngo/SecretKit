@@ -13,7 +13,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationCreateCancellationCaptureRetainsPendingStartAndOneActualGet()
     {
-        using var f = new Fixture("CreateOrUpdateNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateNotification", boundary: "cancellation-boundary");
         Task? start = null, canceled = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -50,7 +50,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         foreign.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(later, foreign.Task)).IsFalse();
         await Assert.That(f.Source.OwnsStatusNotificationCreateCancellationCompletion(f.Window, f.Binding, f.Client,
-            (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, foreign.Task)).IsFalse();
+            (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, canceledTask: canceled, statusTask: foreign.Task)).IsFalse();
         await f.Source.SealAsync(f.Window);
         await Assert.That(f.Window.Start!.Owned.Concat(f.Window.Status!.Owned).All(b => b.All(v => v == 0))).IsTrue();
         await Assert.That(f.Backend.Disposed).IsFalse();
@@ -67,14 +67,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusNotificationCreateCancellationCaptureCannotInventPendingStartProof(string fault)
     {
-        using var f = new Fixture("CreateOrUpdateNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateNotification", boundary: "cancellation-boundary");
         if (fault == "200") f.Backend.StartStatus = 200;
         if (fault == "202") f.Backend.StartStatus = 202;
         if (fault == "denied") f.Backend.StartStatus = 403;
         if (fault == "empty") f.Backend.StartBody = "";
         if (fault == "malformed") f.Backend.StartBody = "{";
-        if (fault == "succeeded") f.Backend.StartBody = f.Backend.StartBody.Replace("Updating", "Succeeded", StringComparison.Ordinal);
-        if (fault == "foreign-topic") f.Backend.StartBody = f.Backend.StartBody.Replace(Vault, Vault + "-foreign", StringComparison.Ordinal);
+        if (fault == "succeeded") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Updating", newValue: "Succeeded", StringComparison.Ordinal);
+        if (fault == "foreign-topic") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: Vault, newValue: Vault + "-foreign", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStart = true;
         Task? start = null;
         await f.Start(retained: t => start = t);
@@ -93,14 +93,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusNotificationCreateCancellationCaptureRequiresActualTerminalNativeGet(string fault)
     {
-        using var f = new Fixture("CreateOrUpdateNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateNotification", boundary: "cancellation-boundary");
         Task? start = null, canceled = null, later = null;
         await f.Start(retained: t => start = t);
         if (fault == "denied") f.Backend.StatusStatus = 403;
         if (fault == "malformed") f.Backend.StatusBody = "{";
-        if (fault == "updating") f.Backend.StatusBody = f.Backend.StatusBody.Replace("Succeeded", "Updating", StringComparison.Ordinal);
-        if (fault == "failed") f.Backend.StatusBody = f.Backend.StatusBody.Replace("Succeeded", "Failed", StringComparison.Ordinal);
-        if (fault == "foreign-topic") f.Backend.StatusBody = f.Backend.StatusBody.Replace(Vault, Vault + "-foreign", StringComparison.Ordinal);
+        if (fault == "updating") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
+        if (fault == "failed") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Succeeded", newValue: "Failed", StringComparison.Ordinal);
+        if (fault == "foreign-topic") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: Vault, newValue: Vault + "-foreign", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStatus = true;
         using var stop = new CancellationTokenSource();
         stop.Cancel();
@@ -123,7 +123,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusNotificationCreateCancellationCaptureRejectsForeignContinuationAndPartialHeaders(string header)
     {
-        using var f = new Fixture("CreateOrUpdateNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateNotification", boundary: "cancellation-boundary");
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" : StatusUrl));
         Task? start = null;
@@ -143,7 +143,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusNotificationCreateCancellationCaptureRejectsOriginalOrStatusParserSubstitution(int stage, string change)
     {
         NotificationCreateSubstitution? substitution = null;
-        using var f = new Fixture("CreateOrUpdateNotification", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "CreateOrUpdateNotification", boundary: "cancellation-boundary",
             decorate: inner => substitution = new(inner, stage, change));
         substitution!.Bytes = Encoding.UTF8.GetBytes(stage == 1 ? f.Backend.StartBody : f.Backend.StatusBody);
         Task? start = null, canceled = null, later = null;
@@ -171,7 +171,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("retention")]
     public async Task StatusNotificationCreateCancellationCaptureRejectsInvalidFirstCheck(string fault)
     {
-        using var f = new Fixture("CreateOrUpdateNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateNotification", boundary: "cancellation-boundary");
         using var other = new Fixture("CreateOrUpdateNotification");
         Task? start = null, canceled = null;
         await f.Start(retained: t => start = t);
@@ -207,7 +207,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(true)]
     public async Task StatusNotificationCreateCancellationCaptureInvalidFirstCheckPermanentlyRejectsLaterSlot(bool repeated)
     {
-        using var f = new Fixture("CreateOrUpdateNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateNotification", boundary: "cancellation-boundary");
         await f.Start();
         using var stop = new CancellationTokenSource();
         stop.Cancel();
@@ -225,7 +225,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationCreateCancellationCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("CreateOrUpdateNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateNotification", boundary: "cancellation-boundary");
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();
         Task? sealing = null;
@@ -259,9 +259,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             if (++calls != stage) return;
             Replacements++;
             if (change == "response") message.Response = new OwnedArmResponse(message.Response.Status,
-                message.Response.ReasonPhrase, message.Response.ClientRequestId, message.Response.Headers.ToArray(),
-                new MemoryStream(Bytes, false));
-            else message.Response.ContentStream = change == "stream" ? new MemoryStream(Bytes, false) : null;
+                reason: message.Response.ReasonPhrase, message.Response.ClientRequestId, message.Response.Headers.ToArray(),
+                new MemoryStream(Bytes, writable: false));
+            else message.Response.ContentStream = change == "stream" ? new MemoryStream(Bytes, writable: false) : null;
         }
     }
 }

@@ -287,7 +287,7 @@ public sealed class AzureAuditDiagnosticSettingsTests
     {
         using var fixture = new Fixture();
         await fixture.Source.ProvisionAsync(fixture.Plan());
-        fixture.State.Settings = fixture.State.Settings!.Replace(",\"logAnalyticsDestinationType\":null", "", StringComparison.Ordinal);
+        fixture.State.Settings = fixture.State.Settings!.Replace(oldValue: ",\"logAnalyticsDestinationType\":null", newValue: "", StringComparison.Ordinal);
         await Assert.That((await fixture.Reopen().ObserveAsync(Owner, fixture.Selector)).RoutingReady).IsTrue();
     }
 
@@ -372,14 +372,14 @@ public sealed class AzureAuditDiagnosticSettingsTests
     private sealed class Fixture : IDisposable
     {
         private readonly string directory = Path.Combine(Path.GetTempPath(), "audit-settings-" + Guid.NewGuid().ToString("N"));
-        internal readonly FixtureSelector Selector = new(Guid.NewGuid(), "audit", "query", "resource", "effect");
+        internal readonly FixtureSelector Selector = new(Guid.NewGuid(), Scope: "audit", Operation: "query", Variant: "resource", Case: "effect");
         internal readonly WireState State = new();
         internal readonly Backend[] Backends;
         private readonly HttpClient[] clients;
         private readonly HttpClientTransport[] transports;
         private readonly Credential[] credentials = [new("setup"), new("read")];
         internal readonly AuditDiagnosticSettings.HostScope Scope =
-            new(Subscription, "fixture-group", "eastus", Tenant, Workspace, QueryWorkspace, true);
+            new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, Workspace, QueryWorkspace, ExclusiveFixtureNamespace: true);
         internal readonly AuditDiagnosticSettings Source;
         internal Fixture()
         {
@@ -397,7 +397,7 @@ public sealed class AzureAuditDiagnosticSettingsTests
             Source = Reopen();
         }
         internal AuditDiagnosticSettings Reopen() => new(new(directory), Scope,
-            new("setup", credentials[0], transports[0]), new("read", credentials[1], transports[1]),
+            setup: new("setup", credentials[0], transports[0]), read: new("read", credentials[1], transports[1]),
             new(64 * 1024, TimeSpan.FromSeconds(20)));
         internal AuditDiagnosticSettings.Plan Plan() => Source.PlanFixture(Owner, Selector, Vault);
         internal RoleFixtureJournal.Snapshot Read() => new RoleFixtureJournal(directory).Read(Owner, Selector);
@@ -406,7 +406,7 @@ public sealed class AzureAuditDiagnosticSettingsTests
         public void Dispose()
         {
             foreach (var client in clients) client.Dispose();
-            Directory.Delete(directory, true);
+            Directory.Delete(directory, recursive: true);
         }
     }
 
@@ -475,11 +475,11 @@ public sealed class AzureAuditDiagnosticSettingsTests
                     ",\"properties\":" + body.RootElement.GetProperty("properties").GetRawText() + "}";
                 Settings = CreateFault == "no-op" ? null : acknowledgement;
                 if (CreateFault == "wrong-workspace")
-                    Settings = Settings!.Replace(Workspace, Workspace + "-other", StringComparison.Ordinal);
+                    Settings = Settings!.Replace(oldValue: Workspace, newValue: Workspace + "-other", StringComparison.Ordinal);
                 if (CreateFault == "dedicated")
-                    Settings = Settings!.Replace("\"logAnalyticsDestinationType\":null", "\"logAnalyticsDestinationType\":\"Dedicated\"", StringComparison.Ordinal);
+                    Settings = Settings!.Replace(oldValue: "\"logAnalyticsDestinationType\":null", newValue: "\"logAnalyticsDestinationType\":\"Dedicated\"", StringComparison.Ordinal);
                 if (CreateFault == "extra-log")
-                    Settings = Settings!.Replace("\"category\":\"AuditEvent\"", "\"category\":\"AllLogs\"", StringComparison.Ordinal);
+                    Settings = Settings!.Replace(oldValue: "\"category\":\"AuditEvent\"", newValue: "\"category\":\"AllLogs\"", StringComparison.Ordinal);
                 if (CreateFault is "storage" or "eventhub" or "partner")
                 {
                     string name = CreateFault switch
@@ -488,17 +488,17 @@ public sealed class AzureAuditDiagnosticSettingsTests
                         "eventhub" => "eventHubAuthorizationRuleId",
                         _ => "marketplacePartnerId"
                     };
-                    Settings = Settings!.Replace("\"metrics\":[]", "\"metrics\":[],\"" + name + "\":\"foreign-export\"", StringComparison.Ordinal);
+                    Settings = Settings!.Replace(oldValue: "\"metrics\":[]", newValue: "\"metrics\":[],\"" + name + "\":\"foreign-export\"", StringComparison.Ordinal);
                 }
                 if (CreateFault == "metrics")
-                    Settings = Settings!.Replace("\"metrics\":[]", "\"metrics\":[{\"category\":\"AllMetrics\",\"enabled\":true}]", StringComparison.Ordinal);
+                    Settings = Settings!.Replace(oldValue: "\"metrics\":[]", newValue: "\"metrics\":[{\"category\":\"AllMetrics\",\"enabled\":true}]", StringComparison.Ordinal);
                 Applied?.TrySetResult();
                 if (Terminate is not null) await Terminate.Task.ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (CreateFault == "lost") throw new IOException("protected-native-response-loss");
                 var response = Json(CreateFault == "pending" ? 202 : 200, acknowledgement);
                 if (CreateFault == "async-header")
-                    response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", "https://management.azure.com/pending");
+                    response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: "https://management.azure.com/pending");
                 return response;
             }
             if (method == "DELETE")

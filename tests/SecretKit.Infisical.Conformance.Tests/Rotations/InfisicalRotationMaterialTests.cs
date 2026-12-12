@@ -25,16 +25,23 @@ public sealed class InfisicalRotationMaterialTests
     internal static NativeCaseDefinition Row(string method, string variant, string boundary)
     {
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a => a.Operation == RotationMaterialEffects.Prefix + method);
-        return new(new("Infisical", admission.Operation, variant, "controlled-material", boundary), admission.Member);
+        return new(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = variant,
+            Scope = "controlled-material",
+            Case = boundary
+        }, admission.Member);
     }
 
     internal static NativeEnvironment Environment(NativeCaseDefinition row, RotationMaterialInput input)
     {
         var legacy = new InfisicalRotationClientEffects.RotationInput(
-            new(input.ProjectId, "project", input.Environment, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "/borrowed"),
+            new(input.ProjectId, ProjectSlug: "project", input.Environment, EnvironmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", Parent: "/borrowed"),
             "organization", input.Profile, "dddddddd-dddd-dddd-dddd-dddddddddddd",
-            new(input.Profile, "backend.invalid", 5432, "database", "account"),
-            "account-a", "account-b", null, 1, false, input.MaximumItems, input.AllowedActions, input.DeniedActions);
+            new(input.Profile, "backend.invalid", 5432, Database: "database", Account: "account"),
+            Username1: "account-a", Username2: "account-b", null, 1, Enabled: false, input.MaximumItems, input.AllowedActions, input.DeniedActions);
         var node = JsonSerializer.SerializeToNode(legacy, InfisicalRotationMaterialFixture.Json)!.AsObject();
         node[RotationMaterialEffects.Selection] = JsonSerializer.SerializeToNode(input, InfisicalRotationMaterialFixture.Json);
         var families = new JsonObject
@@ -89,7 +96,7 @@ public sealed class InfisicalRotationMaterialTests
     public async Task GcpMappedMaterialPreservesTheWholeJsonFileInOneDestination()
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.GcpServiceAccountKey);
-        var result = await Run(fixture, Row("GetAsync", "profile.GcpServiceAccountKey", "independent-effect"));
+        var result = await Run(fixture, Row(method: "GetAsync", variant: "profile.GcpServiceAccountKey", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(fixture.Fields.Length).IsEqualTo(1);
         await Assert.That(fixture.Fields[0].Field).IsEqualTo("serviceAccountKey");
@@ -105,10 +112,10 @@ public sealed class InfisicalRotationMaterialTests
     {
         await using var fixture = new InfisicalRotationMaterialFixture(profile);
         var input = fixture.Input();
-        var row = Row("GetAsync", "profile." + profile, "independent-effect");
+        var row = Row(method: "GetAsync", variant: "profile." + profile, boundary: "independent-effect");
         using var environment = Environment(row, input);
-        var root = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity, input.ClockEpoch,
+        var root = new RotationMaterialRoot(Id: Guid.NewGuid().ToString("D"), Nonce: Guid.NewGuid().ToString("N"),
+            CaseIdentity: row.Key.Identity, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity, input.ClockEpoch,
             input.Source, input.ProjectId, input.Environment, input.Folder, input.RotationId, input.Profile,
             input.Kind, input.Generation);
         var source = fixture.Source.Client();
@@ -132,11 +139,11 @@ public sealed class InfisicalRotationMaterialTests
             var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, input.ProjectId));
             readAttempted = true;
             var got = await client.GetAsync(new(authority, new InfisicalRotationAddress(input.ProjectId,
-                input.Environment, input.Folder, profile, input.RotationId)));
+                input.Environment, path: input.Folder, profile, input.RotationId)));
             observedStatus = got.Error?.Category;
             await Assert.That(got.IsSuccess).IsTrue();
             await using var consumer = fixture.Consumer(environment, NativeIdentityRole.Runtime);
-            using var actual = await RotationMaterialPacket.ReadAsync(consumer, input, false, CancellationToken.None);
+            using var actual = await RotationMaterialPacket.ReadAsync(consumer, input, denied: false, CancellationToken.None);
             using var wrong = actual.Wrong();
             var auth = await source.AuthenticateAsync(arm, actual, wrong, CancellationToken.None);
             await Assert.That(auth.ExactSuppliedMaterial && auth.CoherentGeneration && auth.IndependentBackend).IsTrue();
@@ -197,7 +204,7 @@ public sealed class InfisicalRotationMaterialTests
         {
             if (route == "recover") facts["completeInventory"] = false;
         };
-        var result = await Run(fixture, Row("GetAsync", "profile.PostgresCredentials", "independent-effect"));
+        var result = await Run(fixture, Row(method: "GetAsync", variant: "profile.PostgresCredentials", boundary: "independent-effect"));
         await Assert.That((fixture.Source.Opens, fixture.Source.Arms, fixture.Source.Recoveries, fixture.Source.Releases))
             .IsEqualTo((1, 0, 1, 0));
         await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
@@ -219,7 +226,7 @@ public sealed class InfisicalRotationMaterialTests
         string mode, string expectedReason)
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials, mode);
-        var result = await Run(fixture, Row("GetAsync", "profile.PostgresCredentials", "independent-effect"));
+        var result = await Run(fixture, Row(method: "GetAsync", variant: "profile.PostgresCredentials", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
@@ -237,7 +244,7 @@ public sealed class InfisicalRotationMaterialTests
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials, mode);
         fixture.Source.SecondaryFault = "recover-pending";
-        var result = await Run(fixture, Row("GetAsync", "profile.PostgresCredentials", "independent-effect"));
+        var result = await Run(fixture, Row(method: "GetAsync", variant: "profile.PostgresCredentials", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
@@ -252,9 +259,9 @@ public sealed class InfisicalRotationMaterialTests
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
         var input = fixture.Input();
-        var row = Row("GetAsync", "profile.PostgresCredentials", "independent-effect");
-        var root = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity,
+        var row = Row(method: "GetAsync", variant: "profile.PostgresCredentials", boundary: "independent-effect");
+        var root = new RotationMaterialRoot(Id: Guid.NewGuid().ToString("D"), Nonce: Guid.NewGuid().ToString("N"),
+            CaseIdentity: row.Key.Identity, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity,
             input.ClockEpoch, input.Source, input.ProjectId, input.Environment, input.Folder, input.RotationId,
             input.Profile, input.Kind, input.Generation);
         var source = fixture.Source.Client();
@@ -279,9 +286,9 @@ public sealed class InfisicalRotationMaterialTests
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
         var input = fixture.Input();
-        var row = Row("GetAsync", "profile.PostgresCredentials", "independent-effect");
-        var root = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity,
+        var row = Row(method: "GetAsync", variant: "profile.PostgresCredentials", boundary: "independent-effect");
+        var root = new RotationMaterialRoot(Id: Guid.NewGuid().ToString("D"), Nonce: Guid.NewGuid().ToString("N"),
+            CaseIdentity: row.Key.Identity, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity,
             input.ClockEpoch, input.Source, input.ProjectId, input.Environment, input.Folder, input.RotationId,
             input.Profile, input.Kind, input.Generation);
         var source = fixture.Source.Client();
@@ -342,7 +349,7 @@ public sealed class InfisicalRotationMaterialTests
             else if (mutation == "pending-work") fixture.Source.RecordPendingWork();
             else fixture.Source.RecordPendingDelivery();
         };
-        var result = await Run(fixture, Row("GetAsync", "profile.PostgresCredentials", "independent-effect"));
+        var result = await Run(fixture, Row(method: "GetAsync", variant: "profile.PostgresCredentials", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
@@ -360,9 +367,9 @@ public sealed class InfisicalRotationMaterialTests
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
         var input = fixture.Input();
-        var row = Row("GetAsync", "profile.PostgresCredentials", "independent-effect");
-        var root = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity,
+        var row = Row(method: "GetAsync", variant: "profile.PostgresCredentials", boundary: "independent-effect");
+        var root = new RotationMaterialRoot(Id: Guid.NewGuid().ToString("D"), Nonce: Guid.NewGuid().ToString("N"),
+            CaseIdentity: row.Key.Identity, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity,
             input.ClockEpoch, input.Source, input.ProjectId, input.Environment, input.Folder, input.RotationId,
             input.Profile, input.Kind, input.Generation);
         var source = fixture.Source.Client();
@@ -385,7 +392,7 @@ public sealed class InfisicalRotationMaterialTests
         {
             Content = new StringContent(JsonSerializer.Serialize(body, InfisicalRotationMaterialFixture.Json), Encoding.UTF8, "application/json")
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "source-channel-token");
+        request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "source-channel-token");
         return await http.SendAsync(request, CancellationToken.None);
     }
 
@@ -414,7 +421,7 @@ public sealed class InfisicalRotationMaterialTests
     public async Task IndependentJournalsRejectConcreteFaults(string mode, string code)
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials, mode);
-        var result = await Run(fixture, Row("GetAsync", "profile.PostgresCredentials", "independent-effect"));
+        var result = await Run(fixture, Row(method: "GetAsync", variant: "profile.PostgresCredentials", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(code);
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
@@ -457,7 +464,7 @@ public sealed class InfisicalRotationMaterialTests
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
         fixture.Source.Change = (route, facts) => { if (route == stage) facts.Remove(field); };
-        var result = await Run(fixture, Row("ListAsync", "collection.bounded", "selected-contract"));
+        var result = await Run(fixture, Row(method: "ListAsync", variant: "collection.bounded", boundary: "selected-contract"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(stage is "recover" or "release" ? "cleanup-incomplete" : "observer-unavailable");
         if (stage == "recover")
@@ -517,7 +524,7 @@ public sealed class InfisicalRotationMaterialTests
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
         var input = fixture.Input();
-        var row = Row("GetAsync", "selector.exact", "cancellation-boundary");
+        var row = Row(method: "GetAsync", variant: "selector.exact", boundary: "cancellation-boundary");
         using var environment = Environment(row, input);
         await using var trial = await RotationMaterialTrial.OpenAsync(fixture.Source.Client(), input, row, new NativeCaseProbe(),
             CancellationToken.None);
@@ -531,13 +538,13 @@ public sealed class InfisicalRotationMaterialTests
         var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, input.ProjectId));
         boundary.Arm();
         var result = await client.GetAsync(new(authority, new InfisicalRotationAddress(input.ProjectId,
-            input.Environment, input.Folder, input.Profile, input.RotationId)));
+            input.Environment, path: input.Folder, input.Profile, input.RotationId)));
         boundary.Disarm();
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(boundary.Reached.Task.IsCompletedSuccessfully).IsTrue();
         await Assert.That(fixture.MetadataReads).IsEqualTo(1);
         await using var consumer = fixture.Consumer(environment, NativeIdentityRole.Runtime);
-        using var actual = await RotationMaterialPacket.ReadAsync(consumer, input, false, CancellationToken.None);
+        using var actual = await RotationMaterialPacket.ReadAsync(consumer, input, denied: false, CancellationToken.None);
         await trial.AuthenticateAsync(actual, CancellationToken.None);
         await trial.CompleteAsync(result.Error?.Category, CancellationToken.None);
         await trial.DisposeAsync();
@@ -567,7 +574,7 @@ public sealed class InfisicalRotationMaterialTests
             case "generation": input = input with { Generation = 99 }; break;
         }
         input = input with { Fields = fields };
-        var result = await Run(fixture, Row("GetAsync", "selector.exact", "selected-contract"), input);
+        var result = await Run(fixture, Row(method: "GetAsync", variant: "selector.exact", boundary: "selected-contract"), input);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.MetadataReads).IsEqualTo(0);
         await Assert.That(fixture.Residual).IsEqualTo(0);
@@ -584,7 +591,7 @@ public sealed class InfisicalRotationMaterialTests
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.LdapPassword);
         var source = new TamperedSource(fixture.Source.Client(), stage, fault);
-        var result = await Run(fixture, Row("GetAsync", "profile.LdapPassword", "independent-effect"), injected: source);
+        var result = await Run(fixture, Row(method: "GetAsync", variant: "profile.LdapPassword", boundary: "independent-effect"), injected: source);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);

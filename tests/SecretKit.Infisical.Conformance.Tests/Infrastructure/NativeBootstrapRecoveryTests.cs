@@ -16,9 +16,9 @@ public sealed class NativeBootstrapRecoveryTests
         using var transport = new ManagementTransport(origin, new() { AllowLoopbackDevelopmentHttp = true });
         var management = new ManagementClient(transport);
         var authority = new ManagementAuthority(management.Authority, administrator, organization);
-        using var get = IdentityAuthenticationOperations.GetUniversalAuth(organization, identity);
+        using var get = IdentityAuthenticationOperations.GetUniversalAuth(organizationId: organization, identityId: identity);
         var configuration = await management.ExecuteAsync(get, authority,
-            authority.IssueGrant(get.OperationId, new(organization, resourceId: identity)),
+            authority.IssueGrant(get.OperationId, new(organizationId: organization, resourceId: identity)),
             cancellationToken: cancellationToken);
         Require(configuration.Error?.Category);
         string clientId = configuration.Value.ClientId!;
@@ -27,17 +27,17 @@ public sealed class NativeBootstrapRecoveryTests
         {
             // Recovery is a new independently granted administrator operation.
             // Neither child receives the previous bootstrap or any ambient authority.
-            using var create = IdentityAuthenticationOperations.CreateUniversalClientSecret(organization, identity,
+            using var create = IdentityAuthenticationOperations.CreateUniversalClientSecret(organizationId: organization, identityId: identity,
                 ttl: 600, numUsesLimit: 1);
             var receipt = management.CreateReceipt(create);
             var created = await management.ExecuteAsync(create, authority,
                 authority.IssueGrant(create.OperationId,
-                    IdentityAuthenticationOperations.ClientSecretCreateTarget(organization, identity,
+                    IdentityAuthenticationOperations.ClientSecretCreateTarget(organizationId: organization, identityId: identity,
                         ttl: 600, numUsesLimit: 1)), receipt, cancellationToken);
             Require(created.Error?.Category);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             using var secret = created.Value;
-            record("client-secret", secret.Metadata.Id);
+            record(arg1: "client-secret", arg2: secret.Metadata.Id);
             await Assert.That(secret.Metadata.Id != consumedId).IsTrue();
             var injection = new Dictionary<string, string>
             {
@@ -51,11 +51,11 @@ public sealed class NativeBootstrapRecoveryTests
             var loginChild = await Child("LoginOnceAndRead", injection);
             await Assert.That(loginChild.Output.Contains("OWNED_CHILD_ONE_BOOTSTRAP_READ_PASSED",
                 StringComparison.Ordinal)).IsTrue();
-            using var inspect = IdentityAuthenticationOperations.GetUniversalClientSecret(organization, identity,
-                secret.Metadata.Id);
+            using var inspect = IdentityAuthenticationOperations.GetUniversalClientSecret(organizationId: organization, identityId: identity,
+                clientSecretId: secret.Metadata.Id);
             var metadata = await management.ExecuteAsync(inspect, authority,
                 authority.IssueGrant(inspect.OperationId,
-                    new(organization, resourceId: identity, secondaryId: secret.Metadata.Id)),
+                    new(organizationId: organization, resourceId: identity, secondaryId: secret.Metadata.Id)),
                 cancellationToken: cancellationToken);
             Require(metadata.Error?.Category);
             await Assert.That(metadata.Value.ClientSecretNumUses?.GetInt64()).IsEqualTo(1L);
@@ -107,12 +107,12 @@ public sealed class BootstrapRecoveryChildTests
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         using var issued = login.Value;
         await using var session = new InfisicalPeriodicTokenSession(origin, issued.Token.Material,
-            Evidence(issued.ExpiresIn.TotalSeconds, issued.AccessTokenMaxTtl.TotalSeconds), TimeSpan.FromSeconds(10),
-            TimeSpan.FromSeconds(10), network);
+            Evidence(expiry: issued.ExpiresIn.TotalSeconds, maximum: issued.AccessTokenMaxTtl.TotalSeconds), renewBefore: TimeSpan.FromSeconds(10),
+            requestTimeout: TimeSpan.FromSeconds(10), network);
         await using var reader = new InfisicalConnection(origin, session, network);
         var result = await new InfisicalSecretClient(reader).ReadAsync(new SecretReference(reader.Authority,
-            new InfisicalSecretAddress(Required("SECRETKIT_RECOVERY_PROJECT"), "dev", "/",
-                Required("SECRETKIT_RECOVERY_KEY"))), deadline.Token);
+            new InfisicalSecretAddress(projectId: Required("SECRETKIT_RECOVERY_PROJECT"), environment: "dev", folder: "/",
+                key: Required("SECRETKIT_RECOVERY_KEY"))), deadline.Token);
         await Assert.That(result.IsSuccess).IsTrue();
         using var value = result.Value;
         await Assert.That(value.Material.Reveal() == Required("SECRETKIT_RECOVERY_EXPECTED")).IsTrue();
@@ -126,8 +126,8 @@ public sealed class BootstrapRecoveryChildTests
     {
         await Assert.That(Environment.GetEnvironmentVariable("SECRETKIT_RECOVERY_BOOTSTRAP")).IsNull();
         await Assert.That(Environment.GetEnvironmentVariable("SECRETKIT_LIVE_ADMIN_TOKEN")).IsNull();
-        await using var session = new InfisicalPeriodicTokenSession(Origin(), null, Evidence(3600, 7200),
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10),
+        await using var session = new InfisicalPeriodicTokenSession(Origin(), null, Evidence(expiry: 3600, maximum: 7200),
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(10),
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
         await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
         await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Error?.Category)

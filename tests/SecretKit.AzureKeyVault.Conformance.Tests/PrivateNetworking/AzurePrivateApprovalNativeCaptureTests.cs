@@ -72,7 +72,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         }
         f.Backend.StartBody = body.ToJsonString();
         if (fault == "duplicate") f.Backend.StartBody = f.Backend.StartBody.Replace(
-            "\"provisioningState\":\"Succeeded\"", "\"provisioningState\":\"Succeeded\",\"provisioningState\":\"Succeeded\"",
+            oldValue: "\"provisioningState\":\"Succeeded\"", newValue: "\"provisioningState\":\"Succeeded\",\"provisioningState\":\"Succeeded\"",
             StringComparison.Ordinal);
         await f.Start();
         await Assert.That(f.Source.TryGetPrivateApprovalResponseProof(f.Window, f.Binding, out _)).IsFalse();
@@ -85,7 +85,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task CachedSuccessForUpdatingBodyCannotBecomeProofThroughDiagnosticMutation()
     {
         using var f = ApprovalFixture();
-        f.Backend.StartBody = f.Backend.StartBody.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         Task? start = null, status = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That((await f.Check(retained: t => status = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -155,9 +155,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         ApprovalRequestTrace? trace = null;
         using var f = new Fixture("UpdatePrivateConnection", decorate: inner => trace = new(inner));
-        f.Backend.StartBody = f.Backend.StartBody.Replace(Vault + "/private-test-endpoint", ApprovalEndpoint, StringComparison.Ordinal);
+        f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: Vault + "/private-test-endpoint", newValue: ApprovalEndpoint, StringComparison.Ordinal);
         var result = await f.Source.StartAsync(f.Window, f.Binding.Selector, f.Client, f.Scope, f.Input, f.Receipt,
-            privateApprovalBeforeSend: () => trace!.Request!.Headers.SetValue("Authorization", "Bearer substituted-approval"));
+            privateApprovalBeforeSend: () => trace!.Request!.Headers.SetValue(name: "Authorization", value: "Bearer substituted-approval"));
         if (result.IsSuccess) f.Handle = result.Value;
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
         await Assert.That(f.Source.TryGetPrivateApprovalResponseProof(f.Window, f.Binding, out _)).IsFalse();
@@ -195,7 +195,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         SynchronousDeleteSdkBarrier? sdk = null;
         using var f = new Fixture("UpdatePrivateConnection", decorate: inner => sdk = new(inner));
-        f.Backend.StartBody = f.Backend.StartBody.Replace(Vault + "/private-test-endpoint", ApprovalEndpoint, StringComparison.Ordinal);
+        f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: Vault + "/private-test-endpoint", newValue: ApprovalEndpoint, StringComparison.Ordinal);
         sdk!.Block = true;
         var start = f.Start();
         Task<Capture.Capture>? seal = null;
@@ -279,7 +279,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             ? f.Source.OwnsPrivateApprovalResponseProof(proof, f.Window, f.Binding, f.Client,
                 (PrivateConnectionScope)f.Scope, f.Receipt, f.Handle!, start)
             : f.Source.OwnsPrivateApprovalCompletion(proof, f.Window, f.Binding, f.Client,
-                (PrivateConnectionScope)f.Scope, f.Receipt, f.Handle!, start, status);
+                (PrivateConnectionScope)f.Scope, f.Receipt, f.Handle!, originalStartTask: start, originalStatusTask: status);
 
     private sealed class ApprovalRequestTrace(HttpPipelineTransport inner) : HttpPipelineTransport
     {
@@ -296,7 +296,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     private static Fixture ApprovalFixture()
     {
         var f = new Fixture("UpdatePrivateConnection");
-        f.Backend.StartBody = f.Backend.StartBody.Replace(Vault + "/private-test-endpoint", ApprovalEndpoint, StringComparison.Ordinal);
+        f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: Vault + "/private-test-endpoint", newValue: ApprovalEndpoint, StringComparison.Ordinal);
         return f;
     }
 }

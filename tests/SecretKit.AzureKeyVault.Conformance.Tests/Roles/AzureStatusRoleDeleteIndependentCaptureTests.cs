@@ -12,7 +12,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("denied-authority")]
     public async Task StatusRoleDeleteIndependentHookRejectsOtherCasesBeforeNativeDispatch(string boundary)
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: boundary, statusRoleDeleteIndependent: true);
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: boundary, statusRoleDeleteIndependent: true);
         await Assert.That(async () => await f.Start()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
@@ -20,7 +20,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusRoleDeleteIndependentRawInstrumentationCannotIssueProfileProof()
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "independent-effect");
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "independent-effect");
         Task? start = null;
         await f.Start(retained: t => start = t);
         await Assert.That(f.Source.TryGetStatusRoleDeleteIndependentStart(f.Window, f.Binding, f.Client,
@@ -31,7 +31,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusRoleDeleteIndependentForeignHandleCannotStealCheckSlot()
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
         using var other = new Fixture("DeleteRoleAssignment");
         await f.Start();
         await other.Start();
@@ -48,7 +48,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusRoleDeleteIndependentFailedRetentionCannotMintCompletion()
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
         Task? start = null, check = null;
         await f.Start(retained: t => start = t);
         await Assert.That(async () => await f.Check(retained: t =>
@@ -67,7 +67,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(true)]
     public async Task StatusRoleDeleteIndependentCaptureRetainsReal204AndActualTasks(bool nullIngress)
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
         f.Backend.NullResponseStream = nullIngress;
         Task? start = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -108,7 +108,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusRoleDeleteIndependentCaptureRejectsAsyncOrPartialResponse(string header)
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" :
                 Origin + Role + "?api-version=2022-04-01"));
@@ -129,7 +129,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusRoleDeleteIndependentCaptureCannotInventSynchronous204Proof(string fault)
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
         f.Backend.StartStatus = fault == "200" ? 200 : fault == "202" ? 202 : fault == "denied" ? 403 : 204;
         if (fault == "nonempty") f.Backend.StartBody = """{"status":"Succeeded"}""";
         if (fault == "declared-length") f.Backend.DeclaredLength = 1;
@@ -149,7 +149,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusRoleDeleteIndependentCaptureRejectsPhysicalEmptyResponseSubstitution(string change)
     {
         NotificationEmptySubstitution? substitution = null;
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true,
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true,
             decorate: inner => substitution = new(inner, change));
         Task? start = null;
         await f.Start(retained: t => start = t);
@@ -162,7 +162,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusRoleDeleteIndependentCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();
         Task? sealing = null;

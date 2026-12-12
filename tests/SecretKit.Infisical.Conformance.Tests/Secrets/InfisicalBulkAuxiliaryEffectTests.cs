@@ -32,8 +32,8 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     public async Task ExplicitPrivateInputProfileUsesSourceWithoutParentRegistrationHook()
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture();
-        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
-        var definition = InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect");
+        var definition = InfisicalBulkAuxiliaryCalibrationTests.Definition(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect");
         try
         {
             using var env = provider.Environment(InfisicalBulkAuxiliaryCalibrationTests.Family(definition, input));
@@ -74,8 +74,8 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     public async Task IndependentStoragePermissionAndTerminalFaultsCannotPass(string fault)
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture(fault);
-        var result = await Run(provider, "UpdateSecretsAsync", "comment.value",
-            fault == "denied-accepted" ? "denied-authority" : "independent-effect");
+        var result = await Run(provider, method: "UpdateSecretsAsync", variant: "comment.value",
+            boundary: fault == "denied-accepted" ? "denied-authority" : "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode is "effect-mismatch" or "contract-mismatch" or
             "observer-unavailable" or "cleanup-incomplete").IsTrue().Because(result.ReasonCode);
@@ -100,7 +100,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     public async Task IneligibleBulkRecoveryCannotAuthorizeStorageRemovalOrDropRegistration(string fault)
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture(fault);
-        var result = await Run(provider, "UpdateSecretsAsync", "comment.value", "independent-effect");
+        var result = await Run(provider, method: "UpdateSecretsAsync", variant: "comment.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
@@ -115,7 +115,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     public async Task RejectedBulkRecoveryRetainsPrimaryDiagnosisAndOwnedStorage(string fault, string expectedReason)
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture(fault) { SecondaryFault = "recover-pending" };
-        var result = await Run(provider, "UpdateSecretsAsync", "comment.value", "independent-effect");
+        var result = await Run(provider, method: "UpdateSecretsAsync", variant: "comment.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
@@ -129,7 +129,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     public async Task ExplicitReminderClearMustChangeStorageRatherThanEchoNull()
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture("retained-reminder");
-        var result = await Run(provider, "UpdateSecretsAsync", "reminderNote.null", "independent-effect");
+        var result = await Run(provider, method: "UpdateSecretsAsync", variant: "reminderNote.null", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(provider.ResidualCount).IsEqualTo(0);
@@ -144,7 +144,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
         {
             var bytes = new byte[size]; buffers.Add(bytes); return bytes;
         });
-        var result = await Run(provider, "CreateSecretsAsync", "metadata.encrypted", "independent-effect", source);
+        var result = await Run(provider, method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect", source);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(buffers.Count > 0 && buffers.All(b => b.All(value => value == 0))).IsTrue();
         // This assertion covers owned byte buffers, not managed SDK/parser strings.
@@ -155,9 +155,9 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture("lost-complete");
         using var env = provider.Environment(new { });
-        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect");
         var root = InfisicalBulkAuxiliaryCalibrationTests.Root(env,
-            InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync", "metadata.encrypted", "independent-effect"),
+            InfisicalBulkAuxiliaryCalibrationTests.Definition(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect"),
             input, provider.Source.Kind);
         var source = provider.Source.CreateObserver();
         try
@@ -194,24 +194,64 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     public async Task NativeBulkAuxiliaryChecksScopeBeforeProtectedBaselineOpen(string declaration)
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture();
-        var definition = InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync",
-            "metadata.encrypted", "independent-effect");
-        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync",
-            "metadata.encrypted", "independent-effect") with
+        var definition = InfisicalBulkAuxiliaryCalibrationTests.Definition(method: "CreateSecretsAsync",
+            variant: "metadata.encrypted", boundary: "independent-effect");
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input(method: "CreateSecretsAsync",
+            variant: "metadata.encrypted", boundary: "independent-effect") with
         {
             ProviderRevision = NativeEnvironment.AdmittedRuntimeRelease,
             DeploymentId = "owned-local"
         };
         NativeProviderScope[] scopes = declaration switch
         {
-            "matching" => [new("local", "Infisical", "owned-local", NativeEnvironment.AdmittedRuntimeRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "stale" => [new("local", "Infisical", "owned-local", "v0.166.3",
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-deployment" => [new("local", "Infisical", "other-deployment", NativeEnvironment.AdmittedRuntimeRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-scope" => [new("other-scope", "Infisical", "owned-local", NativeEnvironment.AdmittedRuntimeRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
+            "matching" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedRuntimeRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "stale" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = "v0.166.3",
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-deployment" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "other-deployment",
+                ApiVersion = NativeEnvironment.AdmittedRuntimeRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-scope" => [new()
+            {
+                Label = "other-scope",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedRuntimeRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
             _ => []
         };
         var observer = new
@@ -264,7 +304,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
             if (drift == "late-request") provider.RecordLateRequest(root.Id);
             else provider.RecordBorrowedDamage();
         };
-        var result = await Run(provider, "UpdateSecretsAsync", "comment.value", "independent-effect");
+        var result = await Run(provider, method: "UpdateSecretsAsync", variant: "comment.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         await Assert.That(result.CleanupIncomplete).IsTrue();
@@ -286,7 +326,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     public async Task BulkRecoveryCannotRewriteSettledFactsOrContradictReceipt(string fault)
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture();
-        var result = await Run(provider, "CreateSecretsAsync", "metadata.encrypted", "independent-effect",
+        var result = await Run(provider, method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect",
             new Tampered(provider.Source, fault));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
@@ -303,9 +343,9 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture();
         using var env = provider.Environment(new { });
-        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect");
         var root = InfisicalBulkAuxiliaryCalibrationTests.Root(env,
-            InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync", "metadata.encrypted", "independent-effect"),
+            InfisicalBulkAuxiliaryCalibrationTests.Definition(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect"),
             input, provider.Source.Kind);
         var source = provider.Source.CreateObserver();
         try
@@ -336,9 +376,9 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture();
         using var env = provider.Environment(new { });
-        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect");
         var root = InfisicalBulkAuxiliaryCalibrationTests.Root(env,
-            InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync", "metadata.encrypted", "independent-effect"),
+            InfisicalBulkAuxiliaryCalibrationTests.Definition(method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect"),
             input, provider.Source.Kind);
         var source = provider.Source.CreateObserver();
         try
@@ -386,7 +426,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     private static async Task<HttpResponseMessage> PostDirectAsync(HttpClient http, string path, object body)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://bulk-source.invalid/" + path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "private-source-token");
+        request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "private-source-token");
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(body, BulkAuxiliaryContract.Options);
         try
         {
@@ -425,7 +465,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     public async Task HostRejectsUnboundDirectInjectedSourceEvidence(string fault)
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture();
-        var result = await Run(provider, "CreateSecretsAsync", "metadata.encrypted", "independent-effect",
+        var result = await Run(provider, method: "CreateSecretsAsync", variant: "metadata.encrypted", boundary: "independent-effect",
             new Tampered(provider.Source, fault));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode is "observer-unavailable" or "cleanup-incomplete").IsTrue();
@@ -437,7 +477,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
     public async Task CallerSuppliedExpectedRowsCannotReplaceTypedMutationIntent()
     {
         await using var provider = new InfisicalBulkAuxiliaryFixture();
-        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync", "comment.value", "independent-effect");
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input(method: "CreateSecretsAsync", variant: "comment.value", boundary: "independent-effect");
         var original = input.Expected.Single(r => r.Key == "ALPHA");
         input = input with
         {
@@ -448,7 +488,7 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
         try
         {
             using var env = provider.Environment(new { });
-            var definition = InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync", "comment.value", "independent-effect");
+            var definition = InfisicalBulkAuxiliaryCalibrationTests.Definition(method: "CreateSecretsAsync", variant: "comment.value", boundary: "independent-effect");
             var result = await Execute(provider, env, definition, input, provider.Source);
             await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
             await Assert.That(provider.Source.Opens).IsEqualTo(0);

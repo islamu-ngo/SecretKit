@@ -18,7 +18,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("FinalDeletedAbsent")]
     public async Task StatusPendingPurgeResourceProofRequiresExactPhaseAndActualNativeTask(string phaseName)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Pending");
         var phase = Enum.Parse<R.StatusPendingPurgeReadPhase>(phaseName);
         var binding = ConfigurePendingPurgeResource(f, phaseName);
         var window = f.Collector.ArmStatusPendingPurge(binding, PendingPurgeResourceBaseline(), phase);
@@ -46,7 +46,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("FinalDeletedAbsent", "DeletedVaultNotFound")]
     public async Task StatusPendingPurgeResourceAbsenceRequiresStrictNativeResourceNotFound(string phaseName, string code)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Pending");
         var phase = Enum.Parse<R.StatusPendingPurgeReadPhase>(phaseName);
         var binding = ConfigurePendingPurgeResource(f, phaseName);
         f.Body = code.Length == 0 || code.StartsWith('{') ? code : new JsonObject
@@ -67,7 +67,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("deletionDate")]
     public async Task StatusPendingPurgeDeletedReadRequiresCompleteOwnedNativeMetadata(string field)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Pending");
         var binding = ConfigurePendingPurgeResource(f, "SelectedDeletedPresent");
         var body = JsonNode.Parse(f.Body)!;
         if (field == "id") body["id"] = f.Path + "-foreign";
@@ -82,14 +82,14 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     }
 
     private static VaultAdministrationEffects.Configuration PendingPurgeResourceBaseline() =>
-        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, true, false, 7, true, []);
+        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, Rbac: true, PurgeProtection: false, 7, PublicNetworkAccess: true, []);
 
     private static ManagementOperationNativeCapture.Binding ConfigurePendingPurgeResource(Fixture f, string phase)
     {
         string name = "skv" + f.Binding.Selector.Nonce.ToString("N")[..21];
         var vault = new VaultScope(new(new(Guid.Parse(Subscription)), "resource-group"), name);
         ManagementScope scope = phase.Contains("Active", StringComparison.Ordinal)
-            ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, "eastus", name);
+            ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, location: "eastus", vaultName: name);
         var binding = f.Binding with { Resource = scope };
         f.Path = scope is VaultScope ? vault.ExportResourceId() :
             "/subscriptions/" + Subscription + "/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/" + name;

@@ -16,7 +16,7 @@ internal static partial class LocalProfileConformance
         LocalNativeInput input = NativeWorkflow.Parse(bytes);
         // The file is setup selection only. Causal claims come exclusively from
         // this host's newly observed issuance, never an imported proof envelope.
-        NativeWorkflow.Require(SameBinding(input.Binding, frozen) && input.Settings.Issuance is null);
+        NativeWorkflow.Require(SameBinding(left: input.Binding, right: frozen) && input.Settings.Issuance is null);
         return input;
     }
 
@@ -29,12 +29,12 @@ internal static partial class LocalProfileConformance
 
     internal static LocalNativeBinding Freeze(string root, string originals, string recordDirectory)
     {
-        LocalQualificationRecord record = LocalQualification.Check(root, originals, recordDirectory);
-        byte[] bytes = Manifest.ReadFile(recordDirectory, LocalQualification.RecordFile, 4 * 1024 * 1024);
+        LocalQualificationRecord record = LocalQualification.Check(source: root, originals, directory: recordDirectory);
+        byte[] bytes = Manifest.ReadFile(directory: recordDirectory, name: LocalQualification.RecordFile, 4 * 1024 * 1024);
         // Require the checked record to be the very bytes bound to the launch.
         NativeWorkflow.Require(Manifest.Parse<LocalQualificationRecord>(bytes) is { } reopened &&
             JsonSerializer.Serialize(record, Manifest.JsonOptions) == JsonSerializer.Serialize(reopened, Manifest.JsonOptions));
-        return new(record.Version, record.Profile.Sha256, record.Source.Sha256, Manifest.Hash(bytes),
+        return new(record.Version, ProfileSha256: record.Profile.Sha256, SourceSha256: record.Source.Sha256, RecordSha256: Manifest.Hash(bytes),
             record.Packages.Select(p => new LocalNativePackage(p.Id, p.Sha256)).ToArray());
     }
 
@@ -52,22 +52,22 @@ internal static partial class LocalProfileConformance
     internal static async Task<ConsumerInstallation> InstallAsync(string root, string originals, string records,
         string output, CancellationToken token)
     {
-        LocalNativeBinding before = Freeze(root, originals, records);
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(originals, before.Version);
-        ConsumerInstallation installation = candidate.PrepareConsumer(output, "full");
+        LocalNativeBinding before = Freeze(root, originals, recordDirectory: records);
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: originals, before.Version);
+        ConsumerInstallation installation = candidate.PrepareConsumer(output, mode: "full");
         string project = Path.Combine(root, "tests/fixtures/SecretKit.InfisicalConsumer/SecretKit.InfisicalConsumer.csproj");
         var restored = await OwnedProcess.RunAsync("dotnet",
             ["restore", project, "--configfile", installation.Configuration, .. installation.Properties],
             root, cancellationToken: token);
         NativeWorkflow.Require(restored.ExitCode == 0);
         string assets = Path.Combine(installation.Intermediate, "project.assets.json");
-        candidate.VerifyRestored(assets, installation.Packages, "full");
+        candidate.VerifyRestored(assetsPath: assets, cache: installation.Packages, mode: "full");
         var built = await OwnedProcess.RunAsync("dotnet",
             ["build", project, "--configuration", "Release", "--no-restore", .. installation.Properties],
             root, cancellationToken: token);
         NativeWorkflow.Require(built.ExitCode == 0);
-        candidate.VerifyRestored(assets, installation.Packages, "full");
-        NativeWorkflow.Require(SameBinding(before, Freeze(root, originals, records)));
+        candidate.VerifyRestored(assetsPath: assets, cache: installation.Packages, mode: "full");
+        NativeWorkflow.Require(SameBinding(left: before, right: Freeze(root, originals, recordDirectory: records)));
         return installation;
     }
 
@@ -99,7 +99,7 @@ internal static partial class LocalProfileConformance
         string reportPath = RequiredPath("SECRETKIT_LOCAL_NATIVE_REPORT");
         string? enterpriseCohort = enterprise ? RequiredPath("SECRETKIT_ENTERPRISE_HARDENING_COHORT") : null;
         NativeWorkflow.Require(!File.Exists(reportPath) && !Directory.Exists(reportPath));
-        LocalNativeBinding binding = Freeze(root, originals, records);
+        LocalNativeBinding binding = Freeze(root, originals, recordDirectory: records);
         byte[] bytes = ReadProtectedInput(inputPath);
         try
         {
@@ -124,7 +124,7 @@ internal static partial class LocalProfileConformance
             await sandbox.VerifyAsync(root, deadline.Token);
             string output = Path.Combine(root, "artifacts/local-native", Guid.NewGuid().ToString("N"));
             ConsumerInstallation installation = await InstallAsync(root, originals, records, output, deadline.Token);
-            NativeWorkflow.Require(SameBinding(binding, Freeze(root, originals, records)));
+            NativeWorkflow.Require(SameBinding(left: binding, right: Freeze(root, originals, recordDirectory: records)));
             var proof = new LocalNativeProof(sandbox, settings, binding,
                 Path.Combine(output, "producer-ledger.jsonl"));
             string childReport = Path.Combine(output, "native-report.json");
@@ -138,10 +138,10 @@ internal static partial class LocalProfileConformance
                 if (enterpriseSelection is not null) proof.SelectEnterprise(enterpriseSelection);
                 try
                 {
-                    await RunCausalPhasesAsync(ExecuteAsync, cleanupToken => ReconcileCleanupAsync(report,
-                        () => proof.RemoveSecretAsync(settings.ProjectId, settings.Environment, settings.Folder,
-                            settings.WriteKey, cleanupToken), () => NativeWorkflow.WriteReportAsync(reportPath, report, create: false)),
-                        cleanupToken => FinalizeCausalReportAsync(report, () => proof.CleanupAsync(cleanupToken),
+                    await RunCausalPhasesAsync(ExecuteAsync, reconcile: cleanupToken => ReconcileCleanupAsync(report,
+                        () => proof.RemoveSecretAsync(project: settings.ProjectId, settings.Environment, settings.Folder,
+                            key: settings.WriteKey, cleanupToken), () => NativeWorkflow.WriteReportAsync(reportPath, report, create: false)),
+                        finalize: cleanupToken => FinalizeCausalReportAsync(report, () => proof.CleanupAsync(cleanupToken),
                             () => NativeWorkflow.WriteReportAsync(reportPath, report, create: false)));
                 }
                 finally
@@ -165,11 +165,11 @@ internal static partial class LocalProfileConformance
                 report = NativeWorkflow.EmptyReport(input);
                 await NativeWorkflow.WriteReportAsync(reportPath, report, create: false);
                 proof.BeginChild();
-                await LaunchAsync(root, Path.Combine(installation.Binary,
-                    "Release/net10.0/SecretKit.InfisicalConsumer.dll"), childReport, producedBytes,
+                await LaunchAsync(root, binary: Path.Combine(installation.Binary,
+                    "Release/net10.0/SecretKit.InfisicalConsumer.dll"), report: childReport, producedBytes,
                     settings.Recreate ? Recreate : null,
                     observed => proof.ObserveChildReport(observed, validated => report = validated), proof, deadline.Token);
-                NativeWorkflow.Require(SameBinding(binding, Freeze(root, originals, records)));
+                NativeWorkflow.Require(SameBinding(left: binding, right: Freeze(root, originals, recordDirectory: records)));
                 ValidateReport(report, binding, proof);
             }
 
@@ -195,7 +195,7 @@ internal static partial class LocalProfileConformance
         }
         string output = Path.Combine(root, "artifacts/local-native", Guid.NewGuid().ToString("N"));
         var installation = await InstallAsync(root, originals, records, output, token);
-        NativeWorkflow.Require(SameBinding(input.Binding, Freeze(root, originals, records)));
+        NativeWorkflow.Require(SameBinding(left: input.Binding, right: Freeze(root, originals, recordDirectory: records)));
         using var tokens = new LocalNativeTokens(settings.Setup.Token);
         await using var client = new InfisicalConnection(new(settings.Origin), tokens,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = settings.AllowLoopbackDevelopmentHttp });
@@ -208,10 +208,10 @@ internal static partial class LocalProfileConformance
         return await ObserveSuppliedWriteAsync(input, initial, Path.Combine(output, "supplied-write-ledger.jsonl"),
             async (ledger, observe) =>
             {
-                await LaunchAsync(root, Path.Combine(installation.Binary, "Release/net10.0/SecretKit.InfisicalConsumer.dll"),
-                    Path.Combine(output, "native-report.json"), bytes, settings.Recreate ? () => Recreate(ledger) : null,
+                await LaunchAsync(root, binary: Path.Combine(installation.Binary, "Release/net10.0/SecretKit.InfisicalConsumer.dll"),
+                    report: Path.Combine(output, "native-report.json"), bytes, settings.Recreate ? () => Recreate(ledger) : null,
                     observe, null, token);
-                NativeWorkflow.Require(SameBinding(input.Binding, Freeze(root, originals, records)));
+                NativeWorkflow.Require(SameBinding(left: input.Binding, right: Freeze(root, originals, recordDirectory: records)));
             },
             async () =>
             {
@@ -277,9 +277,9 @@ internal static partial class LocalProfileConformance
         var settings = input.Settings;
         var coordinates = SuppliedCoordinates(settings, settings.WriteKey);
         string target = "fixture:" + settings.ProjectId + ":" + settings.WriteKey;
-        using var ledger = new LocalProducerLedger(settings.Owner, Guid.NewGuid().ToString("N"), ledgerPath);
-        int create = ledger.Begin("child-create", target, coordinates);
-        int update = ledger.Begin("child-update", target, coordinates);
+        using var ledger = new LocalProducerLedger(settings.Owner, run: Guid.NewGuid().ToString("N"), path: ledgerPath);
+        int create = ledger.Begin(kind: "child-create", parent: target, coordinates);
+        int update = ledger.Begin(kind: "child-update", parent: target, coordinates);
         ledger.Effect(create, DispatchEvidence.PossiblyDispatched);
         ledger.Effect(update, DispatchEvidence.PossiblyDispatched);
         int approval = -1;
@@ -301,7 +301,7 @@ internal static partial class LocalProfileConformance
                 // Validated ownership survives a local journal write failure.
                 report = observed;
                 if (observed.CreateEffect == DispatchEvidence.Applied)
-                    ledger.Add(target, 0, null, external: true, coordinates: coordinates);
+                    ledger.Add(target, 0, null, external: true, coordinates);
                 if (observed.CreateEffect != DispatchEvidence.NotDispatched || observed.ExecutionCompleted)
                     ledger.Effect(create, observed.CreateEffect, acknowledged: true);
                 if (observed.UpdateEffect != DispatchEvidence.NotDispatched || observed.ExecutionCompleted)
@@ -339,9 +339,9 @@ internal static partial class LocalProfileConformance
             try
             {
                 bool removed = await remove();
-                report.Cases[cleanup] = new("cleanup", removed ? "passed" : "failed", "owned-resource-cleanup");
+                report.Cases[cleanup] = new(Id: "cleanup", Status: removed ? "passed" : "failed", Reason: "owned-resource-cleanup");
             }
-            catch { report.Cases[cleanup] = new("cleanup", "unavailable", "cleanup-unconfirmed"); }
+            catch { report.Cases[cleanup] = new(Id: "cleanup", Status: "unavailable", Reason: "cleanup-unconfirmed"); }
         }
         await persist();
     }
@@ -411,7 +411,7 @@ internal static partial class LocalProfileConformance
     internal static void ValidateReport(LocalNativeReport report, LocalNativeBinding binding, LocalNativeProof? proof = null)
     {
         NativeWorkflow.Require(report.SchemaVersion == 1 &&
-            report.Kind == "local-native-observation-not-public-approval" && SameBinding(report.Binding, binding) &&
+            report.Kind == "local-native-observation-not-public-approval" && SameBinding(left: report.Binding, right: binding) &&
             Version.TryParse(report.DeclaredServerVersion, out _) && report.ApiVersion == "v4" &&
             report.DeclaredEdition is "oss" or "enterprise" or "cloud" &&
             report.Platform is "linux-x64" or "linux-arm64" or "win-x64" or "win-arm64" or "osx-x64" or "osx-arm64" &&
@@ -485,9 +485,9 @@ internal static partial class LocalProfileConformance
                     if (line.StartsWith("LOCAL_TRIAL "u8))
                     {
                         NativeWorkflow.Require(proof is not null);
-                        string id = SplitCommand(line["LOCAL_TRIAL "u8.Length..], out ReadOnlySpan<byte> operation);
+                        string id = SplitCommand(input: line["LOCAL_TRIAL "u8.Length..], remainder: out ReadOnlySpan<byte> operation);
                         NativeWorkflow.Require(operation.IndexOf((byte)' ') < 0);
-                        LocalTrialExchange result = await proof.ExchangeAsync(id, Encoding.UTF8.GetString(operation), token);
+                        LocalTrialExchange result = await proof.ExchangeAsync(id, operation: Encoding.UTF8.GetString(operation), token);
                         await NativeWorkflow.WritePrivateFrameAsync(childInput, result, token);
                         continue;
                     }
@@ -570,8 +570,8 @@ internal static partial class LocalProfileConformance
     internal static (string Id, DispatchEvidence Effect, string? Value) ParseRenewalFrame(ReadOnlySpan<byte> line)
     {
         NativeWorkflow.Require(line.StartsWith("LOCAL_RENEWED "u8));
-        string id = SplitCommand(line["LOCAL_RENEWED "u8.Length..], out ReadOnlySpan<byte> renewal);
-        string name = SplitCommand(renewal, out ReadOnlySpan<byte> value);
+        string id = SplitCommand(input: line["LOCAL_RENEWED "u8.Length..], remainder: out ReadOnlySpan<byte> renewal);
+        string name = SplitCommand(input: renewal, remainder: out ReadOnlySpan<byte> value);
         NativeWorkflow.Require(Enum.TryParse<DispatchEvidence>(name, out var effect));
         return (id, effect, JsonSerializer.Deserialize<string>(value, NativeWorkflow.JsonOptions));
     }

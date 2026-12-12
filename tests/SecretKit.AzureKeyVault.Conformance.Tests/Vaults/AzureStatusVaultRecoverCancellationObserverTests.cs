@@ -59,7 +59,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 "protection" => c with { PurgeProtection = true },
                 "retention" => c with { RetentionDays = 7 },
                 "network" => c with { PublicNetworkAccess = false },
-                _ => c with { Policies = [new(Tenant, Principal, [SecretPermission.Get], null)] }
+                _ => c with { Policies = [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null)] }
             });
         if (fault == "location") f.input = f.input with { Location = "westus" };
         if (fault == "tenant") f.input = f.input with { TenantId = Guid.NewGuid() };
@@ -150,7 +150,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(() => f.Native.Journal.SettleDispatch(Owner, f.Native.Selector, row.Id, row.ActiveDispatch))
             .Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.CompleteStatusVaultRecoverCancellationRead(Owner, f.Native.Selector,
-            lease.Facts.LeaseId, row.ActiveDispatch, new Service.StatusVaultRecoverCancellationSettlement(f.Source, row.ActiveDispatch)))
+            lease.Facts.LeaseId, dispatch: row.ActiveDispatch, new Service.StatusVaultRecoverCancellationSettlement(f.Source, row.ActiveDispatch)))
             .Throws<InvalidOperationException>();
         await Assert.That(f.OriginalStatusReads + f.OriginalResourceReads).IsEqualTo(0);
         await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);

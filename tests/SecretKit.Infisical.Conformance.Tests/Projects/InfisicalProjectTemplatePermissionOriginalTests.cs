@@ -28,7 +28,14 @@ public sealed class InfisicalProjectTemplatePermissionOriginalTests
     public async Task OriginalGenericRetainsFactoryAndSelectsConfiguredAction(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalProjectTemplatePermissionFixture(); using var env = provider.Environment(operation, (ProjectTemplatePermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalProjectTemplatePermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalProjectTemplatePermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalProjectTemplatePermissionGateTests.Execute].Member);
         var selected = ManagementClientEffects.Resolve(definition, env);
         await Assert.That(selected?.Key.Variant).IsEqualTo(ProjectTemplatePermissionContract.Variant((ProjectTemplatePermissionAction)action));
@@ -52,11 +59,17 @@ public sealed class InfisicalProjectTemplatePermissionOriginalTests
     {
         await using var provider = new InfisicalProjectTemplatePermissionFixture(fault);
         using var env = provider.Environment(operation, ProjectTemplatePermissionAction.Read);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalProjectTemplatePermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalProjectTemplatePermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalProjectTemplatePermissionGateTests.Execute].Member) :
             InfisicalProjectTemplatePermissionGateTests.Definition(operation,
-                "permission.ProjectTemplates.read", "independent-effect");
+                variant: "permission.ProjectTemplates.read", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, env, [definition],

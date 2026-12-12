@@ -90,11 +90,11 @@ internal sealed class InfisicalRolePermissionWriter : IDisposable
     private long sequence;
     internal RolePermissionPin Pin { get; }
     internal InfisicalRolePermissionWriter(RolePermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "role-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "role-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal RolePermissionSigned<T> Sign<T>(RolePermissionRoot root, RolePermissionStep step, T value)
     {
         var payload = new RolePermissionPayload<T>(new(RolePermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, RolePermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: RolePermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = RolePermissionContract.Bytes(payload);
         try
         {

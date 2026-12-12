@@ -12,8 +12,8 @@ internal sealed class InfisicalAuthTemplatePermissionPolicy(InfisicalAuthTemplat
     {
         if (AuthTemplatePermissionContract.Create(Root.Operation)) return;
         var binding = storage.Create(AuthTemplatePermissionPlan.Policy);
-        Commit("bootstrap", new(binding.CanonicalId, "policy-1", actor.Identity.Principal, actor.Identity.Kind,
-            Root.Organization, AuthTemplatePermissionContract.Subject, [], Plan.Slug, "bootstrap"));
+        Commit("bootstrap", new(Id: binding.CanonicalId, Revision: "policy-1", Actor: actor.Identity.Principal, actor.Identity.Kind,
+            Root.Organization, AuthTemplatePermissionContract.Subject, [], Plan.Slug, Configuration: "bootstrap"));
     }
     internal void Apply(AuthTemplatePermissionRequest request, byte[] bytes, AuthTemplatePermissionActor actor)
     {
@@ -21,11 +21,11 @@ internal sealed class InfisicalAuthTemplatePermissionPolicy(InfisicalAuthTemplat
         using var document = JsonDocument.Parse(bytes); var body = document.RootElement;
         var permission = body.GetProperty("permissions").EnumerateArray().Single();
         if (fault is "ignored-policy" or "lost-nonapplied") return;
-        if (storage.Id(AuthTemplatePermissionPlan.Policy).Length == 0) storage.Create(AuthTemplatePermissionPlan.Policy, request.Id, request.BodyHash);
+        if (storage.Id(AuthTemplatePermissionPlan.Policy).Length == 0) storage.Create(name: AuthTemplatePermissionPlan.Policy, request: request.Id, raw: request.BodyHash);
         var action = permission.GetProperty("action");
         string[] actions = action.ValueKind == JsonValueKind.Array ? action.EnumerateArray().Select(a => a.GetString()!).ToArray() : [action.GetString()!];
-        var policy = new AuthTemplatePermissionPolicy(storage.Id(AuthTemplatePermissionPlan.Policy), "policy-2",
-            actor.Identity.Principal, actor.Identity.Kind, Root.Organization, permission.GetProperty("subject").GetString()!,
+        var policy = new AuthTemplatePermissionPolicy(Id: storage.Id(AuthTemplatePermissionPlan.Policy), Revision: "policy-2",
+            Actor: actor.Identity.Principal, actor.Identity.Kind, Root.Organization, permission.GetProperty("subject").GetString()!,
             fault == "partial" ? [] : actions, body.GetProperty("slug").GetString()!, request.BodyHash);
         policy = fault switch
         {
@@ -40,12 +40,12 @@ internal sealed class InfisicalAuthTemplatePermissionPolicy(InfisicalAuthTemplat
     private void Commit(string request, AuthTemplatePermissionPolicy value)
     {
         var before = policies.GetValueOrDefault(value.Id); policies[value.Id] = value;
-        Append("change", new AuthTemplatePermissionPolicyChange(request, AuthTemplatePermissionContract.Hash(before), before, value));
+        Append("change", new AuthTemplatePermissionPolicyChange(request, PreviousHash: AuthTemplatePermissionContract.Hash(before), before, After: value));
     }
     internal void Clear()
     {
         AuthTemplatePermissionContract.Require(Fenced);
-        foreach (var before in policies.Values) Append("change", new AuthTemplatePermissionPolicyChange("cleanup", AuthTemplatePermissionContract.Hash(before), before, null));
+        foreach (var before in policies.Values) Append("change", new AuthTemplatePermissionPolicyChange(Request: "cleanup", PreviousHash: AuthTemplatePermissionContract.Hash(before), before, null));
         policies.Clear();
     }
     public override void Dispose() { policies.Clear(); base.Dispose(); }
@@ -75,9 +75,9 @@ internal sealed class InfisicalAuthTemplatePermissionAccess(InfisicalAuthTemplat
             if (fault == "kind-leak" && request.Kind == MemberPermissionActorKind.Machine) allowed = true;
             if (fault == "credential-leak" && request.Actor == memberships.Inventory[3].Principal) allowed = true;
         }
-        var decision = new AuthTemplatePermissionDecision(request.Id, AuthTemplatePermissionContract.Hash(request), request.CredentialHash,
-            request.Organization, AuthTemplatePermissionContract.Subject, request.Phase.StartsWith("template", StringComparison.Ordinal) ? action : request.Phase,
-            policy is null ? "" : AuthTemplatePermissionContract.Hash(policy), member is null ? "" : AuthTemplatePermissionContract.Hash(member), allowed);
+        var decision = new AuthTemplatePermissionDecision(Request: request.Id, RequestHash: AuthTemplatePermissionContract.Hash(request), request.CredentialHash,
+            request.Organization, AuthTemplatePermissionContract.Subject, Action: request.Phase.StartsWith("template", StringComparison.Ordinal) ? action : request.Phase,
+            PolicyHash: policy is null ? "" : AuthTemplatePermissionContract.Hash(policy), MembershipHash: member is null ? "" : AuthTemplatePermissionContract.Hash(member), allowed);
         if (fault == "wrong-credential" && request.Phase == "template") decision = decision with { CredentialHash = "foreign" };
         decisions.Add(request.Id, decision); Append("decision", decision); return decision;
     }
@@ -100,8 +100,8 @@ internal sealed class InfisicalAuthTemplatePermissionCollection(InfisicalAuthTem
         else if (request.Path.Contains("?authMethod=", StringComparison.Ordinal)) rows = rows.Where(s => s.Method == "kubernetes").ToArray();
         if (fault == "empty-collection" && request.Phase == "template") rows = [];
         if (fault == "readback-echo" && request.Phase == "observer") rows = rows.Select(s => s with { Name = "unpersisted" }).ToArray();
-        Append("read", new AuthTemplatePermissionCollection(request.Id, AuthTemplatePermissionContract.Hash(decision),
-            request.Organization, request.Path, true, rows));
+        Append("read", new AuthTemplatePermissionCollection(Request: request.Id, DecisionHash: AuthTemplatePermissionContract.Hash(decision),
+            request.Organization, Operation: request.Path, Complete: true, rows));
         return rows;
     }
 }

@@ -463,7 +463,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             Child = Children.Source.PlanDeclaredSubscription(Parent, "one-child", Notification.Preparation.Present);
             capture = new(Children.SelectedBackend);
             window = capture.Arm(new(Native.Selector, Parent.LeaseId, Child.Scope,
-                operation, "eastus", "2025-02-15"));
+                operation, Location: "eastus", ApiRevision: "2025-02-15"));
         }
         internal static async Task<SelectedNotificationFixture> Create(string boundary = "selected-contract",
             ManagementMutation operation = ManagementMutation.UpdateNotification)
@@ -477,7 +477,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 f.BaselineEvent = prepared.Configuration!.EventTypes.Single();
                 var client = new VaultAdministration(f.Children.SelectedCredential, new NotificationStatusSeam(f));
                 var receipt = client.PrepareReceipt(f.Child.Scope, operation);
-                var input = new Op.Input(null!, null!, Subscription, "fixture-group", "eastus", Tenant, VaultSku.Premium, 23,
+                var input = new Op.Input(null!, null!, Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, VaultSku.Premium, 23,
                     operation, "https://fixture.invalid/owned-notification", Guid.Empty);
                 f.Dispatch = operation == ManagementMutation.DeleteNotification
                     ? f.Native.Journal.BeginSelectedDispatch(Owner, f.Native.Selector, f.Child.ResourceId, delete: true)

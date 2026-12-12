@@ -51,7 +51,7 @@ public sealed class InfisicalImportPermissionCalibrationTests
         try
         {
             await CalibrateAsync(fixture, operation,
-                ImportPermissionContract.Variant(operation, ImportPermissionAction.Read), "independent-effect");
+                variant: ImportPermissionContract.Variant(operation, ImportPermissionAction.Read), boundary: "independent-effect");
         }
         catch (NativeCaseFailureException e) { failure = e.Message; }
         await Assert.That(failure).IsEqualTo("effect-mismatch");
@@ -86,14 +86,14 @@ public sealed class InfisicalImportPermissionCalibrationTests
             if (operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal))
             {
                 var configuration = new ProjectTemplateConfiguration(
-                    [new(issued.PolicySlug, issued.PolicySlug, [new(ProjectRoleSubject.SecretImports, sdkAction,
+                    [new(name: issued.PolicySlug, slug: issued.PolicySlug, [new(ProjectRoleSubject.SecretImports, sdkAction,
                         conditions: [new(RoleConditionField.Environment, ProjectTemplateStringClause.Literal("witness")),
                             new(RoleConditionField.SecretPath, ProjectTemplateStringClause.Literal("/"))])])],
-                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Witness", "witness", 1)]),
+                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Witness", slug: "witness", 1)]),
                     identities: ProjectTemplateCollection<ProjectTemplateIdentity>.FromValues([new(root.Authorities.Runtime, [issued.PolicySlug])]));
                 original = await Original(() => create ?
-                    ProjectTemplateOperations.CreateProjectTemplate(root.Organization, issued.PolicySlug, configuration: configuration) :
-                    ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.TemplateId, configuration: configuration));
+                    ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: issued.PolicySlug, configuration: configuration) :
+                    ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, issued.TemplateId, configuration: configuration));
             }
             else
             {
@@ -102,15 +102,15 @@ public sealed class InfisicalImportPermissionCalibrationTests
                         new(RoleConditionField.SecretPath, RoleStringClause.Literal("/"))])];
                 if (operation.Contains(".RoleChangeOperations.", StringComparison.Ordinal))
                 {
-                    var change = new ProjectRoleChange(issued.PolicySlug, issued.PolicySlug, permissions: permissions);
+                    var change = new ProjectRoleChange(name: issued.PolicySlug, slug: issued.PolicySlug, permissions: permissions);
                     original = await Original(() => create ?
-                        RoleChangeOperations.CreateProjectRole(root.Organization, issued.Project, change) :
-                        RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Project, issued.PolicyId, change));
+                        RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: issued.Project, change) :
+                        RoleChangeOperations.UpdateProjectRole(organizationId: root.Organization, projectId: issued.Project, roleId: issued.PolicyId, change));
                 }
                 else
                 {
-                    var selection = new LegacyPrivilegeSelection(root.Organization, issued.Project, issued.Slug,
-                        root.Authorities.Runtime, issued.Membership);
+                    var selection = new LegacyPrivilegeSelection(organizationId: root.Organization, projectId: issued.Project, projectSlug: issued.Slug,
+                        identityId: root.Authorities.Runtime, membershipId: issued.Membership);
                     var change = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), issued.PolicySlug);
                     original = await Original(() => create ?
                         IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, change) :
@@ -124,26 +124,30 @@ public sealed class InfisicalImportPermissionCalibrationTests
             if (applied && operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal))
             {
                 var client = env.CreateManagementClient();
-                using var request = MembershipOperations.UpdateProjectIdentityRoles(root.Organization, issued.Project,
-                    root.Authorities.Runtime, [new(issued.PolicySlug)]);
-                var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization, issued.Project);
+                using var request = MembershipOperations.UpdateProjectIdentityRoles(organizationId: root.Organization, projectId: issued.Project,
+                    identityId: root.Authorities.Runtime, [new(issued.PolicySlug)]);
+                var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, organizationId: root.Organization, projectId: issued.Project);
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess).IsTrue();
-                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, Cancelled: false, request.Target.SecondaryId ?? ""));
             }
             if (applied && operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal))
             {
                 var client = env.CreateManagementClient();
-                using var request = ProjectOperations.CreateProject(root.Organization, issued.CopySlug, issued.CopySlug,
-                    template: issued.PolicySlug, createDefaultEnvironments: false);
+                using var request = ProjectOperations.CreateProject(organizationId: root.Organization,
+                    new ProjectCreation(name: issued.CopySlug, slug: issued.CopySlug)
+                    {
+                        Template = issued.PolicySlug,
+                        CreateDefaultEnvironments = false
+                    });
                 var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization);
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess && result.Value.Id == issued.CopyProject).IsTrue();
-                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, Cancelled: false, request.Target.SecondaryId ?? ""));
             }
             await Witness(true);
             await Assert.That(original.Native.Evidence).IsEqualTo(original.Evidence);
@@ -156,7 +160,7 @@ public sealed class InfisicalImportPermissionCalibrationTests
                 var role = boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
                 var barrier = boundary == "cancellation-boundary" ? new ProjectTokenBarrier(env.Tokens(role)) : null;
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), root.Organization,
+                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), organizationId: root.Organization,
                     request.Target.ProjectId);
                 using var loss = boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancellation) : null;
                 using var scope = loss?.Enter();
@@ -194,10 +198,10 @@ public sealed class InfisicalImportPermissionCalibrationTests
                     await using var client = new InfisicalConnection(env.Origin, tokens,
                         new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
                     var clientImports = new InfisicalImportClient(client);
-                    var target = new SecretReference(client.Authority, new InfisicalImportAddress(row.Project, row.Environment, row.Path, row.FolderId.ToString(),
-                        row.List || row.Action == ImportPermissionAction.Create ? null : row.Id.ToString()));
+                    var target = new SecretReference(client.Authority, new InfisicalImportAddress(projectId: row.Project, row.Environment, folder: row.Path, folderId: row.FolderId.ToString(),
+                        importId: row.List || row.Action == ImportPermissionAction.Create ? null : row.Id.ToString()));
                     var selected = new ImportPermissionTokens(env.Tokens(role));
-                    var authority = new InfisicalNativeAuthority(client.Authority, selected, row.Project, row.Environment, row.Path);
+                    var authority = new InfisicalNativeAuthority(client.Authority, selected, projectId: row.Project, row.Environment, folder: row.Path);
                     MutationReceipt? receipt = row.Action == ImportPermissionAction.Read ? null : client.CreateReceipt(target);
                     SecretErrorCategory? status; InfisicalImport[] values = []; bool complete = true;
                     // Direct public SDK calls; neither ImportPermissionClient nor effect helpers are used.
@@ -212,15 +216,15 @@ public sealed class InfisicalImportPermissionCalibrationTests
                         var result = row.Action switch
                         {
                             ImportPermissionAction.Read => await clientImports.GetImportAsync(target, timeout.Token),
-                            ImportPermissionAction.Create => await clientImports.CreateImportAsync(target, new("source-b", ImportPermissionContract.SourcePath(row, true), row.Project), false, authority, receipt!, timeout.Token),
-                            ImportPermissionAction.Edit => await clientImports.UpdateImportAsync(target, authority, receipt!, "source-b", ImportPermissionContract.SourcePath(row, true), 7.5, timeout.Token),
+                            ImportPermissionAction.Create => await clientImports.CreateImportAsync(target, new(environment: "source-b", path: ImportPermissionContract.SourcePath(row, changed: true), sourceProjectId: row.Project), replication: false, authority, receipt!, timeout.Token),
+                            ImportPermissionAction.Edit => await clientImports.UpdateImportAsync(target, authority, receipt!, sourceEnvironment: "source-b", sourcePath: ImportPermissionContract.SourcePath(row, changed: true), 7.5, timeout.Token),
                             ImportPermissionAction.Delete => await clientImports.DeleteImportAsync(target, authority, receipt!, cancellationToken: timeout.Token),
                             _ => throw new NativeCaseFailureException("missing-input")
                         };
                         status = result.Error?.Category;
                         if (result.IsSuccess) values = [result.Value];
                     }
-                    attempts.Add(new(row, row.Action == ImportPermissionAction.Read ? tokens.Hash : selected.Hash,
+                    attempts.Add(new(row, TokenHash: row.Action == ImportPermissionAction.Read ? tokens.Hash : selected.Hash,
                         null, status, receipt?.Evidence, values, complete));
                 }
                 await trial.ObserveAsync(after, attempts.ToArray(), timeout.Token);

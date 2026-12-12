@@ -17,7 +17,7 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
     public async Task IndependentGenericCalibrationRetainsOriginalFactory(string operation, string boundary, int action)
     {
         await Assert.That(InfisicalGovernanceFamilies.Bindings[InfisicalEnvironmentPermissionGateTests.Execute].Variants.Contains("factory." + operation)).IsTrue();
-        await Calibrate(operation, EnvironmentPermissionContract.Variant((EnvironmentPermissionAction)action), boundary);
+        await Calibrate(operation, variant: EnvironmentPermissionContract.Variant((EnvironmentPermissionAction)action), boundary);
     }
     private static async Task Calibrate(string operation, string variant, string boundary)
     {
@@ -51,11 +51,11 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
             if (template)
             {
                 var config = new ProjectTemplateConfiguration(
-                    [new(plan.Slug, plan.Slug, [new(ProjectRoleSubject.Environments, selected)])],
-                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Witness", "witness", 1.5)]),
+                    [new(name: plan.Slug, plan.Slug, [new(ProjectRoleSubject.Environments, selected)])],
+                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Witness", slug: "witness", 1.5)]),
                     users: ProjectTemplateCollection<ProjectTemplateUser>.FromValues([new(plan.Username(plan.ActorKey(0)), [plan.Slug])]));
-                original = await Original(create ? ProjectTemplateOperations.CreateProjectTemplate(root.Organization, plan.Slug, configuration: config) :
-                    ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.Id(plan.PolicyKey), configuration: config));
+                original = await Original(create ? ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: plan.Slug, configuration: config) :
+                    ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, templateId: issued.Id(plan.PolicyKey), configuration: config));
             }
             else
             {
@@ -64,17 +64,17 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                 {
                     await Assert.That(issued.Actors[0].Principal).IsEqualTo(InfisicalEnvironmentPermissionFixture.Authorities.Runtime);
                     await Assert.That(issued.Actors[0].Kind).IsEqualTo(MemberPermissionActorKind.Machine);
-                    var selection = new LegacyPrivilegeSelection(root.Organization, issued.Id(EnvironmentPermissionPlan.Project), plan.ProjectSlug,
-                        issued.Actors[0].Principal, issued.Id(plan.ActorMembership(0)));
+                    var selection = new LegacyPrivilegeSelection(organizationId: root.Organization, projectId: issued.Id(EnvironmentPermissionPlan.Project), plan.ProjectSlug,
+                        identityId: issued.Actors[0].Principal, membershipId: issued.Id(plan.ActorMembership(0)));
                     var change = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), plan.Slug);
                     original = await Original(create ? IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, change) :
                         IdentityPrivilegeChangeOperations.UpdateProjectPrivilege(selection, issued.Id(plan.PolicyKey), change));
                 }
                 else
                 {
-                    var change = new ProjectRoleChange(plan.Slug, plan.Slug, permissions: permissions);
-                    original = await Original(create ? RoleChangeOperations.CreateProjectRole(root.Organization, issued.Id(EnvironmentPermissionPlan.Project), change) :
-                        RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Id(EnvironmentPermissionPlan.Project), issued.Id(plan.PolicyKey), change));
+                    var change = new ProjectRoleChange(name: plan.Slug, plan.Slug, permissions: permissions);
+                    original = await Original(create ? RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: issued.Id(EnvironmentPermissionPlan.Project), change) :
+                        RoleChangeOperations.UpdateProjectRole(organizationId: root.Organization, projectId: issued.Id(EnvironmentPermissionPlan.Project), roleId: issued.Id(plan.PolicyKey), change));
                 }
             }
             var settled = await source.StepAsync(root, EnvironmentPermissionStep.Settle, null, deadline.Token); Check(settled, EnvironmentPermissionStep.Settle);
@@ -100,12 +100,16 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                 "lost-response-no-replay" => DispatchEvidence.PossiblyDispatched,
                 _ => DispatchEvidence.Applied
             });
-            if (applied && template) _ = await Original(ProjectOperations.CreateProject(root.Organization, plan.CopySlug, plan.CopySlug,
-                template: plan.Slug, createDefaultEnvironments: false), true);
+            if (applied && template) _ = await Original(ProjectOperations.CreateProject(organizationId: root.Organization,
+                new ProjectCreation(name: plan.CopySlug, slug: plan.CopySlug)
+                {
+                    Template = plan.Slug,
+                    CreateDefaultEnvironments = false
+                }), setup: true);
             else if (applied && create && !privilege)
             {
-                _ = await Original(ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization, issued.Id(EnvironmentPermissionPlan.Project),
-                    issued.Id(plan.ActorMembership(0)), [new(plan.Slug)]), true);
+                _ = await Original(ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: root.Organization, projectId: issued.Id(EnvironmentPermissionPlan.Project),
+                    membershipId: issued.Id(plan.ActorMembership(0)), [new(plan.Slug)]), setup: true);
             }
             var retainedEvidence = original.Native.Evidence; await Witness(true);
             await Assert.That(original.Native.Evidence).IsEqualTo(retainedEvidence);
@@ -132,7 +136,7 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 using var loss = !setup && boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancellation) : null;
                 using var scope = loss?.Enter(); Task? signal = barrier?.Entered;
-                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(identity), root.Organization, request.Target.ProjectId);
+                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(identity), organizationId: root.Organization, request.Target.ProjectId);
                 var execution = client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, cancellation.Token).AsTask();
                 SecretOutcome<T>? result = null; bool cancelled = false;
                 try
@@ -152,7 +156,7 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                 }
             }
         }
-        EnvironmentPermissionState Initial(EnvironmentPermissionRow row) => new(row.Key, issued!.Id(row.Target), issued.Id(row.Organization), issued.Id(row.Project), row.Name, row.Slug, 1.5, false, 1);
+        EnvironmentPermissionState Initial(EnvironmentPermissionRow row) => new(Row: row.Key, Target: issued!.Id(row.Target), Organization: issued.Id(row.Organization), Project: issued.Id(row.Project), row.Name, row.Slug, 1.5, Deleted: false, 1);
         async Task Witness(bool after)
         {
             var step = after ? EnvironmentPermissionStep.After : EnvironmentPermissionStep.Before;
@@ -172,16 +176,16 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                 var client = env.CreateManagementClient();
                 using var request = row.Action switch
                 {
-                    EnvironmentPermissionAction.Read => ProjectOperations.GetEnvironment(organization, project, target),
-                    EnvironmentPermissionAction.Create => ProjectOperations.CreateEnvironment(organization, project, row.Name, row.Slug, 1.5),
-                    EnvironmentPermissionAction.Edit => ProjectOperations.UpdateEnvironment(organization, project, target, row.Name + "-edited", row.Slug + "-v2", 2.75),
-                    _ => ProjectOperations.DeleteEnvironment(organization, project, target, permanently: true)
+                    EnvironmentPermissionAction.Read => ProjectOperations.GetEnvironment(organizationId: organization, projectId: project, environmentId: target),
+                    EnvironmentPermissionAction.Create => ProjectOperations.CreateEnvironment(organizationId: organization, projectId: project, row.Name, row.Slug, 1.5),
+                    EnvironmentPermissionAction.Edit => ProjectOperations.UpdateEnvironment(organizationId: organization, projectId: project, environmentId: target, name: row.Name + "-edited", slug: row.Slug + "-v2", 2.75),
+                    _ => ProjectOperations.DeleteEnvironment(organizationId: organization, projectId: project, environmentId: target, permanently: true)
                 };
-                submitted.Add(row.Key, row.Action is EnvironmentPermissionAction.Create or EnvironmentPermissionAction.Edit ? request.Target.SecondaryId! : EnvironmentPermissionContract.RawHash([]));
-                paths.Add(row.Key, "/api/v1/projects/" + project + "/environments" + (row.Action == EnvironmentPermissionAction.Create ? "" : "/" + target) +
+                submitted.Add(row.Key, value: row.Action is EnvironmentPermissionAction.Create or EnvironmentPermissionAction.Edit ? request.Target.SecondaryId! : EnvironmentPermissionContract.RawHash([]));
+                paths.Add(row.Key, value: "/api/v1/projects/" + project + "/environments" + (row.Action == EnvironmentPermissionAction.Create ? "" : "/" + target) +
                     (row.Action == EnvironmentPermissionAction.Delete ? "?hardDelete=true" : ""));
                 bool allowed = row.Control == "selected" && (after && applied ? row.Action == action : !create && (int)row.Action == ((int)action + 1) % 4);
-                var authority = new ManagementAuthority(client.Authority, tokens, organization, project);
+                var authority = new ManagementAuthority(client.Authority, tokens, organizationId: organization, projectId: project);
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
                 await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
@@ -218,7 +222,7 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                         value.DeletedByUserId.IsPresent && value.DeletedByUserId.IsNull && value.DeletedByIdentityId.IsPresent && value.DeletedByIdentityId.IsNull).IsTrue();
                     next = row.Action == EnvironmentPermissionAction.Delete ? null : full;
                 }
-                await Assert.That(packet.Storage.Payload.Content.Changes.Single(c => c.Request == decision.Request)).IsEqualTo(new EnvironmentPermissionChange(decision.Request, row.Key, before, next));
+                await Assert.That(packet.Storage.Payload.Content.Changes.Single(c => c.Request == decision.Request)).IsEqualTo(new EnvironmentPermissionChange(decision.Request, Row: row.Key, before, After: next));
                 if (next is null) expected.Remove(row.Key); else expected[row.Key] = next;
             }
             await Assert.That(packet.Storage.Payload.Content.Inventory.OrderBy(s => s.Row).SequenceEqual(expected.Values.OrderBy(s => s.Row))).IsTrue();
@@ -226,8 +230,8 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
             // with zero active environments and the retained soft-deleted canary.
             foreach (string project in new[] { EnvironmentPermissionPlan.Project, EnvironmentPermissionPlan.OtherProject, EnvironmentPermissionPlan.CopyProject }.Select(issued!.Id).Where(p => p.Length > 0))
             {
-                var client = env.CreateManagementClient(); using var list = ProjectOperations.GetProject(root.Organization, project);
-                var authority = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), root.Organization, project);
+                var client = env.CreateManagementClient(); using var list = ProjectOperations.GetProject(organizationId: root.Organization, projectId: project);
+                var authority = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), organizationId: root.Organization, projectId: project);
                 var result = await client.ExecuteAsync(list, authority, authority.IssueGrant(list.OperationId, list.Target), cancellationToken: deadline.Token);
                 var persisted = expected.Values.Where(s => s.Project == project).ToArray();
                 await Assert.That(result.IsSuccess && result.Value.Environments.IsPresent && result.Value.DeletedEnvironments.IsPresent).IsTrue();
@@ -244,7 +248,7 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                 {
                     var state = persisted.Single(s => s.Target == reference.Id);
                     await Assert.That(reference.Name).IsEqualTo(state.Name); await Assert.That(reference.Slug).IsEqualTo(state.Slug);
-                    using var get = ProjectOperations.GetEnvironmentBySlug(root.Organization, project, state.Slug);
+                    using var get = ProjectOperations.GetEnvironmentBySlug(organizationId: root.Organization, projectId: project, state.Slug);
                     var fetched = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
                     await Assert.That(fetched.IsSuccess).IsTrue(); await Assert.That(fetched.Value.Id).IsEqualTo(state.Target);
                     await Assert.That(fetched.Value.Name).IsEqualTo(state.Name); await Assert.That(fetched.Value.Slug).IsEqualTo(state.Slug);

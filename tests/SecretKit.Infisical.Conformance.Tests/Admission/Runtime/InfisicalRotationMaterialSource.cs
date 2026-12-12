@@ -55,7 +55,7 @@ internal sealed class InfisicalRotationMaterialSource(InfisicalLifecycleObserver
         {
             Write(writer, "arm", arm);
             if (status is { } failureCategory) Write(writer, "status", failureCategory);
-                else writer.WriteNull("status");
+            else writer.WriteNull("status");
         }, token);
 
     public async ValueTask<RotationMaterialRecovery> RecoverAsync(RotationMaterialRoot root, CancellationToken token)

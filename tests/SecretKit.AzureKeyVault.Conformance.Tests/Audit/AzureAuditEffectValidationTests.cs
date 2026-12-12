@@ -10,7 +10,7 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 public sealed class AzureAuditEffectValidationTests
 {
     private const string Trigger = "selected-trigger";
-    private static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Start = new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
 
     [Test]
     [Arguments("complete", false)]
@@ -80,7 +80,7 @@ public sealed class AzureAuditEffectValidationTests
     [Arguments("row-limit")]
     public async Task BoundedSubsetStillRequiresSelectedTriggerWitness(string mode)
     {
-        AuditQuery query = Query(mode, false);
+        AuditQuery query = Query(mode, workspace: false);
         AuditQueryResult result = await ParseAsync(query, mode, [AuditOperation.SecretList, AuditOperation.SecretSet]);
         await Assert.That(() => AuditDiagnosticsEffects.MatchEvents(result, query,
         [
@@ -93,7 +93,7 @@ public sealed class AzureAuditEffectValidationTests
     [Test]
     public async Task CompleteResultCannotOmitIndependentOccurrence()
     {
-        AuditQuery query = Query("complete", false);
+        AuditQuery query = Query("complete", workspace: false);
         AuditQueryResult result = await ParseAsync(query, "complete", [AuditOperation.SecretGet]);
         await Assert.That(() => AuditDiagnosticsEffects.MatchEvents(result, query,
         [
@@ -136,7 +136,7 @@ public sealed class AzureAuditEffectValidationTests
 
     private static AuditQuery Query(string mode, bool workspace) =>
         new(new(new(new(Guid.Parse("11111111-1111-1111-1111-111111111111")), "owned-group"), "owned-vault"),
-            Start, Start.AddHours(1), mode == "row-limit" ? 2 : 10,
+            Start, end: Start.AddHours(1), mode == "row-limit" ? 2 : 10,
             workspaceId: workspace ? Guid.Parse("22222222-2222-2222-2222-222222222222") : null);
 
     private static AuditDiagnosticsEffects.MeasuredEvent Measured(AuditQuery query, AuditOperation operation, string trigger) =>
@@ -185,7 +185,7 @@ public sealed class AzureAuditEffectValidationTests
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             expire = () => callback(state);
-            return System.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            return System.CreateTimer(callback, state, dueTime: Timeout.InfiniteTimeSpan, period: Timeout.InfiniteTimeSpan);
         }
 
         internal void Expire() => (expire ?? throw new InvalidOperationException("No query deadline was armed"))();

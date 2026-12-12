@@ -14,12 +14,12 @@ public sealed class InfisicalSqlRotationOwnerTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new Uri("https://sql-owner.invalid/owned/"), "fixture-token", "sql-owner", 30);
+        new(new Uri("https://sql-owner.invalid/owned/"), Token: "fixture-token", Identity: "sql-owner", 30);
 
     private static ValidationPoliciesEffects.RotationValidationInput Input(InfisicalRotationProfile profile) =>
-        new("original-organization", "borrowed-connection", "database.invalid",
+        new(OrganizationId: "original-organization", ConnectionId: "borrowed-connection", Host: "database.invalid",
             profile == InfisicalRotationProfile.MysqlCredentials ? 3306 : 1433,
-            "original-database", 60, ["select"], ["write"], profile);
+            "original-database", 60, AllowedActions: ["select"], DeniedActions: ["write"], profile);
 
     private static InfisicalRotationValidationAccounts Factory(SqlService service) =>
         new(new InfisicalLifecycleObservers(Settings, service), service);
@@ -71,7 +71,7 @@ public sealed class InfisicalSqlRotationOwnerTests
 
     private static bool SameTarget(JsonObject left, JsonObject right) =>
         new[] { "ownershipNonce", "organizationId", "projectId", "connectionId", "coordinate", "username1", "username2" }
-            .All(field => JsonNode.DeepEquals(left[field], right[field]));
+            .All(field => JsonNode.DeepEquals(node1: left[field], node2: right[field]));
 
     // Owner transport and catalog share a database, not a response factory. Each
     // principal table evolves separately from the nonce ownership ledger.
@@ -95,9 +95,9 @@ public sealed class InfisicalSqlRotationOwnerTests
         {
             ["existing-role"] = "foreign-nonce"
         };
-        internal MysqlRotationAccountFacts ForeignMysql { get; } = new("existing-role", "private-host", "foreign-plugin");
-        internal MssqlRotationLoginFacts ForeignLogin { get; } = new("existing-role", [91], "WINDOWS_LOGIN", true, true, false);
-        internal MssqlRotationUserFacts ForeignUser { get; } = new("existing-role", [92], "WINDOWS_USER", "WINDOWS");
+        internal MysqlRotationAccountFacts ForeignMysql { get; } = new(Username: "existing-role", Host: "private-host", AuthenticationPlugin: "foreign-plugin");
+        internal MssqlRotationLoginFacts ForeignLogin { get; } = new("existing-role", [91], "WINDOWS_LOGIN", IsPolicyChecked: true, IsExpirationChecked: true, IsDisabled: false);
+        internal MssqlRotationUserFacts ForeignUser { get; } = new("existing-role", [92], TypeDescription: "WINDOWS_USER", AuthenticationTypeDescription: "WINDOWS");
         internal List<MysqlRotationAccountFacts> MysqlRows { get; } = [];
         internal List<MssqlRotationLoginFacts> Logins { get; } = [];
         internal List<MssqlRotationUserFacts> Users { get; } = [];
@@ -123,7 +123,7 @@ public sealed class InfisicalSqlRotationOwnerTests
         public override string ToString() => "[SqlOwnerService]";
 
         internal static MysqlPasswordPolicyFacts WeakPolicy() =>
-            new(true, ["validate_password"], [], 0, 8, false, 1, 1, 1, "", null);
+            new(IsComplete: true, ActiveValidationPlugins: ["validate_password"], InstalledValidationComponents: [], Policy: 0, MinimumLength: 8, CheckUserName: false, MixedCaseCount: 1, NumberCount: 1, SpecialCharCount: 1, "", null);
 
         public async ValueTask<RotationIdentityCatalogFacts> InspectIdentityCatalogAsync(
             RotationBackendCoordinate coordinate, IReadOnlyList<string> usernames, CancellationToken token)
@@ -131,7 +131,7 @@ public sealed class InfisicalSqlRotationOwnerTests
             token.ThrowIfCancellationRequested();
             await Assert.That(coordinate.Profile).IsEqualTo(Profile);
             await Assert.That(coordinate).IsEqualTo(new RotationBackendCoordinate(Profile,
-                Input(Profile).Host, Input(Profile).Port, Input(Profile).Database, usernames[0]));
+                Input(Profile).Host, Input(Profile).Port, Input(Profile).Database, Account: usernames[0]));
             if (Coordinate is null)
             {
                 Coordinate = coordinate;
@@ -164,7 +164,7 @@ public sealed class InfisicalSqlRotationOwnerTests
                     ? new(Input(Profile).Database, allHostsComplete,
                         MysqlRows.Where(row => usernames.Contains(row.Username)).ToArray(), Policy) : null,
                 Profile == InfisicalRotationProfile.MssqlCredentials
-                    ? new(Input(Profile).Database, serverComplete, databaseComplete,
+                    ? new(Input(Profile).Database, ServerPrincipalsComplete: serverComplete, DatabasePrincipalsComplete: databaseComplete,
                         Logins.Where(row => usernames.Contains(row.Name)).ToArray(),
                         Users.Where(row => usernames.Contains(row.Name)).ToArray()) : null);
             Observations.Add(facts);
@@ -182,22 +182,22 @@ public sealed class InfisicalSqlRotationOwnerTests
             if (InitialPolicy is { } supplied) Policy = supplied;
             switch (BeforeFault)
             {
-                case "other-host": MysqlRows.Add(new(Names[0], "other-host", "caching_sha2_password")); break;
+                case "other-host": MysqlRows.Add(new(Username: Names[0], Host: "other-host", AuthenticationPlugin: "caching_sha2_password")); break;
                 case "strong-policy": Policy = Policy with { Policy = 2 }; break;
                 case "unknown-policy": Policy.ActiveValidationPlugins[0] = "unknown-validator"; break;
                 case "incomplete-policy": Policy = Policy with { IsComplete = false }; break;
                 case "incomplete-hosts": allHostsComplete = false; break;
-                case "server-sql": Logins.Add(new(Names[0], [40], "SQL_LOGIN", false, false, false)); break;
-                case "server-windows": Logins.Add(new(Names[0], [40], "WINDOWS_LOGIN", null, null, false)); break;
-                case "database-sql": Users.Add(new(Names[0], [41], "SQL_USER", "INSTANCE")); break;
-                case "database-external": Users.Add(new(Names[0], [41], "EXTERNAL_USER", "EXTERNAL")); break;
+                case "server-sql": Logins.Add(new(Names[0], [40], "SQL_LOGIN", IsPolicyChecked: false, IsExpirationChecked: false, IsDisabled: false)); break;
+                case "server-windows": Logins.Add(new(Names[0], [40], "WINDOWS_LOGIN", IsPolicyChecked: null, IsExpirationChecked: null, IsDisabled: false)); break;
+                case "database-sql": Users.Add(new(Names[0], [41], TypeDescription: "SQL_USER", AuthenticationTypeDescription: "INSTANCE")); break;
+                case "database-external": Users.Add(new(Names[0], [41], TypeDescription: "EXTERNAL_USER", AuthenticationTypeDescription: "EXTERNAL")); break;
                 case "incomplete-server": serverComplete = false; break;
                 case "incomplete-database": databaseComplete = false; break;
             }
             if (BeforeFault is "other-host" or "server-sql" or "server-windows" or "database-sql" or "database-external")
-                Owners.Add(Names[0], "collision-owner");
+                Owners.Add(key: Names[0], value: "collision-owner");
             if (Drift is "post-mutable-component" or "final-mutable-component")
-                Policy = new(true, [], ["file://component_validate_password"], 0, 8, false, 1, 1, 1, "", 0);
+                Policy = new(IsComplete: true, ActiveValidationPlugins: [], InstalledValidationComponents: ["file://component_validate_password"], Policy: 0, MinimumLength: 8, CheckUserName: false, MixedCaseCount: 1, NumberCount: 1, SpecialCharCount: 1, "", 0);
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -207,7 +207,7 @@ public sealed class InfisicalSqlRotationOwnerTests
             await Assert.That(request.Headers.Authorization!.Parameter).IsEqualTo(Settings.Token);
             var body = JsonNode.Parse(await request.Content!.ReadAsByteArrayAsync(token))!.AsObject();
             await Assert.That(body["schemaVersion"]!.GetValue<int>()).IsEqualTo(1);
-            await Assert.That(Regex.IsMatch(body["nonce"]!.GetValue<string>(), "^[0-9a-f]{32}$")).IsTrue();
+            await Assert.That(Regex.IsMatch(input: body["nonce"]!.GetValue<string>(), pattern: "^[0-9a-f]{32}$")).IsTrue();
             await Assert.That(body["organizationId"]!.GetValue<string>()).IsEqualTo(Input(Profile).OrganizationId);
             await Assert.That(body["projectId"]!.GetValue<string>()).IsEqualTo("original-project");
             await Assert.That(body["connectionId"]!.GetValue<string>()).IsEqualTo(Input(Profile).ConnectionId);
@@ -215,7 +215,7 @@ public sealed class InfisicalSqlRotationOwnerTests
             await Assert.That(body["username1"]!.GetValue<string>()).IsEqualTo(Names[0]);
             await Assert.That(body["username2"]!.GetValue<string>()).IsEqualTo(Names[1]);
             string ownership = body["ownershipNonce"]!.GetValue<string>();
-            await Assert.That(Regex.IsMatch(ownership, "^[0-9a-f]{32}$")).IsTrue();
+            await Assert.That(Regex.IsMatch(input: ownership, pattern: "^[0-9a-f]{32}$")).IsTrue();
             await Assert.That(Names[0]).IsEqualTo("sk_rv_" + ownership[..16] + "_a");
             await Assert.That(Names[1]).IsEqualTo("sk_rv_" + ownership[..16] + "_b");
             switch (request.RequestUri.AbsolutePath)
@@ -257,21 +257,21 @@ public sealed class InfisicalSqlRotationOwnerTests
 
         private void Commit(string nonce)
         {
-            foreach (string name in Names) Owners.Add(name, nonce);
+            foreach (string name in Names) Owners.Add(key: name, value: nonce);
             if (Profile == InfisicalRotationProfile.MysqlCredentials)
             {
-                MysqlRows.Add(new(Names[0], "%", "caching_sha2_password"));
-                MysqlRows.Add(new(Names[1], "%", "mysql_native_password"));
+                MysqlRows.Add(new(Username: Names[0], Host: "%", AuthenticationPlugin: "caching_sha2_password"));
+                MysqlRows.Add(new(Username: Names[1], Host: "%", AuthenticationPlugin: "mysql_native_password"));
                 if (PrincipalFault == "wrong-host") MysqlRows[^2] = MysqlRows[^2] with { Host = "localhost" };
                 if (PrincipalFault == "wrong-plugin") MysqlRows[^1] = MysqlRows[^1] with { AuthenticationPlugin = "auth_socket" };
             }
             else
             {
-                Logins.Add(new(Names[0], [1, 2, 3], "SQL_LOGIN", false, false, false));
-                Logins.Add(new(Names[1], [4, 5, 6], "SQL_LOGIN", false, false, false));
+                Logins.Add(new(Names[0], [1, 2, 3], "SQL_LOGIN", IsPolicyChecked: false, IsExpirationChecked: false, IsDisabled: false));
+                Logins.Add(new(Names[1], [4, 5, 6], "SQL_LOGIN", IsPolicyChecked: false, IsExpirationChecked: false, IsDisabled: false));
                 // Database SIDs are separately allocated, never copied by reference.
-                Users.Add(new(Names[0], [1, 2, 3], "SQL_USER", "INSTANCE"));
-                Users.Add(new(Names[1], [4, 5, 6], "SQL_USER", "INSTANCE"));
+                Users.Add(new(Names[0], [1, 2, 3], TypeDescription: "SQL_USER", AuthenticationTypeDescription: "INSTANCE"));
+                Users.Add(new(Names[1], [4, 5, 6], TypeDescription: "SQL_USER", AuthenticationTypeDescription: "INSTANCE"));
                 switch (PrincipalFault)
                 {
                     case "login-type": Logins[^2] = Logins[^2] with { TypeDescription = "WINDOWS_LOGIN" }; break;
@@ -308,7 +308,7 @@ public sealed class InfisicalSqlRotationOwnerTests
         {
             foreach (string name in Names)
             {
-                if (!Owners.TryGetValue(name, out string? owner) || owner != nonce) continue;
+                if (!Owners.TryGetValue(key: name, value: out string? owner) || owner != nonce) continue;
                 Owners.Remove(name);
                 MysqlRows.RemoveAll(row => row.Username == name);
                 if (CleanupFault != "surviving-server") Logins.RemoveAll(row => row.Name == name);
@@ -340,11 +340,11 @@ public sealed class InfisicalSqlRotationOwnerTests
         private JsonObject Inventory(JsonObject body)
         {
             string nonce = body["ownershipNonce"]!.GetValue<string>();
-            string[] owned = Names.Where(name => Owners.TryGetValue(name, out string? value) && value == nonce).ToArray();
+            string[] owned = Names.Where(name => Owners.TryGetValue(key: name, value: out string? value) && value == nonce).ToArray();
             // Ack-only lies in the owner channel, but cannot erase any table rows.
             if (CleanupFault == "ack-only" && Release is not null) owned = [];
-            var facts = new InfisicalRotationValidationAccounts.Facts(nonce, Input(Profile).OrganizationId,
-                "original-project", Input(Profile).ConnectionId, Coordinate!, owned, [], owned.Length, ConnectionRetained);
+            var facts = new InfisicalRotationValidationAccounts.Facts(OwnershipNonce: nonce, Input(Profile).OrganizationId,
+                ProjectId: "original-project", Input(Profile).ConnectionId, Coordinate!, OwnedUsernames: owned, UnownedUsernames: [], owned.Length, ConnectionRetained);
             return new()
             {
                 ["schemaVersion"] = 1,
@@ -776,8 +776,8 @@ public sealed class InfisicalSqlRotationOwnerTests
     [Arguments("changed-percent", true)]
     public async Task MissingApplicableMysqlSettingIsUnavailableNotMeasuredStrongPolicy(string setting, bool component)
     {
-        var policy = new MysqlPasswordPolicyFacts(true, component ? [] : ["validate_password"],
-            component ? ["file://component_validate_password"] : [], 0, 8, false, 1, 1, 1, "", component ? 0 : null);
+        var policy = new MysqlPasswordPolicyFacts(IsComplete: true, ActiveValidationPlugins: component ? [] : ["validate_password"],
+            InstalledValidationComponents: component ? ["file://component_validate_password"] : [], Policy: 0, MinimumLength: 8, CheckUserName: false, MixedCaseCount: 1, NumberCount: 1, SpecialCharCount: 1, "", component ? 0 : null);
         policy = setting switch
         {
             "policy" => policy with { Policy = null },
@@ -825,7 +825,7 @@ public sealed class InfisicalSqlRotationOwnerTests
     {
         using var service = new SqlService(InfisicalRotationProfile.MysqlCredentials)
         {
-            InitialPolicy = new(true, ["validate_password"], [], level, 8, false, 1, 1, 1, "", null)
+            InitialPolicy = new(IsComplete: true, ActiveValidationPlugins: ["validate_password"], InstalledValidationComponents: [], Policy: level, MinimumLength: 8, CheckUserName: false, MixedCaseCount: 1, NumberCount: 1, SpecialCharCount: 1, "", null)
         };
         string? reason = await Failure(async () =>
             await Factory(service).CreateAsync("original-project", Input(service.Profile), CancellationToken.None));

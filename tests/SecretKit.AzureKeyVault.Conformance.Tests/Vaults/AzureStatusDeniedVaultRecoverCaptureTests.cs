@@ -10,7 +10,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(true)]
     public async Task StatusDeniedVaultRecoverThrowingRetentionHookStillJoinsActualTask(bool status)
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority", statusDeniedVaultRecover: true);
+        using var f = new Fixture(name: "RecoverVault", boundary: "denied-authority", statusDeniedVaultRecover: true);
         if (status)
         {
             await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
@@ -45,11 +45,11 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusDeniedVaultRecoverGenericCaptureCannotGrantQualifiedMembership()
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority");
+        using var f = new Fixture(name: "RecoverVault", boundary: "denied-authority");
         string body = f.Backend.StartBody;
         f.AsyncStart();
         f.Backend.StartStatus = 201;
-        f.Backend.StartBody = body.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        f.Backend.StartBody = body.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         f.Backend.StatusStatus = 403;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
         Task? start = null, check = null;
@@ -68,7 +68,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(403)]
     public async Task StatusDeniedVaultRecoverOwnsOriginalStartAndDeniedTask(int denied)
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority", statusDeniedVaultRecover: true);
+        using var f = new Fixture(name: "RecoverVault", boundary: "denied-authority", statusDeniedVaultRecover: true);
         f.Backend.StatusStatus = denied;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
         Task? start = null, check = null;
@@ -107,13 +107,13 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusDeniedVaultRecoverRequiresOriginalQualified201(string fault)
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority", statusDeniedVaultRecover: true);
+        using var f = new Fixture(name: "RecoverVault", boundary: "denied-authority", statusDeniedVaultRecover: true);
         if (fault == "synchronous") f.Backend.StartStatus = 200;
         if (fault == "202") f.Backend.StartStatus = 202;
         if (fault == "empty") f.Backend.StartBody = "";
         if (fault == "malformed") f.Backend.StartBody = "{";
         if (fault == "invalid-mode") f.Backend.StartBody =
-            f.Backend.StartBody.Replace("\"createMode\":\"recover\"", "\"createMode\":\"invalid\"", StringComparison.Ordinal);
+            f.Backend.StartBody.Replace(oldValue: "\"createMode\":\"recover\"", newValue: "\"createMode\":\"invalid\"", StringComparison.Ordinal);
         if (fault == "missing-target") f.Backend.Targets.Clear();
         if (fault == "contradictory-target")
             f.Backend.Targets[1] = ("Azure-AsyncOperation", "https://foreign.example/status");
@@ -141,7 +141,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusDeniedVaultRecoverUnqualifiedPollCannotMintDenial(string fault)
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority", statusDeniedVaultRecover: true);
+        using var f = new Fixture(name: "RecoverVault", boundary: "denied-authority", statusDeniedVaultRecover: true);
         Task? start = null, check = null;
         await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         f.Backend.StatusStatus = fault == "success" ? 200 : 403;

@@ -90,11 +90,11 @@ internal sealed class InfisicalWorkspacePermissionWriter : IDisposable
     private long sequence;
     internal WorkspacePermissionPin Pin { get; }
     internal InfisicalWorkspacePermissionWriter(WorkspacePermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "role-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "role-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal WorkspacePermissionSigned<T> Sign<T>(WorkspacePermissionRoot root, WorkspacePermissionStep step, T value)
     {
         var payload = new WorkspacePermissionPayload<T>(new(WorkspacePermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, WorkspacePermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: WorkspacePermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = WorkspacePermissionContract.Bytes(payload);
         try
         {

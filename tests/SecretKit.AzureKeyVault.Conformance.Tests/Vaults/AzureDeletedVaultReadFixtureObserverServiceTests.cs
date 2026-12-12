@@ -169,7 +169,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var client = new VaultAdministration(new Credential("selected-arm"), f.Source.SelectedTransport);
         await Assert.That(async () => await f.Source.RunGetDeletedVaultAsync(f.Native.Selector, client,
-            new(new(Subscription), "eastus", "foreign-deleted-vault"), default)).Throws<InvalidOperationException>();
+            new(new(Subscription), location: "eastus", vaultName: "foreign-deleted-vault"), default)).Throws<InvalidOperationException>();
         await Assert.That((await f.Start(lease)).IsSuccess).IsTrue();
         await Assert.That(f.SelectedGets).IsEqualTo(1);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
@@ -272,7 +272,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             bool inventory = false, CollectionLimits? limits = null)
         {
             Inventory = inventory;
-            OriginalLimits = limits ?? new(2, 32, TimeSpan.FromSeconds(20));
+            OriginalLimits = limits ?? new(maximumPages: 2, maximumItems: 32, TimeSpan.FromSeconds(20));
             Native.Selector = Native.Selector with
             {
                 Operation = Effects.Members.Single(m => m.Operation.EndsWith(inventory ?
@@ -288,11 +288,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 return inventory ? new DeletedListSdk(transport, this, role) : transport;
             }
             TokenCredential CredentialFor(string role) => inventory ? new DeletedListCredential(this, role) : new Credential(role);
-            provisioner = new(Native.Journal, new(Subscription, "fixture-group", "eastus", Tenant, true, true), Native.Baseline,
-                new("setup-arm", CredentialFor("setup-arm"), Transport("setup-arm")),
-                new("setup-secret", CredentialFor("setup-secret"), Transport("setup-secret")),
-                new("read-arm", CredentialFor("read-arm"), Transport("read-arm")),
-                new("read-secret", CredentialFor("read-secret"), Transport("read-secret")),
+            provisioner = new(Native.Journal, new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Native.Baseline,
+                setupArm: new("setup-arm", CredentialFor("setup-arm"), Transport("setup-arm")),
+                setupSecret: new("setup-secret", CredentialFor("setup-secret"), Transport("setup-secret")),
+                readArm: new("read-arm", CredentialFor("read-arm"), Transport("read-arm")),
+                readSecret: new("read-secret", CredentialFor("read-secret"), Transport("read-secret")),
                 new(65536, TimeSpan.FromSeconds(20)));
             metadataTransport = Transport("read-deleted-metadata-arm");
             selectedTransport = Transport("selected-arm");
@@ -300,16 +300,16 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             Observer = ObserverFor(Source);
         }
 
-        internal ReadSource Reopen(TimeProvider? time = null) => new(Origin, Owner, "deleted-read-source", capability,
-            new(Subscription, "fixture-group", "eastus", Tenant, true, true), provisioner,
+        internal ReadSource Reopen(TimeProvider? time = null) => new(Origin, Owner, observerIdentity: "deleted-read-source", capability,
+            new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), provisioner,
             new("deleted-metadata", Inventory ? new DeletedListCredential(this, "read-deleted-metadata-arm") :
                 new DeletedMetadataCredential(this), metadataTransport), selectedTransport,
-            new(2, 32, 65536, 8192, TimeSpan.FromSeconds(20)),
-            new(65536, 65536, TimeSpan.FromSeconds(20)), time);
+            new(MaximumPages: 2, MaximumItems: 32, MaximumResponseBytes: 65536, MaximumRowBytes: 8192, TimeSpan.FromSeconds(20)),
+            new(MaximumRequestBytes: 65536, MaximumBodyBytes: 65536, TimeSpan.FromSeconds(20)), time);
         internal OwnedManagementObserver ObserverFor(ReadSource source) =>
             new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(source.DispatchAsync));
         internal Effects.Prepare PrepareRequest() => new(Native.Selector, Subscription, "fixture-group",
-            Native.Baseline, [new(Tenant, Principal, [SecretPermission.Get], null)], Guid.Empty);
+            Native.Baseline, [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null)], Guid.Empty);
         internal async Task<Effects.Lease> PrepareAndBaseline()
         {
             var lease = await PrepareAndArm();
@@ -328,7 +328,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal Task<SecretOutcome<DeletedVaultObservation>> Start(Effects.Lease lease) =>
             Source.RunGetDeletedVaultAsync(Native.Selector,
                 new VaultAdministration(new DeletedReadCredential(this), new DeletedReadSdk(Source.SelectedTransport, this)),
-                new(new(Subscription), "eastus", lease.VaultName), default).AsTask();
+                new(new(Subscription), location: "eastus", lease.VaultName), default).AsTask();
         internal VaultAdministration ListClient(bool bypass = false) => new(new DeletedListCredential(this, "selected-arm"),
             new DeletedListSdk(bypass ? selectedTransport : Source.SelectedTransport, this, "selected-original"));
         internal Task<ManagementInventory<DeletedVaultObservation>> StartList(SubscriptionScope? scope = null) =>
@@ -353,15 +353,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new Effects.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-arm"), Arm("denied-arm"), Arm("observer-arm")),
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-arm"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
                         Subscription, "fixture-group", Native.Baseline, PrepareRequest().IntendedPolicies,
                         Guid.Empty, OriginalLimits.MaximumPages, OriginalLimits.MaximumItems, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = Effects.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             Effects.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
@@ -408,7 +414,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             }
             string barrierRole = role == "read-arm" && path.Contains("/deletedVaults/", StringComparison.Ordinal)
                 ? "deleted-parent-arm" : role;
-            await Block(barrierRole, "transport");
+            await Block(role: barrierRole, stage: "transport");
             if (Inventory && path == ListRoute && request.Method == HttpMethod.Get)
             {
                 string? fault = role == "selected-arm" ?
@@ -418,8 +424,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 string id = $"/subscriptions/{Subscription:D}/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/{Native.Wire.VaultName}";
                 var row = DeletedData(id);
                 if (fault == "id") row["id"] = id + "-foreign";
-                if (fault == "case-id") row["id"] = id.Replace("/deletedVaults/", "/deletedvaults/", StringComparison.Ordinal);
-                if (fault == "location-id") row["id"] = id.Replace("/eastus/", "/westus/", StringComparison.Ordinal);
+                if (fault == "case-id") row["id"] = id.Replace(oldValue: "/deletedVaults/", newValue: "/deletedvaults/", StringComparison.Ordinal);
+                if (fault == "location-id") row["id"] = id.Replace(oldValue: "/eastus/", newValue: "/westus/", StringComparison.Ordinal);
                 if (fault == "name") row["name"] = "foreign";
                 if (fault == "type") row["type"] = "Microsoft.KeyVault/vaults";
                 if (fault == "missing-id") row.Remove("id");
@@ -427,7 +433,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 var p = row["properties"]!;
                 if (fault == "vault") p["vaultId"] = Native.Wire.VaultId + "-foreign";
                 if (fault == "group") p["vaultId"] = Native.Wire.VaultId.Replace(
-                    "/resourceGroups/fixture-group/", "/resourceGroups/foreign-group/", StringComparison.Ordinal);
+                    oldValue: "/resourceGroups/fixture-group/", newValue: "/resourceGroups/foreign-group/", StringComparison.Ordinal);
                 if (fault == "owner") p["tags"]!["secretkit-fixture"] = "foreign";
                 if (fault == "extra-tag") p["tags"]!["extra"] = "value";
                 if (fault == "location") p["location"] = "westus";
@@ -531,7 +537,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var response = new HttpResponseMessage((HttpStatusCode)status)
             { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            response.Headers.Add("x-ms-request-id", "controlled-deleted-read");
+            response.Headers.Add(name: "x-ms-request-id", value: "controlled-deleted-read");
             return response;
         }
         public async ValueTask DisposeAsync()
@@ -555,7 +561,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            await fixture.Block(role, "body");
+            await fixture.Block(role, stage: "body");
             return await base.ReadAsync(buffer, cancellationToken);
         }
     }
@@ -566,7 +572,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
         {
             fixture.CurrentRequests.TryGetValue(role, out var request);
-            await fixture.Block(fixture.Role(role, request), "credential");
+            await fixture.Block(role: fixture.Role(role, request), stage: "credential");
             cancellationToken.ThrowIfCancellationRequested();
             return new(role, DateTimeOffset.MaxValue);
         }
@@ -584,7 +590,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             await inner.ProcessAsync(message);
             if (message.Request.Headers.Contains("Authorization"))
-                await fixture.Block(fixture.Role(role, message.Request), "sdk");
+                await fixture.Block(role: fixture.Role(role, message.Request), stage: "sdk");
         }
     }
     private sealed class DeletedMetadataCredential(DeletedReadFixture fixture) : TokenCredential

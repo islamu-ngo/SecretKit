@@ -20,10 +20,16 @@ public sealed class InfisicalTemplatePrincipalGateTests
         using var env = fixture.Environment();
         const string execute = "i.management.ManagementClient.ExecuteAsync";
         var d = generic ?
-            new NativeCaseDefinition(new("Infisical", execute, "factory." + TemplatePrincipalContract.Update,
-                "local", "independent-effect"), InfisicalGovernanceFamilies.Bindings[execute].Member) :
-            InfisicalTemplatePrincipalCalibrationTests.Definition(TemplatePrincipalContract.Update,
-                "ProjectTemplateConfiguration.users.value", "independent-effect");
+            new NativeCaseDefinition(new()
+            {
+                Provider = "Infisical",
+                Operation = execute,
+                Variant = "factory." + TemplatePrincipalContract.Update,
+                Scope = "local",
+                Case = "independent-effect"
+            }, InfisicalGovernanceFamilies.Bindings[execute].Member) :
+            InfisicalTemplatePrincipalCalibrationTests.Definition(operation: TemplatePrincipalContract.Update,
+                variant: "ProjectTemplateConfiguration.users.value", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         var source = fixture.Source.CreateClient();
         if (generic)
@@ -75,7 +81,14 @@ public sealed class InfisicalTemplatePrincipalGateTests
         await using var fixture = new InfisicalTemplatePrincipalFixture();
         using var env = fixture.Environment();
         const string execute = "i.management.ManagementClient.ExecuteAsync";
-        var d = new NativeCaseDefinition(new("Infisical", execute, label, "local", boundary),
+        var d = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = execute,
+            Variant = label,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[execute].Member);
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, env, [d],

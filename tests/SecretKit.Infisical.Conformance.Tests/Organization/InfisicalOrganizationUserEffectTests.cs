@@ -58,7 +58,7 @@ public sealed class InfisicalOrganizationUserEffectTests
     {
         await using var provider = new InfisicalOrganizationUserFixture(fault);
         var definition = InfisicalOrganizationUserCalibrationTests.Definition(
-            OrganizationUserContract.Prefix + "UpdateOrganizationMembership", "role.value", "independent-effect");
+            operation: OrganizationUserContract.Prefix + "UpdateOrganizationMembership", variant: "role.value", boundary: "independent-effect");
         var result = await RunAsync(provider, definition);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
@@ -76,8 +76,8 @@ public sealed class InfisicalOrganizationUserEffectTests
         string fault, bool passed, string reason)
     {
         await using var provider = new InfisicalOrganizationUserFixture(fault);
-        var definition = InfisicalOrganizationUserCalibrationTests.Definition(OrganizationUserContract.Batch,
-            "input.organizationId-membershipIds", "lost-response-no-replay");
+        var definition = InfisicalOrganizationUserCalibrationTests.Definition(operation: OrganizationUserContract.Batch,
+            variant: "input.organizationId-membershipIds", boundary: "lost-response-no-replay");
         var result = await RunAsync(provider, definition);
         await Assert.That(result.Passed).IsEqualTo(passed).Because(result.ReasonCode);
         await Assert.That(result.ReasonCode).IsEqualTo(reason);

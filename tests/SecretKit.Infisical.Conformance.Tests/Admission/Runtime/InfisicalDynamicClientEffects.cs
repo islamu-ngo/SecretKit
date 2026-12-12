@@ -420,11 +420,10 @@ internal static class InfisicalDynamicClientEffects
                                 variant == "defaultTtl.omitted" ? null : new(TimeSpan.FromSeconds(input.DefaultSeconds + 1)),
                                 variant is "maximumTtl.omitted" or "maximumTtl.null" ? null :
                                     new(TimeSpan.FromSeconds(input.MaximumSeconds)),
-                                clearMaximumTtl: variant == "maximumTtl.null",
                                 inputs: variant == "inputs.omitted" ? null : profile,
                                 newName: renamedName,
                                 options: Options(input, variant),
-                                clearUsernameTemplate: variant == "usernameTemplate.null"), receipt, cancellation.Token);
+                                clear: new() { MaximumTtl = variant == "maximumTtl.null", UsernameTemplate = variant == "usernameTemplate.null" }), receipt, cancellation.Token);
                         status = updated.Error?.Category;
                         if (updated.IsSuccess) definition = updated.Value;
                         break;
@@ -899,7 +898,7 @@ internal static class InfisicalDynamicClientEffects
             },
             variant == "gatewayId.value" ? input.GatewayId : null,
             variant == "gatewayPoolId.value" ? input.GatewayPoolId : null,
-            requirements, clearGatewayId: variant == "gatewayId.null", clearGatewayPoolId: variant == "gatewayPoolId.null");
+            requirements, clear: new() { GatewayId = variant == "gatewayId.null", GatewayPoolId = variant == "gatewayPoolId.null" });
     }
 
     private static NativeDynamicDefinitionOptions? Options(DynamicInput input, string variant) =>

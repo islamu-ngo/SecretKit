@@ -72,11 +72,11 @@ public sealed class InfisicalGatewayPermissionSourceTests
         using var capability = SecretMaterial.FromText("gateway-capability"); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         GatewayPermissionTrial? retained = null;
         var trial = await GatewayPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
+        await trial.BeginAsync(after: false, deadline.Token);
         var row = trial.Rows(false).Single(r => r.Action == GatewayPermissionAction.Edit);
         var actor = trial.Issued.Actors[0]; using var tokens = new MemberPermissionTokens(actor.Credential);
-        using var auth = GatewayAuthenticationInput.Aws("222222222222", "arn:aws:iam::222222222222:role/closed-witness-v2");
-        using var request = GatewayAdministrationOperations.Update(root.Organization, trial.Issued.Id(row.Target), new(row.Name + "-edited", auth));
+        using var auth = GatewayAuthenticationInput.Aws(allowedAccountIds: "222222222222", allowedPrincipalArns: "arn:aws:iam::222222222222:role/closed-witness-v2");
+        using var request = GatewayAdministrationOperations.Update(organizationId: root.Organization, gatewayId: trial.Issued.Id(row.Target), new(row.Name + "-edited", auth));
         var client = env.CreateManagementClient(); var authority = new ManagementAuthority(client.Authority, tokens, root.Organization);
         var receipt = client.CreateReceipt(request); Task entered = provider.DispatchEntered.Task, closing = provider.CloseEntered.Task;
         var execution = client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token).AsTask();

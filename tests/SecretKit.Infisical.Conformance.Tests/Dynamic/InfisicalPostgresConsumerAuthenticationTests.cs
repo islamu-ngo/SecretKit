@@ -10,7 +10,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 public sealed class InfisicalPostgresConsumerAuthenticationTests
 {
     private static readonly RotationBackendCoordinate Coordinate =
-        new(InfisicalRotationProfile.PostgresCredentials, "database.invalid", 5432, "owned", "anchor");
+        new(InfisicalRotationProfile.PostgresCredentials, "database.invalid", 5432, Database: "owned", Account: "anchor");
     private const string User1 = "First_user.$-1";
     private const string User2 = "second-user";
     private const string Password = " secret\"\\: #;= value ";
@@ -43,7 +43,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
     {
         using var stdout = new MemoryStream(output);
         using var stderr = new MemoryStream(Encoding.ASCII.GetBytes(error));
-        await consume(stdout, stderr, token);
+        await consume(arg1: stdout, arg2: stderr, token);
     }
 
     [Test]
@@ -87,7 +87,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
             await Assert.That(arguments.Any(a => a.Contains(user, StringComparison.Ordinal) || a.Contains(Password, StringComparison.Ordinal)) ||
                 environment.Values.Any(a => a.Contains(user, StringComparison.Ordinal) || a.Contains(Password, StringComparison.Ordinal)) ||
                 environment.ContainsKey("PGUSER") || environment.ContainsKey("PGPASSWORD")).IsFalse();
-            await Feed(consume, Output(user, user), token);
+            await Feed(consume, Output(session: user, current: user), token);
             return 0;
         }, new()
         {
@@ -156,7 +156,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
             if (fault == "read")
             {
                 using var broken = new BrokenReadStream();
-                await consume(broken, Stream.Null, token);
+                await consume(arg1: broken, arg2: Stream.Null, token);
                 return 0;
             }
             byte[] bytes = fault switch
@@ -188,14 +188,14 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
             if (fault == "late")
                 token.Register(() =>
                 {
-                    try { consume(Stream.Null, Stream.Null, token).GetAwaiter().GetResult(); }
+                    try { consume(arg1: Stream.Null, arg2: Stream.Null, token).GetAwaiter().GetResult(); }
                     catch (NativeCaseFailureException) { }
                 }, useSynchronizationContext: false);
             return fault is "refusal" or "exit" ? 2 : 0;
         }, new() { Allocate = size => { var bytes = new byte[size]; buffers.Add(bytes); return bytes; } });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That((home is null || !Directory.Exists(home)) && buffers.All(b => b.All(v => v == 0))).IsTrue();
     }
 
@@ -236,7 +236,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
             "oversize" => new string('x', 4097),
             _ => Password
         });
-        await Assert.That(await source.AuthenticateAsync(coordinate, user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
+        await Assert.That(await source.AuthenticateAsync(coordinate, username: user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(launched).IsFalse();
     }
 
@@ -306,7 +306,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(buffers.All(b => b.All(v => v == 0)) && characters.All(c => c.All(v => v == 0))).IsTrue();
     }
 
@@ -353,7 +353,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(buffers.All(b => b.All(v => v == 0)) && characters.All(c => c.All(v => v == 0)) &&
             erased.All(b => b.All(v => v == 0)) && (home is null || !Directory.Exists(home))).IsTrue();
     }
@@ -367,7 +367,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
     {
         string secret = kind switch
         {
-            "printable" => new string(Enumerable.Range(32, 95).Select(c => (char)c).ToArray()),
+            "printable" => new string(Enumerable.Range(start: 32, count: 95).Select(c => (char)c).ToArray()),
             "maximum" => new string('\\', 4096),
             _ => kind
         };
@@ -379,14 +379,14 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
         {
             string row = await File.ReadAllTextAsync(environment["PGPASSFILE"], token);
             await Assert.That(row).IsEqualTo("\\:\\:1:5432:owned:" + name + ":" +
-                secret.Replace("\\", "\\\\", StringComparison.Ordinal).Replace(":", "\\:", StringComparison.Ordinal) + "\n");
-            using var stdout = new ChunkedStream(Output(name, name));
-            await consume(stdout, Stream.Null, token);
+                secret.Replace(oldValue: "\\", newValue: "\\\\", StringComparison.Ordinal).Replace(oldValue: ":", newValue: "\\:", StringComparison.Ordinal) + "\n");
+            using var stdout = new ChunkedStream(Output(session: name, current: name));
+            await consume(arg1: stdout, arg2: Stream.Null, token);
             return 0;
         }, profile: profile);
         using var user = SecretMaterial.FromText(name);
         using var password = SecretMaterial.FromText(secret);
-        await Assert.That(await source.AuthenticateAsync(Coordinate with { Host = "::1" }, user, password, default))
+        await Assert.That(await source.AuthenticateAsync(Coordinate with { Host = "::1" }, username: user, password, default))
             .IsEqualTo(BackendAuthentication.Accepted);
     }
 
@@ -418,7 +418,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
         using var password = SecretMaterial.FromText(Password);
         try
         {
-            await Assert.That(async () => await source.AuthenticateAsync(Coordinate, user, password, cancellation.Token))
+            await Assert.That(async () => await source.AuthenticateAsync(Coordinate, username: user, password, cancellation.Token))
                 .Throws<NativeCaseFailureException>().WithMessage("cleanup-incomplete");
             await Assert.That(buffers.All(b => b.All(v => v == 0)) && characters.All(c => c.All(v => v == 0))).IsTrue();
             if (fault == "delete")
@@ -448,8 +448,8 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
         var source = Source(async (_, environment, consume, token) =>
         {
             path = environment["PGPASSFILE"];
-            using var output = new BarrierStream(Output(), entered, releaseReader);
-            reading = consume(output, Stream.Null, token);
+            using var output = new BarrierStream(Output(), entered, release: releaseReader);
+            reading = consume(arg1: output, arg2: Stream.Null, token);
             processEntered.SetResult();
             if (earlyReturn) return 0;
             await releaseProcess.Task;
@@ -458,7 +458,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, user, password, cancellation.Token).AsTask();
+        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, username: user, password, cancellation.Token).AsTask();
         try
         {
             await processEntered.Task.WaitAsync(Bound);
@@ -484,12 +484,12 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
             path = environment["PGPASSFILE"];
             using var stdout = new BrokenReadStream();
             using var stderr = new CancellationFaultStream(cancelled, release);
-            await consume(stdout, stderr, token);
+            await consume(arg1: stdout, arg2: stderr, token);
             return 0;
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, user, password, default).AsTask();
+        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, username: user, password, default).AsTask();
         try
         {
             await cancelled.Task.WaitAsync(Bound);
@@ -515,7 +515,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
         }, profile: profile);
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(async () => await source.AuthenticateAsync(Coordinate, user, password, default).AsTask().WaitAsync(Bound))
+        await Assert.That(async () => await source.AuthenticateAsync(Coordinate, username: user, password, default).AsTask().WaitAsync(Bound))
             .Throws<NativeCaseFailureException>().WithMessage("deadline-exceeded");
     }
 
@@ -526,20 +526,20 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
     public async Task ActualRunnerClearsAmbientAuthorityAndDrainsBothPipes(int exit, bool diagnostic)
     {
         string name = "SECRETKIT_POSTGRES_AMBIENT_" + Guid.NewGuid().ToString("N");
-        Environment.SetEnvironmentVariable(name, Password);
+        Environment.SetEnvironmentVariable(variable: name, value: Password);
         var source = Source((_, environment, consume, token) =>
             InfisicalPostgresConsumerAuthentication.RunProcessAsync(new Process { StartInfo = new("/bin/sh") },
                 ["-c", "test -z \"$" + name + "\" || exit 3; printf '" +
-                    Encoding.ASCII.GetString(Output()).Replace("\n", "\\n", StringComparison.Ordinal) +
+                    Encoding.ASCII.GetString(Output()).Replace(oldValue: "\n", newValue: "\\n", StringComparison.Ordinal) +
                     "'" + (diagnostic ? "; printf 'diagnostic' >&2" : "") + "; exit " + exit], environment, consume, token));
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
         try
         {
-            await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default))
+            await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default))
                 .IsEqualTo(diagnostic || exit != 0 ? BackendAuthentication.Unavailable : BackendAuthentication.Accepted);
         }
-        finally { Environment.SetEnvironmentVariable(name, null); }
+        finally { Environment.SetEnvironmentVariable(variable: name, null); }
     }
 
     [Test]
@@ -565,7 +565,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default).AsTask().WaitAsync(Bound))
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default).AsTask().WaitAsync(Bound))
             .IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(Directory.Exists(home)).IsFalse();
     }
@@ -591,14 +591,14 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
                         await stdout.ReadExactlyAsync(ready, childToken);
                         entered.SetResult();
                         await release.Task;
-                        await consume(stdout, stderr, childToken);
+                        await consume(arg1: stdout, arg2: stderr, childToken);
                     }
                     finally { Array.Clear(ready); }
                 }, token);
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, user, password, cancellation.Token).AsTask();
+        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, username: user, password, cancellation.Token).AsTask();
         try
         {
             await entered.Task.WaitAsync(Bound);
@@ -629,7 +629,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
             writes++;
             if (fault == "partial" && writes == 1)
             {
-                await base.WriteAsync(buffer[..Math.Min(7, buffer.Length)], cancellationToken);
+                await base.WriteAsync(buffer[..Math.Min(val1: 7, val2: buffer.Length)], cancellationToken);
                 throw new IOException(Password);
             }
             if (fault == "wipe" && writes > 1) throw new IOException(Password);
@@ -655,7 +655,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationTests
     private sealed class ChunkedStream(byte[] bytes) : MemoryStream(bytes)
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-            base.ReadAsync(buffer[..Math.Min(1, buffer.Length)], cancellationToken);
+            base.ReadAsync(buffer[..Math.Min(val1: 1, val2: buffer.Length)], cancellationToken);
     }
 
     private sealed class BarrierStream(byte[] bytes, TaskCompletionSource entered, TaskCompletionSource release) : MemoryStream(bytes)

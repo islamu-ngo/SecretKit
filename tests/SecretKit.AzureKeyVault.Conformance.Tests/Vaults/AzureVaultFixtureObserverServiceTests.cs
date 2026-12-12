@@ -337,12 +337,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new VaultServiceFixture(boundary);
         NativePrerequisiteResult[] prerequisites = [];
         var result = await f.RunOriginal(environment => prerequisites = environment.PrerequisiteResults(
-            [new("AzureKeyVault", "controlled", "selected-runtime-identity"),
-             new("AzureKeyVault", "controlled", "selected-administrative-identity"),
-             new("AzureKeyVault", "controlled", "scoped-administrative-rights"),
-             new("AzureKeyVault", "controlled", "azure-arm-public-cloud-rights"),
-             new("AzureKeyVault", "controlled", "intended-principal-permission-observer"),
-             new("AzureKeyVault", "controlled", "approved-sandbox-cleanup")]));
+            [new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "selected-runtime-identity"),
+             new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "selected-administrative-identity"),
+             new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "scoped-administrative-rights"),
+             new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "azure-arm-public-cloud-rights"),
+             new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "intended-principal-permission-observer"),
+             new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "approved-sandbox-cleanup")]));
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(f.PolicyWrites).IsEqualTo(boundary == "denied-authority" ? 0 : 1);
         await Assert.That(f.SelectedSends).IsEqualTo(1);
@@ -505,7 +505,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         if (fault == "unknown") json = json[..^1] + ",\"selectedResult\":\"success\"}";
         if (fault == "oversized") json = "{\"padding\":\"" + new string('x', 70000) + "\"}";
         using var request = new HttpRequestMessage(HttpMethod.Post, f.Origin + "vault/prepare");
-        request.Headers.Authorization = new("Bearer", fault == "capability" ? "foreign" : VaultServiceFixture.Capability);
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: fault == "capability" ? "foreign" : VaultServiceFixture.Capability);
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         using var response = await f.Source.DispatchAsync(request, default);
         await Assert.That(response.IsSuccessStatusCode).IsFalse();
@@ -606,7 +606,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var names = new SubjectAlternativeNameBuilder();
         names.AddIpAddress(IPAddress.Loopback);
         request.CertificateExtensions.Add(names.Build());
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+        using var certificate = request.CreateSelfSigned(notBefore: DateTimeOffset.UtcNow.AddMinutes(-1), notAfter: DateTimeOffset.UtcNow.AddHours(1));
         Service? service = null;
         await using var host = RoleFixtureObserverHost.Start(certificate, new(IPAddress.Loopback, 0),
             (message, token) => service!.DispatchAsync(message, token));
@@ -640,7 +640,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal readonly Service Source;
         internal readonly OwnedManagementObserver Observer;
         internal readonly Uri Origin;
-        internal readonly Effects.Policy Requested = new(Tenant, Principal, Enum.GetValues<SecretPermission>(), null);
+        internal readonly Effects.Policy Requested = new(TenantId: Tenant, PrincipalId: Principal, Enum.GetValues<SecretPermission>(), null);
         internal readonly Effects.Policy[] Policies;
         private readonly SecretMaterial capability = SecretMaterial.FromText(Capability);
         private readonly List<HttpClient> clients = [];
@@ -674,7 +674,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             }
             Policies = policyVariant == "policies.multiple"
                 ? [Requested with { ApplicationId = applications?[0] },
-                    new(Tenant, Guid.NewGuid(), Enum.GetValues<SecretPermission>(), applications?[1])]
+                    new(TenantId: Tenant, PrincipalId: Guid.NewGuid(), Enum.GetValues<SecretPermission>(), applications?[1])]
                 : [Requested];
             Requested = Policies[0];
             Origin = origin ?? new("https://vault-fixture.invalid/");
@@ -686,32 +686,32 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 var transport = new HttpClientTransport(client);
                 return role == "selected-arm" ? new VaultResponseTransport(transport, this) : transport;
             }
-            var scope = new Provisioner.HostScope(Subscription, "fixture-group", "eastus", Tenant, true, true);
+            var scope = new Provisioner.HostScope(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true);
             provisioner = new(Native.Journal, scope, Native.Baseline,
-                new("setup-arm", new Credential("setup-arm"), Transport("setup-arm")),
-                new("setup-secret", new Credential("setup-secret"), Transport("setup-secret")),
-                new("read-arm", new Credential("read-arm"), Transport("read-arm")),
-                new("read-secret", new Credential("read-secret"), Transport("read-secret")),
+                setupArm: new("setup-arm", new Credential("setup-arm"), Transport("setup-arm")),
+                setupSecret: new("setup-secret", new Credential("setup-secret"), Transport("setup-secret")),
+                readArm: new("read-arm", new Credential("read-arm"), Transport("read-arm")),
+                readSecret: new("read-secret", new Credential("read-secret"), Transport("read-secret")),
                 new(65536, TimeSpan.FromSeconds(20)));
             var metadata = new Collector(new("metadata", new Credential("read-arm"), Transport("read-arm")),
-                new(2, 32, 65536, 8192, TimeSpan.FromSeconds(20)));
+                new(MaximumPages: 2, MaximumItems: 32, MaximumResponseBytes: 65536, MaximumRowBytes: 8192, TimeSpan.FromSeconds(20)));
             windowSource = new(Native.Journal, provisioner, metadata,
                 Policies.Select((p, i) =>
                 {
                     string channel = i == 0 ? "intended-secret" : "intended-second-secret";
-                    return new Service.PrincipalSource(new(Tenant, p.PrincipalId, p.ApplicationId),
+                    return new Service.PrincipalSource(new(TenantId: Tenant, p.PrincipalId, p.ApplicationId),
                         new(channel, new VaultPrincipalCredential(new Credential(channel), this, i), Transport(channel)));
                 }).ToArray(),
-                new("denied", new Credential("denied-secret"), Transport("denied-secret")),
-                new("observer", new Credential("read-secret"), Transport("read-secret")), Transport("selected-arm"));
+                TrialDenied: new("denied", new Credential("denied-secret"), Transport("denied-secret")),
+                TrialObserver: new("observer", new Credential("read-secret"), Transport("read-secret")), Transport("selected-arm"));
             Source = Reopen();
             runtime = Transport("runtime");
             Observer = new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(Source.DispatchAsync));
         }
 
-        internal Service Reopen() => new(Origin, Owner, "vault-source", capability,
-            new(Subscription, "fixture-group", "eastus", Tenant, true, true), Native.Baseline,
-            windowSource, new(65536, 1024 * 1024, TimeSpan.FromSeconds(20)));
+        internal Service Reopen() => new(Origin, Owner, observerIdentity: "vault-source", capability,
+            new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Native.Baseline,
+            windowSource, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 1024 * 1024, TimeSpan.FromSeconds(20)));
 
         internal Effects.Prepare PrepareRequest() => new(Native.Selector, Subscription, "fixture-group",
             Native.Baseline, Policies, Requested.ApplicationId ?? Guid.Empty);
@@ -766,15 +766,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new Effects.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-arm"), Arm("denied-arm"), Arm("observer-arm")),
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-arm"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
                         Subscription, "fixture-group", Native.Baseline, Policies, Requested.ApplicationId ?? Guid.Empty,
-                        2, 32, TimeSpan.FromSeconds(20))
+                        MaximumPages: 2, MaximumItems: 32, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = Effects.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             Effects.Register(registry, environment, [definition], endpoint =>
                 new(endpoint, new VaultForwarder(async (request, token) =>
@@ -791,7 +797,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                         Content = new StringContent(PrepareReplyFault == "malformed" ? "{" : "{}",
                             Encoding.UTF8, "application/json")
                     };
-                })), Source.SelectedTransport, runtime, Source);
+                })), Source.SelectedTransport, runtimeTransport: runtime, Source);
             var result = (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
             observeReport?.Invoke(environment);
             return result;
@@ -845,12 +851,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (SelectedFault == "duplicate") text = text[..^1] + ",\"id\":\"foreign\"}";
                 if (SelectedFault == "oversized") text = "{\"padding\":\"" + new string('x', 70000) + "\"}";
                 var response = Reply(SelectedFault == "pending" ? 202 : 200, text);
-                if (SelectedFault == "continuation") response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", "https://foreign.invalid/");
+                if (SelectedFault == "continuation") response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: "https://foreign.invalid/");
                 if (SelectedFault == "length") response.Content.Headers.ContentLength = 1;
                 if (BodyEntered is not null && BodyResume is not null)
                 {
                     response.Content.Dispose();
-                    response.Content = new StreamContent(new VaultSelectedBody(Encoding.UTF8.GetBytes(text), BodyEntered, BodyResume));
+                    response.Content = new StreamContent(new VaultSelectedBody(Encoding.UTF8.GetBytes(text), entered: BodyEntered, resume: BodyResume));
                     response.Content.Headers.ContentType = new("application/json");
                 }
                 return response;
@@ -893,7 +899,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var response = new HttpResponseMessage((HttpStatusCode)status)
             { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            response.Headers.TryAddWithoutValidation("x-ms-request-id", Guid.NewGuid().ToString("D"));
+            response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: Guid.NewGuid().ToString("D"));
             return response;
         }
         public async ValueTask DisposeAsync()
@@ -998,6 +1004,6 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             return base.Read(buffer.Span);
         }
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
     }
 }

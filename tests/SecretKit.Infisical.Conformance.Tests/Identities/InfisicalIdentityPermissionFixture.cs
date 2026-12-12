@@ -85,7 +85,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
     {
         Fault = fault;
         foreach (var journal in Enum.GetValues<IdentityPermissionJournal>()) writers.Add(journal, new(journal));
-        Profile = new("controlled-identities", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
+        Profile = new(Deployment: "controlled-identities", Epoch: "controlled-epoch", Revision: "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
         borrowed = Borrowed();
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
@@ -94,7 +94,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal IdentityPermissionInput Input(string operation, IdentityPermissionAction action) =>
-        new(new(new("https://identity-source.invalid/"), "coordinator-token", "identity-coordinator", 30), "identity-capability", Profile,
+        new(new(new("https://identity-source.invalid/"), Token: "coordinator-token", Identity: "identity-coordinator", 30), "identity-capability", Profile,
             IdentityPermissionContract.Scope(operation), IdentityPermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, IdentityPermissionAction action, bool configured = true)
     {
@@ -134,12 +134,12 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         }, IdentityPermissionContract.Options));
     }
     internal IdentityPermissionRoot Root(string operation, IdentityPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            IdentityPermissionContract.Variant(action), boundary, "local", "identity-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: IdentityPermissionContract.Variant(action), boundary, Scope: "local", Source: "identity-coordinator", MemberPermissionSourceKind.ControlledFixture,
             IdentityPermissionContract.Scope(operation), IdentityPermissionContract.ActorKind(operation), action, Authorities, Profile);
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key, IdentityPermissionContract.Hash(p.Value)))
-        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed("host-key", w.Pin.Writer, IdentityPermissionContract.Hash(w.Pin.Spki))))
-        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(p.Value, p.Key, IdentityPermissionContract.Hash(p.Value)))).ToArray();
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: IdentityPermissionContract.Hash(p.Value)))
+        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed(Kind: "host-key", Id: w.Pin.Writer, Digest: IdentityPermissionContract.Hash(w.Pin.Spki))))
+        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(Kind: p.Value, Id: p.Key, Digest: IdentityPermissionContract.Hash(p.Value)))).ToArray();
     private IdentityPermissionIssued Issued => new(actors, storageBindings.ToArray(), tokenIssues.Where(t => plan!.Rows.Single(r => r.Key == t.Row).Action != IdentityPermissionAction.CreateToken)
         .Select(t => new IdentityPermissionTarget(t.Row, t.Token, tokenMaterial[t.Token])).ToArray());
     private string Id(string key) => Issued.Id(key);
@@ -151,9 +151,9 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         IdentityPermissionContract.Require(Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         // There is deliberately no ID-generation path in Reserve or plan construction.
         string canonical = Guid.NewGuid().ToString();
-        var binding = new IdentityPermissionBinding(key, IdentityPermissionContract.Hash(intent), intent.Work, intent.Kind, Id(intent.Scope),
-            IdentityPermissionPlan.InputHash(intent, Id), canonical, request ?? Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
-        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(key, canonical));
+        var binding = new IdentityPermissionBinding(Intent: key, IntentHash: IdentityPermissionContract.Hash(intent), intent.Work, intent.Kind, Scope: Id(intent.Scope),
+            InputHash: IdentityPermissionPlan.InputHash(intent, Id), CanonicalId: canonical, Request: request ?? Guid.NewGuid().ToString("N"), Commit: Guid.NewGuid().ToString("N"));
+        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(Intent: key, CanonicalId: canonical));
         return canonical;
     }
     private IdentityPermissionActor IssueActor(int i)
@@ -164,17 +164,17 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         string principal = Id(key); IdentityPermissionCredential credential; byte[] bytes;
         if (owned)
         {
-            (credential, bytes) = IssueCredential("actor-credential-" + i, principal, kind, scope);
+            (credential, bytes) = IssueCredential(key: "actor-credential-" + i, principal, kind, scope);
         }
         else
         {
             bytes = Encoding.UTF8.GetBytes(hostTokens[principal]);
-            credential = new("host-" + principal, principal, kind, scope, IdentityPermissionContract.RawHash(bytes), false);
+            credential = new(Id: "host-" + principal, principal, kind, Organization: scope, Hash: IdentityPermissionContract.RawHash(bytes), Owned: false);
             CryptographicOperations.ZeroMemory(bytes); bytes = [];
             if (!credentials.Any(c => c.Id == credential.Id)) credentials.Add(credential);
         }
         CommitCreation(plan.ActorMembership(i));
-        return new(principal, kind, scope, credential.Id, credential.Hash, bytes, owned);
+        return new(principal, kind, Organization: scope, CredentialId: credential.Id, CredentialHash: credential.Hash, bytes, owned);
     }
     private (IdentityPermissionCredential Credential, byte[] Bytes) IssueCredential(string key, string principal, MemberPermissionActorKind kind, string scope)
     {
@@ -182,7 +182,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes);
-        var credential = new IdentityPermissionCredential(id, principal, kind, scope, IdentityPermissionContract.RawHash(bytes), true);
+        var credential = new IdentityPermissionCredential(id, principal, kind, Organization: scope, Hash: IdentityPermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(credential); tokens.Add(Encoding.ASCII.GetString(bytes), credential); return (credential, bytes);
     }
     private void Open()
@@ -192,7 +192,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         CommitCreation(IdentityPermissionPlan.Project); CommitCreation(IdentityPermissionPlan.OtherProject); CommitCreation(IdentityPermissionPlan.AssignedRole);
         foreach (string key in new[] { "issuer-work", "dispatch-work", "registration", "canary", "owned-key" }) CommitCreation(key);
         ownedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        actors = Enumerable.Range(0, root!.ScopeProfile == IdentityPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
+        actors = Enumerable.Range(start: 0, count: root!.ScopeProfile == IdentityPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
         foreach (var row in plan!.Rows)
         {
             if (row.Window == "copy")
@@ -210,9 +210,9 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
                 ["read", "create", "edit", "delete", "assign-role", "assign-additional-privileges", "revoke-auth", "edit-auth", "create-token", "get-token", "delete-token"] :
                 ["read", "create", "edit", "delete", "grant-privileges", "revoke-auth", "edit-auth", "create-token", "get-token", "delete-token"];
             string baseline = actions[(Array.IndexOf(actions, IdentityPermissionContract.Wire(root.Action)) + 1) % actions.Length];
-            policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, actors[0].Kind, Organization,
-                root.ScopeProfile == IdentityPermissionScope.Project ? Id(IdentityPermissionPlan.Project) : "", "identity", [baseline],
-                baseline is "assign-role" or "assign-additional-privileges" ? plan.Rows.Where(r => r.Control == "selected" && IdentityPermissionContract.Wire(r.Action) == baseline).Select(r => Id(r.Identity)).Where(id => id.Length > 0).ToArray() : [],
+            policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, actors[0].Kind, Organization,
+                Project: root.ScopeProfile == IdentityPermissionScope.Project ? Id(IdentityPermissionPlan.Project) : "", Subject: "identity", Actions: [baseline],
+                Names: baseline is "assign-role" or "assign-additional-privileges" ? plan.Rows.Where(r => r.Control == "selected" && IdentityPermissionContract.Wire(r.Action) == baseline).Select(r => Id(r.Identity)).Where(id => id.Length > 0).ToArray() : [],
                 baseline == "assign-role" ? plan.Role : baseline == "assign-additional-privileges" ? "identity:read" : "");
         }
         if (Fault == "delayed-issuer")
@@ -236,22 +236,22 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         if (IdentityPermissionContract.TokenAction(row.Action))
         {
             CommitCreation(row.Auth); CommitCreation(row.Canary); CommitCreation(row.ReadPolicy);
-            targetReads.Add(Id(row.ReadPolicy), new(Id(row.ReadPolicy), Fault == "target-read-policy-actor" ? actors[0].Principal : Id(row.Identity), Id(row.Organization),
-                Id(row.Project), Id(row.Canary), "identity", "read"));
+            targetReads.Add(Id(row.ReadPolicy), new(Id: Id(row.ReadPolicy), Principal: Fault == "target-read-policy-actor" ? actors[0].Principal : Id(row.Identity), Organization: Id(row.Organization),
+                Project: Id(row.Project), Canary: Id(row.Canary), Subject: "identity", Action: "read"));
             if (row.Action != IdentityPermissionAction.CreateToken) IssueTarget(row, "bootstrap-" + Guid.NewGuid().ToString("N"));
         }
         states.Add(row.Key, plan!.Initial(row, Issued));
     }
     private IdentityPermissionTokenIssue IssueTarget(IdentityPermissionRow row, string request)
     {
-        string id = CommitCreation(row.Token, request); var binding = storageBindings.Single(b => b.CanonicalId == id);
+        string id = CommitCreation(key: row.Token, request); var binding = storageBindings.Single(b => b.CanonicalId == id);
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes); tokenMaterial.Add(id, bytes);
-        var issue = new IdentityPermissionTokenIssue(row.Key, binding.IntentHash, id, Id(row.Identity), Id(row.Organization), Id(row.Project),
-            Id(row.Auth), request, binding.Commit, IdentityPermissionContract.RawHash(bytes));
-        tokenIssues.Add(issue); tokenStates.Add(id, new(id, request, false, ""));
-        if (row.Action != IdentityPermissionAction.CreateToken) captures.Add(new(row.Key, id, request, issue.Hash, false));
+        var issue = new IdentityPermissionTokenIssue(Row: row.Key, Intent: binding.IntentHash, Token: id, Identity: Id(row.Identity), Organization: Id(row.Organization), Project: Id(row.Project),
+            Auth: Id(row.Auth), request, binding.Commit, Hash: IdentityPermissionContract.RawHash(bytes));
+        tokenIssues.Add(issue); tokenStates.Add(id, new(id, Issue: request, Revoked: false, ""));
+        if (row.Action != IdentityPermissionAction.CreateToken) captures.Add(new(Row: row.Key, Token: id, request, issue.Hash, Released: false));
         return issue;
     }
     internal async Task CaptureAsync(IdentityPermissionRoot selected, string row, string tokenId, string material, CancellationToken token)
@@ -264,14 +264,14 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
             try { IdentityPermissionContract.Require(IdentityPermissionContract.RawHash(bytes) == issue.Hash && !captures.Any(c => c.Token == tokenId)); }
             finally { CryptographicOperations.ZeroMemory(bytes); }
             if (Fault == "deferred-capture") deferredCapture = CompleteCaptureAsync(issue);
-            else captures.Add(new(row, tokenId, issue.Request, Fault == "capture-substitution" ? "wrong" : issue.Hash, false));
+            else captures.Add(new(row, Token: tokenId, issue.Request, Hash: Fault == "capture-substitution" ? "wrong" : issue.Hash, Released: false));
         }
         if (deferredCapture is not null) await deferredCapture.WaitAsync(token);
     }
     private async Task CompleteCaptureAsync(IdentityPermissionTokenIssue issue)
     {
         CaptureEntered.TrySetResult(); await CaptureRelease.Task.WaitAsync(server.Stopping);
-        lock (gate) captures.Add(new(issue.Row, issue.Token, issue.Request, issue.Hash, false));
+        lock (gate) captures.Add(new(issue.Row, issue.Token, issue.Request, issue.Hash, Released: false));
     }
     internal IdentityPermissionPacket Step(IdentityPermissionRoot selected, IdentityPermissionStep step, string? capability)
     {
@@ -317,7 +317,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
                     for (int i = 0; i < captures.Count; i++) captures[i] = captures[i] with { Released = true };
                     foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
                     ownedKey?.Dispose(); ownedKey = null; closed = settled = true; armed = false; window = "";
-                    if (Fault == "cleanup") resources.Add("residual", new("canary", Id("canary")));
+                    if (Fault == "cleanup") resources.Add("residual", new(Intent: "canary", CanonicalId: Id("canary")));
                     if (Fault == "borrowed-change") borrowedObjects[borrowedObjects.Keys.First()] = "modified";
                     break;
             }
@@ -331,11 +331,11 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         if (closed) return [];
         var list = new List<IdentityPermissionJoin>();
         foreach (var row in plan!.Rows)
-            if (resources.ContainsKey(row.Membership)) list.Add(new(Id(row.Identity), "machine", Id(row.Organization), Id(row.Project), Id(row.Membership), false));
-        for (int i = 0; i < actors.Length; i++) list.Add(new(actors[i].Principal, actors[i].Kind == MemberPermissionActorKind.User ? "user" : "machine",
-            actors[i].Organization, root!.ScopeProfile == IdentityPermissionScope.Project ? Id(IdentityPermissionPlan.Project) : "", Id(plan.ActorMembership(i)),
+            if (resources.ContainsKey(row.Membership)) list.Add(new(Principal: Id(row.Identity), Kind: "machine", Organization: Id(row.Organization), Project: Id(row.Project), Membership: Id(row.Membership), Assigned: false));
+        for (int i = 0; i < actors.Length; i++) list.Add(new(actors[i].Principal, Kind: actors[i].Kind == MemberPermissionActorKind.User ? "user" : "machine",
+            actors[i].Organization, Project: root!.ScopeProfile == IdentityPermissionScope.Project ? Id(IdentityPermissionPlan.Project) : "", Membership: Id(plan.ActorMembership(i)),
             i == 0 && (!IdentityPermissionContract.Create(root.Operation) || assigned && !copied)));
-        if (copied) list.Add(new(actors[0].Principal, "user", Organization, Id(IdentityPermissionPlan.CopyProject), Id(plan.ActorMembership(0, true)), true));
+        if (copied) list.Add(new(actors[0].Principal, Kind: "user", Organization, Project: Id(IdentityPermissionPlan.CopyProject), Membership: Id(plan.ActorMembership(0, copy: true)), Assigned: true));
         return list.ToArray();
     }
     private IdentityPermissionPacket Packet(IdentityPermissionStep step)
@@ -368,8 +368,8 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         var intents = plan!.Intents.ToArray();
         if (open && Fault == "intent-mutation") intents[0] = intents[0] with { Input = "changed" };
         var packet = new IdentityPermissionPacket(
-            Sign(step, IdentityPermissionJournal.Ownership, new IdentityPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), true, true,
-                settled || closed, settled || closed, open && Fault == "pending-issuer" ? 1 : 0, closed ? 0 : 1, open ? actors : [], open ? Issued.Targets : step == IdentityPermissionStep.After && copied ? Issued.Targets.Where(t => plan.Rows.Single(r => r.Key == t.Row).Window == "copy").ToArray() : [], settled || closed, settled || closed)),
+            Sign(step, IdentityPermissionJournal.Ownership, new IdentityPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), CollisionChecked: true, Exclusive: true,
+                IssuerFence: settled || closed, IngressFence: settled || closed, Pending: open && Fault == "pending-issuer" ? 1 : 0, Registrations: closed ? 0 : 1, open ? actors : [], open ? Issued.Targets : step == IdentityPermissionStep.After && copied ? Issued.Targets.Where(t => plan.Rows.Single(r => r.Key == t.Row).Window == "copy").ToArray() : [], CaptureFence: settled || closed, AccessFence: settled || closed)),
             Sign(step, IdentityPermissionJournal.Ingress, observe || step is IdentityPermissionStep.Settle or IdentityPermissionStep.Close ? ingress.ToArray() : []),
             Sign(step, IdentityPermissionJournal.Policy, new IdentityPermissionPolicies(allPolicies, committed,
                 targetReads.Values.ToArray())),
@@ -380,7 +380,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
                 observe || step == IdentityPermissionStep.Close ? authentication.ToArray() : [])),
             Sign(step, IdentityPermissionJournal.Capture, captures.ToArray()),
             Sign(step, IdentityPermissionJournal.TokenState, new IdentityPermissionTokenJournal(tokenStates.Values.ToArray(),
-                observe || step == IdentityPermissionStep.Close ? authentication.ToArray() : [], true, deferredCapture is null || deferredCapture.IsCompletedSuccessfully, true)), []);
+                observe || step == IdentityPermissionStep.Close ? authentication.ToArray() : [], IssuerDrained: true, CaptureDrained: deferredCapture is null || deferredCapture.IsCompletedSuccessfully, AccessDrained: true)), []);
         if (observe && Fault == "token-state-mismatch" && packet.TokenState.Payload.Content.Inventory.Length > 0)
         {
             var changed = packet.TokenState.Payload.Content.Inventory.ToArray(); changed[0] = changed[0] with { Revoked = !changed[0].Revoked };
@@ -408,22 +408,22 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         Add(IdentityPermissionJournal.Capture, packet.Capture.Payload); Add(IdentityPermissionJournal.TokenState, packet.TokenState.Payload);
         return packet with { Seals = open && Fault == "missing-seal" ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(IdentityPermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
-            new MemberPermissionSeal(IdentityPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), 0, 1)));
+            new MemberPermissionSeal(IdentityPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), Pending: 0, Count: 1)));
     }
     private IdentityPermissionCredential Authenticate(string bearer)
     {
         if (tokens.TryGetValue(bearer, out var credential)) return credential;
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, IdentityPermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, Hash: IdentityPermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, IdentityPermissionCredential actor, string method, string path, byte[] bytes, string intent, bool allowed, string phase) =>
-        ingress.Add(new(request, actor.Principal, actor.Kind, actor.Hash, actor.Organization, method, path, IdentityPermissionContract.RawHash(bytes), intent, allowed, phase));
+        ingress.Add(new(request, Actor: actor.Principal, actor.Kind, CredentialHash: actor.Hash, actor.Organization, method, path, BodyHash: IdentityPermissionContract.RawHash(bytes), IntentHash: intent, allowed, phase));
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || actors.Length == 0 || closed) return (403, new { });
-        if (tokenMaterial.Any(p => Encoding.ASCII.GetString(p.Value) == bearer)) return AuthenticateTarget(method, uri.AbsolutePath, bearer);
+        if (tokenMaterial.Any(p => Encoding.ASCII.GetString(p.Value) == bearer)) return AuthenticateTarget(method, path: uri.AbsolutePath, bearer);
         var actor = Authenticate(bearer); string path = uri.AbsolutePath;
         bool template = root.Operation.Contains("ProjectTemplate", StringComparison.Ordinal), organization = root.Operation.EndsWith("OrganizationRole", StringComparison.Ordinal),
             privilege = root.Operation.Contains("IdentityPrivilegeChange", StringComparison.Ordinal), create = root.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal);
@@ -449,11 +449,11 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
                 conditions.GetProperty("assignableSubject").GetString() + ":" + conditions.GetProperty("assignableAction").GetString();
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
-                if (create) CommitCreation(plan!.PolicyKey, request);
+                if (create) CommitCreation(key: plan!.PolicyKey, request);
                 string old = revision; revision = "policy-2";
-                policy = new(Id(plan!.PolicyKey), revision, principal, actors[0].Kind, Organization, organization ? "" : Id(IdentityPermissionPlan.Project),
-                    permission.GetProperty("subject").GetString()!, Fault == "partial" ? [] : selected, names, role);
-                commits.Add(new(request, old, policy)); if (privilege) assigned = true;
+                policy = new(Resource: Id(plan!.PolicyKey), revision, Actor: principal, actors[0].Kind, Organization, Project: organization ? "" : Id(IdentityPermissionPlan.Project),
+                    permission.GetProperty("subject").GetString()!, Actions: Fault == "partial" ? [] : selected, names, role);
+                commits.Add(new(request, PreviousRevision: old, policy)); if (privilege) assigned = true;
             }
             var result = new JsonObject
             {
@@ -479,7 +479,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         if (closing && actor.Principal == Authorities.Setup && path.StartsWith("/api/v1/auth/token-auth/tokens/", StringComparison.Ordinal))
         {
             var issue = tokenIssues.Single(t => path == "/api/v1/auth/token-auth/tokens/" + t.Token + "/revoke");
-            string request = Guid.NewGuid().ToString("N"); Record(request, actor, method, path, bytes, "", true, "cleanup");
+            string request = Guid.NewGuid().ToString("N"); Record(request, actor, method, path, bytes, "", allowed: true, "cleanup");
             if (!tokenStates[issue.Token].Revoked) tokenStates[issue.Token] = tokenStates[issue.Token] with { Revoked = true, Transition = request };
             return (200, new { message = "revoked" });
         }
@@ -492,7 +492,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         if (path == "/api/v1/projects")
         {
             if (copied || method != "POST" || body.GetProperty("template").GetString() != plan!.Slug || body.GetProperty("slug").GetString() != plan.CopySlug) return (403, new { });
-            CommitCreation(IdentityPermissionPlan.CopyProject, request); CommitCreation(plan.ActorMembership(0, true));
+            CommitCreation(key: IdentityPermissionPlan.CopyProject, request); CommitCreation(plan.ActorMembership(0, copy: true));
             copied = true; assigned = true;
             foreach (var row in plan.Rows.Where(r => r.Window == "copy")) Bootstrap(row);
             copiedPolicy = policy! with
@@ -501,8 +501,8 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
                 Project = Id(IdentityPermissionPlan.CopyProject),
                 Actions = Fault == "template-echo" ? [] : policy.Actions
             };
-            Record(request, actor, method, path, bytes, IdentityPermissionContract.RawHash(bytes), true, "activation");
-            commits.Add(new(request, revision, copiedPolicy));
+            Record(request, actor, method, path, bytes, IdentityPermissionContract.RawHash(bytes), allowed: true, "activation");
+            commits.Add(new(request, PreviousRevision: revision, copiedPolicy));
             return (200, new
             {
                 project = new
@@ -525,8 +525,8 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         string selected = org ? body.GetProperty("role").GetString()! : body.GetProperty("roles")[0].GetProperty("role").GetString()!;
         if (selected != plan!.Slug) return (403, new { });
         assigned = Fault != "assignment-echo";
-        Record(request, actor, method, path, bytes, org ? IdentityPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), true, "activation");
-        commits.Add(new(request, revision, policy!));
+        Record(request, actor, method, path, bytes, org ? IdentityPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), allowed: true, "activation");
+        commits.Add(new(request, PreviousRevision: revision, policy!));
         return org ? (200, new
         {
             membership = new
@@ -541,7 +541,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
                 updatedAt = "2026-01-01T00:00:00Z"
             }
         }) :
-            (200, new { roles = new[] { Role(Id(plan.ActorMembership(0)), selected) } });
+            (200, new { roles = new[] { Role(membership: Id(plan.ActorMembership(0)), role: selected) } });
     }
     private (int, object) IdentityAction(IdentityPermissionCredential actor, string method, string path, JsonElement body, byte[] bytes)
     {
@@ -608,12 +608,12 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
                     if (projectScope)
                     {
                         if (body.GetProperty("role").GetString() != "no-access") return (400, new { });
-                        CommitCreation(row.Membership, request);
+                        CommitCreation(key: row.Membership, request);
                     }
                     else
                     {
                         if (body.GetProperty("organizationId").GetString() != org || body.GetProperty("role").GetString() != "no-access") return (400, new { });
-                        CommitCreation(row.Identity, request); CommitCreation(row.Membership);
+                        CommitCreation(key: row.Identity, request); CommitCreation(row.Membership);
                     }
                     states.Add(row.Key, plan.Initial(row, Issued));
                     response = projectScope ? new { identityMembership = MembershipRow(states[row.Key]) } : new { identity = IdentityRow(states[row.Key]) }; break;
@@ -628,7 +628,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
                     states[row.Key] = previous! with { Role = projectScope ? selectedRole : body.GetProperty("role").GetString()!, Version = previous.Version + 1 };
                     response = projectScope ? new { identityMembership = MembershipRow(states[row.Key]) } : new { identity = IdentityRow(states[row.Key], view: "edit") }; break;
                 case IdentityPermissionAction.AssignAdditionalPrivileges:
-                    CommitCreation(row.Privilege, request); states[row.Key] = previous! with
+                    CommitCreation(key: row.Privilege, request); states[row.Key] = previous! with
                     {
                         Privilege = Id(row.Privilege),
                         DelegatedPermission = delegated,
@@ -670,7 +670,7 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
                     if (Fault != "revoke-ack-only") tokenStates[Id(row.Token)] = tokenStates[Id(row.Token)] with { Revoked = true, Transition = request };
                     response = new { message = "revoked" }; break;
                 case IdentityPermissionAction.Read:
-                    response = projectScope ? new { identityMembership = MembershipRow(previous!, true) } :
+                    response = projectScope ? new { identityMembership = MembershipRow(previous!, detail: true) } :
                         new
                         {
                             identity = new
@@ -689,8 +689,8 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
             if (Fault == "wrong-identity" && states.TryGetValue(row.Key, out var changed)) states[row.Key] = changed with { Identity = Guid.NewGuid().ToString() };
             if (Fault == "wrong-membership" && states.TryGetValue(row.Key, out var member)) states[row.Key] = member with { Membership = Guid.NewGuid().ToString() };
         }
-        decisions.Add(new(request, recorded.Principal, recorded.Kind, recorded.Id, recorded.Hash, org, project, Id(row.Identity), Id(row.Membership), revision, action, allowed));
-        changes.Add(new(request, row.Key, previous, states.GetValueOrDefault(row.Key)));
+        decisions.Add(new(request, Actor: recorded.Principal, recorded.Kind, CredentialId: recorded.Id, CredentialHash: recorded.Hash, Organization: org, project, Identity: Id(row.Identity), Membership: Id(row.Membership), revision, action, allowed));
+        changes.Add(new(request, Row: row.Key, Before: previous, After: states.GetValueOrDefault(row.Key)));
         return (allowed ? 200 : 403, response);
     }
     private (int, object) AuthenticateTarget(string method, string path, string bearer)
@@ -701,17 +701,17 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         bool invalid = tokenStates[issue.Token].Revoked;
         var readPolicy = targetReads.GetValueOrDefault(Id(row.ReadPolicy));
         bool authorized = method == "GET" && path == expected && resources.ContainsKey(row.Canary) &&
-            readPolicy == new IdentityPermissionReadPolicy(Id(row.ReadPolicy), issue.Identity, issue.Organization, issue.Project,
-                Id(row.Canary), "identity", "read");
+            readPolicy == new IdentityPermissionReadPolicy(Id: Id(row.ReadPolicy), Principal: issue.Identity, issue.Organization, issue.Project,
+                Canary: Id(row.Canary), Subject: "identity", Action: "read");
         int count = probeCounts.GetValueOrDefault(issue.Token); probeCounts[issue.Token] = count + 1;
         string phase = closing ? "cleanup" : row.Action == IdentityPermissionAction.CreateToken || count > 0 ? "after" : "before";
         var result = invalid ? IdentityPermissionAuthentication.InvalidToken : authorized ? IdentityPermissionAuthentication.Authenticated : IdentityPermissionAuthentication.ScopeDenied;
         if (Fault == "scope403-not-invalid" && invalid) result = IdentityPermissionAuthentication.ScopeDenied;
         int status = result == IdentityPermissionAuthentication.InvalidToken ? 401 : result == IdentityPermissionAuthentication.ScopeDenied ? 403 : 200;
-        authentication.Add(new(Guid.NewGuid().ToString("N"), issue.Token, issue.Hash, issue.Identity, issue.Organization, issue.Project,
-            Id(row.Canary), Id(row.ReadPolicy), phase, result, status));
-        var canary = new IdentityPermissionState(row.Canary, Id(row.Canary), "", issue.Organization, issue.Project, row.Canary, "no-access", "", 0, "", 1);
-        return status != 200 ? (status, new { }) : issue.Project.Length > 0 ? (200, new { identity = IdentityRow(canary, true) }) :
+        authentication.Add(new(Request: Guid.NewGuid().ToString("N"), issue.Token, issue.Hash, issue.Identity, issue.Organization, issue.Project,
+            Canary: Id(row.Canary), Policy: Id(row.ReadPolicy), phase, result, status));
+        var canary = new IdentityPermissionState(Row: row.Canary, Identity: Id(row.Canary), Membership: "", issue.Organization, issue.Project, Name: row.Canary, Role: "no-access", Auth: "", 0, "", 1);
+        return status != 200 ? (status, new { }) : issue.Project.Length > 0 ? (200, new { identity = IdentityRow(canary, managed: true) }) :
             (200, new
             {
                 identity = new
@@ -821,20 +821,20 @@ internal sealed class InfisicalIdentityPermissionFixture : IAsyncDisposable
         {
             ingress.Clear(); authentication.Clear(); probeCounts.Clear();
             foreach (var issue in tokenIssues.Where(t => !captures.Any(c => c.Token == t.Token)))
-                captures.Add(new(issue.Row, issue.Token, issue.Request, issue.Hash, false));
+                captures.Add(new(issue.Row, issue.Token, issue.Request, issue.Hash, Released: false));
         }
         if (root is null || tokenIssues.Count == 0) return;
         using var env = Environment(root.Operation, root.Action);
         foreach (var issue in tokenIssues)
         {
             var client = env.CreateManagementClient();
-            using var request = IdentityAuthenticationOperations.RevokeToken(issue.Organization, issue.Token);
+            using var request = IdentityAuthenticationOperations.RevokeToken(organizationId: issue.Organization, tokenId: issue.Token);
             var authority = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Setup), issue.Organization);
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, server.Stopping);
             IdentityPermissionContract.Require(result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied);
             var row = plan!.Rows.Single(r => r.Key == issue.Row);
-            await IdentityPermissionClient.ProbeAsync(env, issue.Organization, issue.Project, Id(row.Canary), tokenMaterial[issue.Token], server.Stopping);
+            await IdentityPermissionClient.ProbeAsync(env, org: issue.Organization, issue.Project, canary: Id(row.Canary), tokenMaterial[issue.Token], server.Stopping);
         }
         await server.DrainAsync();
     }

@@ -233,7 +233,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task Delete202CompletedSdkWrapperCannotEstablishRemoteSettlement(bool baselineDelete)
     {
         using var f = new Fixture(allowPurge: true);
-        var plan = f.Plan(baselineDelete ? Provisioner.Preparation.Deleted : Provisioner.Preparation.Active, false);
+        var plan = f.Plan(baselineDelete ? Provisioner.Preparation.Deleted : Provisioner.Preparation.Active, seedCanary: false);
         if (baselineDelete) f.Wire.DeleteFault = "async";
         var setup = await f.Source.ProvisionAsync(plan);
         if (!baselineDelete)
@@ -349,8 +349,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task ExplicitBorrowedRowsAreNeverMutationAuthority()
     {
         using var f = new Fixture();
-        string[] borrowed = Enumerable.Range(0, 13).Select(i => Group + "/providers/Microsoft.Network/privateEndpoints/borrowed" + i).ToArray();
-        var plan = f.Plan(Provisioner.Preparation.Absent, false, borrowed);
+        string[] borrowed = Enumerable.Range(start: 0, count: 13).Select(i => Group + "/providers/Microsoft.Network/privateEndpoints/borrowed" + i).ToArray();
+        var plan = f.Plan(Provisioner.Preparation.Absent, seedCanary: false, borrowed);
         await f.Source.ProvisionAsync(plan);
         await f.Source.ReleaseAsync(Owner, f.Selector);
         await Assert.That(f.Read().Resources.Length).IsEqualTo(16);
@@ -388,13 +388,13 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             f.Baseline with { Sku = (VaultSku)99 },
             f.Baseline with { TenantId = Guid.NewGuid() },
             f.Baseline with { Location = "other-location" },
-            f.Baseline with { Policies = [new(Tenant, Principal, [(SecretPermission)99], null)] },
+            f.Baseline with { Policies = [new(TenantId: Tenant, PrincipalId: Principal, [(SecretPermission)99], null)] },
             f.Baseline with { RetentionDays = 1 }
         })
             await Assert.That(() => f.Reopen(invalid)).Throws<InvalidOperationException>();
         await Assert.That(() => f.Plan(borrowed: ["/subscriptions/" + Guid.NewGuid() + "/resourceGroups/foreign"]))
             .Throws<InvalidOperationException>();
-        await Assert.That(() => f.Plan(borrowed: Enumerable.Range(0, 14).Select(i => Group + "/providers/Microsoft.Network/privateEndpoints/b" + i).ToArray()))
+        await Assert.That(() => f.Plan(borrowed: Enumerable.Range(start: 0, count: 14).Select(i => Group + "/providers/Microsoft.Network/privateEndpoints/b" + i).ToArray()))
             .Throws<InvalidOperationException>();
         await Assert.That(f.Writes).IsEqualTo(0);
     }
@@ -495,7 +495,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         using var f = new Fixture(allowPurge: true);
         using var material = SecretMaterial.FromText(Material);
-        var specifications = Enumerable.Range(0, count).Select(i =>
+        var specifications = Enumerable.Range(start: 0, count).Select(i =>
             new Provisioner.PolicyChildSpecification("policy-" + i, Provisioner.Preparation.Active, material)).ToArray();
         var plan = f.Plan(children: specifications);
         await Assert.That(f.Read().Resources.Length).IsEqualTo(count + 3);
@@ -519,9 +519,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         using var f = new Fixture();
         using var material = SecretMaterial.FromText(Material);
-        var specifications = Enumerable.Range(0, children).Select(i =>
+        var specifications = Enumerable.Range(start: 0, count: children).Select(i =>
             new Provisioner.PolicyChildSpecification("policy-" + i, Provisioner.Preparation.Active, material)).ToArray();
-        string[] borrowed = Enumerable.Range(0, 13)
+        string[] borrowed = Enumerable.Range(start: 0, count: 13)
             .Select(i => Group + "/providers/Microsoft.Network/privateEndpoints/borrowed" + i).ToArray();
         if (children == 9)
         {
@@ -554,7 +554,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             fault == "name" ? "../foreign" : fault == "canary" ? "CANARY" : "policy-child",
             fault is "purge" or "protection" ? Provisioner.Preparation.Absent : Provisioner.Preparation.Active, material);
         Provisioner.PolicyChildSpecification[] specs = fault == "duplicate" ? new[] { spec, spec } :
-            fault == "rows" ? Enumerable.Range(0, 22).Select(i => spec with { Name = "policy-" + i }).ToArray() : [spec];
+            fault == "rows" ? Enumerable.Range(start: 0, count: 22).Select(i => spec with { Name = "policy-" + i }).ToArray() : [spec];
         await Assert.That(() => f.Plan(fault == "inactive" ? Provisioner.Preparation.Deleted : Provisioner.Preparation.Active,
             seedCanary: false, children: specs)).Throws<InvalidOperationException>();
         await Assert.That(File.Exists(f.JournalPath)).IsFalse();
@@ -698,7 +698,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         using var f = new Fixture();
         using var material = SecretMaterial.FromText(Material);
         var plan = f.Plan(seedCanary: false, children: [new("policy-child", Provisioner.Preparation.Active, material)]);
-        f.Wire.Children.Add("policy-child", "unknown-owned-by-someone-else");
+        f.Wire.Children.Add(key: "policy-child", value: "unknown-owned-by-someone-else");
         await Assert.That((await f.Source.ProvisionAsync(plan)).State).IsNotEqualTo(Provisioner.State.Ready);
         await Assert.That(f.Wire.Children["policy-child"]).IsEqualTo("unknown-owned-by-someone-else");
         await Assert.That(f.Backends[1].Requests.Count).IsEqualTo(0);
@@ -719,9 +719,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             vault + "/secrets/" + (fault == "name" ? "illegal_name" : "policy-child");
         f.Journal.Prepare(Owner, f.Selector,
         [
-            new(fault == "root" ? vault.Replace(Subscription.ToString(), Guid.NewGuid().ToString(), StringComparison.Ordinal) : vault, false),
-            new(vault + "/secrets/canary", false, CleanupOnly: true),
-            new(deleted, false, CleanupOnly: true),
+            new(fault == "root" ? vault.Replace(oldValue: Subscription.ToString(), newValue: Guid.NewGuid().ToString(), StringComparison.Ordinal) : vault, Borrowed: false),
+            new(vault + "/secrets/canary", Borrowed: false, CleanupOnly: true),
+            new(deleted, Borrowed: false, CleanupOnly: true),
             new(child, fault == "borrowed")
         ]);
         await Assert.That(async () => await f.Source.ObserveAsync(Owner, f.Selector)).Throws<InvalidOperationException>();
@@ -815,7 +815,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(prepared.State).IsEqualTo(Provisioner.State.Ready);
         await Assert.That(plan.PolicyChildren.All(c => c.Prepared)).IsTrue();
         var binding = new Collector.Binding(f.Selector, plan.LeaseId, Collector.QueryKind.ChangeAccessPolicies,
-            Collector.ReadKind.GetVault, Subscription, "fixture-group", "eastus", plan.VaultName, null);
+            Collector.ReadKind.GetVault, Subscription, ResourceGroup: "fixture-group", Location: "eastus", plan.VaultName, null);
         var entries = new List<Trial.PreparedFixture>();
         try
         {
@@ -826,7 +826,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     string name = read ? "shared-read" :
                         permission.ToString().ToLowerInvariant() + (denied ? "-denied" : "-intended");
                     var child = plan.PolicyChildren.Single(c => c.Name == name);
-                    entries.Add(new(permission, denied, name, permission == SecretPermission.Set ? null : child.Version,
+                    entries.Add(new(permission, denied, name, Version: permission == SecretPermission.Set ? null : child.Version,
                         child.Desired == Provisioner.Preparation.Active ? Trial.PreparedState.Active :
                         child.Desired == Provisioner.Preparation.Deleted ? Trial.PreparedState.Deleted : Trial.PreparedState.Absent,
                         child.Sha256!, permission == SecretPermission.Set ? child.CopySet() : null,
@@ -835,11 +835,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             using var intendedClient = new HttpClient(new Backend("intended-secret", f.Wire));
             using var deniedClient = new HttpClient(new Backend("denied-secret", f.Wire));
             using var observerClient = new HttpClient(new Backend("read-secret", f.Wire));
-            var claim = new Trial.PrincipalClaim(Tenant, Principal, null);
+            var claim = new Trial.PrincipalClaim(TenantId: Tenant, PrincipalId: Principal, null);
             await using var trial = new Trial(f.Journal, claim,
-                new("intended", new Credential("intended-secret"), new HttpClientTransport(intendedClient)),
-                new("denied", new Credential("denied-secret"), new HttpClientTransport(deniedClient)),
-                new(65536, 4096, 65536, 2048, 64, 12, TimeSpan.FromSeconds(20)), TimeProvider.System,
+                intended: new("intended", new Credential("intended-secret"), new HttpClientTransport(intendedClient)),
+                denied: new("denied", new Credential("denied-secret"), new HttpClientTransport(deniedClient)),
+                new(MaximumResponseBytes: 65536, MaximumMaterialBytes: 4096, MaximumBackupBytes: 65536, MaximumNodes: 2048, MaximumRows: 64, MaximumDepth: 12, TimeSpan.FromSeconds(20)), TimeProvider.System,
                 new("observer", new Credential("read-secret"), new HttpClientTransport(observerClient)));
             var window = trial.Arm(new(Owner, binding, Trial.Revision, entries.ToArray(), ["canary"]));
             var result = await trial.CollectAsync(window, binding);
@@ -847,15 +847,15 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             await Assert.That(result.Observations.All(o => o.Attempted && o.RemoteSettled)).IsTrue();
             await Assert.That(f.Wire.Prejournaled).IsTrue();
             var effects = trial.ComposePolicyEffects(window, binding, claim, result);
-            var requested = new VaultAdministrationEffects.Policy(Tenant, Principal, Enum.GetValues<SecretPermission>(), null);
+            var requested = new VaultAdministrationEffects.Policy(TenantId: Tenant, PrincipalId: Principal, Enum.GetValues<SecretPermission>(), null);
             var lease = new VaultAdministrationEffects.Lease(
-                new(f.Selector.Nonce, plan.LeaseId, "source", "https://management.azure.com", "2026-02-01",
-                    DateTimeOffset.UtcNow, [plan.VaultId]), plan.VaultName, null, "canary", prepared.CanarySha256!,
+                new(f.Selector.Nonce, plan.LeaseId, ObserverIdentity: "source", Origin: "https://management.azure.com", ApiRevision: "2026-02-01",
+                    DateTimeOffset.UtcNow, [plan.VaultId]), plan.VaultName, null, RuntimeSecretName: "canary", prepared.CanarySha256!,
                 f.Baseline, PrivateConnectionState.Unknown);
             var measured = new VaultAdministrationEffects.Measurement(plan.LeaseId, f.Selector.Nonce, "source",
-                DateTimeOffset.UtcNow, plan.VaultId, ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), f.Baseline,
+                DateTimeOffset.UtcNow, plan.VaultId, VaultStatus: ObservedCall.Accepted, DeletedVaultStatus: ObservedCall.Rejected(SecretErrorCategory.Absent), f.Baseline,
                 [requested], PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Absent), effects, null, [], [], [], [], null);
-            VaultAdministrationEffects.ValidateEffect("ChangeAccessPoliciesAsync", "change.Add", f.Baseline,
+            VaultAdministrationEffects.ValidateEffect(operation: "ChangeAccessPoliciesAsync", variant: "change.Add", f.Baseline,
                 lease, measured, [requested], AccessPolicyChange.Add, unchanged: false);
             await Assert.That(f.Read().Resources.Length).IsEqualTo(14);
             await Assert.That(f.Read().Resources.All(r => r.ActiveDispatch == Guid.Empty)).IsTrue();
@@ -885,8 +885,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         private readonly Credential[] credentials;
         private readonly bool allowPurge;
         private readonly int maximumBytes;
-        internal FixtureSelector Selector = new(Guid.NewGuid(), "controlled",
-            "a.management.VaultAdministration.CreateOrUpdateVaultAsync", "sku.Premium", "selected-contract");
+        internal FixtureSelector Selector = new(Guid.NewGuid(), Scope: "controlled",
+            Operation: "a.management.VaultAdministration.CreateOrUpdateVaultAsync", Variant: "sku.Premium", Case: "selected-contract");
         internal readonly VaultAdministrationEffects.Configuration Baseline;
         internal readonly WireState Wire = new();
         internal readonly Backend[] Backends;
@@ -906,10 +906,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             };
             this.allowPurge = allowPurge;
             this.maximumBytes = maximumBytes;
-            Baseline = new("eastus", Tenant, VaultSku.Premium, rbac, protectedVault, 23, false,
-                policyRemoval ? [new(Tenant, Principal, Enum.GetValues<SecretPermission>(), null)] :
-                policyReplacement ? [new(Tenant, Principal, [SecretPermission.Get], null)] :
-                emptyPolicies ? [] : [new(Tenant, Principal, [SecretPermission.Get, SecretPermission.Set], null)]);
+            Baseline = new("eastus", Tenant, VaultSku.Premium, rbac, PurgeProtection: protectedVault, 23, PublicNetworkAccess: false,
+                policyRemoval ? [new(TenantId: Tenant, PrincipalId: Principal, Enum.GetValues<SecretPermission>(), null)] :
+                policyReplacement ? [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null)] :
+                emptyPolicies ? [] : [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get, SecretPermission.Set], null)]);
             Directory.CreateDirectory(directory);
             Journal = new(directory);
             Backends = new[] { "setup-arm", "setup-secret", "read-arm", "read-secret" }.Select(r => new Backend(r, Wire)).ToArray();
@@ -929,9 +929,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             Source = Reopen();
         }
         internal Provisioner Reopen(VaultAdministrationEffects.Configuration? baseline = null, TimeProvider? time = null) => new(new RoleFixtureJournal(directory),
-            new(Subscription, "fixture-group", "eastus", Tenant, true, allowPurge), baseline ?? Baseline,
-            new("setup-arm", credentials[0], transports[0]), new("setup-secret", credentials[1], transports[1]),
-            new("read-arm", credentials[2], transports[2]), new("read-secret", credentials[3], transports[3]),
+            new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, allowPurge), baseline ?? Baseline,
+            setupArm: new("setup-arm", credentials[0], transports[0]), setupSecret: new("setup-secret", credentials[1], transports[1]),
+            readArm: new("read-arm", credentials[2], transports[2]), readSecret: new("read-secret", credentials[3], transports[3]),
             new(maximumBytes, TimeSpan.FromSeconds(10)), time);
         internal Provisioner.Plan Plan(Provisioner.Preparation preparation = Provisioner.Preparation.Active,
             bool seedCanary = true, string[]? borrowed = null, Provisioner.PolicyChildSpecification[]? children = null,
@@ -944,8 +944,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         }
         internal Provisioner Cleanup(string resourceGroup = "fixture-group") =>
             Provisioner.ForCleanup(new RoleFixtureJournal(directory),
-                new(Subscription, resourceGroup, "eastus", Tenant, true, allowPurge),
-                new("setup-arm", credentials[0], transports[0]), new("read-arm", credentials[2], transports[2]),
+                new(Subscription, resourceGroup, Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, allowPurge),
+                setupArm: new("setup-arm", credentials[0], transports[0]), readArm: new("read-arm", credentials[2], transports[2]),
                 new(maximumBytes, TimeSpan.FromSeconds(10)));
         internal void BeforeSetupCredential(Action action) => credentials[0].BeforeToken = action;
         internal RoleFixtureJournal.Snapshot Read() => Journal.Read(Owner, Selector);
@@ -955,7 +955,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             finally
             {
                 foreach (var client in clients) client.Dispose();
-                Directory.Delete(directory, true);
+                Directory.Delete(directory, recursive: true);
             }
         }
     }
@@ -983,7 +983,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal bool Disposed;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Requests.Add(new(request.Method, request.RequestUri!.AbsolutePath, request.RequestUri.Host, request.Headers.Authorization is not null));
+            Requests.Add(new(request.Method, Path: request.RequestUri!.AbsolutePath, request.RequestUri.Host, request.Headers.Authorization is not null));
             return await wire.Respond(request, role, cancellationToken);
         }
         protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }
@@ -1047,8 +1047,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             if (secret && request.Headers.Authorization is null)
             {
                 var challenge = Json(401, "{}");
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
                 return challenge;
             }
             if (request.Headers.Authorization?.Parameter != role) throw new InvalidOperationException("wrong-authority");
@@ -1161,7 +1161,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             {
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                 string encoded = body.RootElement.GetProperty("value").GetString()!;
-                encoded = encoded.Replace('-', '+').Replace('_', '/');
+                encoded = encoded.Replace(oldChar: '-', newChar: '+').Replace(oldChar: '_', newChar: '/');
                 byte[] backup = Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
                 try
                 {
@@ -1169,15 +1169,15 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     if (parts.Length != 4 || parts[0] != "native" || parts[2] != Version)
                         throw new InvalidOperationException("invalid-native-backup");
                     name = parts[1];
-                    Children.Add(name, parts[3]);
+                    Children.Add(key: name, value: parts[3]);
                 }
                 finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(backup); }
             }
             else if (request.Method == HttpMethod.Post && deleted)
             {
-                if (!DeletedChildren.Remove(name, out string? recovered))
+                if (!DeletedChildren.Remove(key: name, value: out string? recovered))
                     throw new InvalidOperationException("missing-recovery");
-                Children.Add(name, recovered);
+                Children.Add(key: name, value: recovered);
                 deleted = false;
             }
             string step = request.Method == HttpMethod.Put ? "set" :
@@ -1192,7 +1192,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 ChildApplied?.TrySetResult();
                 if (ChildResume is not null) await ChildResume.Task;
             }
-            if (step == "delete" && Children.Remove(name, out string? removed)) DeletedChildren.Add(name, removed);
+            if (step == "delete" && Children.Remove(key: name, value: out string? removed)) DeletedChildren.Add(key: name, value: removed);
             if (step == "purge") DeletedChildren.Remove(name);
             // The observe fault occurs only after the owned Set/delete/purge
             // history; preflight absence is still a well-formed native 404.
@@ -1210,14 +1210,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             {
                 if (ChildReplyFault == "oversized") return Json(200, "{\"value\":\"" + new string('x', 70000) + "\"}");
                 byte[] native = Encoding.UTF8.GetBytes("native:" + name + ":" + Version + ":" + Children[name]);
-                string encoded = Convert.ToBase64String(native).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                string encoded = Convert.ToBase64String(native).TrimEnd('=').Replace(oldChar: '+', newChar: '-').Replace(oldChar: '/', newChar: '_');
                 System.Security.Cryptography.CryptographicOperations.ZeroMemory(native);
                 ChildAfterStep?.Invoke(step);
                 return Json(200, JsonSerializer.Serialize(new { value = ChildReplyFault == "backup" ? "!" : encoded }));
             }
             if (value is null) return Missing();
             string id = $"https://{VaultName}.vault.azure.net/secrets/{name}/{Version}";
-            if (ChildReplyFault == "foreign") id = id.Replace("/secrets/" + name + "/", "/secrets/foreign/", StringComparison.Ordinal);
+            if (ChildReplyFault == "foreign") id = id.Replace(oldValue: "/secrets/" + name + "/", newValue: "/secrets/foreign/", StringComparison.Ordinal);
             var payload = new JsonObject
             {
                 ["id"] = id,
@@ -1236,13 +1236,13 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             ChildAfterStep?.Invoke(step);
             var response = Json(200, ChildReplyFault == "duplicate" && step == "set"
                 ? payload.ToJsonString()[..^1] + ",\"ID\":\"duplicate\"}" : payload.ToJsonString());
-            if (ChildReplyFault == "headers" && step == "set") response.Headers.TryAddWithoutValidation("Location", "https://foreign.invalid");
+            if (ChildReplyFault == "headers" && step == "set") response.Headers.TryAddWithoutValidation(name: "Location", value: "https://foreign.invalid");
             if (ChildReplyFault == "length" && step == "set") response.Content.Headers.ContentLength = 1;
             if (step == "set" && ChildBodyEntered is not null && ChildBodyResume is not null)
             {
                 response.Content.Dispose();
                 response.Content = new StreamContent(new ChildBodyStream(Encoding.UTF8.GetBytes(payload.ToJsonString()),
-                    ChildBodyEntered, ChildBodyResume));
+                    entered: ChildBodyEntered, resume: ChildBodyResume));
                 response.Content.Headers.ContentType = new("application/json");
             }
             return response;
@@ -1262,7 +1262,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 return base.Read(buffer.Span);
             }
             public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-                ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+                ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         }
         private HttpResponseMessage MutationResponse(string? fault, int status, string body)
         {
@@ -1271,8 +1271,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             bool asynchronous = fault is "async" or "started" or "202" or "foreign-status";
             var response = Json(fault == "started" ? 201 : asynchronous ? 202 : status, body);
             if (asynchronous)
-                response.Headers.TryAddWithoutValidation("Azure-AsyncOperation",
-                    (fault == "foreign-status" ? "https://foreign.invalid" : "https://management.azure.com") +
+                response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation",
+                    value: (fault == "foreign-status" ? "https://foreign.invalid" : "https://management.azure.com") +
                     $"/subscriptions/{Subscription:D}/providers/Microsoft.KeyVault/locations/eastus/operationResults/44444444-4444-4444-4444-444444444444?api-version=2026-02-01");
             return response;
         }
@@ -1283,7 +1283,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             };
-            response.Headers.TryAddWithoutValidation("x-ms-request-id", Guid.NewGuid().ToString("D"));
+            response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: Guid.NewGuid().ToString("D"));
             return response;
         }
     }

@@ -91,9 +91,13 @@ internal static class TemplatePrincipalEffects
         string project = after ? i.AfterProject : i.BeforeProject, slug = after ? i.AfterSlug : i.BeforeSlug;
         bool absent = after && r.Operation == TemplatePrincipalContract.Create &&
             trial.Outcome == TemplatePrincipalOutcome.NonApplied;
-        var copied = await NeedAsync(env, r, () => ProjectOperations.CreateProject(r.Organization, slug, slug,
-            createDefaultEnvironments: false, template: absent ? i.SeedName : r.Operation == TemplatePrincipalContract.Create &&
-                !after ? i.SeedName : i.TemplateName), token);
+        var copied = await NeedAsync(env, r, () => ProjectOperations.CreateProject(r.Organization,
+            new ProjectCreation(name: slug, slug)
+            {
+                CreateDefaultEnvironments = false,
+                Template = absent ? i.SeedName : r.Operation == TemplatePrincipalContract.Create &&
+                !after ? i.SeedName : i.TemplateName
+            }), token);
         TemplatePrincipalContract.Require(copied.Id == project && copied.Slug == slug, "effect-mismatch");
         bool managed = !after || TemplatePrincipalContract.Present(r, "projectManagedIdentities", true, trial.Outcome);
         if (absent) managed = true; // independent baseline control, but no original target was created

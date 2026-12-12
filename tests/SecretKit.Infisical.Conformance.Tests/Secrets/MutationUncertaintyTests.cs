@@ -30,7 +30,7 @@ public sealed class MutationUncertaintyTests
         try
         {
             var result = await new InfisicalSecretClient(client).ReadAsync(new SecretReference(client.Authority,
-                new InfisicalSecretAddress("project", "dev", "/", "fixture")), deadline.Token);
+                new InfisicalSecretAddress(projectId: "project", environment: "dev", folder: "/", key: "fixture")), deadline.Token);
             // The second origin would return valid material if the SDK followed the redirect.
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await initial;
@@ -75,7 +75,7 @@ public sealed class MutationUncertaintyTests
             await using var client = new InfisicalConnection(proxy.Origin, tokens,
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
             var clientSecrets = new InfisicalSecretClient(client);
-            var target = new SecretReference(client.Authority, new InfisicalSecretAddress(project, "dev", "/", key));
+            var target = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: project, environment: "dev", folder: "/", key));
             var receipt = client.CreateReceipt(target);
             using var preCanceled = new CancellationTokenSource();
             preCanceled.Cancel();
@@ -83,7 +83,7 @@ public sealed class MutationUncertaintyTests
                 .Throws<OperationCanceledException>();
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
             var inspectionTarget = new SecretReference(inspection.Authority,
-                new InfisicalSecretAddress(project, "dev", "/", key));
+                new InfisicalSecretAddress(projectId: project, environment: "dev", folder: "/", key));
             await Assert.That((await inspectionSecrets.ReadAsync(inspectionTarget, cancellationToken)).Error?.Category)
                 .IsEqualTo(SecretErrorCategory.Absent);
 
@@ -163,13 +163,13 @@ public sealed class MutationUncertaintyTests
                 int length = 0;
                 while (length < headers.Length)
                 {
-                    await stream.ReadExactlyAsync(headers.AsMemory(length, 1), cancellationToken);
+                    await stream.ReadExactlyAsync(headers.AsMemory(start: length, length: 1), cancellationToken);
                     length++;
                     if (length >= 4 && headers[length - 4] == '\r' && headers[length - 3] == '\n' &&
                         headers[length - 2] == '\r' && headers[length - 1] == '\n') break;
                 }
                 if (length == headers.Length) throw new InvalidOperationException("Fault request headers exceeded the budget.");
-                string[] lines = Encoding.ASCII.GetString(headers, 0, length).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+                string[] lines = Encoding.ASCII.GetString(headers, index: 0, count: length).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
                 string[] requestLine = lines[0].Split(' ');
                 if (requestLine.Length != 3 || requestLine[0] != "POST" || requestLine[1] != _path)
                     throw new InvalidOperationException("Fault request did not match the selected native write.");
@@ -193,7 +193,7 @@ public sealed class MutationUncertaintyTests
                 };
                 using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
                 using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_upstream, _path));
-                request.Headers.TryAddWithoutValidation("Authorization", authorization);
+                request.Headers.TryAddWithoutValidation(name: "Authorization", value: authorization);
                 request.Content = new ByteArrayContent(payload);
                 request.Content.Headers.ContentType = new("application/json");
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);

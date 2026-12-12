@@ -12,18 +12,18 @@ internal sealed partial class InfisicalProxyPermissionFixture
         if (actor.Principal == Authorities.Observer && method == "GET")
         {
             var query = new Uri(Origin, path).Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
-                .Select(p => p.Split('=', 2)).ToDictionary(p => Uri.UnescapeDataString(p[0]), p => Uri.UnescapeDataString(p[1]));
+                .Select(p => p.Split('=', 2)).ToDictionary(keySelector: p => Uri.UnescapeDataString(p[0]), elementSelector: p => Uri.UnescapeDataString(p[1]));
             if (parts.Length == 3)
             {
                 var selected = states.Values.Where(s => s.Project == query["projectId"] && s.Environment == query["environment"] && s.SecretPath == query["secretPath"]);
                 if (Fault == "false-inventory") selected = selected.Skip(1);
-                return (200, new { projectSlug = "closed-project", services = selected.Select(s => TargetRow(s, true)).ToArray() });
+                return (200, new { projectSlug = "closed-project", services = selected.Select(s => TargetRow(s, access: true)).ToArray() });
             }
             var state = parts[3] == "slug" ? states.Values.SingleOrDefault(s => s.Name == Uri.UnescapeDataString(parts[4]) &&
                 s.Project == query["projectId"] && s.Environment == query["environment"] && s.SecretPath == query["secretPath"]) :
                 states.Values.SingleOrDefault(s => s.Target == parts[3]);
             if (state is null) return (404, new { });
-            var value = TargetRow(state, true);
+            var value = TargetRow(state, access: true);
             if (Fault == "false-readback") value["hostPattern"] = "foreign.example.invalid";
             return (200, new { service = value });
         }
@@ -58,19 +58,19 @@ internal sealed partial class InfisicalProxyPermissionFixture
             switch (action)
             {
                 case ProxyPermissionAction.Create:
-                    CommitCreation(row.Target, request);
+                    CommitCreation(key: row.Target, request);
                     var binding = storageBindings.Single(b => b.Intent == row.Target);
-                    Store(row, body, 1, request, binding.Commit, ProxyPermissionContract.RawHash(bytes));
-                    response = new { service = TargetRow(states[row.Key], false) }; break;
+                    Store(row, body, 1, request, binding.Commit, inputHash: ProxyPermissionContract.RawHash(bytes));
+                    response = new { service = TargetRow(states[row.Key], access: false) }; break;
                 case ProxyPermissionAction.Edit:
-                    Store(row, body, 2, request, Guid.NewGuid().ToString("N"), ProxyPermissionContract.RawHash(bytes));
-                    response = new { service = TargetRow(states[row.Key], false) }; break;
+                    Store(row, body, 2, request, commit: Guid.NewGuid().ToString("N"), inputHash: ProxyPermissionContract.RawHash(bytes));
+                    response = new { service = TargetRow(states[row.Key], access: false) }; break;
                 case ProxyPermissionAction.Delete:
-                    response = new { service = TargetRow(previous!, false, false) };
-                    Retire(previous!, request, Guid.NewGuid().ToString("N"), ProxyPermissionContract.RawHash(bytes));
+                    response = new { service = TargetRow(previous!, access: false, credentials: false) };
+                    Retire(previous!, request, commit: Guid.NewGuid().ToString("N"), inputHash: ProxyPermissionContract.RawHash(bytes));
                     states.Remove(row.Key); configurations.Remove(row.Key); resources.Remove(row.Target); break;
                 case ProxyPermissionAction.Read:
-                    response = new { service = TargetRow(previous!, true) }; break;
+                    response = new { service = TargetRow(previous!, access: true) }; break;
             }
             if (states.TryGetValue(row.Key, out var wrong))
                 states[row.Key] = Fault switch
@@ -87,10 +87,10 @@ internal sealed partial class InfisicalProxyPermissionFixture
             if (Fault == "false-persistence" && action == ProxyPermissionAction.Create) states.Remove(row.Key);
             if (Fault == "self-policy-overwrite" && policy is not null) policy = policy with { Actions = ["delete"] };
         }
-        decisions.Add(new(request, recorded.Principal, recorded.Kind, recorded.Id, recorded.Hash,
-            Fault == "wrong-organization" ? Id(ProxyPermissionPlan.OtherOrganization) : org,
-            Fault == "wrong-project" ? Id(ProxyPermissionPlan.OtherProject) : project, Id(row.Target), revision, action, allowed));
-        changes.Add(new(request, row.Key, previous, states.GetValueOrDefault(row.Key)));
+        decisions.Add(new(request, Actor: recorded.Principal, recorded.Kind, CredentialId: recorded.Id, CredentialHash: recorded.Hash,
+            Organization: Fault == "wrong-organization" ? Id(ProxyPermissionPlan.OtherOrganization) : org,
+            Project: Fault == "wrong-project" ? Id(ProxyPermissionPlan.OtherProject) : project, Target: Id(row.Target), revision, action, allowed));
+        changes.Add(new(request, Row: row.Key, Before: previous, After: states.GetValueOrDefault(row.Key)));
         return (allowed ? 200 : 403, response);
     }
     private JsonElement BootstrapBody(ProxyPermissionRow row) => JsonSerializer.SerializeToElement(new
@@ -101,7 +101,7 @@ internal sealed partial class InfisicalProxyPermissionFixture
         name = row.Name,
         hostPattern = "api-v1.example.invalid",
         isEnabled = true,
-        credentials = Enumerable.Range(0, 2).Select(slot => new
+        credentials = Enumerable.Range(start: 0, count: 2).Select(slot => new
         {
             role = "credential-substitution",
             secretKey = "TARGET_" + slot + "_V1",
@@ -129,22 +129,22 @@ internal sealed partial class InfisicalProxyPermissionFixture
                 HeaderPrefix = (string?)null,
                 HeaderPurpose = (string?)null
             });
-            return new(slot, retainIds && previous is not null ? previous.Credentials[slot].Id : Guid.NewGuid().ToString(), Id(row.Target), fingerprint);
+            return new(slot, Id: retainIds && previous is not null ? previous.Credentials[slot].Id : Guid.NewGuid().ToString(), ServiceId: Id(row.Target), fingerprint);
         }
-        var next = new ProxyPermissionState(row.Key, Id(row.Target), Id(row.Organization), Id(row.Project), body.GetProperty("name").GetString()!,
-            body.GetProperty("hostPattern").GetString()!, version == 1 ? body.GetProperty("environment").GetString()! : previous!.Environment,
-            version == 1 ? body.GetProperty("secretPath").GetString()! : previous!.SecretPath, Id(row.Folder), body.GetProperty("isEnabled").GetBoolean(), version, Credential(0), Credential(1));
+        var next = new ProxyPermissionState(Row: row.Key, Target: Id(row.Target), Organization: Id(row.Organization), Project: Id(row.Project), body.GetProperty("name").GetString()!,
+            body.GetProperty("hostPattern").GetString()!, Environment: version == 1 ? body.GetProperty("environment").GetString()! : previous!.Environment,
+            SecretPath: version == 1 ? body.GetProperty("secretPath").GetString()! : previous!.SecretPath, Folder: Id(row.Folder), body.GetProperty("isEnabled").GetBoolean(), version, First: Credential(0), Second: Credential(1));
         states[row.Key] = next; configurations[row.Key] = body.Clone();
-        collectionDispatches.Add(new(root!.Id, root.Nonce, request, next.Target, inputHash, window.Length == 0 ? "setup" : "action"));
-        collectionHistory.Add(new(root.Id, root.Nonce, request, commit, inputHash, previous, next));
-        collections.Persist(root, request, commit, inputHash, row.Key, next.Organization, next.Project, next.Environment, next.SecretPath,
-            JsonSerializer.SerializeToElement(TargetRow(next, false)), version);
+        collectionDispatches.Add(new(Root: root!.Id, root.Nonce, request, Service: next.Target, inputHash, Phase: window.Length == 0 ? "setup" : "action"));
+        collectionHistory.Add(new(Root: root.Id, root.Nonce, request, commit, inputHash, Before: previous, After: next));
+        collections.Persist(root, request, commit, inputHash, row: row.Key, next.Organization, next.Project, next.Environment, path: next.SecretPath,
+            JsonSerializer.SerializeToElement(TargetRow(next, access: false)), version);
     }
     private void Retire(ProxyPermissionState previous, string request, string commit, string inputHash)
     {
-        collectionDispatches.Add(new(root!.Id, root.Nonce, request, previous.Target, inputHash, closing ? "close" : "action"));
-        collectionHistory.Add(new(root.Id, root.Nonce, request, commit, inputHash, previous, null));
-        collections.Retire(root, previous.Target, request, commit, inputHash);
+        collectionDispatches.Add(new(Root: root!.Id, root.Nonce, request, Service: previous.Target, inputHash, Phase: closing ? "close" : "action"));
+        collectionHistory.Add(new(Root: root.Id, root.Nonce, request, commit, inputHash, Before: previous, null));
+        collections.Retire(root, service: previous.Target, request, commit, inputHash);
     }
     private JsonObject TargetRow(ProxyPermissionState state, bool access, bool credentials = true)
     {

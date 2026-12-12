@@ -28,10 +28,10 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
     internal RotationMutationSettlement? Settlement { get; private set; }
     internal Action<string, JsonObject>? Change { get; set; }
     internal InfisicalRotationMutationSource Client() => new(new(
-        new(new("https://source.invalid/private/"), "mutation-source-token", "rotation-mutation-source", 15),
+        new(new("https://source.invalid/private/"), Token: "mutation-source-token", Identity: "rotation-mutation-source", 15),
         this, length => { byte[] bytes = new byte[length]; Buffers.Add(bytes); return bytes; }),
         "rotation-mutation-source", RotationMaterialSource.ControlledFixture);
-    private RotationMutationStamp Stamp() => new(root!, registration, "mutation-event-" + ++sequence,
+    private RotationMutationStamp Stamp() => new(root!, RegistrationId: registration, EventId: "mutation-event-" + ++sequence,
         sequence, InfisicalRotationMutationFixture.Clock.AddTicks(sequence), "provider-application-clock");
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -82,9 +82,9 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
         fixture.Provision(root, body.GetProperty("baseline"), body.GetProperty("setupCapability").GetString()!);
         registration = "mutation-root-registration";
         Registrations++;
-        return binding = new(Stamp(), true, true, true, true, fixture.IdentityInventoryQualified,
-            fixture.Mode != "echo-source", fixture.SetupAuthenticationJournal[0],
-            !fixture.SetupAuthenticationJournal[1], fixture.SetupAuthenticationJournal[2], fixture.Ownership());
+        return binding = new(Stamp(), OwnedSetup: true, SetupSettled: true, ConfigurationAndMappingMatch: true, ExactMaterialKnown: true, CompleteBackendInventory: fixture.IdentityInventoryQualified,
+            IndependentJournals: fixture.Mode != "echo-source", AdminAccepted: fixture.SetupAuthenticationJournal[0],
+            WrongAdminRejected: !fixture.SetupAuthenticationJournal[1], ValidAdminRechecked: fixture.SetupAuthenticationJournal[2], fixture.Ownership());
     }
 
     private RotationMutationArm Arm(JsonElement body)
@@ -95,7 +95,7 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
         Arms++;
         registration = "original-attempt-registration";
         Registrations++;
-        return arm = new(Stamp(), selected, true, true);
+        return arm = new(Stamp(), selected, CaptureArmed: true, ExclusiveOriginalWindow: true);
     }
 
     private async ValueTask<RotationMutationSettlement> Settle(JsonElement body, CancellationToken token)
@@ -109,16 +109,16 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
         bool applied = outcome == RotationMutationOutcome.Applied;
         bool manual = root!.Action == InfisicalRotationAction.RotateSecrets;
         bool configuration = manual || fixture.Enabled == (root.Action == InfisicalRotationAction.EnableAutomaticRotation);
-        return Settlement = new(Stamp(), selected, receipt, outcome, fixture.RequestJournal.Count,
-            fixture.OriginalCommits, fixture.OriginalDeliveries, fixture.OriginalTerminal,
-            fixture.ExcludesLateWork, true, fixture.RequestJournal.Count <= 1 && fixture.Mode != "replay",
-            fixture.Pending, 0, configuration || !applied, true, fixture.Enabled,
+        return Settlement = new(Stamp(), selected, receipt, outcome, OriginalRequests: fixture.RequestJournal.Count,
+            fixture.OriginalCommits, OriginalBackendDeliveries: fixture.OriginalDeliveries, fixture.OriginalTerminal,
+            fixture.ExcludesLateWork, CompleteDeliveryInventory: true, NoReplay: fixture.RequestJournal.Count <= 1 && fixture.Mode != "replay",
+            PendingDeliveries: fixture.Pending, PendingWork: 0, ConfigurationMatchesOutcome: configuration || !applied, MappingPreserved: true, fixture.Enabled,
             applied || fixture.OriginalDeliveries > 0 ? manual ? RotationMutationEvent.OriginalManual : RotationMutationEvent.ScheduledOpportunity :
                 RotationMutationEvent.None,
-            fixture.AttributedAttempt, fixture.SchedulerJournal.Count == 1,
-            fixture.Mode != "native-clock", fixture.OriginalTerminal && fixture.Pending == 0,
-            fixture.QueuedDeliveries, fixture.Label(fixture.OpportunityBaseline), fixture.Label(fixture.Generation), fixture.Fields(fixture.Generation),
-            fixture.HistoryComplete, fixture.PreviousAccepted, fixture.OverwrittenRetired, fixture.IdentityInventoryQualified, fixture.Ownership());
+            fixture.AttributedAttempt, QualifiedOpportunity: fixture.SchedulerJournal.Count == 1,
+            InjectedClock: fixture.Mode != "native-clock", QueueTerminalBeforeOpportunity: fixture.OriginalTerminal && fixture.Pending == 0,
+            fixture.QueuedDeliveries, OpportunityBaselineGeneration: fixture.Label(fixture.OpportunityBaseline), Generation: fixture.Label(fixture.Generation), fixture.Fields(fixture.Generation),
+            CompleteCredentialHistory: fixture.HistoryComplete, PreviousActiveAccepted: fixture.PreviousAccepted, fixture.OverwrittenRetired, IdentityRetirementQualified: fixture.IdentityInventoryQualified, fixture.Ownership());
     }
 
     private RotationMutationAuthentication Authenticate(JsonElement body)
@@ -126,14 +126,14 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
         var selected = body.GetProperty("arm").Deserialize<RotationMutationArm>(InfisicalRotationMutationFixture.Json)!;
         RotationMaterialTrial.Require(selected == arm && Settlement is not null);
         var actual = body.GetProperty("actual");
-        bool valid = fixture.Authenticate(actual, false);
-        bool wrong = fixture.Authenticate(body.GetProperty("wrong"), true);
-        bool recheck = fixture.Authenticate(actual, false);
-        bool allowed = fixture.Authenticate(actual, false, "read");
-        bool denied = !fixture.Authenticate(actual, false, "write");
-        return new(Stamp(), selected, fixture.Generation, fixture.Exact(actual, fixture.Generation),
-            fixture.Generation == Settlement!.Generation, true, true, Auth(valid), Auth(wrong), Auth(recheck),
-            allowed ? ["read"] : [], denied ? ["write"] : []);
+        bool valid = fixture.Authenticate(actual, wrong: false);
+        bool wrong = fixture.Authenticate(body.GetProperty("wrong"), wrong: true);
+        bool recheck = fixture.Authenticate(actual, wrong: false);
+        bool allowed = fixture.Authenticate(actual, wrong: false, "read");
+        bool denied = !fixture.Authenticate(actual, wrong: false, "write");
+        return new(Stamp(), selected, fixture.Generation, ExactSuppliedMaterial: fixture.Exact(actual, fixture.Generation),
+            CoherentGeneration: fixture.Generation == Settlement!.Generation, FreshSessions: true, IndependentBackend: true, Valid: Auth(valid), Wrong: Auth(wrong), Recheck: Auth(recheck),
+            AllowedActions: allowed ? ["read"] : [], DeniedActions: denied ? ["write"] : []);
     }
 
     private async ValueTask<RotationMutationRecovery> Recover(JsonElement body, CancellationToken token)

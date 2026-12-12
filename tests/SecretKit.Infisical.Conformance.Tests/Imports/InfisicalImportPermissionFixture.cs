@@ -14,9 +14,9 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
 {
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal static ImportPermissionAuthorities Authorities { get; } =
-        new("20000000-0000-0000-0000-000000000001", "20000000-0000-0000-0000-000000000002",
-            "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
-            "20000000-0000-0000-0000-000000000005");
+        new(Setup: "20000000-0000-0000-0000-000000000001", Runtime: "20000000-0000-0000-0000-000000000002",
+            Denied: "20000000-0000-0000-0000-000000000003", Administrative: "20000000-0000-0000-0000-000000000004",
+            Observer: "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
     private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<ImportPermissionJournal, ImportPermissionWriter> writers = [];
@@ -44,7 +44,14 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
     private readonly List<ImportPermissionSigned<ImportPermissionChange>> changes = [];
     private readonly HashSet<Guid> measured = [];
     private sealed record StoredDefinition(ImportPermissionRow Row, ImportPermissionValue Value, int Version);
-    private sealed record Policy(string Subject, string[] Actions, string Environment, string Path, string Principal);
+    private sealed record Policy
+    {
+        public required string Subject { get; init; }
+        public required string[] Actions { get; init; }
+        public required string Environment { get; init; }
+        public required string Path { get; init; }
+        public required string Principal { get; init; }
+    }
     private ImportPermissionRoot? root;
     private ImportPermissionIssued? issued;
     private Policy? policy, template, copy;
@@ -74,14 +81,14 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
     {
         Fault = fault;
         var borrowedId = Guid.NewGuid(); var borrowedFolder = Guid.NewGuid(); var borrowedSource = Guid.NewGuid();
-        borrowedImports.Add(borrowedId, new(borrowedId, borrowedFolder, "borrowed", "/borrowed", Organization,
-            99, false, false, "idle", null));
-        borrowedReceivers.Add(borrowedFolder, new(borrowedFolder, Organization, "borrowed", "/borrowed"));
+        borrowedImports.Add(borrowedId, new(Id: borrowedId, FolderId: borrowedFolder, SourceEnvironment: "borrowed", SourcePath: "/borrowed", SourceProject: Organization,
+            99, Replication: false, ReplicationSuccess: false, "idle", null));
+        borrowedReceivers.Add(borrowedFolder, new(borrowedFolder, Project: Organization, Environment: "borrowed", Path: "/borrowed"));
         borrowedSources.Add(borrowedSource, Encoding.UTF8.GetBytes("host-owned-borrowed-source"));
         borrowed = Borrowed();
         foreach (var journal in Enum.GetValues<ImportPermissionJournal>())
             writers.Add(journal, new(journal, journal + "-writer"));
-        Profile = new("controlled-import", "controlled-epoch", "controlled-v1",
+        Profile = new(Deployment: "controlled-import", Epoch: "controlled-epoch", Revision: "controlled-v1",
             writers.Values.Select(w => w.Pin).ToArray());
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
@@ -90,7 +97,7 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal ImportPermissionInput Input(ImportPermissionAction action) =>
-        new(new(new("https://import-source.invalid/"), "coordinator-token", "import-coordinator", 30),
+        new(new(new("https://import-source.invalid/"), Token: "coordinator-token", Identity: "import-coordinator", 30),
             "import-capability", Profile, action, 30);
     internal NativeEnvironment Environment(ImportPermissionAction action = ImportPermissionAction.Read)
     {
@@ -129,21 +136,21 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
         }, ImportPermissionContract.Options));
     }
     internal ImportPermissionRoot Root(string operation, ImportPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization,
-            operation, ImportPermissionContract.Variant(operation, action), boundary, "local", "import-coordinator",
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization,
+            operation, Variant: ImportPermissionContract.Variant(operation, action), boundary, Scope: "local", Source: "import-coordinator",
             ImportPermissionSourceKind.ControlledFixture, action, Authorities, Profile);
     private ImportPermissionSigned<T> Sign<T>(ImportPermissionJournal journal, string selectedWindow, T value) =>
         writers[journal].Sign(root!, selectedWindow, value);
     private ImportPermissionBorrowed[] Borrowed() => hostTokens.Select(p =>
-        new ImportPermissionBorrowed("host-token", p.Key, ImportPermissionContract.Hash(p.Value)))
-        .Concat(borrowedImports.Select(p => new ImportPermissionBorrowed("import", p.Key.ToString(), ImportPermissionContract.Hash(p.Value))))
-        .Concat(borrowedSources.Select(p => new ImportPermissionBorrowed("source", p.Key.ToString(), ImportPermissionContract.RawHash(p.Value))))
-        .Concat(borrowedReceivers.Select(p => new ImportPermissionBorrowed("receiver", p.Key.ToString(), ImportPermissionContract.Hash(p.Value))))
+        new ImportPermissionBorrowed(Kind: "host-token", Id: p.Key, Revision: ImportPermissionContract.Hash(p.Value)))
+        .Concat(borrowedImports.Select(p => new ImportPermissionBorrowed(Kind: "import", Id: p.Key.ToString(), Revision: ImportPermissionContract.Hash(p.Value))))
+        .Concat(borrowedSources.Select(p => new ImportPermissionBorrowed(Kind: "source", Id: p.Key.ToString(), Revision: ImportPermissionContract.RawHash(p.Value))))
+        .Concat(borrowedReceivers.Select(p => new ImportPermissionBorrowed(Kind: "receiver", Id: p.Key.ToString(), Revision: ImportPermissionContract.Hash(p.Value))))
         .ToArray();
     private void Enroll(string kind, string id)
     {
         ImportPermissionContract.Require(root is not null && !closed);
-        var entry = new ImportPermissionResource(kind, id, root!.Id, root.Nonce);
+        var entry = new ImportPermissionResource(kind, id, Root: root!.Id, root.Nonce);
         ImportPermissionContract.Require(!enrolled.Any(e => e.Kind == kind && e.Id == id) &&
             !borrowed.Any(e => e.Kind == kind && e.Id == id));
         enrolled.Add(entry);
@@ -179,11 +186,11 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                         if (!environments.TryGetValue(key, out var envId)) environments.Add(key, envId = Guid.NewGuid());
                         string receiverKey = key + (boundary == "path" ? "/outside" : "/");
                         if (!folders.TryGetValue(receiverKey, out var folderId)) folders.Add(receiverKey, folderId = Guid.NewGuid());
-                        rows.Add(new("i" + rows.Count, selectedProject,
-                            outside ? "outside" + selected.Id : copiedProject ? copySlug : slug,
-                            boundary == "environment" ? "outside" : "witness", boundary == "path" ? "/outside" : "/",
-                            envId, Guid.NewGuid(), phase, principal, boundary, probe.Item1, probe.Item2, folderId,
-                            Guid.NewGuid(), Guid.NewGuid()));
+                        rows.Add(new(Name: "i" + rows.Count, Project: selectedProject,
+                            Slug: outside ? "outside" + selected.Id : copiedProject ? copySlug : slug,
+                            Environment: boundary == "environment" ? "outside" : "witness", Path: boundary == "path" ? "/outside" : "/",
+                            EnvironmentId: envId, Id: Guid.NewGuid(), Window: phase, principal, Control: boundary, probe.Item1, probe.Item2, folderId,
+                            SourceFolderId: Guid.NewGuid(), ChangedSourceFolderId: Guid.NewGuid()));
                     }
         if (Fault.StartsWith("list-principal-", StringComparison.Ordinal))
         {
@@ -192,20 +199,20 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                 r.Principal == Authorities.Runtime && r.Control == "project");
             rows[index] = rows[index] with { Principal = Authorities.Denied };
         }
-        issued = new(project, slug, control, copyProject, copySlug, Guid.NewGuid().ToString(), "role" + selected.Id,
-            Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), revision, rows.ToArray());
-        foreach (string id in new[] { project, control, copyProject }) Enroll("project", id);
+        issued = new(project, slug, ControlProject: control, copyProject, copySlug, PolicyId: Guid.NewGuid().ToString(), PolicySlug: "role" + selected.Id,
+            Membership: Guid.NewGuid().ToString(), TemplateId: Guid.NewGuid().ToString(), BaselineRevision: revision, rows.ToArray());
+        foreach (string id in new[] { project, control, copyProject }) Enroll(kind: "project", id);
         foreach (var row in rows)
         {
-            Enroll("import", row.Id.ToString());
-            Enroll("source", row.Id + ":a"); Enroll("source", row.Id + ":b");
-            Enroll("source-folder", row.SourceFolderId.ToString()); Enroll("source-folder", row.ChangedSourceFolderId.ToString());
+            Enroll(kind: "import", id: row.Id.ToString());
+            Enroll(kind: "source", id: row.Id + ":a"); Enroll(kind: "source", id: row.Id + ":b");
+            Enroll(kind: "source-folder", id: row.SourceFolderId.ToString()); Enroll(kind: "source-folder", id: row.ChangedSourceFolderId.ToString());
         }
-        foreach (var folder in folders.Values) Enroll("receiver", folder.ToString());
-        foreach (string principal in Authorities.All) Enroll("credential-use", principal);
-        foreach (var envId in environments.Values) Enroll("environment", envId.ToString());
-        Enroll("policy", issued.PolicyId); Enroll("template", issued.TemplateId);
-        Enroll("membership", issued.Membership); Enroll("dispatch-work", selected.Id); Enroll("issuer-work", selected.Id);
+        foreach (var folder in folders.Values) Enroll(kind: "receiver", id: folder.ToString());
+        foreach (string principal in Authorities.All) Enroll(kind: "credential-use", id: principal);
+        foreach (var envId in environments.Values) Enroll(kind: "environment", id: envId.ToString());
+        Enroll(kind: "policy", id: issued.PolicyId); Enroll(kind: "template", id: issued.TemplateId);
+        Enroll(kind: "membership", id: issued.Membership); Enroll(kind: "dispatch-work", selected.Id); Enroll(kind: "issuer-work", selected.Id);
         // Complete plan, including future copying and issuer work, precedes Open.
         if (!selected.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal))
         {
@@ -217,7 +224,14 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                 3 => "delete",
                 _ => "delete"
             };
-            policy = new("secret-imports", [baseline], "witness", "/", Authorities.Runtime);
+            policy = new()
+            {
+                Subject = "secret-imports",
+                Actions = [baseline],
+                Environment = "witness",
+                Path = "/",
+                Principal = Authorities.Runtime
+            };
             if (selected.Operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal)) template = policy;
         }
         assigned = !selected.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal);
@@ -249,19 +263,19 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                     {
                         if (!receivers.Any(r => r.FolderId == row.FolderId))
                         {
-                            Create("receiver", row.FolderId.ToString());
+                            Create(kind: "receiver", id: row.FolderId.ToString());
                             receivers.Add(new(row.FolderId, row.Project, row.Environment, row.Path));
                         }
                         foreach (bool changed in new[] { false, true })
                         {
-                            Create("source", row.Id + (changed ? ":b" : ":a"));
-                            Create("source-folder", (changed ? row.ChangedSourceFolderId : row.SourceFolderId).ToString());
+                            Create(kind: "source", id: row.Id + (changed ? ":b" : ":a"));
+                            Create(kind: "source-folder", id: (changed ? row.ChangedSourceFolderId : row.SourceFolderId).ToString());
                             byte[] material = Encoding.UTF8.GetBytes(root!.Nonce + ":" + row.Id + ":" + (changed ? "source-b" : "source-a"));
                             Copies.Add(material);
                             sourceMaterial.Add(ImportPermissionContract.SourcePath(row, changed), material);
                             sources.Add(new(changed ? row.ChangedSourceFolderId : row.SourceFolderId, row.Project,
-                                changed ? "source-b" : "source-a", ImportPermissionContract.SourcePath(row, changed),
-                                "IMPORTED", ImportPermissionContract.RawHash(material), root!.Id, root.Nonce));
+                                Environment: changed ? "source-b" : "source-a", Path: ImportPermissionContract.SourcePath(row, changed),
+                                Key: "IMPORTED", MaterialHash: ImportPermissionContract.RawHash(material), Root: root!.Id, root.Nonce));
                         }
                         if (row.Window != "copy" || row.Control == "project") Bootstrap(row);
                     }
@@ -287,9 +301,9 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
             }
             bool observe = step is ImportPermissionStep.ObserveBefore or ImportPermissionStep.ObserveAfter;
             string selectedWindow = step == ImportPermissionStep.Settle ? "original" : "after";
-            var owner = new ImportPermissionOwner(step, true, true, true,
-                step is ImportPermissionStep.Settle or ImportPermissionStep.Close, 0, closed ? 0 : 1,
-                step == ImportPermissionStep.Open ? issued : null, enrolled.ToArray(), resources.Values.ToArray(), Borrowed());
+            var owner = new ImportPermissionOwner(step, CollisionChecked: true, PreEnrolled: true, Exclusive: true,
+                Terminal: step is ImportPermissionStep.Settle or ImportPermissionStep.Close, Pending: 0, Registrations: closed ? 0 : 1,
+                step == ImportPermissionStep.Open ? issued : null, Enrolled: enrolled.ToArray(), Remaining: resources.Values.ToArray(), Borrowed());
             var packet = new ImportPermissionPacket(Sign(ImportPermissionJournal.Ownership, step.ToString(), owner),
                 observe ? ingress.Where(i => i.Payload.Header.Window == (step == ImportPermissionStep.ObserveBefore ? "before" : "after")).ToArray() :
                     step == ImportPermissionStep.Settle ? ingress.Where(i => i.Payload.Header.Window == "original").ToArray() : [],
@@ -309,7 +323,7 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                     ImportPermissionJournal.Resources, ImportPermissionJournal.Issuance }.Select(j =>
                 {
                     var content = ImportPermissionContract.Contents(packet, j);
-                    return Sign(j, step.ToString(), new ImportPermissionSeal(content.Hash, content.Headers.Length, true, 0));
+                    return Sign(j, step.ToString(), new ImportPermissionSeal(content.Hash, content.Headers.Length, Terminal: true, 0));
                 }).ToArray()
             };
         }
@@ -317,9 +331,9 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
     private void Bootstrap(ImportPermissionRow row)
     {
         if (row.Action == ImportPermissionAction.Create) return;
-        Create("import", row.Id.ToString());
-        definitions.Add(row.Id, new(row, new(row.Id, row.FolderId, "source-a", ImportPermissionContract.SourcePath(row, false),
-            row.Project, 1, false, false, "idle", null), 1));
+        Create(kind: "import", id: row.Id.ToString());
+        definitions.Add(row.Id, new(row, new(row.Id, row.FolderId, SourceEnvironment: "source-a", SourcePath: ImportPermissionContract.SourcePath(row, changed: false),
+            SourceProject: row.Project, 1, Replication: false, ReplicationSuccess: false, "idle", null), 1));
     }
     private void ClearActions() { decisions.Clear(); changes.Clear(); measured.Clear(); }
     internal async Task SealAndDrainAsync()
@@ -368,12 +382,12 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
             byte[] intent = JsonSerializer.SerializeToUtf8Bytes(new object?[] { null, body });
             try
             {
-                Ingress(request, principal, bearer, method, uri.AbsolutePath, bytes,
-                ImportPermissionContract.RawHash(intent), null, false, true, "after");
+                Ingress(request, principal, bearer, method, path: uri.AbsolutePath, bytes,
+                ImportPermissionContract.RawHash(intent), null, bootstrap: false, allowed: true, "after");
             }
             finally { CryptographicOperations.ZeroMemory(intent); }
-            commits.Add(Sign(ImportPermissionJournal.Policy, "after", new ImportPermissionCommit(request, issued.Membership,
-                "unassigned", "assigned", assigned ? PolicyHash(policy) : "empty", Authorities.Runtime, issued.Project, revision)));
+            commits.Add(Sign(ImportPermissionJournal.Policy, "after", new ImportPermissionCommit(request, Resource: issued.Membership,
+                PreviousRevision: "unassigned", Revision: "assigned", PolicyHash: assigned ? PolicyHash(policy) : "empty", Principal: Authorities.Runtime, issued.Project, SourceRevision: revision)));
             return (200, new
             {
                 identityMembership = new
@@ -404,7 +418,7 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
             finally { CryptographicOperations.ZeroMemory(intent); }
         }
         bool authorized = principal == Authorities.Administrative;
-        Ingress(requestId, principal, bearer, method, uri.AbsolutePath, bytes, intentHash, null, false, authorized, "original");
+        Ingress(request: requestId, principal, bearer, method, path: uri.AbsolutePath, bytes, intentHash, null, bootstrap: false, allowed: authorized, "original");
         if (!authorized) return (403, new { });
         var permissions = isTemplate ? body.GetProperty("roles")[0].GetProperty("permissions") : body.GetProperty("permissions");
         string selectedPrincipal = isTemplate ? body.GetProperty("identities")[0].GetProperty("identityId").GetString()! :
@@ -418,9 +432,9 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
             if (isTemplate) { template = stored; templateRevision = "policy-2"; }
             else { policy = stored; policyRevision = "policy-2"; }
             string previous = revision; revision = "policy-2";
-            commits.Add(Sign(ImportPermissionJournal.Policy, "original", new ImportPermissionCommit(requestId,
-                isTemplate ? issued.TemplateId : issued.PolicyId, previous, revision, PolicyHash(stored),
-                selectedPrincipal, issued.Project, null)));
+            commits.Add(Sign(ImportPermissionJournal.Policy, "original", new ImportPermissionCommit(Request: requestId,
+                Resource: isTemplate ? issued.TemplateId : issued.PolicyId, PreviousRevision: previous, revision, PolicyHash: PolicyHash(stored),
+                Principal: selectedPrincipal, issued.Project, null)));
         }
         // Echo only acknowledges metadata; decisions read persisted policy above.
         var row = new JsonObject
@@ -451,13 +465,13 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
             body.GetProperty("slug").GetString() != issued.CopySlug) return (403, new { });
         copied = true; copy = Fault == "template-echo" ? null : template with { Actions = template.Actions.ToArray() };
         copyRevision = templateRevision;
-        Create("project", issued.CopyProject);
+        Create(kind: "project", id: issued.CopyProject);
         foreach (var row in issued.Rows.Where(r => r.Window == "copy" && r.Control != "project")) Bootstrap(row);
         string request = Guid.NewGuid().ToString("N");
-        Ingress(request, principal, bearer, "POST", "/api/v1/projects", bytes, ImportPermissionContract.RawHash(bytes),
-            null, false, true, "after");
-        commits.Add(Sign(ImportPermissionJournal.Policy, "after", new ImportPermissionCommit(request, issued.CopyProject,
-            "absent", "copied", copy is null ? "empty" : PolicyHash(copy), template.Principal, issued.CopyProject, revision)));
+        Ingress(request, principal, bearer, method: "POST", path: "/api/v1/projects", bytes, ImportPermissionContract.RawHash(bytes),
+            null, bootstrap: false, allowed: true, "after");
+        commits.Add(Sign(ImportPermissionJournal.Policy, "after", new ImportPermissionCommit(request, Resource: issued.CopyProject,
+            PreviousRevision: "absent", Revision: "copied", PolicyHash: copy is null ? "empty" : PolicyHash(copy), template.Principal, Project: issued.CopyProject, SourceRevision: revision)));
         return (200, new
         {
             project = new
@@ -478,8 +492,8 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
     private void Ingress(string request, string principal, string bearer, string method, string path, byte[] body,
         string intent, Guid? folder, bool bootstrap, bool allowed, string selectedWindow) =>
         ingress.Add(Sign(ImportPermissionJournal.Ingress, selectedWindow, new ImportPermissionIngress(request,
-            principal, ImportPermissionContract.Hash(bearer), method, path, ImportPermissionContract.RawHash(body),
-            intent, folder, bootstrap, allowed)));
+            principal, TokenHash: ImportPermissionContract.Hash(bearer), method, path, BodyHash: ImportPermissionContract.RawHash(body),
+            IntentHash: intent, folder, bootstrap, Authorized: allowed)));
     private (int, object) Imports(string method, Uri uri, string principal, string bearer, JsonElement body, byte[] bytes)
     {
         if (window is not ("before" or "after") || principal == "unknown") return (403, new { });
@@ -493,7 +507,7 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                 r.Window == (window == "after" && copied ? "copy" : window));
         }
         else if (method == "POST")
-            row = issued!.Rows.SingleOrDefault(r => ImportPermissionContract.SourcePath(r, true) == body.GetProperty("import").GetProperty("path").GetString() &&
+            row = issued!.Rows.SingleOrDefault(r => ImportPermissionContract.SourcePath(r, changed: true) == body.GetProperty("import").GetProperty("path").GetString() &&
                 r.Project == body.GetProperty("projectId").GetString() && r.Environment == body.GetProperty("environment").GetString() &&
                 r.Path == body.GetProperty("path").GetString());
         else row = issued!.Rows.SingleOrDefault(r => r.Id.ToString() == Uri.UnescapeDataString(uri.Segments.Last()));
@@ -518,9 +532,9 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
         if (Fault == "scope-leak" && revision == "policy-2" && principal == Authorities.Runtime && effective is not null && effective.Actions.Contains(wire)) allowed = true;
         string actor = Fault == "wrong-principal" && allowed && principal == Authorities.Runtime ? Authorities.Observer : principal;
         string request = Guid.NewGuid().ToString("N");
-        Ingress(request, actor, bearer, method, uri.AbsolutePath, bytes, "", row.Id, false, allowed, window);
-        decisions.Add(Sign(ImportPermissionJournal.Policy, window, new ImportPermissionDecision(request, actor,
-            ImportPermissionContract.Hash(bearer), row.Project, row.Id, revision, action, allowed)));
+        Ingress(request, principal: actor, bearer, method, path: uri.AbsolutePath, bytes, "", row.Id, bootstrap: false, allowed, window);
+        decisions.Add(Sign(ImportPermissionJournal.Policy, window, new ImportPermissionDecision(request, Principal: actor,
+            TokenHash: ImportPermissionContract.Hash(bearer), row.Project, row.Id, revision, action, allowed)));
         var previous = State(row.Id); object result = new { };
         if (allowed)
         {
@@ -547,9 +561,9 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                     string environment = incoming.GetProperty("environment").GetString()!, path = incoming.GetProperty("path").GetString()!;
                     string project = incoming.GetProperty("sourceProjectId").GetString()!;
                     if (!sources.Any(s => s.Project == project && s.Environment == environment && s.Path == path)) return (404, new { });
-                    Create("import", row.Id.ToString());
-                    definitions.Add(row.Id, new(row, new(row.Id, row.FolderId, environment, path, project, 1,
-                        body.GetProperty("isReplication").GetBoolean(), false, "idle", null), 1));
+                    Create(kind: "import", id: row.Id.ToString());
+                    definitions.Add(row.Id, new(row, new(row.Id, row.FolderId, SourceEnvironment: environment, SourcePath: path, SourceProject: project, 1,
+                        Replication: body.GetProperty("isReplication").GetBoolean(), ReplicationSuccess: false, "idle", null), 1));
                     result = new { message = "created", secretImport = Import(definitions[row.Id]) }; break;
                 case ImportPermissionAction.Edit:
                     var old = definitions[row.Id]; var patch = body.GetProperty("import");
@@ -577,11 +591,11 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
         var persisted = State(row.Id);
         if (Fault == "wrong-journal-project" && allowed && action == ImportPermissionAction.Create && persisted.Value is { } created)
             persisted = persisted with { Value = created with { SourceProject = Organization } };
-        changes.Add(Sign(ImportPermissionJournal.Resources, window, new ImportPermissionChange(request, previous, persisted)));
+        changes.Add(Sign(ImportPermissionJournal.Resources, window, new ImportPermissionChange(request, Before: previous, After: persisted)));
         return (allowed ? 200 : 403, result);
     }
     private static Dictionary<string, string> Query(Uri uri) => uri.Query.TrimStart('?').Split('&')
-        .Select(s => s.Split('=', 2)).ToDictionary(s => s[0], s => Uri.UnescapeDataString(s[1]));
+        .Select(s => s.Split('=', 2)).ToDictionary(keySelector: s => s[0], elementSelector: s => Uri.UnescapeDataString(s[1]));
     // Independent source store, never an effect-produced value. Secret-read admission
     // under setup/observer is a controlled prerequisite, UNQUALIFIED natively.
     private (int, object) ImportedSecrets(string principal, Uri uri)
@@ -652,9 +666,14 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
     {
         ImportPermissionContract.Require(permissions.GetArrayLength() == 1);
         var p = permissions[0]; var action = p.GetProperty("action"); var conditions = p.GetProperty("conditions");
-        return new(p.GetProperty("subject").GetString()!,
-            action.ValueKind == JsonValueKind.Array ? action.EnumerateArray().Select(a => a.GetString()!).ToArray() : [action.GetString()!],
-            conditions.GetProperty("environment").GetString()!, conditions.GetProperty("secretPath").GetString()!, principal);
+        return new()
+        {
+            Subject = p.GetProperty("subject").GetString()!,
+            Actions = action.ValueKind == JsonValueKind.Array ? action.EnumerateArray().Select(a => a.GetString()!).ToArray() : [action.GetString()!],
+            Environment = conditions.GetProperty("environment").GetString()!,
+            Path = conditions.GetProperty("secretPath").GetString()!,
+            Principal = principal
+        };
     }
     private static string PolicyHash(Policy p) => p.Actions.Length == 1 ?
         ImportPermissionContract.Hash(new[] { p.Subject, p.Actions[0], p.Environment, p.Path }) : "partial";
@@ -662,16 +681,16 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
     {
         var result = new List<ImportPermissionPolicyState>();
         if (policy is not null && resources.ContainsKey("project/" + issued!.Project))
-            result.Add(new(issued!.PolicyId, policy.Principal, issued.Project, policyRevision, PolicyHash(policy)));
+            result.Add(new(Resource: issued!.PolicyId, policy.Principal, issued.Project, Revision: policyRevision, PolicyHash: PolicyHash(policy)));
         if (template is not null && (resources.ContainsKey("template/" + issued!.TemplateId) || closed && Fault == "policy-cleanup"))
-            result.Add(new(issued!.TemplateId, template.Principal, issued.Project, templateRevision, PolicyHash(template)));
-        if (copy is not null) result.Add(new(issued!.CopyProject, copy.Principal, issued.CopyProject, copyRevision, PolicyHash(copy)));
+            result.Add(new(Resource: issued!.TemplateId, template.Principal, issued.Project, Revision: templateRevision, PolicyHash: PolicyHash(template)));
+        if (copy is not null) result.Add(new(Resource: issued!.CopyProject, copy.Principal, Project: issued.CopyProject, Revision: copyRevision, PolicyHash: PolicyHash(copy)));
         if (closed && Fault == "policy-cleanup" && policy is not null)
-            result.Add(new(issued!.PolicyId, policy.Principal, issued.Project, policyRevision, PolicyHash(policy)));
+            result.Add(new(Resource: issued!.PolicyId, policy.Principal, issued.Project, Revision: policyRevision, PolicyHash: PolicyHash(policy)));
         return result.OrderBy(p => p.Resource).ToArray();
     }
-    private ImportPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, false, 0, null);
-    private static ImportPermissionState State(StoredDefinition value) => new(value.Row.Id, true, value.Version, value.Value);
+    private ImportPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, Exists: false, 0, null);
+    private static ImportPermissionState State(StoredDefinition value) => new(value.Row.Id, Exists: true, value.Version, value.Value);
     private static object GetImport(StoredDefinition value)
     {
         var item = Import(value);

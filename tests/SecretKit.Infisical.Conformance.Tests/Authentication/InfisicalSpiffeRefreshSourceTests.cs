@@ -34,7 +34,7 @@ public sealed class InfisicalSpiffeRefreshSourceTests
         finally
         {
             var recovered = await source.RecoverAsync(root, CancellationToken.None);
-            var release = SpiffeRefreshRelease.Admit(root, recovered, binding, null, null, null);
+            var release = SpiffeRefreshRelease.Admit(root, recovered, binding, arm: null, liveReceipt: null, settlement: null);
             var cleanup = await source.ReleaseAsync(root, release, CancellationToken.None);
             await Assert.That(cleanup.OwnedAbsent && cleanup.CopiesDestroyed && cleanup.ExcludesLateWork &&
                 cleanup.Registrations == 0).IsTrue();
@@ -66,7 +66,7 @@ public sealed class InfisicalSpiffeRefreshSourceTests
             using var baseline = await InfisicalSpiffeRefreshCalibrationTests.GetAsync(env, CancellationToken.None);
             arm = await source.ArmAsync(binding, CancellationToken.None);
             before = await source.SettleAsync(arm,
-                new(DispatchEvidence.NotDispatched, SecretErrorCategory.Unknown, true), CancellationToken.None);
+                new(DispatchEvidence.NotDispatched, SecretErrorCategory.Unknown, Cancelled: true), CancellationToken.None);
             await Assert.That(before.Requests).IsEqualTo(0);
             var client = env.CreateManagementClient();
             using var late = ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle(root.OrganizationId, root.IdentityId);
@@ -112,7 +112,7 @@ public sealed class InfisicalSpiffeRefreshSourceTests
         await Assert.That(fixture.Source.Registrations).IsEqualTo(1);
 
         var recovered = await source.RecoverAsync(root, CancellationToken.None);
-        var release = SpiffeRefreshRelease.Admit(root, recovered, binding, null, null, null);
+        var release = SpiffeRefreshRelease.Admit(root, recovered, binding, arm: null, liveReceipt: null, settlement: null);
         var cleanup = await source.ReleaseAsync(root, release, CancellationToken.None);
         await Assert.That(cleanup.OwnedAbsent && cleanup.Registrations == 0).IsTrue();
         await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
@@ -179,7 +179,7 @@ public sealed class InfisicalSpiffeRefreshSourceTests
     private static async Task<HttpResponseMessage> PostDirectAsync(HttpClient http, string path, object body)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://source.invalid/private/" + path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "channel");
+        request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "channel");
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(body, InfisicalSpiffeRefreshFixture.Json);
         try
         {

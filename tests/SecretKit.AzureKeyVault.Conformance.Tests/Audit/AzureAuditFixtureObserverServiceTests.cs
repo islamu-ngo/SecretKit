@@ -49,7 +49,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         names.AddIpAddress(IPAddress.Loopback);
         certificateRequest.CertificateExtensions.Add(names.Build());
         using var certificate = certificateRequest.CreateSelfSigned(
-            DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+            notBefore: DateTimeOffset.UtcNow.AddMinutes(-1), notAfter: DateTimeOffset.UtcNow.AddHours(1));
         AuditFixtureObserverService? service = null;
         await using var host = RoleFixtureObserverHost.Start(certificate, new(IPAddress.Loopback, 0),
             (request, token) => service!.DispatchAsync(request, token));
@@ -66,7 +66,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                     leaf.RawData.AsSpan().SequenceEqual(certificate.RawData)
             });
         var lease = await observer.PostAsync<AuditDiagnosticsEffects.Prepare, AuditDiagnosticsEffects.Lease>(
-            "audit/prepare", new(fixture.Selector, Subscription, "fixture-group", "eastus", Tenant,
+            "audit/prepare", new(fixture.Selector, Subscription, ResourceGroup: "fixture-group", Location: "eastus", TenantId: Tenant,
                 AuditServiceFixture.WorkspaceId, TriggerKind.Set, 20), default);
         var subscription = await observer.SubscribeAsync("audit", lease.Facts, default);
         var observation = observer.PostAsync<ObserveLease, AuditDiagnosticsEffects.Measurement>("audit/observe",
@@ -220,12 +220,12 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         await using var fixture = new AuditServiceFixture();
         NativePrerequisiteResult[] prerequisites = [];
         var result = await fixture.RunOriginal(observeReport: environment => prerequisites = environment.PrerequisiteResults(
-            [new("AzureKeyVault", "owned-source", "selected-runtime-identity"),
-             new("AzureKeyVault", "owned-source", "separate-monitoring-identity"),
-             new("AzureKeyVault", "owned-source", "azure-diagnostics-routing"),
-             new("AzureKeyVault", "owned-source", "log-analytics-query-rights"),
-             new("AzureKeyVault", "owned-source", "audit-ingestion-observer"),
-             new("AzureKeyVault", "owned-source", "approved-sandbox-cleanup")]));
+            [new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "selected-runtime-identity"),
+             new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "separate-monitoring-identity"),
+             new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "azure-diagnostics-routing"),
+             new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "log-analytics-query-rights"),
+             new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "audit-ingestion-observer"),
+             new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "approved-sandbox-cleanup")]));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(fixture.Wires[0].Events.Any(e => e.Operation == "SecretSet")).IsTrue();
         await Assert.That(fixture.Natives.All(n => n.Read().Released)).IsTrue();
@@ -300,12 +300,12 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         var capture = new AuditNativeTriggerCapture(new HttpClientTransport(http));
         var vault = new VaultScope(new(new(Subscription), "fixture-group"), lease.Windows[0].VaultName);
         var binding = new AuditNativeTriggerCapture.Binding(fixture.Selector, lease.Facts.LeaseId,
-            vault, TriggerKind.Get, RoleFixtureProvisioner.Canary, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "2025-07-01");
+            vault, TriggerKind.Get, SecretName: RoleFixtureProvisioner.Canary, SecretVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ApiRevision: "2025-07-01");
         var window = capture.Arm(binding);
         using var client = new AzureKeyVaultClient(new("https://" + vault.VaultName + ".vault.azure.net"),
             fixture.Credentials[0], capture.CreateTransport(window, fixture.Selector));
         var reference = new SecretReference(client.Authority,
-            new AzureSecretAddress(RoleFixtureProvisioner.Canary, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+            new AzureSecretAddress(name: RoleFixtureProvisioner.Canary, version: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
         var read = await client.ReadAsync(reference);
         await Assert.That(read.IsSuccess).IsTrue();
         using var value = read.Value;
@@ -360,7 +360,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             await Assert.That(denied.IsSuccessStatusCode).IsFalse();
         using (var foreign = fixture.Request("audit/release", fixture.Selector))
         {
-            foreign.Headers.Authorization = new("Bearer", "foreign-owner");
+            foreign.Headers.Authorization = new(scheme: "Bearer", parameter: "foreign-owner");
             using var denied = await fixture.Service.DispatchAsync(foreign, default);
             await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         }
@@ -372,7 +372,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         }
         await Assert.That(fixture.Natives[0].Read().Closing).IsFalse();
         using (var foreign = fixture.Request("audit/trigger", new AuditDiagnosticsEffects.Trigger(
-            lease.Facts.LeaseId, Guid.NewGuid(), lease.TriggerId, TriggerKind.Set, "claimed-version")))
+            lease.Facts.LeaseId, Nonce: Guid.NewGuid(), lease.TriggerId, TriggerKind.Set, "claimed-version")))
         using (var denied = await fixture.Service.DispatchAsync(foreign, default))
             await Assert.That(denied.IsSuccessStatusCode).IsFalse();
         await Assert.That(async () => await fixture.Prepare(TriggerKind.Set)).Throws<NativeCaseFailureException>();
@@ -408,7 +408,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     {
         await using var fixture = new AuditServiceFixture(maximumBodyBytes: 1024);
         using var request = fixture.Request("audit/prepare", new AuditDiagnosticsEffects.Prepare(
-            fixture.Selector, Subscription, "fixture-group", "eastus", Tenant,
+            fixture.Selector, Subscription, ResourceGroup: "fixture-group", Location: "eastus", TenantId: Tenant,
             AuditServiceFixture.WorkspaceId, TriggerKind.Set, 20));
         using var response = await fixture.Service.DispatchAsync(request, default);
         await Assert.That((await response.Content.ReadAsByteArrayAsync()).Length <= 1024).IsTrue();
@@ -446,7 +446,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         Task set = fixture.Set(lease);
         try
         {
-            await Task.WhenAny(credential.Entered.Task, set).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.WhenAny(task1: credential.Entered.Task, task2: set).WaitAsync(TimeSpan.FromSeconds(10));
             if (set.IsCompleted) await set;
             await credential.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             // The actual SDK task remains inside the borrowed credential
@@ -484,7 +484,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         Task set = fixture.Set(lease);
         try
         {
-            await Task.WhenAny(wire.BodyEntered.Task, set).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.WhenAny(task1: wire.BodyEntered.Task, task2: set).WaitAsync(TimeSpan.FromSeconds(10));
             if (set.IsCompleted) await set;
             await wire.BodyEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             // The native HTTP send and capture have returned; response reading
@@ -551,9 +551,9 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             int maximumBodyBytes = 65536)
         {
             bool batch = variant.StartsWith("batch.", StringComparison.Ordinal);
-            Selector = new(Guid.NewGuid(), "owned-source", "a.management.AuditDiagnostics." +
-                (batch ? "QueryBatchAsync" : "QueryAsync"), variant, "selected-contract");
-            Natives = [new(true, Selector), new(true, Selector)];
+            Selector = new(Guid.NewGuid(), Scope: "owned-source", Operation: "a.management.AuditDiagnostics." +
+                (batch ? "QueryBatchAsync" : "QueryAsync"), variant, Case: "selected-contract");
+            Natives = [new(allowPurge: true, Selector), new(allowPurge: true, Selector)];
             DiagnosticJournals = Natives.Select(n =>
             {
                 string path = Path.Combine(n.DirectoryPath, "diagnostics");
@@ -561,8 +561,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                 return new RoleFixtureJournal(path);
             }).ToArray();
             Wires = Natives.Select(n => new AuditWire(n, clock)).ToArray();
-            Credentials = [new("runtime-audit", "https://vault.azure.net/.default"),
-                new("runtime-audit", "https://vault.azure.net/.default")];
+            Credentials = [new(value: "runtime-audit", audience: "https://vault.azure.net/.default"),
+                new(value: "runtime-audit", audience: "https://vault.azure.net/.default")];
             var sources = new List<AuditFixtureObserverService.WindowSource>();
             for (int index = 0; index < Natives.Length; index++)
             {
@@ -574,12 +574,12 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                     return new HttpClientTransport(client);
                 }
                 var diagnostics = new AuditDiagnosticSettings(DiagnosticJournals[i],
-                    new(Subscription, "fixture-group", "eastus", Tenant, WorkspacePath, WorkspaceId, true),
-                    new("diagnostic-setup", new Credential("diagnostic-setup-arm"), Transport("diagnostic-setup")),
-                    new("diagnostic-read", new Credential("diagnostic-read-arm"), Transport("diagnostic-read")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, WorkspacePath, WorkspaceId, ExclusiveFixtureNamespace: true),
+                    setup: new("diagnostic-setup", new Credential("diagnostic-setup-arm"), Transport("diagnostic-setup")),
+                    read: new("diagnostic-read", new Credential("diagnostic-read-arm"), Transport("diagnostic-read")),
                     new(65536, TimeSpan.FromSeconds(10)), clock);
-                var collector = new AuditIngestionCollector(new AuditCredential("independent-monitor",
-                    AuditDiagnosticsEffects.PublicMonitoringScope), Transport("monitor"), new(20, 65536, TimeSpan.FromSeconds(10)), clock);
+                var collector = new AuditIngestionCollector(new AuditCredential(value: "independent-monitor",
+                    audience: AuditDiagnosticsEffects.PublicMonitoringScope), Transport("monitor"), new(MaximumRows: 20, MaximumResponseBytes: 65536, TimeSpan.FromSeconds(10)), clock);
                 sources.Add(new(Natives[i].Journal, Natives[i].Source, diagnostics, collector,
                     Credentials[i], Transport("runtime")));
             }
@@ -587,9 +587,9 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             clients.Add(monitorHttp);
             selectedMonitoring = new HttpClientTransport(monitorHttp);
             Uri origin = serviceOrigin ?? new("https://fixture.invalid/");
-            Service = new(origin, "owner", "audit-source", capability,
-                new(Subscription, "fixture-group", "eastus", Tenant, PrincipalId, DefinitionId, true, true),
-                WorkspaceId, sources.ToArray(), new(20, maximumBodyBytes, TimeSpan.FromSeconds(10)), clock);
+            Service = new(origin, owner: "owner", observerIdentity: "audit-source", capability,
+                new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", TenantId: Tenant, IntendedPrincipalId: PrincipalId, IntendedRoleDefinitionId: DefinitionId, ExclusiveFixtureNamespace: true, AllowPurge: true),
+                WorkspaceId, sources.ToArray(), new(MaximumRows: 20, maximumBodyBytes, TimeSpan.FromSeconds(10)), clock);
             Observer = new(new(origin, "private-owner-capability", TimeSpan.FromSeconds(10)),
                 new SourceForwarder(Service.DispatchAsync));
         }
@@ -597,7 +597,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         internal HttpRequestMessage Request<T>(string path, T value)
         {
             var request = new HttpRequestMessage(HttpMethod.Post, "https://fixture.invalid/" + path);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "private-owner-capability");
+            request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "private-owner-capability");
             request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(value, ManagementAdmission.Json));
             return request;
         }
@@ -609,7 +609,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                 foreach (var native in Natives) native.Selector = Selector;
             }
             return Observer.PostAsync<AuditDiagnosticsEffects.Prepare, AuditDiagnosticsEffects.Lease>("audit/prepare",
-                new(Selector, Subscription, "fixture-group", "eastus", Tenant, WorkspaceId, kind, 20), default);
+                new(Selector, Subscription, ResourceGroup: "fixture-group", Location: "eastus", TenantId: Tenant, WorkspaceId, kind, 20), default);
         }
         internal async Task Set(AuditDiagnosticsEffects.Lease lease)
         {
@@ -647,16 +647,22 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                 {
                     ["AuditDiagnostics"] = new AuditDiagnosticsEffects.Input(
                         new(new("https://fixture.invalid/"), "private-owner-capability", TimeSpan.FromSeconds(10)),
-                        new("selected-monitor", DateTimeOffset.MaxValue, AuditDiagnosticsEffects.PublicMonitoringScope),
-                        new("denied-monitor", DateTimeOffset.MaxValue, AuditDiagnosticsEffects.PublicMonitoringScope),
-                        Subscription, "fixture-group", "eastus", Tenant, WorkspaceId, TimeSpan.FromSeconds(10),
-                        TimeSpan.FromSeconds(10), 20, "selected-audit-value")
+                        Monitoring: new("selected-monitor", DateTimeOffset.MaxValue, AuditDiagnosticsEffects.PublicMonitoringScope),
+                        DeniedMonitoring: new("denied-monitor", DateTimeOffset.MaxValue, AuditDiagnosticsEffects.PublicMonitoringScope),
+                        Subscription, ResourceGroup: "fixture-group", Location: "eastus", TenantId: Tenant, WorkspaceId, QueryTimeout: TimeSpan.FromSeconds(10),
+                        BatchTimeout: TimeSpan.FromSeconds(10), 20, "selected-audit-value")
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(settings.RootElement);
             member ??= AuditDiagnosticsEffects.Members[0];
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, variant,
-                "owned-source", requiredCase), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = variant,
+                Scope = "owned-source",
+                Case = requiredCase
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             AuditDiagnosticsEffects.Register(registry, environment, [definition], endpoint =>
             {
@@ -687,10 +693,10 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                     if (fault == "lost") throw new IOException("controlled-lost-reply");
                     return Json(200, fault == "malformed" ? "{" :
                         JsonSerializer.Serialize(new AuditDiagnosticsEffects.Lease(
-                            new(Guid.NewGuid(), Guid.NewGuid(), "foreign", "https://management.azure.com",
-                                "2026-02-01", DateTimeOffset.UtcNow, []), [], "foreign"), ManagementAdmission.Json));
+                            new(Nonce: Guid.NewGuid(), LeaseId: Guid.NewGuid(), ObserverIdentity: "foreign", Origin: "https://management.azure.com",
+                                ApiRevision: "2026-02-01", DateTimeOffset.UtcNow, []), [], "foreign"), ManagementAdmission.Json));
                 }));
-            }, Service.RuntimeTransport, selectedMonitoring, Service);
+            }, Service.RuntimeTransport, monitoringTransport: selectedMonitoring, Service);
             var result = (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
             observeReport?.Invoke(environment);
             return result;
@@ -809,7 +815,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                 }
                 // Independent native ARM read, using the same simulated resource store.
                 using var copy = new HttpRequestMessage(HttpMethod.Get, request.RequestUri);
-                copy.Headers.Authorization = new("Bearer", "observe-arm");
+                copy.Headers.Authorization = new(scheme: "Bearer", parameter: "observe-arm");
                 return await native.State.Respond(copy, "observe-arm", token);
             }
             Guid correlation = Guid.Parse(request.Headers.GetValues("x-ms-client-request-id").Single());
@@ -817,8 +823,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             {
                 Challenge = correlation;
                 var challenge = Json(401, "{}");
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
                 return challenge;
             }
             if (request.Headers.Authorization.Parameter != "runtime-audit")
@@ -857,7 +863,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             {
                 if (Deleted || native.State.Secret is not null) throw new InvalidOperationException("controlled-restore-precondition");
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
-                string value = body.RootElement.GetProperty("value").GetString()!.Replace('-', '+').Replace('_', '/');
+                string value = body.RootElement.GetProperty("value").GetString()!.Replace(oldChar: '-', newChar: '+').Replace(oldChar: '_', newChar: '/');
                 native.State.Secret = Encoding.UTF8.GetString(Convert.FromBase64String(value.PadRight((value.Length + 3) / 4 * 4, '=')));
                 operation = "SecretRestore";
                 response = Json(200, Secret());
@@ -896,12 +902,12 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             Events.Add(new(operation, correlation, clock.GetUtcNow()));
             if (Fault == "lost-native" && operation == "SecretSet") { response.Dispose(); throw new IOException("controlled-lost-native"); }
             response.Headers.Remove("x-ms-request-id");
-            response.Headers.Add("x-ms-request-id", Fault == "response-is-client" ? correlation.ToString("D") : Guid.NewGuid().ToString("D"));
+            response.Headers.Add(name: "x-ms-request-id", value: Fault == "response-is-client" ? correlation.ToString("D") : Guid.NewGuid().ToString("D"));
             if (operation == "SecretSet" && BodyEntered is not null && BodyContinue is not null)
             {
                 byte[] body = await response.Content.ReadAsByteArrayAsync(token);
                 response.Content.Dispose();
-                response.Content = new StreamContent(new AuditBlockedBody(body, BodyEntered, BodyContinue));
+                response.Content = new StreamContent(new AuditBlockedBody(body, entered: BodyEntered, resume: BodyContinue));
             }
             return response;
         }
@@ -915,7 +921,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             scheduledPurgeDate = deleted ? 1800000000 : (int?)null,
             attributes = new { enabled = true }
         });
-        private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace(oldChar: '+', newChar: '-').Replace(oldChar: '/', newChar: '_');
     }
     private sealed class AuditWireHandler(AuditWire state, string role) : HttpMessageHandler
     {

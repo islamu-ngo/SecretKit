@@ -15,11 +15,11 @@ public sealed class LocalProfileFunctionalTests
         string root = RequiredPath("SECRETKIT_LOCAL_SOURCE");
         string originals = RequiredPath("SECRETKIT_LOCAL_ORIGINALS");
         string records = RequiredPath("SECRETKIT_LOCAL_RECORD");
-        LocalNativeBinding expected = LocalProfileConformance.Freeze(root, originals, records);
+        LocalNativeBinding expected = LocalProfileConformance.Freeze(root, originals, recordDirectory: records);
         LocalNativeReport report = await LocalProfileConformance.RunFromEnvironmentAsync();
         // RunFromEnvironmentAsync returns only after its owned-resource cleanup.
-        NativeWorkflow.Require(LocalProfileConformance.SameBinding(expected,
-            LocalProfileConformance.Freeze(root, originals, records)));
+        NativeWorkflow.Require(LocalProfileConformance.SameBinding(left: expected,
+            right: LocalProfileConformance.Freeze(root, originals, recordDirectory: records)));
         await Assert.That(LocalProfileFunctionalAcceptance.Accepts(report, expected)).IsTrue();
     }
 
@@ -81,9 +81,9 @@ public sealed class LocalProfileUpdateWitnessTests
                 while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 } header)
                 {
                     string[] pair = header.Split(':', 2);
-                    headers.Add(pair[0], pair[1].Trim());
+                    headers.Add(key: pair[0], value: pair[1].Trim());
                 }
-                int length = headers.TryGetValue("Content-Length", out string? size) ? int.Parse(size) : 0;
+                int length = headers.TryGetValue(key: "Content-Length", value: out string? size) ? int.Parse(size) : 0;
                 char[] body = new char[length];
                 if (length > 0) await reader.ReadBlockAsync(body.AsMemory(), deadline.Token);
                 string path = new Uri(origin, line[1]).AbsolutePath;
@@ -121,11 +121,11 @@ public sealed class LocalProfileUpdateWitnessTests
                 };
                 object response = denied ? new { } :
                     path == "/api/v4/secrets"
-                        ? new { secrets = new[] { Secret(settings.ReadKey, "existing-value", 1) } }
+                        ? new { secrets = new[] { Secret(key: settings.ReadKey, value: "existing-value", 1) } }
                         : new
                         {
-                            secret = Secret(writeKey ? settings.WriteKey : settings.ReadKey,
-                                writeKey ? currentValue : "existing-value", writeKey ? writtenVersion : 1)
+                            secret = Secret(key: writeKey ? settings.WriteKey : settings.ReadKey,
+                                value: writeKey ? currentValue : "existing-value", writeKey ? writtenVersion : 1)
                         };
                 byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(response);
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(
@@ -140,40 +140,40 @@ public sealed class LocalProfileFunctionalAdmissionTests
 {
     // Independent plan oracles: do not obtain IDs, reasons or expected bytes from
     // the acceptance helper, NativeWorkflow.CaseIds, or the report being checked.
-    private static LocalNativeBinding Expected => new("0.1.0-local.20261024.1",
-        new string('a', 64), new string('b', 64), new string('c', 64),
+    private static LocalNativeBinding Expected => new(Version: "0.1.0-local.20261024.1",
+        ProfileSha256: new string('a', 64), SourceSha256: new string('b', 64), RecordSha256: new string('c', 64),
         [
-            new("SecretKit.Core", new string('d', 64)),
-            new("SecretKit.Infisical", new string('e', 64)),
-            new("SecretKit.Extensions.Configuration", new string('f', 64)),
-            new("SecretKit.Extensions.Hosting", new string('0', 64)),
-            new("SecretKit.Extensions.Hosting.Infisical", new string('1', 64))
+            new(Id: "SecretKit.Core", Sha256: new string('d', 64)),
+            new(Id: "SecretKit.Infisical", Sha256: new string('e', 64)),
+            new(Id: "SecretKit.Extensions.Configuration", Sha256: new string('f', 64)),
+            new(Id: "SecretKit.Extensions.Hosting", Sha256: new string('0', 64)),
+            new(Id: "SecretKit.Extensions.Hosting.Infisical", Sha256: new string('1', 64))
         ]);
 
     private static LocalNativeReport SuccessfulReport() =>
-        new(1, "local-native-observation-not-public-approval", Expected, "0.166.3", "v4", "oss", "linux-x64",
+        new(1, "local-native-observation-not-public-approval", Expected, DeclaredServerVersion: "0.166.3", ApiVersion: "v4", DeclaredEdition: "oss", Platform: "linux-x64",
         [
-            new("read", "passed", "observed"),
-            new("read-native", "passed", "observed"),
-            new("inspect", "passed", "observed"),
-            new("repeat-revision", "passed", "observed"),
-            new("selected-revision", "passed", "observed"),
-            new("denied-read", "passed", "observed"),
-            new("runtime-write-denied", "passed", "observed"),
-            new("create", "passed", "observed"),
-            new("update-value", "passed", "observed"),
-            new("pending-approval", "unavailable", "not-observed"),
-            new("recreation", "passed", "observed"),
-            new("universal-login", "passed", "observed"),
-            new("get-token", "passed", "observed"),
-            new("renew-token", "passed", "observed"),
-            new("expired-token", "passed", "observed"),
-            new("explicit-recovery", "passed", "observed"),
-            new("network", "passed", "selected-origin-system-trust-and-proxy"),
-            new("cleanup", "passed", "owned-resource-cleanup"),
-            new("deployment-binding", "unavailable", "authoritative-proof-unavailable"),
-            new("actor-binding", "unavailable", "authoritative-proof-unavailable"),
-            new("policy-binding", "unavailable", "authoritative-proof-unavailable")
+            new(Id: "read", Status: "passed", Reason: "observed"),
+            new(Id: "read-native", Status: "passed", Reason: "observed"),
+            new(Id: "inspect", Status: "passed", Reason: "observed"),
+            new(Id: "repeat-revision", Status: "passed", Reason: "observed"),
+            new(Id: "selected-revision", Status: "passed", Reason: "observed"),
+            new(Id: "denied-read", Status: "passed", Reason: "observed"),
+            new(Id: "runtime-write-denied", Status: "passed", Reason: "observed"),
+            new(Id: "create", Status: "passed", Reason: "observed"),
+            new(Id: "update-value", Status: "passed", Reason: "observed"),
+            new(Id: "pending-approval", Status: "unavailable", Reason: "not-observed"),
+            new(Id: "recreation", Status: "passed", Reason: "observed"),
+            new(Id: "universal-login", Status: "passed", Reason: "observed"),
+            new(Id: "get-token", Status: "passed", Reason: "observed"),
+            new(Id: "renew-token", Status: "passed", Reason: "observed"),
+            new(Id: "expired-token", Status: "passed", Reason: "observed"),
+            new(Id: "explicit-recovery", Status: "passed", Reason: "observed"),
+            new(Id: "network", Status: "passed", Reason: "selected-origin-system-trust-and-proxy"),
+            new(Id: "cleanup", Status: "passed", Reason: "owned-resource-cleanup"),
+            new(Id: "deployment-binding", Status: "unavailable", Reason: "authoritative-proof-unavailable"),
+            new(Id: "actor-binding", Status: "unavailable", Reason: "authoritative-proof-unavailable"),
+            new(Id: "policy-binding", Status: "unavailable", Reason: "authoritative-proof-unavailable")
         ])
         {
             CreateEffect = DispatchEvidence.Applied,
@@ -243,7 +243,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
     public async Task PassedCleanupWithoutObservedRemovalCannotSucceed()
     {
         LocalNativeReport report = SuccessfulReport();
-        report.Cases[17] = new("cleanup", "passed", "not-observed");
+        report.Cases[17] = new(Id: "cleanup", Status: "passed", Reason: "not-observed");
         LocalProfileConformance.ValidateReport(report, Expected);
         await Assert.That(report.Cases.Count(c => c.Status == "passed")).IsEqualTo(17);
         await Assert.That(LocalProfileFunctionalAcceptance.Accepts(report, Expected)).IsFalse();
@@ -300,7 +300,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
     public async Task NoApprovalPilotCannotInventAnApprovalObservation(string status)
     {
         LocalNativeReport report = SuccessfulReport();
-        report.Cases[9] = new("pending-approval", status, "observed");
+        report.Cases[9] = new(Id: "pending-approval", status, Reason: "observed");
         LocalProfileConformance.ValidateReport(report, Expected);
         await Assert.That(LocalProfileFunctionalAcceptance.Accepts(report, Expected)).IsFalse();
     }
@@ -313,7 +313,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
     {
         LocalNativeReport report = SuccessfulReport();
         int index = Array.FindIndex(report.Cases, c => c.Id == id);
-        report.Cases[index] = new(id, "passed", "observed");
+        report.Cases[index] = new(id, Status: "passed", Reason: "observed");
         await Assert.That(() => LocalProfileFunctionalAcceptance.Accepts(report, Expected))
             .Throws<InvalidOperationException>();
     }
@@ -397,15 +397,15 @@ public sealed class LocalProfileFunctionalAdmissionTests
         {
             "missing" => report with { Cases = report.Cases[..^1] },
             "duplicate" => report with { Cases = [report.Cases[0], .. report.Cases[..^1]] },
-            "unknown" => report with { Cases = [new("unknown", "passed", "observed"), .. report.Cases[1..]] },
+            "unknown" => report with { Cases = [new(Id: "unknown", Status: "passed", Reason: "observed"), .. report.Cases[1..]] },
             "reordered" => report with { Cases = [report.Cases[1], report.Cases[0], .. report.Cases[2..]] },
             "schema" => report with { SchemaVersion = 2 },
             "native-promotion" => report with { Kind = "complete-live" },
             "release-promotion" => report with { Kind = "release-observation" },
             "public-promotion" => report with { Kind = "public-approval" },
-            "raw-diagnostic" => report with { Cases = [new("read", "passed", canary), .. report.Cases[1..]] },
+            "raw-diagnostic" => report with { Cases = [new(Id: "read", Status: "passed", Reason: canary), .. report.Cases[1..]] },
             "material-canary" => report with { DeclaredServerVersion = canary },
-            "unknown-status" => report with { Cases = [new("read", canary, "observed"), .. report.Cases[1..]] },
+            "unknown-status" => report with { Cases = [new(Id: "read", Status: canary, Reason: "observed"), .. report.Cases[1..]] },
             "undefined-effect" => report,
             _ => throw new InvalidOperationException()
         };
@@ -465,7 +465,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
             case "duplicate-package":
                 return binding with { Packages = [binding.Packages[0], .. binding.Packages[..^1]] };
             case "foreign-package":
-                binding.Packages[0] = new("SecretKit.AzureKeyVault", changed);
+                binding.Packages[0] = new(Id: "SecretKit.AzureKeyVault", Sha256: changed);
                 return binding;
             default:
                 int index = fault switch

@@ -19,7 +19,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
     internal const string Domain = "refresh.invalid";
     internal const string Subject = "spiffe://refresh.invalid/workload";
     internal const string Audience = "secretkit-refresh";
-    internal static readonly DateTimeOffset Clock = new(2026, 10, 14, 0, 0, 0, TimeSpan.Zero);
+    internal static readonly DateTimeOffset Clock = new(year: 2026, month: 10, day: 14, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     internal static readonly JsonSerializerOptions Json = new(InfisicalLifecycleFamilies.Options)
     { IgnoreReadOnlyProperties = false };
     private readonly object gate = new();
@@ -65,9 +65,21 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
     internal sealed record CacheEntry(string Window, string Request, string Revision, string[] Keys);
     internal sealed record RequestEntry(string Window, string Id, bool Denied);
     internal sealed record LoginEntry(string Digest, bool Allowed, string? TokenId);
-    internal sealed record FixtureSnapshot(string[] CachedKeys, int Requests, int Fetches, int CacheCommits,
-        int ForeignRequests, int Pending, bool Terminal, bool Fenced, bool Armed, string? Window,
-        int IssuedTokens, bool BorrowedPreserved);
+    internal sealed record FixtureSnapshot
+    {
+        public required string[] CachedKeys { get; init; }
+        public required int Requests { get; init; }
+        public required int Fetches { get; init; }
+        public required int CacheCommits { get; init; }
+        public required int ForeignRequests { get; init; }
+        public required int Pending { get; init; }
+        public required bool Terminal { get; init; }
+        public required bool Fenced { get; init; }
+        public required bool Armed { get; init; }
+        public required string? Window { get; init; }
+        public required int IssuedTokens { get; init; }
+        public required bool BorrowedPreserved { get; init; }
+    }
 
     internal InfisicalSpiffeRefreshFixture(string mode = "good")
     {
@@ -77,20 +89,20 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
         { BaseAddress = backend.Origin, Timeout = Timeout.InfiniteTimeSpan };
         var caRequest = new CertificateRequest("CN=SecretKit refresh root", caKey, HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
-        caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-        caRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
-        ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
+        caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: true, hasPathLengthConstraint: false, 0, critical: true));
+        caRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, critical: true));
+        ca = caRequest.CreateSelfSigned(notBefore: DateTimeOffset.UtcNow.AddDays(-1), notAfter: DateTimeOffset.UtcNow.AddDays(2));
         var serverRequest = new CertificateRequest("CN=localhost", serverKey, HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
         var san = new SubjectAlternativeNameBuilder();
         san.AddIpAddress(IPAddress.Loopback);
         san.AddDnsName("localhost");
         serverRequest.CertificateExtensions.Add(san.Build());
-        serverRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        serverRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: false, hasPathLengthConstraint: false, 0, critical: true));
         serverRequest.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, true));
-        using var issued = serverRequest.Create(ca, DateTimeOffset.UtcNow.AddHours(-1),
-            DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(16));
+            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: true));
+        using var issued = serverRequest.Create(ca, notBefore: DateTimeOffset.UtcNow.AddHours(-1),
+            notAfter: DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(16));
         server = issued.CopyWithPrivateKey(serverKey);
         var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
         handler.SslOptions.CertificateChainPolicy = new()
@@ -122,10 +134,10 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
         using var wrong = Jwt("wrong-key");
         using var domain = Jwt("wrong-domain");
         using var audience = Jwt("wrong-audience");
-        return new(new(new("https://source.invalid/private/"), "channel", "refresh-source", 20),
-            deployment, "exclusive-capability", source, revision,
-            BundleOrigin.AbsoluteUri, CaPem, Domain, Subject, Audience, old.Reveal(), next.Reveal(), wrong.Reveal(),
-            domain.Reveal(), audience.Reveal());
+        return new(new(new("https://source.invalid/private/"), Token: "channel", Identity: "refresh-source", 20),
+            deployment, Capability: "exclusive-capability", source, ProviderRevision: revision,
+            BundleEndpoint: BundleOrigin.AbsoluteUri, CaCertificate: CaPem, TrustDomain: Domain, SpiffeId: Subject, Audience, OldJwt: old.Reveal(), NewJwt: next.Reveal(), WrongKeyJwt: wrong.Reveal(),
+            WrongDomainJwt: domain.Reveal(), WrongAudienceJwt: audience.Reveal());
     }
 
     internal SecretMaterial Jwt(string proof)
@@ -147,7 +159,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
             using var material = SecretMaterial.FromText(header + "." + payload + "." + Encode(signature));
             string digest = Digest(material.Reveal());
             lock (gate)
-                if (!Issuer.Any(e => e.Digest == digest)) Issuer.Add(new(kid, proof, digest));
+                if (!Issuer.Any(e => e.Digest == digest)) Issuer.Add(new(Key: kid, proof, digest));
             return material.Copy();
         }
         finally { CryptographicOperations.ZeroMemory(signed); CryptographicOperations.ZeroMemory(signature); }
@@ -210,10 +222,21 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
             int fetches = armed ? Bundles.Count(b => b.Window == window) : 0;
             int commits = armed ? Cache.Count(c => c.Window == window) : 0;
             int totalPending = pending + extraPending + (SecondaryFault == "recover-pending" ? 1 : 0);
-            return new(cache.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
-                Requests.Count, fetches, commits, foreignRequests, totalPending,
-                Terminals.Count == Requests.Count, fenced, armed, armed ? window : null,
-                Tokens.Count, BorrowedPreserved);
+            return new()
+            {
+                CachedKeys = cache.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
+                Requests = Requests.Count,
+                Fetches = fetches,
+                CacheCommits = commits,
+                ForeignRequests = foreignRequests,
+                Pending = totalPending,
+                Terminal = Terminals.Count == Requests.Count,
+                Fenced = fenced,
+                Armed = armed,
+                Window = armed ? window : null,
+                IssuedTokens = Tokens.Count,
+                BorrowedPreserved = BorrowedPreserved
+            };
         }
     }
     internal (int Index, LoginEntry Entry, bool IssuerMatched) FindProofLogin(string digest, string proof)
@@ -222,7 +245,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
         {
             int index = Logins.FindLastIndex(l => l.Digest == digest);
             bool issuerMatched = Issuer.Any(i => i.Digest == digest && i.Proof == proof);
-            return (index, index >= 0 ? Logins[index] : new("", false, null), issuerMatched);
+            return (index, index >= 0 ? Logins[index] : new("", Allowed: false, null), issuerMatched);
         }
     }
     internal bool HasKey(string key) { lock (gate) return cache.Contains(key); }
@@ -231,8 +254,8 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
         lock (gate) return Logins.Last(l => l.Digest == Digest(jwt));
     }
     internal static string Digest(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
-    private static string Encode(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-    private static byte[] Decode(string value) => Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/') +
+    private static string Encode(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace(oldChar: '+', newChar: '-').Replace(oldChar: '/', newChar: '_');
+    private static byte[] Decode(string value) => Convert.FromBase64String(value.Replace(oldChar: '-', newChar: '+').Replace(oldChar: '_', newChar: '/') +
         new string('=', (4 - value.Length % 4) % 4));
     private object Jwk(RSA key, string kid)
     {
@@ -246,7 +269,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
             while (!stop.IsCancellationRequested)
             {
                 using TcpClient peer = await publisher.AcceptTcpClientAsync(stop.Token);
-                await using var tls = new SslStream(peer.GetStream(), false);
+                await using var tls = new SslStream(peer.GetStream(), leaveInnerStreamOpen: false);
                 await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = server }, stop.Token);
                 byte[] headers = new byte[8192];
                 int used = 0;
@@ -254,18 +277,18 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
                 {
                     while (used < headers.Length)
                     {
-                        int read = await tls.ReadAsync(headers.AsMemory(used, 1), stop.Token);
+                        int read = await tls.ReadAsync(headers.AsMemory(start: used, length: 1), stop.Token);
                         if (read == 0) throw new IOException("publisher-disconnected");
                         used += read;
-                        if (used >= 4 && headers.AsSpan(used - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
+                        if (used >= 4 && headers.AsSpan(start: used - 4, length: 4).SequenceEqual("\r\n\r\n"u8)) break;
                     }
-                    if (!headers.AsSpan(0, used).StartsWith("GET /bundle HTTP/"u8))
+                    if (!headers.AsSpan(start: 0, length: used).StartsWith("GET /bundle HTTP/"u8))
                         throw new IOException("publisher-route");
                     bool selected;
                     lock (gate)
                     {
                         selected = overlap;
-                        Bundles.Add(new(window, selected ? "overlap" : "old"));
+                        Bundles.Add(new(window, Revision: selected ? "overlap" : "old"));
                     }
                     byte[] body = JsonSerializer.SerializeToUtf8Bytes(new
                     {
@@ -315,7 +338,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
             {
                 if (accepted)
                 {
-                    issued = backend.IssueProofToken(identity, "spiffe", new JsonObject
+                    issued = backend.IssueProofToken(identity, strategy: "spiffe", new JsonObject
                     {
                         ["accessTokenTTL"] = 600,
                         ["accessTokenMaxTTL"] = 1800,
@@ -369,7 +392,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
             return;
         }
         using var forwarded = new HttpRequestMessage(new HttpMethod(request.HttpMethod), path + request.Url.Query);
-        if (auth.Length != 0) forwarded.Headers.TryAddWithoutValidation("Authorization", auth);
+        if (auth.Length != 0) forwarded.Headers.TryAddWithoutValidation(name: "Authorization", value: auth);
         byte[] bytes = [];
         byte[] responseBytes = [];
         try
@@ -380,7 +403,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
                 await request.InputStream.CopyToAsync(content, token);
                 bytes = content.ToArray();
                 forwarded.Content = new ByteArrayContent(bytes);
-                forwarded.Content.Headers.TryAddWithoutValidation("Content-Type", request.ContentType);
+                forwarded.Content.Headers.TryAddWithoutValidation(name: "Content-Type", value: request.ContentType);
             }
             using var response = await management.SendAsync(forwarded, token);
             responseBytes = await response.Content.ReadAsByteArrayAsync(token);
@@ -425,7 +448,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
                 cache.Clear();
                 cache.Add("wrong");
             }
-            Cache.Add(new(window, requestId, overlap ? "overlap" : "old", cache.ToArray()));
+            Cache.Add(new(window, Request: requestId, Revision: overlap ? "overlap" : "old", cache.ToArray()));
         }
     }
     private bool ValidateJwt(string jwt)
@@ -444,7 +467,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
                 claims.RootElement.GetProperty("sub").GetString() == Subject &&
                 claims.RootElement.GetProperty("aud").EnumerateArray().Any(a => a.GetString() == Audience) &&
                 claims.RootElement.GetProperty("exp").GetInt64() > Clock.ToUnixTimeSeconds() &&
-                key.VerifyData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), Decode(parts[2]),
+                key.VerifyData(data: Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), signature: Decode(parts[2]),
                     HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             }
         }

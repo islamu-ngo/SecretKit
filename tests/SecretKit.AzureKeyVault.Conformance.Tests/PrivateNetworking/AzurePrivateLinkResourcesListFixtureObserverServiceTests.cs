@@ -36,7 +36,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task PrivateLinkInventoryFreezesActualBaselineArraysAndPreservesOriginalLimits(
         int pages, int items, bool empty, bool nullContinuation)
     {
-        var limits = new CollectionLimits(pages, items, TimeSpan.FromSeconds(20));
+        var limits = new CollectionLimits(maximumPages: pages, maximumItems: items, TimeSpan.FromSeconds(20));
         await using var f = new PrivateReadFixture(links: true, limits: limits);
         if (empty) { f.LinkMembers = []; f.LinkZones = []; }
         var lease = await f.PrepareAndBaseline();

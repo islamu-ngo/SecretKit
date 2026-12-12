@@ -29,7 +29,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         while (offset < journal.Length)
         {
             final = offset;
-            offset += 36 + BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(offset, 4));
+            offset += 36 + BinaryPrimitives.ReadInt32LittleEndian(journal.AsSpan(start: offset, length: 4));
         }
         await Assert.That(offset).IsEqualTo(journal.Length);
         using (var file = new FileStream(f.Native.JournalPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -127,7 +127,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(() => f.Native.Journal.SettlePrivateConnectionApproval(Owner, f.Native.Selector,
             lease.Facts.LeaseId, forged)).Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.EndDispatch(Owner, f.Native.Selector,
-            child.Id, child.ActiveDispatch, true)).Throws<InvalidOperationException>();
+            child.Id, child.ActiveDispatch, nativeSettled: true)).Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().PrivateEndpoint!.Connection!.ActiveDispatch).IsEqualTo(child.ActiveDispatch);
         await Assert.That(f.Native.Read().PrivateEndpoint!.ApprovalSettledDispatch).IsEqualTo(Guid.Empty);
         await Assert.That((await f.Release()).ActiveDispatches > 0).IsTrue();

@@ -15,7 +15,7 @@ public sealed class AzureClientObserverCoordinatesTests
     [Arguments("read-name", "effect-mismatch", 1)]
     [Arguments("read-version", "effect-mismatch", 1)]
     public async Task ExactReadRequiresIndependentObserverCoordinates(string observation, string reason, int selectedReads)
-        => await RunAsync("ReadAsync", "version.exact", observation, reason, selectedReads);
+        => await RunAsync(operation: "ReadAsync", variant: "version.exact", observation, reason, selectedReads);
 
     [Test]
     [Arguments("validity.disabled-denied", "success", "contract-mismatch")]
@@ -25,7 +25,7 @@ public sealed class AzureClientObserverCoordinatesTests
     [Arguments("validity.not-yet-valid", "accurate", "observed")]
     [Arguments("validity.expired", "accurate", "observed")]
     public async Task InvalidSeedMustNotReturnSelectedMaterial(string variant, string observation, string reason)
-        => await RunAsync("ReadAsync", variant, observation, reason, 1);
+        => await RunAsync(operation: "ReadAsync", variant, observation, reason, 1);
 
     [Test]
     [Arguments("exact", "observed")]
@@ -34,7 +34,7 @@ public sealed class AzureClientObserverCoordinatesTests
     [Arguments("list-fragment", "effect-mismatch")]
     [Arguments("list-user-info", "effect-mismatch")]
     public async Task VaultInventoryRequiresExactIndependentBaseIdentifiers(string observation, string reason)
-        => await RunAsync("InspectAsync", "selector.exact", observation, reason, 1);
+        => await RunAsync(operation: "InspectAsync", variant: "selector.exact", observation, reason, 1);
 
     [Test]
     [Arguments("first-failed", "ReadAsync", "version.exact", "selected-contract", "unexpected-failure", 0, false)]
@@ -76,7 +76,7 @@ public sealed class AzureClientObserverCoordinatesTests
     private static async Task RunAsync(string operation, string variant, string observation, string reason, int selectedReads)
     {
         using var fixture = new ReadWire(observation);
-        var result = await ExecuteAsync(fixture, operation, variant, "selected-contract");
+        var result = await ExecuteAsync(fixture, operation, variant, scenario: "selected-contract");
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsEqualTo(reason == "observed");
         await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
@@ -103,8 +103,14 @@ public sealed class AzureClientObserverCoordinatesTests
             """);
         using var environment = OwnedAzureEnvironment.Create(settings.RootElement);
         string parameter = operation == "ReadAsync" ? "SecretReference" : "SecretInventoryScope";
-        var definition = new NativeCaseDefinition(new("AzureKeyVault", "a.runtime.AzureKeyVaultClient." + operation,
-            variant, "owned", scenario), operation == "SetSecretAsync"
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = "a.runtime.AzureKeyVaultClient." + operation,
+            Variant = variant,
+            Scope = "owned",
+            Case = scenario
+        }, operation == "SetSecretAsync"
             ? "SecretKit.AzureKeyVault.AzureKeyVaultClient.SetSecretAsync(SecretKit.AzureKeyVault.AzureSetSecretRequest,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)"
             : $"SecretKit.AzureKeyVault.AzureKeyVaultClient.{operation}(SecretKit.Core.{parameter},System.Threading.CancellationToken)");
         var registry = new NativeCaseRegistry();
@@ -140,8 +146,8 @@ public sealed class AzureClientObserverCoordinatesTests
             if (request.Headers.Authorization is null)
             {
                 var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
                 return challenge;
             }
             string role = request.Headers.Authorization.Parameter ?? "";
@@ -164,7 +170,7 @@ public sealed class AzureClientObserverCoordinatesTests
                 string value = body.RootElement.GetProperty("value").GetString()!;
                 if (path != secretPath)
                 {
-                    siblings.Add(path, siblings.Count == 0 ? value : "synthetic-foreign");
+                    siblings.Add(key: path, value: siblings.Count == 0 ? value : "synthetic-foreign");
                     return siblings.Count == 1 ? SiblingBundle(path, value) :
                         Json(HttpStatusCode.Forbidden, """{"error":{"code":"Forbidden"}}""");
                 }
@@ -172,7 +178,7 @@ public sealed class AzureClientObserverCoordinatesTests
                 values.Add(value);
                 attributes.Add(body.RootElement.TryGetProperty("attributes", out var validity)
                     ? validity.GetRawText() : """{"enabled":true}""");
-                return Bundle(Host, path, index, index);
+                return Bundle(Host, path, version: index, value: index);
             }
             if (request.Method == HttpMethod.Delete && role == "synthetic-setup" && path == secretPath)
             {
@@ -204,9 +210,9 @@ public sealed class AzureClientObserverCoordinatesTests
                 foreach (var sibling in siblings)
                 {
                     if (path == sibling.Key + "/versions") return Inventory($"https://{Host}{sibling.Key}/{Versions[0]}");
-                    if (path == sibling.Key + "/" + Versions[0]) return SiblingBundle(sibling.Key, sibling.Value);
+                    if (path == sibling.Key + "/" + Versions[0]) return SiblingBundle(path: sibling.Key, sibling.Value);
                     if (path == sibling.Key) return siblingDeletes.ContainsKey(path) ? Json(HttpStatusCode.NotFound, "{}") :
-                        SiblingBundle(sibling.Key, sibling.Value);
+                        SiblingBundle(path: sibling.Key, sibling.Value);
                 }
                 if (path == "/secrets")
                 {
@@ -238,23 +244,23 @@ public sealed class AzureClientObserverCoordinatesTests
                     return Inventory($"https://{authority}{secretPath}{suffix}");
                 }
                 if (path == $"{secretPath}/{Versions[0]}")
-                    return Bundle(observation == "read-vault" ? Foreign : Host,
-                        observation == "read-name" ? "/secrets/other" : secretPath!,
-                        observation == "read-version" ? 1 : 0, 0);
+                    return Bundle(host: observation == "read-vault" ? Foreign : Host,
+                        path: observation == "read-name" ? "/secrets/other" : secretPath!,
+                        version: observation == "read-version" ? 1 : 0, value: 0);
                 for (int i = 1; i < values.Count; i++)
                     if (path == $"{secretPath}/{Versions[i]}")
                         return observation is "denied" or "accurate" ? Json(HttpStatusCode.Forbidden, """{"error":{"code":"Forbidden"}}""") :
-                            Bundle(Host, secretPath!, i, i);
-                if (path == secretPath) return Bundle(Host, secretPath!, values.Count - 1, values.Count - 1);
+                            Bundle(Host, secretPath!, version: i, value: i);
+                if (path == secretPath) return Bundle(Host, secretPath!, version: values.Count - 1, value: values.Count - 1);
             }
             if (request.Method == HttpMethod.Get && role == "synthetic-runtime" &&
                 (path == $"{secretPath}/{Versions[0]}" || path == secretPath || path == "/secrets"))
             {
                 SelectedReads++;
                 if (path == "/secrets") return Inventory($"https://{Host}{secretPath}");
-                if (path != secretPath) return Bundle(Host, secretPath!, 0, 0);
+                if (path != secretPath) return Bundle(Host, secretPath!, version: 0, value: 0);
                 return observation == "denied" ? Json(HttpStatusCode.Forbidden, """{"error":{"code":"Forbidden"}}""") :
-                    Bundle(Host, secretPath!, 1, 1, observation == "success" ? """{"enabled":true}""" : null);
+                    Bundle(Host, secretPath!, version: 1, value: 1, observation == "success" ? """{"enabled":true}""" : null);
             }
             throw new InvalidOperationException("Unexpected fixture request");
         }

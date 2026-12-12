@@ -34,29 +34,29 @@ internal sealed class InfisicalProxyPermissionCollectionStore
             });
             return new(slot, c.GetProperty("id").GetString()!, c.GetProperty("serviceId").GetString()!, fingerprint);
         }
-        var next = new ProxyPermissionState(row, service, organization, project, document.GetProperty("name").GetString()!,
-            document.GetProperty("hostPattern").GetString()!, environment, path, document.GetProperty("folderId").GetString()!,
-            document.GetProperty("isEnabled").GetBoolean(), version, Parse(0), Parse(1));
+        var next = new ProxyPermissionState(row, Target: service, organization, project, document.GetProperty("name").GetString()!,
+            document.GetProperty("hostPattern").GetString()!, environment, SecretPath: path, document.GetProperty("folderId").GetString()!,
+            document.GetProperty("isEnabled").GetBoolean(), version, First: Parse(0), Second: Parse(1));
         var previous = live.GetValueOrDefault(service);
-        Advance(root, request, commit, inputHash, previous, next); live[service] = next;
+        Advance(root, request, commit, inputHash, before: previous, after: next); live[service] = next;
         foreach (var credential in next.Credentials) last[credential.Id] = credential;
     }
     internal void Retire(ProxyPermissionRoot root, string service, string request, string commit, string inputHash)
     {
-        Advance(root, request, commit, inputHash, live[service], null); deletedServices.Add(service, live[service]); live.Remove(service);
+        Advance(root, request, commit, inputHash, before: live[service], null); deletedServices.Add(service, live[service]); live.Remove(service);
     }
     private void Advance(ProxyPermissionRoot root, string request, string commit, string inputHash, ProxyPermissionState? before, ProxyPermissionState? after)
     {
-        history.Add(new(root.Id, root.Nonce, request, commit, inputHash, before, after));
+        history.Add(new(Root: root.Id, root.Nonce, request, commit, inputHash, before, after));
         foreach (var c in before?.Credentials ?? [])
-            retired.Add(new(before!.Target, before.Version, c.Slot, c.Id, c.Fingerprint, request,
-                after is null ? "service-retired" : after.Credentials[c.Slot].Id == c.Id ? "retained-id" : "replaced-id"));
+            retired.Add(new(before!.Target, before.Version, c.Slot, Credential: c.Id, c.Fingerprint, request,
+                Reason: after is null ? "service-retired" : after.Credentials[c.Slot].Id == c.Id ? "retained-id" : "replaced-id"));
     }
     internal ProxyPermissionCollections Snapshot()
     {
         var active = live.Values.SelectMany(s => s.Credentials).ToArray();
         return new(live.Values.ToArray(), history.ToArray(), retired.ToArray(), active,
-            last.Values.Where(c => !active.Any(a => a.Id == c.Id)).ToArray(), deletedServices.Values.ToArray());
+            Deleted: last.Values.Where(c => !active.Any(a => a.Id == c.Id)).ToArray(), deletedServices.Values.ToArray());
     }
 }
 

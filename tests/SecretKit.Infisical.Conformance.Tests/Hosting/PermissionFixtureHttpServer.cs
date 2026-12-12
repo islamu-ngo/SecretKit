@@ -76,16 +76,16 @@ internal sealed class PermissionFixtureHttpServer : IAsyncDisposable
         {
             // Only the first-byte wait is idle. Once admitted, an ordinary drain must
             // let the entire frame dispatch, respond and clear before retiring the socket.
-            if (await stream.ReadAsync(header.AsMemory(0, 1), retire) == 0) return false;
+            if (await stream.ReadAsync(header.AsMemory(start: 0, length: 1), retire) == 0) return false;
             track(header);
             int count = 1;
-            while (count < 4 || !header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8))
+            while (count < 4 || !header.AsSpan(start: count - 4, length: 4).SequenceEqual("\r\n\r\n"u8))
             {
                 if (count == header.Length) throw new NativeCaseFailureException("observer-unavailable");
-                if (await stream.ReadAsync(header.AsMemory(count, 1), Stopping) == 0) return false;
+                if (await stream.ReadAsync(header.AsMemory(start: count, length: 1), Stopping) == 0) return false;
                 count++;
             }
-            string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
+            string[] lines = Encoding.ASCII.GetString(header, index: 0, count).Split("\r\n");
             string[] request = lines[0].Split(' ');
             var lengths = lines.Where(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)).ToArray();
             int length = 0;

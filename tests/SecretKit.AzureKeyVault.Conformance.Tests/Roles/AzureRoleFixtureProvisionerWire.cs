@@ -53,8 +53,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             if (request.Headers.Authorization is null && role.EndsWith("secret", StringComparison.Ordinal))
             {
                 var challenge = Json(401, "{}");
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
                 return challenge;
             }
             if (request.Headers.Authorization?.Parameter != role) throw new InvalidOperationException("controlled-authority");
@@ -167,8 +167,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                     var response = Json(role == "administrative-arm" ? SelectedDeleteStatus : 204,
                         role == "administrative-arm" ? SelectedDeleteBody : "");
                     if (role == "administrative-arm" && SelectedDeleteHeader is { } header)
-                        response.Headers.TryAddWithoutValidation(header,
-                            header == "Retry-After" ? "1" : request.RequestUri.AbsoluteUri);
+                        response.Headers.TryAddWithoutValidation(name: header,
+                            value: header == "Retry-After" ? "1" : request.RequestUri.AbsoluteUri);
                     return response;
                 }
                 return AssignmentPath == path ? Json(200, Assignment(path)) :
@@ -182,8 +182,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                 if (AsyncPurge)
                 {
                     var pending = Json(202, "");
-                    pending.Headers.TryAddWithoutValidation("Azure-AsyncOperation",
-                        (PurgeStatusOrigin ?? "https://management.azure.com") + SubscriptionPath +
+                    pending.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation",
+                        value: (PurgeStatusOrigin ?? "https://management.azure.com") + SubscriptionPath +
                         "/providers/Microsoft.KeyVault/locations/eastus/operationResults/11111111-2222-3333-4444-555555555555?api-version=2026-02-01");
                     return pending;
                 }
@@ -232,8 +232,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                 {
                     VaultState = "Updating";
                     var pending = Json(202, Vault());
-                    pending.Headers.TryAddWithoutValidation("Azure-AsyncOperation",
-                        "https://management.azure.com" + SubscriptionPath +
+                    pending.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation",
+                        value: "https://management.azure.com" + SubscriptionPath +
                         "/providers/Microsoft.KeyVault/locations/eastus/operationResults/11111111-2222-3333-4444-555555555555?api-version=2026-02-01");
                     return pending;
                 }
@@ -318,7 +318,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     private static HttpResponseMessage Json(int status, string body)
     {
         var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-        response.Headers.Add("x-ms-request-id", "controlled-native-receipt");
+        response.Headers.Add(name: "x-ms-request-id", value: "controlled-native-receipt");
         return response;
     }
 }

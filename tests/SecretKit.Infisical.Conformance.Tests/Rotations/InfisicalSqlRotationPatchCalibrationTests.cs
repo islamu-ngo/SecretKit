@@ -19,7 +19,7 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
     {
         await using var store = new InfisicalSqlRotationPatchFixture();
         using var environment = store.Environment();
-        var definition = InfisicalSqlRotationPatchFixture.Definition(profile, "patch.empty");
+        var definition = InfisicalSqlRotationPatchFixture.Definition(profile, variant: "patch.empty");
         var c = new ProjectFamilyContext(environment, profile + "SecretRotations", definition, new());
         await c.EnsureProjectAsync(CancellationToken.None, runtimeMember: true);
         string name = ProjectFamilyContext.FreshName();
@@ -32,37 +32,37 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
             {
                 case "Postgres":
                     using (var p = new SqlRotationParameters(fixture.Username1, fixture.Username2,
-                        new(24, 2, 2, 2, 2, "!@"), fixture.RotationStatement))
+                        new(length: 24, digits: 2, lowercase: 2, symbols: 2, uppercase: 2, "!@"), fixture.RotationStatement))
                     using (var changed = new SqlRotationParameters(fixture.Username1, fixture.Username2,
-                        new(24, 2, 2, 2, 2)))
+                        new(length: 24, digits: 2, lowercase: 2, symbols: 2, uppercase: 2)))
                         await CalibrateAsync(c, lease,
                             () => PostgresSecretRotationOperations.Create(c.OrganizationId, new(fixture.Name,
-                                c.ProjectId, fixture.Environment, fixture.SourcePath, fixture.ConnectionId, 2,
-                                p, new(fixture.UsernameKey, fixture.PasswordKey), new(2, 3), new(fixture.Name), false)),
+                                c.ProjectId, fixture.Environment, secretPath: fixture.SourcePath, fixture.ConnectionId, 2,
+                                p, new(username: fixture.UsernameKey, password: fixture.PasswordKey), new(hours: 2, minutes: 3), new(fixture.Name), isAutoRotationEnabled: false)),
                             id => PostgresSecretRotationOperations.Update(c.OrganizationId, Address(id),
                                 new(parameters: changed)), s => s.Id);
                     break;
                 case "MySql":
                     using (var p = new SqlRotationParameters(fixture.Username1, fixture.Username2,
-                        new(24, 2, 2, 2, 2, "!@"), fixture.RotationStatement))
+                        new(length: 24, digits: 2, lowercase: 2, symbols: 2, uppercase: 2, "!@"), fixture.RotationStatement))
                     using (var changed = new SqlRotationParameters(fixture.Username1, fixture.Username2,
-                        new(24, 2, 2, 2, 2)))
+                        new(length: 24, digits: 2, lowercase: 2, symbols: 2, uppercase: 2)))
                         await CalibrateAsync(c, lease,
                             () => MySqlSecretRotationOperations.Create(c.OrganizationId, new(fixture.Name,
-                                c.ProjectId, fixture.Environment, fixture.SourcePath, fixture.ConnectionId, 2,
-                                p, new(fixture.UsernameKey, fixture.PasswordKey), new(2, 3), new(fixture.Name), false)),
+                                c.ProjectId, fixture.Environment, secretPath: fixture.SourcePath, fixture.ConnectionId, 2,
+                                p, new(username: fixture.UsernameKey, password: fixture.PasswordKey), new(hours: 2, minutes: 3), new(fixture.Name), isAutoRotationEnabled: false)),
                             id => MySqlSecretRotationOperations.Update(c.OrganizationId, Address(id),
                                 new(parameters: changed)), s => s.Id);
                     break;
                 default:
                     using (var p = new SqlRotationParameters(fixture.Username1, fixture.Username2,
-                        new(24, 2, 2, 2, 2, "!@"), fixture.RotationStatement))
+                        new(length: 24, digits: 2, lowercase: 2, symbols: 2, uppercase: 2, "!@"), fixture.RotationStatement))
                     using (var changed = new SqlRotationParameters(fixture.Username1, fixture.Username2,
-                        new(24, 2, 2, 2, 2)))
+                        new(length: 24, digits: 2, lowercase: 2, symbols: 2, uppercase: 2)))
                         await CalibrateAsync(c, lease,
                             () => MsSqlSecretRotationOperations.Create(c.OrganizationId, new(fixture.Name,
-                                c.ProjectId, fixture.Environment, fixture.SourcePath, fixture.ConnectionId, 2,
-                                p, new(fixture.UsernameKey, fixture.PasswordKey), new(2, 3), new(fixture.Name), false)),
+                                c.ProjectId, fixture.Environment, secretPath: fixture.SourcePath, fixture.ConnectionId, 2,
+                                p, new(username: fixture.UsernameKey, password: fixture.PasswordKey), new(hours: 2, minutes: 3), new(fixture.Name), isAutoRotationEnabled: false)),
                             id => MsSqlSecretRotationOperations.Update(c.OrganizationId, Address(id),
                                 new(parameters: changed)), s => s.Id);
                     break;
@@ -80,7 +80,7 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
         await Assert.That(store.BorrowedIntact).IsTrue();
 
         InfisicalRotationAddress Address(string id) =>
-            new(c.ProjectId, fixture.Environment, fixture.SourcePath, fixture.BackendCoordinate.Profile, id);
+            new(c.ProjectId, fixture.Environment, path: fixture.SourcePath, fixture.BackendCoordinate.Profile, id);
     }
 
     private static async Task CalibrateAsync<T>(ProjectFamilyContext c, InfisicalSqlRotationPatchFixture.Lease lease,
@@ -98,7 +98,7 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
         await Assert.That(controls.Rows.All(r => r.Status == 400 && r.State.Attempts == 0)).IsTrue();
         // The SDK always emits complete requirements; send the partial shape only to this loopback fixture.
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "administrative");
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "administrative");
         var partial = new JsonObject
         {
             ["parameters"] = new JsonObject
@@ -118,7 +118,7 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
         await Assert.That(rejection.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         using var afterRejection = await lease.Source.ReadAsync(binding, rotation, CancellationToken.None);
         await Assert.That(afterRejection.Configuration).IsEqualTo(before.Configuration);
-        await Assert.That(InfisicalDatabaseFamilies.SameMaterial(afterRejection.Statement, before.Statement)).IsTrue();
+        await Assert.That(InfisicalDatabaseFamilies.SameMaterial(left: afterRejection.Statement, right: before.Statement)).IsTrue();
         await Assert.That(afterRejection.Attempts).IsEqualTo(0);
         await Assert.That(afterRejection.Pending).IsEqualTo(0);
         T changed = await c.NeedAsync(() => patch(rotation), NativeIdentityRole.Administrative, CancellationToken.None);
@@ -135,11 +135,11 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
         using var password = SecretMaterial.FromText(lease.Password);
         using var wrong = SecretMaterial.FromText("wrong-password");
         var accepted = await lease.Backend.AuthenticateAsync(username, password, CancellationToken.None);
-        var rejected = await lease.Backend.AuthenticateAsync(username, wrong, CancellationToken.None);
+        var rejected = await lease.Backend.AuthenticateAsync(username, password: wrong, CancellationToken.None);
         await Assert.That(accepted.Selected).IsEqualTo(DatabaseAuthentication.Accepted);
         await Assert.That(rejected.Selected).IsEqualTo(DatabaseAuthentication.Rejected);
-        await InfisicalDatabaseFamilies.MappingAsync(c, lease, lease.Environment, lease.SourcePath,
-            username, password, true, CancellationToken.None);
+        await InfisicalDatabaseFamilies.MappingAsync(c, lease, lease.Environment, path: lease.SourcePath,
+            username, password, present: true, CancellationToken.None);
         await Assert.That(JsonSerializer.Serialize(committed)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(binding)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(controls)).IsEqualTo("{}");

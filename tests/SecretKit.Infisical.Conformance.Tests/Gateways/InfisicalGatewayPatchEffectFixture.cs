@@ -111,8 +111,8 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
             ["administrativeIdentityId"] = Identity,
             ["observerIdentityId"] = "00000000-0000-0000-0000-000000000014",
             ["gatewayPatchWitness"] = JsonSerializer.SerializeToNode(new GatewayPatchWitnessInput(
-                "controlled-gateway", "controlled-fixture", Guid.NewGuid().ToString("D"), 15,
-                baseline ?? Baseline(variant), selected ?? Selected(variant)), InfisicalGatewayPatchEffectTests.Options)
+                DeploymentId: "controlled-gateway", SourceProfile: "controlled-fixture", RootNonce: Guid.NewGuid().ToString("D"), 15,
+                Baseline: baseline ?? Baseline(variant), Selected: selected ?? Selected(variant)), InfisicalGatewayPatchEffectTests.Options)
         };
         var environment = NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
         {
@@ -139,19 +139,19 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
         if (baseline.Method == GatewayAuthenticationMethod.Identity)
         {
             string id = Guid.NewGuid().ToString("D");
-            gateways.Add(id, Metadata(id, root.OriginalName, new()
+            gateways.Add(id, Metadata(id, name: root.OriginalName, new()
             {
                 ["method"] = "identity",
                 ["config"] = new JsonObject { ["identityId"] = Identity, ["identityName"] = "owned-identity" }
             }));
-            ownedIdentities.Add(root.Id, id);
+            ownedIdentities.Add(key: root.Id, value: id);
         }
     }
     internal void RemoveRoot(string rootId, bool settled)
     {
         // Only the response-only Identity baseline is source-created. This also
         // recovers a lost Open before the SDK owner can register its cleanup.
-        if (ownedIdentities.Remove(rootId, out string? id) && settled) gateways.Remove(id);
+        if (ownedIdentities.Remove(key: rootId, value: out string? id) && settled) gateways.Remove(id);
         owned.Remove(rootId);
     }
     internal void Erase()
@@ -201,7 +201,16 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
         bool allowed = !denied && credentials && review;
         if (Fault == "wrong-runtime") allowed = !allowed;
         if (Fault == "denied-accepted" && denied) allowed = true;
-        var result = new AuthenticationEvent(Tick(), id, Guid.NewGuid().ToString("D"), denied, allowed, review, method);
+        var result = new AuthenticationEvent
+        {
+            Sequence = Tick(),
+            GatewayId = id,
+            Challenge = Guid.NewGuid().ToString("D"),
+            Denied = denied,
+            Accepted = allowed,
+            TokenReview = review,
+            Method = method
+        };
         Authentications.Add(result);
         return result;
     }
@@ -233,13 +242,13 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
             foreach (string field in new[] { "allowedNames", "allowedNamespaces" }) config[field] = input[field]!.DeepClone();
             config["allowedAudience"] = input["allowedAudience"]?.DeepClone() ?? JsonValue.Create("");
             config["tokenReviewMode"] = input["tokenReviewMode"]?.DeepClone() ?? JsonValue.Create("api");
-            config["verifyTlsCertificate"] = input["verifyTlsCertificate"]?.DeepClone() ?? JsonValue.Create(true);
+            config["verifyTlsCertificate"] = input["verifyTlsCertificate"]?.DeepClone() ?? JsonValue.Create(value: true);
             config["gatewayId"] = input["gatewayId"]?.DeepClone();
             config["gatewayPoolId"] = input["gatewayPoolId"]?.DeepClone();
             config["kubernetesHost"] = input["kubernetesHost"]?.DeepClone() ?? old?["kubernetesHost"]?.DeepClone();
             config["caCertificate"] = input["caCertificate"]?.DeepClone() ?? old?["caCertificate"]?.DeepClone() ?? JsonValue.Create("");
             bool destinationSame = old is not null && new[] { "kubernetesHost", "tokenReviewMode", "gatewayId", "gatewayPoolId" }
-                .All(field => JsonNode.DeepEquals(config[field], old[field]));
+                .All(field => JsonNode.DeepEquals(node1: config[field], node2: old[field]));
             config["tokenReviewerJwt"] = input["tokenReviewerJwt"]?.DeepClone() ??
                 (destinationSame ? old?["tokenReviewerJwt"]?.DeepClone() : null);
             if (Text(config, "tokenReviewerJwt") is { } jwt) privateCopies.Add(SecretMaterial.FromText(jwt));
@@ -292,7 +301,7 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
             var current = before?.DeepClone().AsObject() ?? Metadata(gatewayId, Text(body, "name")!, new());
             JsonObject? authentication = body["authMethod"]?.AsObject();
             JsonObject candidate = authentication is null ? current["authMethod"]!.AsObject() :
-                ApplyAuthentication(authentication, before?["authMethod"]?.AsObject());
+                ApplyAuthentication(input: authentication, prior: before?["authMethod"]?.AsObject());
             if (!DestinationValid(candidate)) status = 400;
             else
             {
@@ -309,8 +318,20 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
                 else gateways[gatewayId] = current;
             }
         }
-        Requests.Add(new(cursor, requestId, gatewayId, actor, before, Storage(gatewayId),
-            authApplied, nameApplied, create || Fault != "late", Fault == "replay" && !create ? 2 : 1, status));
+        Requests.Add(new()
+        {
+            Sequence = cursor,
+            Id = requestId,
+            GatewayId = gatewayId,
+            Actor = actor,
+            Before = before,
+            After = Storage(gatewayId),
+            AuthApplied = authApplied,
+            NameApplied = nameApplied,
+            Settled = create || Fault != "late",
+            Count = Fault == "replay" && !create ? 2 : 1,
+            Status = status
+        });
         var response = status == 200 ? Public(gateways.GetValueOrDefault(gatewayId) ?? before!) : new();
         if (status == 200 && create && Fault == "seed-acknowledgement-id")
             response["id"] = Guid.NewGuid().ToString("D");
@@ -388,12 +409,12 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
             {
                 gateways.Remove(id);
                 id = Guid.NewGuid().ToString("D");
-                gateways.Add(id, Metadata(id, name, ApplyAuthentication(new() { ["method"] = "aws" }, null)));
+                gateways.Add(id, Metadata(id, name, ApplyAuthentication(input: new() { ["method"] = "aws" }, null)));
                 ReplacementId = id;
             }
         }
         if (id is null) return SecretOutcome<GatewaySummary>.Failure(new SecretError(SecretErrorCode.Absent));
-        using var request = GatewayAdministrationOperations.Get(organizationId, id);
+        using var request = GatewayAdministrationOperations.Get(organizationId, gatewayId: id);
         var authority = new ManagementAuthority(Client.Authority, observer, organizationId);
         return await Client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
             cancellationToken: token);
@@ -419,8 +440,8 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
     {
         lock (Gate)
         {
-            var result = Authenticate(gateway.Id, false, gateways[gateway.Id]["authMethod"]!.AsObject());
-            return ValueTask.FromResult(new GatewayAgentFacts(gateway.Id, Identity, gateway.Authentication.Method,
+            var result = Authenticate(gateway.Id, denied: false, gateways[gateway.Id]["authMethod"]!.AsObject());
+            return ValueTask.FromResult(new GatewayAgentFacts(GatewayId: gateway.Id, IdentityId: Identity, gateway.Authentication.Method,
                 Now, result.Accepted ? 1 : 0));
         }
     }
@@ -436,7 +457,7 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
         patchObserver.OpenAsync(root, baseline, selected, token);
     public ValueTask<GatewayPatchArm> ArmAsync(GatewayPatchBinding binding, string attemptId, string operation,
         string variant, string boundary, string? id, CancellationToken token) =>
-        patchObserver.ArmAsync(binding, attemptId, operation, variant, boundary, id, token);
+        patchObserver.ArmAsync(binding, attemptId, operation, variant, boundary, gatewayId: id, token);
     public ValueTask<GatewayPatchFence> CompleteAsync(GatewayPatchArm arm, DispatchEvidence receipt, CancellationToken token) =>
         patchObserver.CompleteAsync(arm, receipt, token);
     public ValueTask<GatewayPatchObservation> ObserveAsync(GatewayPatchBinding binding, GatewayPatchFence fence, CancellationToken token) =>
@@ -472,15 +493,15 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
                 string[] lines = Encoding.ASCII.GetString(header.ToArray()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
                 string[] first = lines[0].Split(' ');
                 var headers = lines.Skip(1).Select(line => line.Split(':', 2)).ToDictionary(
-                    p => p[0], p => p[1].Trim(), StringComparer.OrdinalIgnoreCase);
-                int length = headers.TryGetValue("Content-Length", out var size) ? int.Parse(size, CultureInfo.InvariantCulture) : 0;
+                    keySelector: p => p[0], elementSelector: p => p[1].Trim(), StringComparer.OrdinalIgnoreCase);
+                int length = headers.TryGetValue(key: "Content-Length", value: out var size) ? int.Parse(size, CultureInfo.InvariantCulture) : 0;
                 byte[] bytes = new byte[length];
                 JsonObject body;
                 try { await stream.ReadExactlyAsync(bytes, stop.Token); body = length == 0 ? new() : JsonNode.Parse(bytes)!.AsObject(); }
                 finally { Array.Clear(bytes); }
                 (int Status, JsonObject Body) reply;
                 lock (Gate) reply = Respond(first[0], new(Origin, first[1]),
-                    headers["Authorization"].Replace("Bearer ", "", StringComparison.Ordinal), body);
+                    headers["Authorization"].Replace(oldValue: "Bearer ", newValue: "", StringComparison.Ordinal), body);
                 byte[] response = Encoding.UTF8.GetBytes(reply.Body.ToJsonString());
                 try
                 {
@@ -500,8 +521,28 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
         Erase();
         stop.Dispose();
     }
-    internal sealed record RequestEvent(long Sequence, string Id, string GatewayId, string Actor,
-        JsonObject? Before, JsonObject? After, bool AuthApplied, bool NameApplied, bool Settled, int Count, int Status);
-    internal sealed record AuthenticationEvent(long Sequence, string GatewayId, string Challenge,
-        bool Denied, bool Accepted, bool TokenReview, string Method);
+    internal sealed record RequestEvent
+    {
+        public required long Sequence { get; init; }
+        public required string Id { get; init; }
+        public required string GatewayId { get; init; }
+        public required string Actor { get; init; }
+        public required JsonObject? Before { get; init; }
+        public required JsonObject? After { get; init; }
+        public required bool AuthApplied { get; init; }
+        public required bool NameApplied { get; init; }
+        public required bool Settled { get; init; }
+        public required int Count { get; init; }
+        public required int Status { get; init; }
+    }
+    internal sealed record AuthenticationEvent
+    {
+        public required long Sequence { get; init; }
+        public required string GatewayId { get; init; }
+        public required string Challenge { get; init; }
+        public required bool Denied { get; init; }
+        public required bool Accepted { get; init; }
+        public required bool TokenReview { get; init; }
+        public required string Method { get; init; }
+    }
 }

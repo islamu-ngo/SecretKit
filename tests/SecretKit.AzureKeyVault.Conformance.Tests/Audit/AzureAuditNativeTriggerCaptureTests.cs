@@ -105,18 +105,18 @@ public sealed class AzureAuditNativeTriggerCaptureTests
         string uri = fixture.Origin + "secrets/selected-secret?api-version=2025-07-01";
         uri = fault switch
         {
-            "origin" => uri.Replace(fixture.Origin.Host, "other.vault.azure.net", StringComparison.Ordinal),
-            "scheme" => uri.Replace("https:", "http:", StringComparison.Ordinal),
-            "port" => uri.Replace(".net/", ".net:444/", StringComparison.Ordinal),
-            "userinfo" => uri.Replace("https://", "https://user@", StringComparison.Ordinal),
+            "origin" => uri.Replace(oldValue: fixture.Origin.Host, newValue: "other.vault.azure.net", StringComparison.Ordinal),
+            "scheme" => uri.Replace(oldValue: "https:", newValue: "http:", StringComparison.Ordinal),
+            "port" => uri.Replace(oldValue: ".net/", newValue: ".net:444/", StringComparison.Ordinal),
+            "userinfo" => uri.Replace(oldValue: "https://", newValue: "https://user@", StringComparison.Ordinal),
             "fragment" => uri + "#foreign",
-            "path" => uri.Replace("selected-secret", "foreign-secret", StringComparison.Ordinal),
-            "encoded-path" => uri.Replace("selected-secret", "%2fselected-secret", StringComparison.Ordinal),
-            "trailing-path" => uri.Replace("selected-secret?", "selected-secret//?", StringComparison.Ordinal),
-            "foreign-version" => uri.Replace("selected-secret?", "selected-secret/" + Version + "?", StringComparison.Ordinal),
+            "path" => uri.Replace(oldValue: "selected-secret", newValue: "foreign-secret", StringComparison.Ordinal),
+            "encoded-path" => uri.Replace(oldValue: "selected-secret", newValue: "%2fselected-secret", StringComparison.Ordinal),
+            "trailing-path" => uri.Replace(oldValue: "selected-secret?", newValue: "selected-secret//?", StringComparison.Ordinal),
+            "foreign-version" => uri.Replace(oldValue: "selected-secret?", newValue: "selected-secret/" + Version + "?", StringComparison.Ordinal),
             "query" => uri + "&other=private",
             "duplicate-revision" => uri + "&api-version=2025-07-01",
-            "foreign-revision" => uri.Replace("2025-07-01", "2024-01-01", StringComparison.Ordinal),
+            "foreign-revision" => uri.Replace(oldValue: "2025-07-01", newValue: "2024-01-01", StringComparison.Ordinal),
             _ => uri
         };
         using var content = RequestContent.Create(Encoding.UTF8.GetBytes("""{"value":"private"}"""));
@@ -192,7 +192,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
         using var cancellation = new CancellationTokenSource();
         var send = fixture.Send(fixture.Origin + "secrets/selected-secret?api-version=2025-07-01",
             content, RequestMethod.Put, cancellation.Token);
-        await Task.WhenAny(fixture.Backend.Entered.Task, send).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAny(task1: fixture.Backend.Entered.Task, task2: send).WaitAsync(TimeSpan.FromSeconds(10));
         if (send.IsCompleted) await send;
         await fixture.Backend.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var seal = fixture.Source.SealAsync(fixture.Window).AsTask();
@@ -229,7 +229,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
             content, RequestMethod.Put);
         try
         {
-            await Task.WhenAny(fixture.Backend.BeforeRead.Task, send).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.WhenAny(task1: fixture.Backend.BeforeRead.Task, task2: send).WaitAsync(TimeSpan.FromSeconds(10));
             if (send.IsCompleted) await send;
             await fixture.Backend.BeforeRead.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Encoding.UTF8.GetBytes("""{"value":"other"}""").CopyTo(content.Storage.Span);
@@ -256,7 +256,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
         using var content = new StatefulContent();
         var send = fixture.Send(fixture.Origin + "secrets/selected-secret?api-version=2025-07-01",
             content, RequestMethod.Put);
-        await Task.WhenAny(fixture.Backend.Entered.Task, send).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAny(task1: fixture.Backend.Entered.Task, task2: send).WaitAsync(TimeSpan.FromSeconds(10));
         if (send.IsCompleted) await send;
         using var replay = RequestContent.Create(Encoding.UTF8.GetBytes("{}"));
         await Assert.That(async () => await fixture.Send(
@@ -276,7 +276,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
         using var content = new StatefulContent { Block = true };
         var send = fixture.Send(fixture.Origin + "secrets/selected-secret?api-version=2025-07-01",
             content, RequestMethod.Put);
-        await Task.WhenAny(content.Entered.Task, send).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAny(task1: content.Entered.Task, task2: send).WaitAsync(TimeSpan.FromSeconds(10));
         if (send.IsCompleted) await send;
         var seal = fixture.Source.SealAsync(fixture.Window).AsTask();
         await Assert.That(seal.IsCompleted).IsFalse();
@@ -312,7 +312,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
         using var fixture = new Fixture(TriggerKind.Set);
         fixture.Credential.Block = true;
         var invocation = fixture.Invoke();
-        await Task.WhenAny(fixture.Credential.Entered.Task, invocation).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAny(task1: fixture.Credential.Entered.Task, task2: invocation).WaitAsync(TimeSpan.FromSeconds(10));
         if (invocation.IsCompleted) await invocation;
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(invocation.IsCompleted).IsFalse();
@@ -436,9 +436,9 @@ public sealed class AzureAuditNativeTriggerCaptureTests
             var vault = new VaultScope(new(new(Guid.NewGuid()), "capture-group"), "a" + Guid.NewGuid().ToString("N")[..15]);
             Origin = new("https://" + vault.VaultName + ".vault.azure.net/");
             Backend.Origin = Origin;
-            Binding = new(new(Guid.NewGuid(), "scope", "operation", "variant", "case"), Guid.NewGuid(),
-                vault, kind, kind == TriggerKind.List ? null : "selected-secret",
-                kind is TriggerKind.Get or TriggerKind.UpdateProperties ? Version : null, "2025-07-01");
+            Binding = new(new(Guid.NewGuid(), Scope: "scope", Operation: "operation", Variant: "variant", Case: "case"), Guid.NewGuid(),
+                vault, kind, SecretName: kind == TriggerKind.List ? null : "selected-secret",
+                SecretVersion: kind is TriggerKind.Get or TriggerKind.UpdateProperties ? Version : null, ApiRevision: "2025-07-01");
             http = new(Backend);
             Source = new(new HttpClientTransport(http), maximumBytes);
             Window = Source.Arm(Binding);
@@ -459,11 +459,11 @@ public sealed class AzureAuditNativeTriggerCaptureTests
             var client = new SecretClient(Origin, Credential, options);
             switch (Binding.Operation)
             {
-                case TriggerKind.Get: await client.GetSecretAsync("selected-secret", Version, token); break;
+                case TriggerKind.Get: await client.GetSecretAsync(name: "selected-secret", Version, token); break;
                 case TriggerKind.List:
                     await foreach (var page in client.GetPropertiesOfSecretsAsync(token).AsPages()) { _ = page; break; }
                     break;
-                case TriggerKind.Set: await client.SetSecretAsync("selected-secret", Material, token); break;
+                case TriggerKind.Set: await client.SetSecretAsync(name: "selected-secret", value: Material, token); break;
                 case TriggerKind.Delete: await client.StartDeleteSecretAsync("selected-secret", token); break;
                 case TriggerKind.Recover: await client.StartRecoverDeletedSecretAsync("selected-secret", token); break;
                 case TriggerKind.Backup: await client.BackupSecretAsync("selected-secret", token); break;
@@ -481,7 +481,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
             using var request = Transport.CreateRequest();
             request.Uri.Reset(new Uri(uri));
             request.Method = method;
-            request.Headers.SetValue("Authorization", "Bearer borrowed-trigger-token");
+            request.Headers.SetValue(name: "Authorization", value: "Bearer borrowed-trigger-token");
             request.Content = content;
             if (content is StatefulContent stateful && MutateDuringSnapshot is { } mutation)
                 stateful.AfterWrite = () =>
@@ -563,7 +563,15 @@ public sealed class AzureAuditNativeTriggerCaptureTests
         }
     }
 
-    private sealed record WireObservation(string Path, string Query, string Method, Guid Correlation, string? Authorization, byte[] Body);
+    private sealed record WireObservation
+    {
+        public required string Path { get; init; }
+        public required string Query { get; init; }
+        public required string Method { get; init; }
+        public required Guid Correlation { get; init; }
+        public required string? Authorization { get; init; }
+        public required byte[] Body { get; init; }
+    }
     private sealed class Backend : HttpMessageHandler
     {
         internal Uri Origin = null!;
@@ -581,15 +589,21 @@ public sealed class AzureAuditNativeTriggerCaptureTests
             byte[] body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(token);
             var uri = request.RequestUri!;
             bool authorized = request.Headers.Authorization is not null;
-            Observed.Add(new(uri.AbsolutePath, uri.Query, request.Method.Method,
-                Guid.Parse(request.Headers.GetValues("x-ms-client-request-id").Single()),
-                request.Headers.Authorization?.ToString(), body));
+            Observed.Add(new()
+            {
+                Path = uri.AbsolutePath,
+                Query = uri.Query,
+                Method = request.Method.Method,
+                Correlation = Guid.Parse(request.Headers.GetValues("x-ms-client-request-id").Single()),
+                Authorization = request.Headers.Authorization?.ToString(),
+                Body = body
+            });
             if (!authorized || RepeatChallenge)
             {
                 var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("{}") };
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    $"Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"{ChallengeResource}\"");
-                challenge.Headers.Add("x-ms-request-id", authorized ? "native-final" : "native-challenge");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: $"Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"{ChallengeResource}\"");
+                challenge.Headers.Add(name: "x-ms-request-id", value: authorized ? "native-final" : "native-challenge");
                 return challenge;
             }
             if (body.Length > 0)
@@ -613,7 +627,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
                     })
                     : """{"error":{"code":"Forbidden","message":"private-provider-error"}}""")
             };
-            response.Headers.Add("x-ms-request-id", "native-final");
+            response.Headers.Add(name: "x-ms-request-id", value: "native-final");
             return response;
         }
         protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }

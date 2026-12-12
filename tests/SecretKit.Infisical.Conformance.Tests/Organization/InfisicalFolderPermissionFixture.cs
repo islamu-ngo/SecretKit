@@ -13,9 +13,9 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
 {
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal static FolderPermissionAuthorities Authorities { get; } =
-        new("20000000-0000-0000-0000-000000000001", "20000000-0000-0000-0000-000000000002",
-            "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
-            "20000000-0000-0000-0000-000000000005");
+        new(Setup: "20000000-0000-0000-0000-000000000001", Runtime: "20000000-0000-0000-0000-000000000002",
+            Denied: "20000000-0000-0000-0000-000000000003", Administrative: "20000000-0000-0000-0000-000000000004",
+            Observer: "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
     private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<FolderPermissionJournal, FolderPermissionWriter> writers = [];
@@ -37,7 +37,14 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
     private readonly List<FolderPermissionSigned<FolderPermissionChange>> changes = [];
     private readonly HashSet<Guid> measured = [];
     private sealed record StoredDefinition(FolderPermissionRow Row, FolderPermissionValue Value, int Version);
-    private sealed record Policy(string Subject, string[] Actions, string Environment, string Path, string Principal);
+    private sealed record Policy
+    {
+        public required string Subject { get; init; }
+        public required string[] Actions { get; init; }
+        public required string Environment { get; init; }
+        public required string Path { get; init; }
+        public required string Principal { get; init; }
+    }
     private FolderPermissionRoot? root;
     private FolderPermissionIssued? issued;
     private Policy? policy, template, copy;
@@ -68,7 +75,7 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
         Fault = fault; borrowed = Borrowed();
         foreach (var journal in Enum.GetValues<FolderPermissionJournal>())
             writers.Add(journal, new(journal, journal + "-writer"));
-        Profile = new("controlled-folder", "controlled-epoch", "controlled-v1",
+        Profile = new(Deployment: "controlled-folder", Epoch: "controlled-epoch", Revision: "controlled-v1",
             writers.Values.Select(w => w.Pin).ToArray());
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
@@ -77,7 +84,7 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal FolderPermissionInput Input(FolderPermissionAction action) =>
-        new(new(new("https://folder-source.invalid/"), "coordinator-token", "folder-coordinator", 30),
+        new(new(new("https://folder-source.invalid/"), Token: "coordinator-token", Identity: "folder-coordinator", 30),
             "folder-capability", Profile, action, 30);
     internal NativeEnvironment Environment(FolderPermissionAction action = FolderPermissionAction.Read)
     {
@@ -116,17 +123,17 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
         }, FolderPermissionContract.Options));
     }
     internal FolderPermissionRoot Root(string operation, FolderPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization,
-            operation, FolderPermissionContract.Variant(operation, action), boundary, "local", "folder-coordinator",
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization,
+            operation, Variant: FolderPermissionContract.Variant(operation, action), boundary, Scope: "local", Source: "folder-coordinator",
             FolderPermissionSourceKind.ControlledFixture, action, Authorities, Profile);
     private FolderPermissionSigned<T> Sign<T>(FolderPermissionJournal journal, string selectedWindow, T value) =>
         writers[journal].Sign(root!, selectedWindow, value);
     private FolderPermissionBorrowed[] Borrowed() => hostTokens.Select(p =>
-        new FolderPermissionBorrowed("host-token", p.Key, FolderPermissionContract.Hash(p.Value))).ToArray();
+        new FolderPermissionBorrowed(Kind: "host-token", Id: p.Key, Revision: FolderPermissionContract.Hash(p.Value))).ToArray();
     private void Enroll(string kind, string id)
     {
         FolderPermissionContract.Require(root is not null && !closed);
-        var entry = new FolderPermissionResource(kind, id, root!.Id, root.Nonce);
+        var entry = new FolderPermissionResource(kind, id, Root: root!.Id, root.Nonce);
         FolderPermissionContract.Require(!enrolled.Any(e => e.Kind == kind && e.Id == id) &&
             !borrowed.Any(e => e.Kind == kind && e.Id == id));
         enrolled.Add(entry);
@@ -159,10 +166,10 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
                         string selectedEnvironment = boundary == "environment" ? "outside" : "witness";
                         string key = selectedProject + "/" + selectedEnvironment;
                         if (!environments.TryGetValue(key, out var envId)) environments.Add(key, envId = Guid.NewGuid());
-                        rows.Add(new("f" + rows.Count, selectedProject,
-                            outside ? "outside" + selected.Id : copiedProject ? copySlug : slug,
-                            boundary == "environment" ? "outside" : "witness", boundary == "path" ? "/outside" : "/",
-                            envId, Guid.NewGuid(), phase, principal, boundary, probe.Item1, probe.Item2));
+                        rows.Add(new(Name: "f" + rows.Count, Project: selectedProject,
+                            Slug: outside ? "outside" + selected.Id : copiedProject ? copySlug : slug,
+                            Environment: boundary == "environment" ? "outside" : "witness", Path: boundary == "path" ? "/outside" : "/",
+                            EnvironmentId: envId, Id: Guid.NewGuid(), Window: phase, principal, Control: boundary, probe.Item1, probe.Item2));
                     }
         if (Fault.StartsWith("list-principal-", StringComparison.Ordinal))
         {
@@ -171,13 +178,13 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
                 r.Principal == Authorities.Runtime && r.Control == "project");
             rows[index] = rows[index] with { Principal = Authorities.Denied };
         }
-        issued = new(project, slug, control, copyProject, copySlug, Guid.NewGuid().ToString(), "role" + selected.Id,
-            Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), revision, rows.ToArray());
-        foreach (string id in new[] { project, control, copyProject }) Enroll("project", id);
-        foreach (var row in rows) Enroll("folder", row.Id.ToString());
-        foreach (var envId in environments.Values) Enroll("environment", envId.ToString());
-        Enroll("policy", issued.PolicyId); Enroll("template", issued.TemplateId);
-        Enroll("membership", issued.Membership); Enroll("dispatch-work", selected.Id); Enroll("issuer-work", selected.Id);
+        issued = new(project, slug, ControlProject: control, copyProject, copySlug, PolicyId: Guid.NewGuid().ToString(), PolicySlug: "role" + selected.Id,
+            Membership: Guid.NewGuid().ToString(), TemplateId: Guid.NewGuid().ToString(), BaselineRevision: revision, rows.ToArray());
+        foreach (string id in new[] { project, control, copyProject }) Enroll(kind: "project", id);
+        foreach (var row in rows) Enroll(kind: "folder", id: row.Id.ToString());
+        foreach (var envId in environments.Values) Enroll(kind: "environment", id: envId.ToString());
+        Enroll(kind: "policy", id: issued.PolicyId); Enroll(kind: "template", id: issued.TemplateId);
+        Enroll(kind: "membership", id: issued.Membership); Enroll(kind: "dispatch-work", selected.Id); Enroll(kind: "issuer-work", selected.Id);
         // Complete plan, including future copying and issuer work, precedes Open.
         if (!selected.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal))
         {
@@ -189,7 +196,14 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
                 3 => "delete",
                 _ => "delete"
             };
-            policy = new("secret-folders", [baseline], "witness", "/", Authorities.Runtime);
+            policy = new()
+            {
+                Subject = "secret-folders",
+                Actions = [baseline],
+                Environment = "witness",
+                Path = "/",
+                Principal = Authorities.Runtime
+            };
             if (selected.Operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal)) template = policy;
         }
         assigned = !selected.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal);
@@ -238,9 +252,9 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
             }
             bool observe = step is FolderPermissionStep.ObserveBefore or FolderPermissionStep.ObserveAfter;
             string selectedWindow = step == FolderPermissionStep.Settle ? "original" : "after";
-            var owner = new FolderPermissionOwner(step, true, true, true,
-                step is FolderPermissionStep.Settle or FolderPermissionStep.Close, 0, closed ? 0 : 1,
-                step == FolderPermissionStep.Open ? issued : null, enrolled.ToArray(), resources.Values.ToArray(), Borrowed());
+            var owner = new FolderPermissionOwner(step, CollisionChecked: true, PreEnrolled: true, Exclusive: true,
+                Terminal: step is FolderPermissionStep.Settle or FolderPermissionStep.Close, Pending: 0, Registrations: closed ? 0 : 1,
+                step == FolderPermissionStep.Open ? issued : null, Enrolled: enrolled.ToArray(), Remaining: resources.Values.ToArray(), Borrowed());
             var packet = new FolderPermissionPacket(Sign(FolderPermissionJournal.Ownership, step.ToString(), owner),
                 observe ? ingress.Where(i => i.Payload.Header.Window == (step == FolderPermissionStep.ObserveBefore ? "before" : "after")).ToArray() :
                     step == FolderPermissionStep.Settle ? ingress.Where(i => i.Payload.Header.Window == "original").ToArray() : [],
@@ -256,7 +270,7 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
                     FolderPermissionJournal.Resources, FolderPermissionJournal.Issuance }.Select(j =>
                 {
                     var content = FolderPermissionContract.Contents(packet, j);
-                    return Sign(j, step.ToString(), new FolderPermissionSeal(content.Hash, content.Headers.Length, true, 0));
+                    return Sign(j, step.ToString(), new FolderPermissionSeal(content.Hash, content.Headers.Length, Terminal: true, 0));
                 }).ToArray()
             };
         }
@@ -264,9 +278,9 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
     private void Bootstrap(FolderPermissionRow row)
     {
         if (row.Action == FolderPermissionAction.Create) return;
-        Create("folder", row.Id.ToString());
-        definitions.Add(row.Id, new(row, new(row.Id, row.EnvironmentId, row.Name, "baseline",
-            row.Path.TrimEnd('/') + "/" + row.Name), 1));
+        Create(kind: "folder", id: row.Id.ToString());
+        definitions.Add(row.Id, new(row, new(row.Id, row.EnvironmentId, row.Name, Description: "baseline",
+            Path: row.Path.TrimEnd('/') + "/" + row.Name), 1));
     }
     private void ClearActions() { decisions.Clear(); changes.Clear(); measured.Clear(); }
     internal async Task SealAndDrainAsync()
@@ -291,12 +305,12 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
             byte[] intent = JsonSerializer.SerializeToUtf8Bytes(new object?[] { null, body });
             try
             {
-                Ingress(request, principal, bearer, method, uri.AbsolutePath, bytes,
-                FolderPermissionContract.RawHash(intent), null, false, true, "after");
+                Ingress(request, principal, bearer, method, path: uri.AbsolutePath, bytes,
+                FolderPermissionContract.RawHash(intent), null, bootstrap: false, allowed: true, "after");
             }
             finally { CryptographicOperations.ZeroMemory(intent); }
-            commits.Add(Sign(FolderPermissionJournal.Policy, "after", new FolderPermissionCommit(request, issued.Membership,
-                "unassigned", "assigned", assigned ? PolicyHash(policy) : "empty", Authorities.Runtime, issued.Project, revision)));
+            commits.Add(Sign(FolderPermissionJournal.Policy, "after", new FolderPermissionCommit(request, Resource: issued.Membership,
+                PreviousRevision: "unassigned", Revision: "assigned", PolicyHash: assigned ? PolicyHash(policy) : "empty", Principal: Authorities.Runtime, issued.Project, SourceRevision: revision)));
             return (200, new
             {
                 identityMembership = new
@@ -327,7 +341,7 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
             finally { CryptographicOperations.ZeroMemory(intent); }
         }
         bool authorized = principal == Authorities.Administrative;
-        Ingress(requestId, principal, bearer, method, uri.AbsolutePath, bytes, intentHash, null, false, authorized, "original");
+        Ingress(request: requestId, principal, bearer, method, path: uri.AbsolutePath, bytes, intentHash, null, bootstrap: false, allowed: authorized, "original");
         if (!authorized) return (403, new { });
         var permissions = isTemplate ? body.GetProperty("roles")[0].GetProperty("permissions") : body.GetProperty("permissions");
         string selectedPrincipal = isTemplate ? body.GetProperty("identities")[0].GetProperty("identityId").GetString()! :
@@ -341,9 +355,9 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
             if (isTemplate) { template = stored; templateRevision = "policy-2"; }
             else { policy = stored; policyRevision = "policy-2"; }
             string previous = revision; revision = "policy-2";
-            commits.Add(Sign(FolderPermissionJournal.Policy, "original", new FolderPermissionCommit(requestId,
-                isTemplate ? issued.TemplateId : issued.PolicyId, previous, revision, PolicyHash(stored),
-                selectedPrincipal, issued.Project, null)));
+            commits.Add(Sign(FolderPermissionJournal.Policy, "original", new FolderPermissionCommit(Request: requestId,
+                Resource: isTemplate ? issued.TemplateId : issued.PolicyId, PreviousRevision: previous, revision, PolicyHash: PolicyHash(stored),
+                Principal: selectedPrincipal, issued.Project, null)));
         }
         // Echo only acknowledges metadata; decisions read persisted policy above.
         var row = new JsonObject
@@ -374,13 +388,13 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
             body.GetProperty("slug").GetString() != issued.CopySlug) return (403, new { });
         copied = true; copy = Fault == "template-echo" ? null : template with { Actions = template.Actions.ToArray() };
         copyRevision = templateRevision;
-        Create("project", issued.CopyProject);
+        Create(kind: "project", id: issued.CopyProject);
         foreach (var row in issued.Rows.Where(r => r.Window == "copy" && r.Control != "project")) Bootstrap(row);
         string request = Guid.NewGuid().ToString("N");
-        Ingress(request, principal, bearer, "POST", "/api/v1/projects", bytes, FolderPermissionContract.RawHash(bytes),
-            null, false, true, "after");
-        commits.Add(Sign(FolderPermissionJournal.Policy, "after", new FolderPermissionCommit(request, issued.CopyProject,
-            "absent", "copied", copy is null ? "empty" : PolicyHash(copy), template.Principal, issued.CopyProject, revision)));
+        Ingress(request, principal, bearer, method: "POST", path: "/api/v1/projects", bytes, FolderPermissionContract.RawHash(bytes),
+            null, bootstrap: false, allowed: true, "after");
+        commits.Add(Sign(FolderPermissionJournal.Policy, "after", new FolderPermissionCommit(request, Resource: issued.CopyProject,
+            PreviousRevision: "absent", Revision: "copied", PolicyHash: copy is null ? "empty" : PolicyHash(copy), template.Principal, Project: issued.CopyProject, SourceRevision: revision)));
         return (200, new
         {
             project = new
@@ -401,8 +415,8 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
     private void Ingress(string request, string principal, string bearer, string method, string path, byte[] body,
         string intent, Guid? folder, bool bootstrap, bool allowed, string selectedWindow) =>
         ingress.Add(Sign(FolderPermissionJournal.Ingress, selectedWindow, new FolderPermissionIngress(request,
-            principal, FolderPermissionContract.Hash(bearer), method, path, FolderPermissionContract.RawHash(body),
-            intent, folder, bootstrap, allowed)));
+            principal, TokenHash: FolderPermissionContract.Hash(bearer), method, path, BodyHash: FolderPermissionContract.RawHash(body),
+            IntentHash: intent, folder, bootstrap, Authorized: allowed)));
     private (int, object) Folders(string method, Uri uri, string principal, string bearer, JsonElement body, byte[] bytes)
     {
         if (window is not ("before" or "after") || principal == "unknown") return (403, new { });
@@ -411,7 +425,7 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
         if (list)
         {
             var query = uri.Query.TrimStart('?').Split('&').Select(s => s.Split('=', 2))
-                .ToDictionary(s => s[0], s => Uri.UnescapeDataString(s[1]));
+                .ToDictionary(keySelector: s => s[0], elementSelector: s => Uri.UnescapeDataString(s[1]));
             row = issued!.Rows.SingleOrDefault(r => r.List && r.Principal == principal &&
                 r.Project == query["projectId"] && r.Environment == query["environment"] && r.Path == query["path"] &&
                 r.Window == (window == "after" && copied ? "copy" : window));
@@ -446,9 +460,9 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
             effective is not null && effective.Actions.Contains(wire)) allowed = true;
         string actor = Fault == "wrong-principal" && allowed && principal == Authorities.Runtime ? Authorities.Observer : principal;
         string request = Guid.NewGuid().ToString("N");
-        Ingress(request, actor, bearer, method, uri.AbsolutePath, bytes, "", row.Id, false, allowed, window);
-        decisions.Add(Sign(FolderPermissionJournal.Policy, window, new FolderPermissionDecision(request, actor,
-            FolderPermissionContract.Hash(bearer), row.Project, row.Id, revision, action, allowed)));
+        Ingress(request, principal: actor, bearer, method, path: uri.AbsolutePath, bytes, "", row.Id, bootstrap: false, allowed, window);
+        decisions.Add(Sign(FolderPermissionJournal.Policy, window, new FolderPermissionDecision(request, Principal: actor,
+            TokenHash: FolderPermissionContract.Hash(bearer), row.Project, row.Id, revision, action, allowed)));
         var previous = State(row.Id);
         object result = new { };
         if (allowed)
@@ -467,10 +481,10 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
                     else result = new { folder = Folder(definitions[row.Id], row) };
                     break;
                 case FolderPermissionAction.Create:
-                    Create("folder", row.Id.ToString());
+                    Create(kind: "folder", id: row.Id.ToString());
                     definitions.Add(row.Id, new(row, new(row.Id, row.EnvironmentId,
-                        body.GetProperty("name").GetString()!, body.GetProperty("description").GetString(),
-                        row.Path.TrimEnd('/') + "/" + body.GetProperty("name").GetString()), 1));
+                        body.GetProperty("name").GetString()!, Description: body.GetProperty("description").GetString(),
+                        Path: row.Path.TrimEnd('/') + "/" + body.GetProperty("name").GetString()), 1));
                     result = new { folder = Folder(definitions[row.Id], row) }; break;
                 case FolderPermissionAction.Edit:
                     var old = definitions[row.Id];
@@ -488,16 +502,21 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
             if (Fault == "wrong-folder" && !list)
                 result = new { folder = Folder(definitions.Values.First(v => v.Row.Id != row.Id), row) };
         }
-        changes.Add(Sign(FolderPermissionJournal.Resources, window, new FolderPermissionChange(request, previous, State(row.Id))));
+        changes.Add(Sign(FolderPermissionJournal.Resources, window, new FolderPermissionChange(request, Before: previous, After: State(row.Id))));
         return (allowed ? 200 : 403, result);
     }
     private static Policy ParsePolicy(JsonElement permissions, string principal)
     {
         FolderPermissionContract.Require(permissions.GetArrayLength() == 1);
         var p = permissions[0]; var action = p.GetProperty("action"); var conditions = p.GetProperty("conditions");
-        return new(p.GetProperty("subject").GetString()!,
-            action.ValueKind == JsonValueKind.Array ? action.EnumerateArray().Select(a => a.GetString()!).ToArray() : [action.GetString()!],
-            conditions.GetProperty("environment").GetString()!, conditions.GetProperty("secretPath").GetString()!, principal);
+        return new()
+        {
+            Subject = p.GetProperty("subject").GetString()!,
+            Actions = action.ValueKind == JsonValueKind.Array ? action.EnumerateArray().Select(a => a.GetString()!).ToArray() : [action.GetString()!],
+            Environment = conditions.GetProperty("environment").GetString()!,
+            Path = conditions.GetProperty("secretPath").GetString()!,
+            Principal = principal
+        };
     }
     private static string PolicyHash(Policy p) => p.Actions.Length == 1 ?
         FolderPermissionContract.Hash(new[] { p.Subject, p.Actions[0], p.Environment, p.Path }) : "partial";
@@ -505,16 +524,16 @@ internal sealed class InfisicalFolderPermissionFixture : IAsyncDisposable
     {
         var result = new List<FolderPermissionPolicyState>();
         if (policy is not null && resources.ContainsKey("project/" + issued!.Project))
-            result.Add(new(issued!.PolicyId, policy.Principal, issued.Project, policyRevision, PolicyHash(policy)));
+            result.Add(new(Resource: issued!.PolicyId, policy.Principal, issued.Project, Revision: policyRevision, PolicyHash: PolicyHash(policy)));
         if (template is not null && (resources.ContainsKey("template/" + issued!.TemplateId) || closed && Fault == "policy-cleanup"))
-            result.Add(new(issued!.TemplateId, template.Principal, issued.Project, templateRevision, PolicyHash(template)));
-        if (copy is not null) result.Add(new(issued!.CopyProject, copy.Principal, issued.CopyProject, copyRevision, PolicyHash(copy)));
+            result.Add(new(Resource: issued!.TemplateId, template.Principal, issued.Project, Revision: templateRevision, PolicyHash: PolicyHash(template)));
+        if (copy is not null) result.Add(new(Resource: issued!.CopyProject, copy.Principal, Project: issued.CopyProject, Revision: copyRevision, PolicyHash: PolicyHash(copy)));
         if (closed && Fault == "policy-cleanup" && policy is not null)
-            result.Add(new(issued!.PolicyId, policy.Principal, issued.Project, policyRevision, PolicyHash(policy)));
+            result.Add(new(Resource: issued!.PolicyId, policy.Principal, issued.Project, Revision: policyRevision, PolicyHash: PolicyHash(policy)));
         return result.OrderBy(p => p.Resource).ToArray();
     }
-    private FolderPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, false, 0, null);
-    private static FolderPermissionState State(StoredDefinition value) => new(value.Row.Id, true, value.Version, value.Value);
+    private FolderPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, Exists: false, 0, null);
+    private static FolderPermissionState State(StoredDefinition value) => new(value.Row.Id, Exists: true, value.Version, value.Value);
     private static JsonObject Folder(StoredDefinition value, FolderPermissionRow request)
     {
         var folder = new JsonObject

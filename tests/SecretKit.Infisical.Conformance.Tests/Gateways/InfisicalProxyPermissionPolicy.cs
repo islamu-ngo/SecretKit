@@ -16,11 +16,11 @@ internal sealed partial class InfisicalProxyPermissionFixture
         if (tokens.TryGetValue(bearer, out var credential)) return credential;
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, ProxyPermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, Hash: ProxyPermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, ProxyPermissionCredential actor, string method, string path, byte[] bytes, string intent, bool allowed, string phase) =>
-        ingress.Add(new(request, actor.Principal, actor.Kind, actor.Hash, actor.Organization, method, path, ProxyPermissionContract.RawHash(bytes), intent, allowed, phase));
+        ingress.Add(new(request, Actor: actor.Principal, actor.Kind, CredentialHash: actor.Hash, actor.Organization, method, path, BodyHash: ProxyPermissionContract.RawHash(bytes), IntentHash: intent, allowed, phase));
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || actors.Length == 0 || closed || closing) return (403, new { });
@@ -50,11 +50,11 @@ internal sealed partial class InfisicalProxyPermissionFixture
             string role = plan!.Slug;
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
-                if (create) CommitCreation(plan!.PolicyKey, request);
+                if (create) CommitCreation(key: plan!.PolicyKey, request);
                 string old = revision; revision = "policy-2";
-                policy = new(Id(plan!.PolicyKey), revision, principal, actors[0].Kind, Organization, organization ? "" : Id(ProxyPermissionPlan.Project),
-                    permission.GetProperty("subject").GetString()!, Fault == "partial" ? [] : selected, Fault == "wrong-condition" ? ["forged-condition"] : names, Fault == "incomplete-policy" ? "" : role, Fault == "wrong-configuration" ? "foreign-configuration" : ProxyPermissionContract.RawHash(bytes));
-                commits.Add(new(request, old, policy)); if (privilege) assigned = true;
+                policy = new(Resource: Id(plan!.PolicyKey), revision, Actor: principal, actors[0].Kind, Organization, Project: organization ? "" : Id(ProxyPermissionPlan.Project),
+                    permission.GetProperty("subject").GetString()!, Actions: Fault == "partial" ? [] : selected, Names: Fault == "wrong-condition" ? ["forged-condition"] : names, Role: Fault == "incomplete-policy" ? "" : role, Configuration: Fault == "wrong-configuration" ? "foreign-configuration" : ProxyPermissionContract.RawHash(bytes));
+                commits.Add(new(request, PreviousRevision: old, policy)); if (privilege) assigned = true;
             }
             var result = new JsonObject
             {
@@ -77,7 +77,7 @@ internal sealed partial class InfisicalProxyPermissionFixture
         if (settled && actor.Principal == Authorities.Setup && actor.Kind == MemberPermissionActorKind.Machine && policy is not null &&
             (path == "/api/v1/projects" || path.EndsWith("/" + Id(plan!.ActorMembership(0)), StringComparison.Ordinal)))
             return Activate(actor, method, path, body, bytes);
-        return TargetAction(actor, method, uri.PathAndQuery, body, bytes);
+        return TargetAction(actor, method, path: uri.PathAndQuery, body, bytes);
     }
     private (int, object) Activate(ProxyPermissionCredential actor, string method, string path, JsonElement body, byte[] bytes)
     {
@@ -85,7 +85,7 @@ internal sealed partial class InfisicalProxyPermissionFixture
         if (path == "/api/v1/projects")
         {
             if (copied || method != "POST" || body.GetProperty("template").GetString() != plan!.Slug || body.GetProperty("slug").GetString() != plan.CopySlug) return (403, new { });
-            CommitCreation(ProxyPermissionPlan.CopyProject, request); CommitCreation(ProxyPermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, true));
+            CommitCreation(key: ProxyPermissionPlan.CopyProject, request); CommitCreation(ProxyPermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, copy: true));
             copied = true; assigned = true;
             foreach (var row in plan.Rows.Where(r => r.Window == "copy")) Bootstrap(row);
             var config = templateConfiguration.GetProperty("environments")[0];
@@ -98,8 +98,8 @@ internal sealed partial class InfisicalProxyPermissionFixture
                 Actions = Fault == "template-echo" ? [] : policy.Actions,
                 Configuration = Fault == "template-configuration-echo" ? "foreign-configuration" : policy.Configuration
             };
-            Record(request, actor, method, path, bytes, ProxyPermissionContract.RawHash(bytes), true, "activation");
-            commits.Add(new(request, revision, copiedPolicy));
+            Record(request, actor, method, path, bytes, ProxyPermissionContract.RawHash(bytes), allowed: true, "activation");
+            commits.Add(new(request, PreviousRevision: revision, copiedPolicy));
             return (200, new
             {
                 project = new
@@ -122,9 +122,9 @@ internal sealed partial class InfisicalProxyPermissionFixture
         string selected = org ? body.GetProperty("role").GetString()! : body.GetProperty("roles")[0].GetProperty("role").GetString()!;
         if (selected != plan!.Slug) return (403, new { });
         assigned = Fault != "assignment-echo";
-        if (!org && assigned) CommitCreation(ProxyPermissionPlan.Assignment, request);
-        Record(request, actor, method, path, bytes, org ? ProxyPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), true, "activation");
-        commits.Add(new(request, revision, policy!));
+        if (!org && assigned) CommitCreation(key: ProxyPermissionPlan.Assignment, request);
+        Record(request, actor, method, path, bytes, org ? ProxyPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), allowed: true, "activation");
+        commits.Add(new(request, PreviousRevision: revision, policy!));
         return org ? (200, new
         {
             membership = new
@@ -139,7 +139,7 @@ internal sealed partial class InfisicalProxyPermissionFixture
                 updatedAt = "2026-01-01T00:00:00Z"
             }
         }) :
-            (200, new { roles = new[] { Role(Id(plan.ActorMembership(0)), selected) } });
+            (200, new { roles = new[] { Role(membership: Id(plan.ActorMembership(0)), role: selected) } });
     }
     private object Role(string membership, string role) => new
     {

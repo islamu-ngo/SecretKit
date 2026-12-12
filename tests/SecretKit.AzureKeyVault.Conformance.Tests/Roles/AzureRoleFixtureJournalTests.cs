@@ -11,7 +11,7 @@ public sealed class AzureRoleFixtureJournalTests
 {
     private const string Owned = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/owned/providers/Microsoft.KeyVault/vaults/fixture";
     private const string Borrowed = "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/roleDefinitions/22222222-2222-2222-2222-222222222222";
-    private static FixtureSelector Selector() => new(Guid.NewGuid(), "scope", "operation", "variant", "case");
+    private static FixtureSelector Selector() => new(Guid.NewGuid(), Scope: "scope", Operation: "operation", Variant: "variant", Case: "case");
 
     [Test]
     public async Task OriginalRecoverJournalCopiesRestorationPairAndRejectsGenericAdmission()
@@ -26,13 +26,13 @@ public sealed class AzureRoleFixtureJournalTests
         SecretPermission[] permissions = [SecretPermission.Get];
         Guid tenant = Guid.NewGuid();
         var configuration = new VaultAdministrationEffects.Configuration("eastus", tenant,
-            VaultSku.Standard, false, true, 23, false, [new(tenant, Guid.NewGuid(), permissions, null)]);
+            VaultSku.Standard, Rbac: false, PurgeProtection: true, 23, PublicNetworkAccess: false, [new(TenantId: tenant, PrincipalId: Guid.NewGuid(), permissions, null)]);
         RoleFixtureJournal.Resource[] resources =
         [
-            new(Owned, false),
-            new(Owned + "/secrets/canary", false, CleanupOnly: true),
+            new(Owned, Borrowed: false),
+            new(Owned + "/secrets/canary", Borrowed: false, CleanupOnly: true),
             new("/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/fixture",
-                false)
+                Borrowed: false)
         ];
         var prepared = fixture.Journal.Prepare("owner", selector, resources,
             recoverVaultBaseline: configuration, recoverVaultSelected: configuration);
@@ -45,7 +45,7 @@ public sealed class AzureRoleFixtureJournalTests
         var reread = fixture.Journal.Read("owner", selector).RecoverVault!;
         await Assert.That(reread.Baseline.Policies[0].Permissions.Single()).IsEqualTo(SecretPermission.Get);
         await Assert.That(reread.Selected.Policies[0].Permissions.Single()).IsEqualTo(SecretPermission.Get);
-        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, Owned, false))
+        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, Owned, delete: false))
             .Throws<InvalidOperationException>();
         await Assert.That(() => fixture.Journal.BeginSelectedRead("owner", selector, prepared.LeaseId, Owned))
             .Throws<InvalidOperationException>();
@@ -65,15 +65,15 @@ public sealed class AzureRoleFixtureJournalTests
         SecretPermission[] permissions = [SecretPermission.Get];
         Guid tenant = Guid.NewGuid();
         var baseline = new VaultAdministrationEffects.Configuration("eastus", tenant,
-            VaultSku.Standard, false, false, 23, false,
-            [new(tenant, Guid.NewGuid(), permissions, null)]);
+            VaultSku.Standard, Rbac: false, PurgeProtection: false, 23, PublicNetworkAccess: false,
+            [new(TenantId: tenant, PrincipalId: Guid.NewGuid(), permissions, null)]);
         var selected = baseline with { PublicNetworkAccess = true };
         RoleFixtureJournal.Resource[] resources =
         [
-            new(Owned, false),
-            new(Owned + "/secrets/canary", false, CleanupOnly: true),
+            new(Owned, Borrowed: false),
+            new(Owned + "/secrets/canary", Borrowed: false, CleanupOnly: true),
             new("/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/fixture",
-                false, CleanupOnly: true)
+                Borrowed: false, CleanupOnly: true)
         ];
         var prepared = fixture.Journal.Prepare("owner", selector, resources,
             createOrUpdateVaultBaseline: baseline, createOrUpdateVaultSelected: selected);
@@ -86,10 +86,10 @@ public sealed class AzureRoleFixtureJournalTests
         var reread = fixture.Journal.Read("owner", selector).CreateOrUpdateVault!;
         await Assert.That(reread.Baseline.Policies[0].Permissions.Single()).IsEqualTo(SecretPermission.Get);
         await Assert.That(reread.Selected.Policies[0].Permissions.Single()).IsEqualTo(SecretPermission.Get);
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         await Assert.That(() => fixture.Journal.BeginSelectedUpdate("owner", selector, Owned)).Throws<InvalidOperationException>();
-        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, Owned, false))
+        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, Owned, delete: false))
             .Throws<InvalidOperationException>();
         await Assert.That(() => fixture.Journal.BeginSelectedRead("owner", selector, prepared.LeaseId, Owned))
             .Throws<InvalidOperationException>();
@@ -112,14 +112,14 @@ public sealed class AzureRoleFixtureJournalTests
         SecretPermission[] permissions = [SecretPermission.Get];
         Guid tenant = Guid.NewGuid();
         var baseline = new VaultAdministrationEffects.Configuration("eastus", tenant,
-            VaultSku.Premium, false, false, 23, false,
-            [new(tenant, Guid.NewGuid(), permissions, null)]);
+            VaultSku.Premium, Rbac: false, PurgeProtection: false, 23, PublicNetworkAccess: false,
+            [new(TenantId: tenant, PrincipalId: Guid.NewGuid(), permissions, null)]);
         RoleFixtureJournal.Resource[] resources =
         [
-            new(Owned, false),
-            new(Owned + "/secrets/canary", false, CleanupOnly: true),
+            new(Owned, Borrowed: false),
+            new(Owned + "/secrets/canary", Borrowed: false, CleanupOnly: true),
             new("/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/fixture",
-                false)
+                Borrowed: false)
         ];
         var prepared = fixture.Journal.Prepare("owner", selector, resources, purgeDeletedVaultBaseline: baseline);
         permissions[0] = SecretPermission.Purge;
@@ -128,10 +128,10 @@ public sealed class AzureRoleFixtureJournalTests
         observed.PurgeDeletedVault.Baseline.Policies[0].Permissions[0] = SecretPermission.Set;
         await Assert.That(fixture.Journal.Read("owner", selector).PurgeDeletedVault!.Baseline.Policies[0].Permissions.Single())
             .IsEqualTo(SecretPermission.Get);
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         await Assert.That(() => fixture.Journal.BeginSelectedUpdate("owner", selector, Owned)).Throws<InvalidOperationException>();
-        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, resources[2].Id, false))
+        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, resources[2].Id, delete: false))
             .Throws<InvalidOperationException>();
         var after = fixture.Journal.Read("owner", selector);
         await Assert.That(after.LeaseId).IsEqualTo(prepared.LeaseId);
@@ -152,14 +152,14 @@ public sealed class AzureRoleFixtureJournalTests
         SecretPermission[] permissions = [SecretPermission.Get];
         Guid tenant = Guid.NewGuid();
         var baseline = new VaultAdministrationEffects.Configuration("eastus", tenant,
-            VaultSku.Premium, false, false, 23, false,
-            [new(tenant, Guid.NewGuid(), permissions, null)]);
+            VaultSku.Premium, Rbac: false, PurgeProtection: false, 23, PublicNetworkAccess: false,
+            [new(TenantId: tenant, PrincipalId: Guid.NewGuid(), permissions, null)]);
         RoleFixtureJournal.Resource[] resources =
         [
-            new(Owned, false),
-            new(Owned + "/secrets/canary", false, CleanupOnly: true),
+            new(Owned, Borrowed: false),
+            new(Owned + "/secrets/canary", Borrowed: false, CleanupOnly: true),
             new("/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/fixture",
-                false, CleanupOnly: true)
+                Borrowed: false, CleanupOnly: true)
         ];
         var prepared = fixture.Journal.Prepare("owner", selector, resources, deleteVaultBaseline: baseline);
         permissions[0] = SecretPermission.Purge;
@@ -168,10 +168,10 @@ public sealed class AzureRoleFixtureJournalTests
         observed.DeleteVault.Baseline.Policies[0].Permissions[0] = SecretPermission.Set;
         await Assert.That(fixture.Journal.Read("owner", selector).DeleteVault!.Baseline.Policies[0].Permissions.Single())
             .IsEqualTo(SecretPermission.Get);
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         await Assert.That(() => fixture.Journal.BeginSelectedUpdate("owner", selector, Owned)).Throws<InvalidOperationException>();
-        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, Owned, false))
+        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, Owned, delete: false))
             .Throws<InvalidOperationException>();
         var after = fixture.Journal.Read("owner", selector);
         await Assert.That(after.LeaseId).IsEqualTo(prepared.LeaseId);
@@ -192,14 +192,14 @@ public sealed class AzureRoleFixtureJournalTests
         SecretPermission[] permissions = [SecretPermission.Get];
         Guid tenant = Guid.NewGuid();
         var baseline = new VaultAdministrationEffects.Configuration("eastus", tenant,
-            VaultSku.Premium, false, false, 23, false,
-            [new(tenant, Guid.NewGuid(), permissions, null)]);
+            VaultSku.Premium, Rbac: false, PurgeProtection: false, 23, PublicNetworkAccess: false,
+            [new(TenantId: tenant, PrincipalId: Guid.NewGuid(), permissions, null)]);
         RoleFixtureJournal.Resource[] resources =
         [
-            new(Owned, false),
-            new(Owned + "/secrets/canary", false, CleanupOnly: true),
+            new(Owned, Borrowed: false),
+            new(Owned + "/secrets/canary", Borrowed: false, CleanupOnly: true),
             new("/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/fixture",
-                false, CleanupOnly: true)
+                Borrowed: false, CleanupOnly: true)
         ];
         var prepared = fixture.Journal.Prepare("owner", selector, resources, settingsBaseline: baseline);
         permissions[0] = SecretPermission.Purge;
@@ -208,10 +208,10 @@ public sealed class AzureRoleFixtureJournalTests
         observed.Settings.Baseline.Policies[0].Permissions[0] = SecretPermission.Set;
         await Assert.That(fixture.Journal.Read("owner", selector).Settings!.Baseline.Policies[0].Permissions.Single())
             .IsEqualTo(SecretPermission.Get);
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         await Assert.That(() => fixture.Journal.BeginSelectedUpdate("owner", selector, Owned)).Throws<InvalidOperationException>();
-        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, Owned, false))
+        await Assert.That(() => fixture.Journal.BeginSelectedDispatch("owner", selector, Owned, delete: false))
             .Throws<InvalidOperationException>();
         var after = fixture.Journal.Read("owner", selector);
         await Assert.That(after.LeaseId).IsEqualTo(prepared.LeaseId);
@@ -226,7 +226,7 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         var selector = Selector();
-        RoleFixtureJournal.Resource[] resources = Enumerable.Range(0, count)
+        RoleFixtureJournal.Resource[] resources = Enumerable.Range(start: 0, count)
             .Select(i => new RoleFixtureJournal.Resource(Owned + "/secrets/resource-" + i, i % 2 == 0)).ToArray();
         if (!accepted)
         {
@@ -263,13 +263,13 @@ public sealed class AzureRoleFixtureJournalTests
                 .Throws<InvalidOperationException>();
             string path = JournalPath(fixture, selector);
             await Assert.That(new FileInfo(path).Length).IsEqualTo(0L);
-            await Assert.That(() => fixture.Journal.BeginDispatch(owner, selector, initial.Resources[0].Id, false))
+            await Assert.That(() => fixture.Journal.BeginDispatch(owner, selector, initial.Resources[0].Id, delete: false))
                 .Throws<InvalidOperationException>();
             await Assert.That(new FileInfo(path).Length).IsEqualTo(0L);
             return;
         }
         fixture.Journal.Prepare(owner, selector, initial.Resources);
-        Guid dispatch = fixture.Journal.BeginDispatch(owner, selector, initial.Resources[0].Id, false);
+        Guid dispatch = fixture.Journal.BeginDispatch(owner, selector, initial.Resources[0].Id, delete: false);
         var actual = new RoleFixtureJournal(fixture.Path).Read(owner, selector);
         await Assert.That(actual.Resources[0].ActiveDispatch).IsEqualTo(dispatch);
         await Assert.That(FrameBytes(long.MaxValue, actual).Length <= maximumBytes).IsTrue();
@@ -287,7 +287,7 @@ public sealed class AzureRoleFixtureJournalTests
         Guid lease = fixture.Journal.Prepare(owner, selector, resources).LeaseId;
         foreach (var resource in resources)
         {
-            Guid setup = fixture.Journal.BeginDispatch(owner, selector, resource.Id, false);
+            Guid setup = fixture.Journal.BeginDispatch(owner, selector, resource.Id, delete: false);
             fixture.Journal.EndDispatch(owner, selector, resource.Id, setup);
         }
         foreach (var resource in resources)
@@ -301,7 +301,7 @@ public sealed class AzureRoleFixtureJournalTests
         fixture.Journal.Close(owner, selector);
         foreach (var resource in resources)
         {
-            Guid cleanup = fixture.Journal.BeginDispatch(owner, selector, resource.Id, true);
+            Guid cleanup = fixture.Journal.BeginDispatch(owner, selector, resource.Id, delete: true);
             fixture.Journal.EndDispatch(owner, selector, resource.Id, cleanup);
         }
         foreach (var resource in resources)
@@ -315,10 +315,10 @@ public sealed class AzureRoleFixtureJournalTests
         string previous = new('0', 64);
         while (position < history.Length)
         {
-            int length = BinaryPrimitives.ReadInt32LittleEndian(history.AsSpan(position, 4));
+            int length = BinaryPrimitives.ReadInt32LittleEndian(history.AsSpan(start: position, length: 4));
             await Assert.That(length is > 0 and <= 64 * 1024).IsTrue();
-            byte[] payload = history.AsSpan(position + 4, length).ToArray();
-            byte[] digest = history.AsSpan(position + 4 + length, 32).ToArray();
+            byte[] payload = history.AsSpan(start: position + 4, length).ToArray();
+            byte[] digest = history.AsSpan(start: position + 4 + length, length: 32).ToArray();
             await Assert.That(SHA256.HashData(payload).SequenceEqual(digest)).IsTrue();
             using JsonDocument frame = JsonDocument.Parse(payload);
             await Assert.That(frame.RootElement.GetProperty("sequence").GetInt64()).IsEqualTo(++sequence);
@@ -365,7 +365,7 @@ public sealed class AzureRoleFixtureJournalTests
                     reopened.LeaseId == state.LeaseId && reopened.Closing && !reopened.Released).IsTrue();
                 await Assert.That(reopened.Resources.SequenceEqual(state.Resources)).IsTrue();
                 await Assert.That(history.Length > 1024 * 1024 && history.Length <= 16 * 1024 * 1024).IsTrue();
-                await Assert.That(() => fixture.Journal.Prepare(owner, selector, [new(Owned, false)]))
+                await Assert.That(() => fixture.Journal.Prepare(owner, selector, [new(Owned, Borrowed: false)]))
                     .Throws<InvalidOperationException>();
                 await Assert.That(File.ReadAllBytes(path).SequenceEqual(history)).IsTrue();
                 return;
@@ -384,10 +384,10 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false)]);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]);
         if (delete)
         {
-            Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+            Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
             fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         }
         Guid selected = fixture.Journal.BeginSelectedDispatch("owner", selector, Owned, delete);
@@ -398,7 +398,7 @@ public sealed class AzureRoleFixtureJournalTests
             .Throws<InvalidOperationException>();
         await Assert.That(() => fixture.Journal.RecordAbsence("owner", selector, Owned)).Throws<InvalidOperationException>();
         fixture.Journal.EndDispatch("owner", selector, Owned, selected);
-        Guid cleanup = fixture.Journal.BeginDispatch("owner", selector, Owned, true);
+        Guid cleanup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: true);
         fixture.Journal.EndDispatch("owner", selector, Owned, cleanup);
         await Assert.That(fixture.Journal.RecordAbsence("owner", selector, Owned).Released).IsTrue();
     }
@@ -408,10 +408,10 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         var selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false), new(Borrowed, true)]);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false), new(Borrowed, Borrowed: true)]);
         await Assert.That(() => fixture.Journal.BeginSelectedUpdate("owner", selector, Owned))
             .Throws<InvalidOperationException>();
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         await Assert.That(() => fixture.Journal.BeginSelectedUpdate("owner", selector, Borrowed))
             .Throws<InvalidOperationException>();
@@ -421,12 +421,12 @@ public sealed class AzureRoleFixtureJournalTests
         await Assert.That(() => reopened.BeginSelectedUpdate("owner", selector, Owned)).Throws<InvalidOperationException>();
         reopened.Close("owner", selector);
         await Assert.That(() => reopened.RecordAbsence("owner", selector, Owned)).Throws<InvalidOperationException>();
-        await Assert.That(() => reopened.BeginDispatch("owner", selector, Owned, true)).Throws<InvalidOperationException>();
+        await Assert.That(() => reopened.BeginDispatch("owner", selector, Owned, delete: true)).Throws<InvalidOperationException>();
         reopened.EndDispatch("owner", selector, Owned, update, nativeSettled: false);
         await Assert.That(reopened.Read("owner", selector).Released).IsFalse();
         reopened.SettleDispatch("owner", selector, Owned, update);
         await Assert.That(() => reopened.BeginSelectedUpdate("owner", selector, Owned)).Throws<InvalidOperationException>();
-        Guid cleanup = reopened.BeginDispatch("owner", selector, Owned, true);
+        Guid cleanup = reopened.BeginDispatch("owner", selector, Owned, delete: true);
         reopened.EndDispatch("owner", selector, Owned, cleanup);
         await Assert.That(reopened.RecordAbsence("owner", selector, Owned).Released).IsTrue();
     }
@@ -440,16 +440,16 @@ public sealed class AzureRoleFixtureJournalTests
         var selector = Selector();
         string secret = Owned + "/secrets/canary";
         string otherResource = Owned + "/secrets/other";
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false), new(secret, false), new(otherResource, false)]);
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false), new(secret, Borrowed: false), new(otherResource, Borrowed: false)]);
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         var idle = fixture.Journal.Read("owner", selector);
         await Assert.That(idle.Resources.All(r => r.ActiveDispatch == Guid.Empty)).IsTrue();
         var other = new RoleFixtureJournal(fixture.Path);
         Guid active = selected
             ? other.BeginSelectedUpdate("owner", selector, Owned)
-            : other.BeginDispatch("owner", selector, otherResource, false);
-        await Assert.That(() => fixture.Journal.BeginDispatch("owner", selector, secret, false))
+            : other.BeginDispatch("owner", selector, otherResource, delete: false);
+        await Assert.That(() => fixture.Journal.BeginDispatch("owner", selector, secret, delete: false))
             .Throws<InvalidOperationException>();
         await Assert.That(other.Read("owner", selector).Resources.Count(r => r.ActiveDispatch != Guid.Empty)).IsEqualTo(1);
         await Assert.That(other.Read("owner", selector).Resources.Single(r => r.ActiveDispatch != Guid.Empty).ActiveDispatch)
@@ -461,8 +461,8 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false)]);
-        Guid dispatch = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]);
+        Guid dispatch = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         await Assert.That(() => fixture.Journal.SettleDispatch("owner", selector, Owned, dispatch))
             .Throws<InvalidOperationException>();
         fixture.Journal.EndDispatch("owner", selector, Owned, dispatch, nativeSettled: false);
@@ -479,12 +479,12 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false), new(Borrowed, true)]);
-        Guid dispatch = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false), new(Borrowed, Borrowed: true)]);
+        Guid dispatch = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         var reopened = new RoleFixtureJournal(fixture.Path);
         await Assert.That(reopened.Close("owner", selector).Released).IsFalse();
         reopened.EndDispatch("owner", selector, Owned, dispatch);
-        Guid deletion = reopened.BeginDispatch("owner", selector, Owned, true);
+        Guid deletion = reopened.BeginDispatch("owner", selector, Owned, delete: true);
         reopened.EndDispatch("owner", selector, Owned, deletion);
         await Assert.That(reopened.Read("owner", selector).Released).IsFalse();
         var measured = reopened.RecordAbsence("owner", selector, Owned);
@@ -499,7 +499,7 @@ public sealed class AzureRoleFixtureJournalTests
         FixtureSelector selector = Selector();
         await Assert.That(fixture.Journal.Close("owner", selector).Released).IsTrue();
         var reopened = new RoleFixtureJournal(fixture.Path);
-        await Assert.That(() => reopened.Prepare("owner", selector, [new(Owned, false)]))
+        await Assert.That(() => reopened.Prepare("owner", selector, [new(Owned, Borrowed: false)]))
             .Throws<InvalidOperationException>();
     }
 
@@ -509,7 +509,7 @@ public sealed class AzureRoleFixtureJournalTests
         using var fixture = new DirectoryFixture();
         var selector = Selector();
         string other = Owned + "/secrets/canary";
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false), new(other, false)]);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false), new(other, Borrowed: false)]);
         fixture.Journal.Close("owner", selector);
         fixture.Journal.RecordAbsence("owner", selector, Owned);
         string path = System.IO.Path.Combine(fixture.Path, selector.Nonce.ToString("N") + ".journal");
@@ -538,21 +538,21 @@ public sealed class AzureRoleFixtureJournalTests
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
         string deleted = Owned + "/deleted-marker";
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false), new(deleted, false, CleanupOnly: true)]);
-        Guid create = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false), new(deleted, Borrowed: false, CleanupOnly: true)]);
+        Guid create = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, create);
         fixture.Journal.Close("owner", selector);
         fixture.Journal.RecordAbsence("owner", selector, deleted);
-        Guid deletion = fixture.Journal.BeginDispatch("owner", selector, Owned, true);
+        Guid deletion = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: true);
         await Assert.That(fixture.Journal.Read("owner", selector).Resources.Single(r => r.Id == deleted).Absent).IsFalse();
         await Assert.That(() => fixture.Journal.RecordAbsence("owner", selector, deleted)).Throws<InvalidOperationException>();
         fixture.Journal.EndDispatch("owner", selector, Owned, deletion);
         await Assert.That(fixture.Journal.RecordAbsence("owner", selector, Owned).Released).IsFalse();
-        Guid purge = fixture.Journal.BeginDispatch("owner", selector, deleted, true);
+        Guid purge = fixture.Journal.BeginDispatch("owner", selector, deleted, delete: true);
         fixture.Journal.EndDispatch("owner", selector, deleted, purge);
         await Assert.That(fixture.Journal.RecordAbsence("owner", selector, deleted).Released).IsFalse();
         await Assert.That(fixture.Journal.RecordAbsence("owner", selector, Owned).Released).IsTrue();
-        await Assert.That(() => fixture.Journal.BeginDispatch("owner", selector, deleted, true)).Throws<InvalidOperationException>();
+        await Assert.That(() => fixture.Journal.BeginDispatch("owner", selector, deleted, delete: true)).Throws<InvalidOperationException>();
     }
 
     [Test]
@@ -562,7 +562,7 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false)]);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]);
         await Assert.That(() => fixture.Journal.Close(wrongOwner ? "other" : "owner",
             wrongOwner ? selector : selector with { Case = "substituted" })).Throws<InvalidOperationException>();
         await Assert.That(fixture.Journal.Read("owner", selector).Closing).IsFalse();
@@ -575,12 +575,12 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false), new(Borrowed, true)]);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false), new(Borrowed, Borrowed: true)]);
         if (absence) fixture.Journal.Close("owner", selector);
         await Assert.That(() =>
         {
             if (absence) fixture.Journal.RecordAbsence("owner", selector, Borrowed);
-            else fixture.Journal.BeginDispatch("owner", selector, Borrowed, false);
+            else fixture.Journal.BeginDispatch("owner", selector, Borrowed, delete: false);
         }).Throws<InvalidOperationException>();
     }
 
@@ -589,8 +589,8 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false)]);
-        Guid dispatch = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]);
+        Guid dispatch = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         var reopened = new RoleFixtureJournal(fixture.Path);
         reopened.Close("owner", selector);
         await Assert.That(() => reopened.RecordAbsence("owner", selector, Owned)).Throws<InvalidOperationException>();
@@ -606,13 +606,13 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false)]);
-        Guid create = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]);
+        Guid create = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, create);
         if (delete)
         {
             fixture.Journal.Close("owner", selector);
-            Guid remove = fixture.Journal.BeginDispatch("owner", selector, Owned, true);
+            Guid remove = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: true);
             fixture.Journal.EndDispatch("owner", selector, Owned, remove);
         }
         await Assert.That(() => fixture.Journal.BeginDispatch("owner", selector, Owned, delete))
@@ -624,9 +624,9 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false)]);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]);
         fixture.Journal.Close("owner", selector);
-        await Assert.That(() => fixture.Journal.BeginDispatch("owner", selector, Owned, false))
+        await Assert.That(() => fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false))
             .Throws<InvalidOperationException>();
         await Assert.That(fixture.Journal.RecordAbsence("owner", selector, Owned).Released).IsTrue();
     }
@@ -636,8 +636,8 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        Guid lease = fixture.Journal.Prepare("owner", selector, [new(Owned, false)]).LeaseId;
-        await Assert.That(() => fixture.Journal.Prepare("owner", selector, [new(Owned, false)]))
+        Guid lease = fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]).LeaseId;
+        await Assert.That(() => fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]))
             .Throws<InvalidOperationException>();
         await Assert.That(fixture.Journal.Read("owner", selector).LeaseId).IsEqualTo(lease);
     }
@@ -649,7 +649,7 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false)]);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]);
         string path = System.IO.Path.Combine(fixture.Path, selector.Nonce.ToString("N") + ".journal");
         using (var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
@@ -673,7 +673,7 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         FixtureSelector selector = Selector();
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false)]);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]);
         string path = System.IO.Path.Combine(fixture.Path, selector.Nonce.ToString("N") + ".journal");
         using (var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             await Assert.That(() => fixture.Journal.Close("owner", selector)).Throws<InvalidOperationException>();
@@ -685,8 +685,8 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         var selector = Selector();
-        Guid lease = fixture.Journal.Prepare("owner", selector, [new(Owned, false)]).LeaseId;
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        Guid lease = fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]).LeaseId;
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         for (int i = 0; i < 3; i++)
         {
@@ -720,7 +720,7 @@ public sealed class AzureRoleFixtureJournalTests
         Guid lease = fixture.Journal.Prepare("owner", selector, [new(Owned, fault == "borrowed")]).LeaseId;
         if (fault is not ("borrowed" or "unprepared"))
         {
-            Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+            Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
             fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         }
         if (fault is "selected" or "active" or "uncertain")
@@ -743,8 +743,8 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         var selector = Selector();
-        Guid lease = fixture.Journal.Prepare("owner", selector, [new(Owned, false)]).LeaseId;
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        Guid lease = fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]).LeaseId;
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         Guid mutation = fixture.Journal.BeginSelectedUpdate("owner", selector, Owned);
         fixture.Journal.EndDispatch("owner", selector, Owned, mutation, nativeSettled: false);
@@ -770,8 +770,8 @@ public sealed class AzureRoleFixtureJournalTests
     {
         using var fixture = new DirectoryFixture();
         var selector = Selector();
-        Guid lease = fixture.Journal.Prepare("owner", selector, [new(Owned, false)]).LeaseId;
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        Guid lease = fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false)]).LeaseId;
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         Guid mutation = fixture.Journal.BeginSelectedUpdate("owner", selector, Owned);
         if (fault != "running")
@@ -789,12 +789,12 @@ public sealed class AzureRoleFixtureJournalTests
         using var fixture = new DirectoryFixture();
         var selector = Selector();
         string child = Owned + "/providers/Microsoft.EventGrid/eventSubscriptions/owned-child";
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false), new(child, false)]);
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false), new(child, Borrowed: false)]);
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         fixture.Journal.Close("owner", selector);
         fixture.Journal.RecordAbsence("owner", selector, child);
-        Guid deletion = fixture.Journal.BeginDispatch("owner", selector, Owned, true,
+        Guid deletion = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: true,
             snapshot => snapshot.Resources.Single(r => r.Id == child) is { Absent: true, ActiveDispatch: var active } &&
                 active == Guid.Empty);
         var after = fixture.Journal.Read("owner", selector);
@@ -808,8 +808,8 @@ public sealed class AzureRoleFixtureJournalTests
         using var fixture = new DirectoryFixture();
         var selector = Selector();
         string child = Owned + "/providers/Microsoft.EventGrid/eventSubscriptions/owned-child";
-        fixture.Journal.Prepare("owner", selector, [new(Owned, false), new(child, false)]);
-        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, false);
+        fixture.Journal.Prepare("owner", selector, [new(Owned, Borrowed: false), new(child, Borrowed: false)]);
+        Guid setup = fixture.Journal.BeginDispatch("owner", selector, Owned, delete: false);
         fixture.Journal.EndDispatch("owner", selector, Owned, setup);
         fixture.Journal.Close("owner", selector);
         fixture.Journal.RecordAbsence("owner", selector, child);
@@ -821,7 +821,7 @@ public sealed class AzureRoleFixtureJournalTests
             await Assert.That(before.Resources.Single(r => r.Id == child).Absent).IsTrue();
             inspected.TrySetResult();
             await continueDispatch.Task;
-            fixture.Journal.BeginDispatch("owner", selector, Owned, true,
+            fixture.Journal.BeginDispatch("owner", selector, Owned, delete: true,
                 snapshot => snapshot.Resources.Single(r => r.Id == child).Absent);
         });
         try
@@ -842,7 +842,7 @@ public sealed class AzureRoleFixtureJournalTests
     private static FixtureSelector EscapedSelector()
     {
         string field = new('\u0001', 1024);
-        return new(Guid.NewGuid(), field, field, field, field);
+        return new(Guid.NewGuid(), Scope: field, Operation: field, Variant: field, Case: field);
     }
 
     private sealed record JournalFrame(long Sequence, string Previous, RoleFixtureJournal.Snapshot State);
@@ -853,16 +853,16 @@ public sealed class AzureRoleFixtureJournalTests
     private static RoleFixtureJournal.Snapshot FrameSizedSnapshot(string owner, FixtureSelector selector, int bytes)
     {
         Guid lease = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
-        RoleFixtureJournal.Resource[] resources = Enumerable.Range(0, 24)
-            .Select(i => new RoleFixtureJournal.Resource(Owned + "/" + i.ToString("D2"), false, ActiveDispatch: lease)).ToArray();
-        var snapshot = new RoleFixtureJournal.Snapshot(owner, selector, lease, false, resources);
+        RoleFixtureJournal.Resource[] resources = Enumerable.Range(start: 0, count: 24)
+            .Select(i => new RoleFixtureJournal.Resource(Owned + "/" + i.ToString("D2"), Borrowed: false, ActiveDispatch: lease)).ToArray();
+        var snapshot = new RoleFixtureJournal.Snapshot(owner, selector, lease, Closing: false, resources);
         int remaining = bytes - FrameBytes(long.MaxValue, snapshot).Length;
         for (int i = 0; i < resources.Length && remaining > 0; i++)
         {
-            int escaped = Math.Min(remaining / 6, 2048 - resources[i].Id.Length);
+            int escaped = Math.Min(val1: remaining / 6, val2: 2048 - resources[i].Id.Length);
             resources[i] = resources[i] with { Id = resources[i].Id + new string('\u0001', escaped) };
             remaining -= escaped * 6;
-            int plain = Math.Min(remaining, Math.Min(5, 2048 - resources[i].Id.Length));
+            int plain = Math.Min(val1: remaining, val2: Math.Min(val1: 5, val2: 2048 - resources[i].Id.Length));
             resources[i] = resources[i] with { Id = resources[i].Id + new string('x', plain) };
             remaining -= plain;
         }

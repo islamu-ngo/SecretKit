@@ -56,11 +56,11 @@ public sealed class InfisicalRotationPermissionSourceTests
         await using var fixture = new InfisicalRotationPermissionFixture();
         using var env = fixture.Environment(RotationPermissionAction.ReadGeneratedCredentials, (InfisicalRotationProfile)profile);
         const string operation = "i.management.RoleChangeOperations.UpdateProjectRole";
-        var d = InfisicalRotationPermissionGateTests.Definition(operation, "permission.SecretRotation.read-generated-credentials", "independent-effect");
+        var d = InfisicalRotationPermissionGateTests.Definition(operation, variant: "permission.SecretRotation.read-generated-credentials", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         registry.Add(new(d, async (probe, token) =>
         {
-            probe.Contract(true, NativeFailure.ContractMismatch);
+            probe.Contract(matched: true, NativeFailure.ContractMismatch);
             var context = new ProjectFamilyContext(env, "RoleChanges", d, probe);
             try { await RotationPermissionEffects.ExecuteAsync(context, fixture.Source.CreateClient(), token, fixture.Runtime); }
             finally { await context.CleanupAsync(); }
@@ -77,8 +77,8 @@ public sealed class InfisicalRotationPermissionSourceTests
     {
         await using var fixture = new InfisicalRotationPermissionFixture();
         using var env = fixture.Environment(RotationPermissionAction.Edit);
-        var d = InfisicalRotationPermissionGateTests.Definition("i.management.RoleChangeOperations.UpdateProjectRole",
-            "permission.SecretRotation.edit", "independent-effect");
+        var d = InfisicalRotationPermissionGateTests.Definition(operation: "i.management.RoleChangeOperations.UpdateProjectRole",
+            variant: "permission.SecretRotation.edit", boundary: "independent-effect");
         var probe = new NativeCaseProbe();
         var context = new ProjectFamilyContext(env, "RoleChanges", d, probe);
         bool unavailable = false;
@@ -109,8 +109,8 @@ public sealed class InfisicalRotationPermissionSourceTests
     {
         await using var fixture = new InfisicalRotationPermissionFixture();
         using var env = fixture.Environment(RotationPermissionAction.Edit);
-        var d = InfisicalRotationPermissionGateTests.Definition("i.management.RoleChangeOperations.UpdateProjectRole",
-            "permission.SecretRotation.edit", "independent-effect");
+        var d = InfisicalRotationPermissionGateTests.Definition(operation: "i.management.RoleChangeOperations.UpdateProjectRole",
+            variant: "permission.SecretRotation.edit", boundary: "independent-effect");
         var context = new ProjectFamilyContext(env, "RoleChanges", d, new NativeCaseProbe());
         bool unavailable = false;
         try

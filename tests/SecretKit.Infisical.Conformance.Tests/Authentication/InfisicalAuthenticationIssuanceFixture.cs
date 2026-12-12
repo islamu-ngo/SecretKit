@@ -58,7 +58,7 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
     {
         Server = new(tls) { Exists = false };
         coordinator = new(this);
-        Source = new(new(new(new Uri("https://issuance.invalid/"), "private-channel", "capture-coordinator", 15),
+        Source = new(new(new(new Uri("https://issuance.invalid/"), Token: "private-channel", Identity: "capture-coordinator", 15),
             coordinator, length => { var bytes = new byte[length]; TrackBuffer(bytes); return bytes; }),
             "capture-coordinator", AuthenticationIssuanceKind.ControlledFixture);
     }
@@ -79,14 +79,14 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
     }
 
     internal AuthenticationIssuanceRoot Root(string variant = "organizationSlug.omitted", bool proof = false,
-        string boundary = "lost-response-no-replay") => new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"),
-        Server.Origin.AbsoluteUri, proof ? InfisicalProofAuthenticationEffects.Operation :
-            InfisicalUniversalAuthenticationEffects.Operation, proof ? InfisicalProofAuthenticationEffects.Member :
-            InfisicalUniversalAuthenticationEffects.Member, variant, boundary, "local", Source.Identity, Source.Kind,
-        new("owned-local", "epoch-one", "controlled-only-v1", writers.Values.Select(w => w.Pin).ToArray()),
+        string boundary = "lost-response-no-replay") => new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"),
+        Origin: Server.Origin.AbsoluteUri, Operation: proof ? InfisicalProofAuthenticationEffects.Operation :
+            InfisicalUniversalAuthenticationEffects.Operation, Member: proof ? InfisicalProofAuthenticationEffects.Member :
+            InfisicalUniversalAuthenticationEffects.Member, variant, boundary, Scope: "local", Source: Source.Identity, Source.Kind,
+        new(Deployment: "owned-local", Epoch: "epoch-one", Revision: "controlled-only-v1", writers.Values.Select(w => w.Pin).ToArray()),
         InfisicalAuthenticationIssuanceServer.Organization, InfisicalAuthenticationIssuanceServer.Identity,
-        proof ? Method(variant) : "universal-auth", "observer", "project", "dev", "/", "ALLOWED", "DENIED",
-        new(600, variant == "maximumTTL.zero" ? 0 : 1200, 0, 0));
+        Method: proof ? Method(variant) : "universal-auth", ObserverIdentity: "observer", Project: "project", Environment: "dev", Folder: "/", AllowedKey: "ALLOWED", DeniedKey: "DENIED",
+        new(Ttl: 600, MaximumTtl: variant == "maximumTTL.zero" ? 0 : 1200, Period: 0, MaximumUses: 0));
 
     internal static string Method(string variant) => variant switch
     {
@@ -136,7 +136,7 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
                 if (command.GetProperty("capability").GetString() != "owned-capability" || Server.Exists)
                     throw new NativeCaseFailureException("observer-unavailable");
                 enrolled = Enum.GetValues<AuthenticationIssuanceResourceKind>().Select(k =>
-                    new AuthenticationIssuanceResource(k, root.Id + "/" + k, root.Id, root.Nonce)).ToArray();
+                    new AuthenticationIssuanceResource(k, Slot: root.Id + "/" + k, Root: root.Id, root.Nonce)).ToArray();
             }
             if (step == AuthenticationIssuanceStep.Open)
             {
@@ -167,15 +167,15 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
             var remaining = step == AuthenticationIssuanceStep.Reserve ?
                 Array.Empty<AuthenticationIssuanceResource>() : enrolled;
             var owner = new AuthenticationIssuanceOwner(HeaderLocked(root, step, AuthenticationIssuanceJournal.Ownership),
-                !HitAtLocked("collision", step, AuthenticationIssuanceStep.Reserve),
-                !HitAtLocked("enrollment", step, AuthenticationIssuanceStep.Reserve), true,
-                step >= AuthenticationIssuanceStep.Arm, step >= AuthenticationIssuanceStep.Arm,
-                true, false,
-                HitAtLocked("pending-issuer", step, AuthenticationIssuanceStep.Settle) ? 1 : 0,
-                HitAtLocked("pending-capture", step, AuthenticationIssuanceStep.Settle) ? 1 : 0,
-                HitAtLocked("pending-delivery", step, AuthenticationIssuanceStep.Settle) ? 1 : 0,
-                1,
-                HitAtLocked("wrong-nonce", step, AuthenticationIssuanceStep.Settle) ?
+                CollisionChecked: !HitAtLocked("collision", actual: step, expected: AuthenticationIssuanceStep.Reserve),
+                PreEnrolled: !HitAtLocked("enrollment", actual: step, expected: AuthenticationIssuanceStep.Reserve), Exclusive: true,
+                IssuerArmed: step >= AuthenticationIssuanceStep.Arm, CaptureArmed: step >= AuthenticationIssuanceStep.Arm,
+                Terminal: true, KeysReleased: false,
+                PendingIssuers: HitAtLocked("pending-issuer", actual: step, expected: AuthenticationIssuanceStep.Settle) ? 1 : 0,
+                PendingCaptures: HitAtLocked("pending-capture", actual: step, expected: AuthenticationIssuanceStep.Settle) ? 1 : 0,
+                PendingDeliveries: HitAtLocked("pending-delivery", actual: step, expected: AuthenticationIssuanceStep.Settle) ? 1 : 0,
+                Registrations: 1,
+                Enrolled: HitAtLocked("wrong-nonce", actual: step, expected: AuthenticationIssuanceStep.Settle) ?
                     enrolled.Select(e => e with { Nonce = "other" }).ToArray() : enrolled,
                 remaining,
                 BorrowedLocked(),
@@ -185,16 +185,16 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
             if (step == AuthenticationIssuanceStep.Settle)
             {
                 var ingress = new AuthenticationIssuanceIngress(HeaderLocked(root, step, AuthenticationIssuanceJournal.Ingress),
-                    snap.RequestId, snap.SelectedIdentity, snap.Method,
-                    "/api/v1/auth/" + snap.Method + "/login", snap.Apply);
+                    Request: snap.RequestId, Identity: snap.SelectedIdentity, snap.Method,
+                    Path: "/api/v1/auth/" + snap.Method + "/login", snap.Apply);
                 var issued = new AuthenticationIssuanceIssuer(HeaderLocked(root, step, AuthenticationIssuanceJournal.Issuer),
-                    snap.RequestId, snap.RequestId.Length == 0 ? "" : ingress.Header.Event,
-                    snap.RequestId.Length == 0 ? root.Identity : snap.SelectedIdentity,
-                    snap.RequestId.Length == 0 ? root.Method : snap.Method,
+                    Request: snap.RequestId, IngressEvent: snap.RequestId.Length == 0 ? "" : ingress.Header.Event,
+                    Identity: snap.RequestId.Length == 0 ? root.Identity : snap.SelectedIdentity,
+                    Method: snap.RequestId.Length == 0 ? root.Method : snap.Method,
                     HitLocked("partial") ? AuthenticationIssuanceDisposition.Partial : snap.Applied ?
                         AuthenticationIssuanceDisposition.Applied : AuthenticationIssuanceDisposition.NonApplied,
-                    snap.Applied ? InfisicalAuthenticationIssuanceServer.Metadata : "", snap.Applied ? witness : "",
-                    "issuer-state-one");
+                    MetadataId: snap.Applied ? InfisicalAuthenticationIssuanceServer.Metadata : "", CredentialWitness: snap.Applied ? witness : "",
+                    StateRevision: "issuer-state-one");
                 issuerEvent = issued.Header.Event;
                 if (HitLocked("wrong-identity")) issued = issued with { Identity = "other-identity" };
                 if (HitLocked("wrong-method")) issued = issued with { Method = "other-auth" };
@@ -202,8 +202,8 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
                 if (HitLocked("wrong-ingress")) issued = issued with { IngressEvent = "another-ingress" };
                 bool responseDelivered = snap.RequestId.Length > 0 && !snap.HoldResponse && !snap.HoldHeaders;
                 var delivery = new AuthenticationIssuanceDelivery(HeaderLocked(root, step, AuthenticationIssuanceJournal.Delivery),
-                    snap.RequestId, issuerEvent, true,
-                    responseDelivered || HitLocked("contradictory-delivery"));
+                    Request: snap.RequestId, issuerEvent, Settled: true,
+                    ResponseDelivered: responseDelivered || HitLocked("contradictory-delivery"));
                 packet = packet with
                 {
                     Ingress = snap.RequestId.Length == 0 ? [] : [SignLocked(ingress, AuthenticationIssuanceJournal.Ingress)],
@@ -213,15 +213,15 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
                 if (snap.Applied)
                 {
                     var metadata = new AuthenticationIssuanceMetadata(HeaderLocked(root, step, AuthenticationIssuanceJournal.Metadata),
-                        snap.RequestId, issuerEvent, snap.SelectedIdentity, snap.Method,
-                        InfisicalAuthenticationIssuanceServer.Metadata, witness, "issuer-state-one",
-                        new(600, snap.MaximumTtl, 0, 0), true);
+                        Request: snap.RequestId, issuerEvent, Identity: snap.SelectedIdentity, snap.Method,
+                        MetadataId: InfisicalAuthenticationIssuanceServer.Metadata, CredentialWitness: witness, StateRevision: "issuer-state-one",
+                        new(Ttl: 600, snap.MaximumTtl, Period: 0, MaximumUses: 0), Active: true);
                     if (HitLocked("wrong-metadata")) metadata = metadata with { MetadataId = Guid.NewGuid().ToString() };
-                    if (HitLocked("wrong-policy")) metadata = metadata with { Policy = new(1, 1200, 0, 0) };
+                    if (HitLocked("wrong-policy")) metadata = metadata with { Policy = new(Ttl: 1, MaximumTtl: 1200, Period: 0, MaximumUses: 0) };
                     if (HitLocked("wrong-state")) metadata = metadata with { StateRevision = "unrelated-state" };
                     var capture = new AuthenticationIssuanceCapture(HeaderLocked(root, step, AuthenticationIssuanceJournal.Capture),
-                        snap.RequestId, issuerEvent, snap.SelectedIdentity, snap.Method,
-                        InfisicalAuthenticationIssuanceServer.Metadata, witness, "issuer-state-one", true);
+                        Request: snap.RequestId, issuerEvent, Identity: snap.SelectedIdentity, snap.Method,
+                        MetadataId: InfisicalAuthenticationIssuanceServer.Metadata, CredentialWitness: witness, StateRevision: "issuer-state-one", PrivateDeliveryReady: true);
                     captureEvent = capture.Header.Event;
                     if (HitLocked("wrong-capture")) capture = capture with { IssuerEvent = "another-issuance" };
                     packet = packet with
@@ -249,8 +249,8 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
                             finally { CryptographicOperations.ZeroMemory(readBytes); }
                         }
                         var access = new AuthenticationIssuanceAccess(HeaderLocked(root, step, AuthenticationIssuanceJournal.Access),
-                            read.Request, issuerEvent, observer ? "observer" : authentic ? snap.SelectedIdentity : "",
-                            credWitness, read.Key, authentic, read.Allowed,
+                            read.Request, issuerEvent, Identity: observer ? "observer" : authentic ? snap.SelectedIdentity : "",
+                            CredentialWitness: credWitness, read.Key, Authenticated: authentic, read.Allowed,
                             read.Allowed ? IndependentWitness(root, key!, canaryBytes, "canary") : "");
                         if (HitLocked("wrong-access")) access = access with { Authenticated = !authentic };
                         reads.Add(SignLocked(access, AuthenticationIssuanceJournal.Access));
@@ -260,10 +260,10 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
                 packet = packet with { Access = reads.ToArray() };
             }
             packet = ApplySealsLocked(root, step, packet,
-                pendingCaptureSeal: HitAtLocked("pending-seal", step, AuthenticationIssuanceStep.Settle));
-            if (HitAtLocked("missing-seal", step, AuthenticationIssuanceStep.Settle))
+                pendingCaptureSeal: HitAtLocked("pending-seal", actual: step, expected: AuthenticationIssuanceStep.Settle));
+            if (HitAtLocked("missing-seal", actual: step, expected: AuthenticationIssuanceStep.Settle))
                 packet = packet with { Seals = packet.Seals[..^1] };
-            if (HitAtLocked("tampered-content", step, AuthenticationIssuanceStep.Settle))
+            if (HitAtLocked("tampered-content", actual: step, expected: AuthenticationIssuanceStep.Settle))
                 packet = packet with
                 {
                     Issuers = [packet.Issuers[0] with
@@ -360,12 +360,12 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
 
             var owner = new AuthenticationIssuanceOwner(
                 HeaderLocked(root, AuthenticationIssuanceStep.Release, AuthenticationIssuanceJournal.Ownership),
-                true, true, true, key is not null, key is not null, true,
-                !HitLocked("key-cleanup"),
-                0, 0, 0,
-                HitLocked("registration-cleanup") ? 1 : 0,
+                CollisionChecked: true, PreEnrolled: true, Exclusive: true, IssuerArmed: key is not null, CaptureArmed: key is not null, Terminal: true,
+                KeysReleased: !HitLocked("key-cleanup"),
+                PendingIssuers: 0, PendingCaptures: 0, PendingDeliveries: 0,
+                Registrations: HitLocked("registration-cleanup") ? 1 : 0,
                 enrolled,
-                HitLocked("remaining-cleanup") ? enrolled : [],
+                Remaining: HitLocked("remaining-cleanup") ? enrolled : [],
                 BorrowedLocked(),
                 wasApplied && !HitLocked("missing-revocation") ? [InfisicalAuthenticationIssuanceServer.Metadata] : []);
             var packet = new AuthenticationIssuancePacket(SignLocked(owner, AuthenticationIssuanceJournal.Ownership),
@@ -383,17 +383,17 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
         var remaining = HitLocked("recover-wrong-remaining") ? [] : (snap.Exists ? enrolled : []);
         var borrowed = HitLocked("recover-borrowed-damage") ? [] : BorrowedLocked();
         var owner = new AuthenticationIssuanceOwner(HeaderLocked(root, step, AuthenticationIssuanceJournal.Ownership),
-            true, true, true, key is not null, key is not null,
-            true, false,
-            HitLocked("recover-pending-issuer") ? 1 : 0,
-            HitLocked("recover-pending-capture") ? 1 : 0,
-            HitLocked("recover-pending-delivery") ? 1 : 0,
-            1, enrolled, remaining, borrowed, []);
+            CollisionChecked: true, PreEnrolled: true, Exclusive: true, IssuerArmed: key is not null, CaptureArmed: key is not null,
+            Terminal: true, KeysReleased: false,
+            PendingIssuers: HitLocked("recover-pending-issuer") ? 1 : 0,
+            PendingCaptures: HitLocked("recover-pending-capture") ? 1 : 0,
+            PendingDeliveries: HitLocked("recover-pending-delivery") ? 1 : 0,
+            Registrations: 1, enrolled, remaining, borrowed, []);
 
         AuthenticationIssuanceIngress? ingress = hasIngress
             ? new(HeaderLocked(root, step, AuthenticationIssuanceJournal.Ingress),
-                snap.RequestId, snap.SelectedIdentity, snap.Method,
-                "/api/v1/auth/" + snap.Method + "/login", snap.Apply)
+                Request: snap.RequestId, Identity: snap.SelectedIdentity, snap.Method,
+                Path: "/api/v1/auth/" + snap.Method + "/login", snap.Apply)
             : null;
         string metadataId = emitApplied
             ? (HitLocked("recover-wrong-metadata") ? Guid.NewGuid().ToString("D") : InfisicalAuthenticationIssuanceServer.Metadata)
@@ -402,33 +402,33 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
             ? AuthenticationIssuanceDisposition.Partial
             : emitApplied ? AuthenticationIssuanceDisposition.Applied : AuthenticationIssuanceDisposition.NonApplied;
         var issuer = new AuthenticationIssuanceIssuer(HeaderLocked(root, step, AuthenticationIssuanceJournal.Issuer),
-            snap.RequestId, ingress?.Header.Event ?? "",
-            hasIngress ? snap.SelectedIdentity : root.Identity,
-            hasIngress ? snap.Method : root.Method,
+            Request: snap.RequestId, IngressEvent: ingress?.Header.Event ?? "",
+            Identity: hasIngress ? snap.SelectedIdentity : root.Identity,
+            Method: hasIngress ? snap.Method : root.Method,
             disposition,
-            emitApplied ? metadataId : "",
-            emitApplied ? witness : "",
-            "issuer-state-one");
+            MetadataId: emitApplied ? metadataId : "",
+            CredentialWitness: emitApplied ? witness : "",
+            StateRevision: "issuer-state-one");
         bool responseDelivered = hasIngress && !snap.HoldResponse && !snap.HoldHeaders;
         if (HitLocked("recover-wrong-delivery")) responseDelivered = !responseDelivered;
         var delivery = new AuthenticationIssuanceDelivery(HeaderLocked(root, step, AuthenticationIssuanceJournal.Delivery),
-            snap.RequestId, issuer.Header.Event, true, responseDelivered);
+            Request: snap.RequestId, IssuerEvent: issuer.Header.Event, Settled: true, responseDelivered);
 
         var metadata = emitApplied
             ? new[] { SignLocked(new AuthenticationIssuanceMetadata(HeaderLocked(root, step, AuthenticationIssuanceJournal.Metadata),
-                snap.RequestId, issuer.Header.Event, snap.SelectedIdentity, snap.Method,
-                metadataId, witness, "issuer-state-one", new(600, snap.MaximumTtl, 0, 0), true),
+                Request: snap.RequestId, IssuerEvent: issuer.Header.Event, Identity: snap.SelectedIdentity, snap.Method,
+                metadataId, CredentialWitness: witness, StateRevision: "issuer-state-one", new(Ttl: 600, snap.MaximumTtl, Period: 0, MaximumUses: 0), Active: true),
                 AuthenticationIssuanceJournal.Metadata) }
             : [];
         var captures = emitApplied && !HitLocked("recover-omitted-capture")
             ? new[] { SignLocked(new AuthenticationIssuanceCapture(HeaderLocked(root, step, AuthenticationIssuanceJournal.Capture),
-                snap.RequestId, issuer.Header.Event, snap.SelectedIdentity, snap.Method,
-                metadataId, witness, "issuer-state-one", true),
+                Request: snap.RequestId, IssuerEvent: issuer.Header.Event, Identity: snap.SelectedIdentity, snap.Method,
+                metadataId, CredentialWitness: witness, StateRevision: "issuer-state-one", PrivateDeliveryReady: true),
                 AuthenticationIssuanceJournal.Capture) }
             : [];
         AuthenticationIssuanceSigned<AuthenticationIssuanceAccess>[] access = HitLocked("recover-unexpected-access")
             ? [SignLocked(new AuthenticationIssuanceAccess(HeaderLocked(root, step, AuthenticationIssuanceJournal.Access),
-                Guid.NewGuid().ToString("N"), issuer.Header.Event, "observer", "", root.AllowedKey, true, true, ""),
+                Request: Guid.NewGuid().ToString("N"), IssuerEvent: issuer.Header.Event, Identity: "observer", CredentialWitness: "", Key: root.AllowedKey, Authenticated: true, Allowed: true, ""),
                 AuthenticationIssuanceJournal.Access)]
             : [];
 
@@ -448,38 +448,38 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
         string rootHash = AuthenticationIssuanceContract.Hash(root);
         AuthenticationIssuanceHeader Synthetic(AuthenticationIssuanceJournal journal, string eventId) =>
             new(rootHash, journal, writers[journal].Pin.Writer, writers[journal].Pin.Channel,
-                writers[journal].Pin.Schema, eventId, 0, step);
+                writers[journal].Pin.Schema, Event: eventId, 0, step);
         bool hasIngress = snap.RequestId.Length > 0;
         var owner = new AuthenticationIssuanceOwner(Synthetic(AuthenticationIssuanceJournal.Ownership, recoverEvent),
-            true, true, true, key is not null, key is not null, true, false,
-            0, 0, 0, 1, enrolled, snap.Exists ? enrolled : [], BorrowedLocked(), []);
+            CollisionChecked: true, PreEnrolled: true, Exclusive: true, IssuerArmed: key is not null, CaptureArmed: key is not null, Terminal: true, KeysReleased: false,
+            PendingIssuers: 0, PendingCaptures: 0, PendingDeliveries: 0, Registrations: 1, enrolled, Remaining: snap.Exists ? enrolled : [], BorrowedLocked(), []);
         AuthenticationIssuanceIngress? ingress = hasIngress
             ? new(Synthetic(AuthenticationIssuanceJournal.Ingress, "recheck-ingress"),
-                snap.RequestId, snap.SelectedIdentity, snap.Method,
-                "/api/v1/auth/" + snap.Method + "/login", snap.Apply)
+                Request: snap.RequestId, Identity: snap.SelectedIdentity, snap.Method,
+                Path: "/api/v1/auth/" + snap.Method + "/login", snap.Apply)
             : null;
         string metadataId = snap.Applied ? InfisicalAuthenticationIssuanceServer.Metadata : "";
         var issuer = new AuthenticationIssuanceIssuer(Synthetic(AuthenticationIssuanceJournal.Issuer, "recheck-issuer"),
-            snap.RequestId, ingress?.Header.Event ?? "",
-            hasIngress ? snap.SelectedIdentity : root.Identity,
-            hasIngress ? snap.Method : root.Method,
+            Request: snap.RequestId, IngressEvent: ingress?.Header.Event ?? "",
+            Identity: hasIngress ? snap.SelectedIdentity : root.Identity,
+            Method: hasIngress ? snap.Method : root.Method,
             snap.Applied ? AuthenticationIssuanceDisposition.Applied : AuthenticationIssuanceDisposition.NonApplied,
-            metadataId, snap.Applied ? witness : "", "issuer-state-one");
+            metadataId, CredentialWitness: snap.Applied ? witness : "", StateRevision: "issuer-state-one");
         var delivery = new AuthenticationIssuanceDelivery(Synthetic(AuthenticationIssuanceJournal.Delivery, "recheck-delivery"),
-            snap.RequestId, issuer.Header.Event, true, hasIngress && !snap.HoldResponse && !snap.HoldHeaders);
+            Request: snap.RequestId, IssuerEvent: issuer.Header.Event, Settled: true, ResponseDelivered: hasIngress && !snap.HoldResponse && !snap.HoldHeaders);
         AuthenticationIssuanceSigned<AuthenticationIssuanceMetadata>[] metadata = snap.Applied
             ? [new(new AuthenticationIssuanceMetadata(Synthetic(AuthenticationIssuanceJournal.Metadata, "recheck-metadata"),
-                snap.RequestId, issuer.Header.Event, snap.SelectedIdentity, snap.Method,
-                metadataId, witness, "issuer-state-one", new(600, snap.MaximumTtl, 0, 0), true), "")]
+                Request: snap.RequestId, IssuerEvent: issuer.Header.Event, Identity: snap.SelectedIdentity, snap.Method,
+                metadataId, CredentialWitness: witness, StateRevision: "issuer-state-one", new(Ttl: 600, snap.MaximumTtl, Period: 0, MaximumUses: 0), Active: true), "")]
             : [];
         AuthenticationIssuanceSigned<AuthenticationIssuanceCapture>[] captures = snap.Applied
             ? [new(new AuthenticationIssuanceCapture(Synthetic(AuthenticationIssuanceJournal.Capture, "recheck-capture"),
-                snap.RequestId, issuer.Header.Event, snap.SelectedIdentity, snap.Method,
-                metadataId, witness, "issuer-state-one", true), "")]
+                Request: snap.RequestId, IssuerEvent: issuer.Header.Event, Identity: snap.SelectedIdentity, snap.Method,
+                metadataId, CredentialWitness: witness, StateRevision: "issuer-state-one", PrivateDeliveryReady: true), "")]
             : [];
         var seals = Enum.GetValues<AuthenticationIssuanceJournal>().Select(j =>
             new AuthenticationIssuanceSigned<AuthenticationIssuanceSeal>(
-                new(Synthetic(j, "recheck-seal-" + j), "", 0, true, 0), "")).ToArray();
+                new(Synthetic(j, "recheck-seal-" + j), "", 0, Terminal: true, 0), "")).ToArray();
         return new(new(owner, ""),
             ingress is null ? [] : [new(ingress, "")],
             [new(issuer, "")],
@@ -504,15 +504,15 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
             where T : IAuthenticationIssuanceEvidence
         {
             var seal = new AuthenticationIssuanceSeal(HeaderLocked(root, step, journal),
-                AuthenticationIssuanceContract.Hash(entries.Select(e => e.Content).ToArray()), entries.Length, true,
+                AuthenticationIssuanceContract.Hash(entries.Select(e => e.Content).ToArray()), entries.Length, Terminal: true,
                 pendingCaptureSeal && journal == AuthenticationIssuanceJournal.Capture ? 1 : 0);
             seals.Add(SignLocked(seal, journal));
         }
     }
 
     private AuthenticationIssuanceBorrowed[] BorrowedLocked() => borrowedExists
-        ? [new("identity", "d1111111-1111-4111-8111-111111111111", "revision-one"),
-           new("token", "e1111111-1111-4111-8111-111111111111", "revision-one")]
+        ? [new(Kind: "identity", Id: "d1111111-1111-4111-8111-111111111111", Revision: "revision-one"),
+           new(Kind: "token", Id: "e1111111-1111-4111-8111-111111111111", Revision: "revision-one")]
         : [];
 
     private AuthenticationIssuanceHeader HeaderLocked(AuthenticationIssuanceRoot root, AuthenticationIssuanceStep step,
@@ -571,11 +571,11 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
     {
         private readonly ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         private long sequence;
-        internal AuthenticationIssuancePin Pin => new(journal, journal + "-writer", journal + "-channel",
-            "issuance-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        internal AuthenticationIssuancePin Pin => new(journal, Writer: journal + "-writer", Channel: journal + "-channel",
+            Schema: "issuance-v1", SubjectPublicKeyInfo: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
         internal AuthenticationIssuanceHeader Header(AuthenticationIssuanceRoot root, AuthenticationIssuanceStep step) =>
             new(AuthenticationIssuanceContract.Hash(root), journal, Pin.Writer, Pin.Channel, Pin.Schema,
-                Guid.NewGuid().ToString("N"), ++sequence, step);
+                Event: Guid.NewGuid().ToString("N"), ++sequence, step);
         internal AuthenticationIssuanceSigned<T> Sign<T>(T content) where T : IAuthenticationIssuanceEvidence
         {
             byte[] bytes = AuthenticationIssuanceContract.Bytes(content);
@@ -612,8 +612,8 @@ internal sealed class InfisicalAuthenticationIssuanceFixture : IAsyncDisposable
                     if (packet is null) return new(HttpStatusCode.Conflict);
                     bool corruptSig;
                     lock (fixture.gate)
-                        corruptSig = fixture.HitAtLocked("bad-signature", step, AuthenticationIssuanceStep.Settle) ||
-                            fixture.HitAtLocked("recover-bad-signature", step, AuthenticationIssuanceStep.Recover);
+                        corruptSig = fixture.HitAtLocked("bad-signature", actual: step, expected: AuthenticationIssuanceStep.Settle) ||
+                            fixture.HitAtLocked("recover-bad-signature", actual: step, expected: AuthenticationIssuanceStep.Recover);
                     if (corruptSig)
                     {
                         var first = packet.Issuers[0];

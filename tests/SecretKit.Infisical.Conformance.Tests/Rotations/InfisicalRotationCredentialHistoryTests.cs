@@ -24,14 +24,19 @@ public sealed class InfisicalRotationCredentialHistoryTests
     public async Task IntendedSdkConsumerUsesProtectedNativeSessionBinding(string method, string mode, string reason)
     {
         var input = Input(InfisicalRotationProfile.MysqlCredentials);
-        var store = new CredentialStore(input.Backend, input.Username1, input.Username2);
-        using var wire = new RotationWire(store, false, 1);
-        await using var reads = new StaticReadBackend(store, wire, mode == "bad-delivery", mode == "appended-password");
+        var store = new CredentialStore(input.Backend, accountA: input.Username1, accountB: input.Username2);
+        using var wire = new RotationWire(store, revokePrevious: false, 1);
+        await using var reads = new StaticReadBackend(store, wire, corruptPassword: mode == "bad-delivery", appendPassword: mode == "appended-password");
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a =>
             a.Operation == "i.runtime.InfisicalRotationClient." + method);
-        var row = new NativeCaseDefinition(new("Infisical", admission.Operation,
-            method == "GetAsync" ? "selector.exact" : "profile.MysqlCredentials",
-            "owned-consumer-auth", "independent-effect"), admission.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = method == "GetAsync" ? "selector.exact" : "profile.MysqlCredentials",
+            Scope = "owned-consumer-auth",
+            Case = "independent-effect"
+        }, admission.Member);
         var mysqlProfile = new JsonObject
         {
             ["host"] = input.Backend.Host,
@@ -48,7 +53,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
         var postgresProfile = (JsonObject)mysqlProfile.DeepClone();
         postgresProfile.Remove("accountHost1");
         postgresProfile.Remove("accountHost2");
-        using var env = Environment(row, input, mysqlProfile, postgresProfile);
+        using var env = Environment(row, input, nativeAuthentication: mysqlProfile, postgresAuthentication: postgresProfile);
         bool native = false, postgres = false;
         var observer = InfisicalLifecycleObservers.FromInputs(env, InfisicalRotationClientEffects.Family,
             mysqlAuthenticationProcess: async (arguments, _, consume, token) =>
@@ -58,8 +63,8 @@ public sealed class InfisicalRotationCredentialHistoryTests
                 byte[] options = await File.ReadAllBytesAsync(path, token);
                 var active = store.Active;
                 byte[] expectedOptions = Encoding.ASCII.GetBytes(
-                    "[client]\nuser=\"" + active.User.Replace("\\", "\\\\").Replace("\"", "\\\"") +
-                    "\"\npassword=\"" + active.Password.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"\n");
+                    "[client]\nuser=\"" + active.User.Replace(oldValue: "\\", newValue: "\\\\").Replace(oldValue: "\"", newValue: "\\\"") +
+                    "\"\npassword=\"" + active.Password.Replace(oldValue: "\\", newValue: "\\\\").Replace(oldValue: "\"", newValue: "\\\"") + "\"\n");
                 bool matches = options.AsSpan().SequenceEqual(expectedOptions);
                 byte[] output = matches ? Encoding.ASCII.GetBytes(
                     Convert.ToHexString(Encoding.UTF8.GetBytes(mode == "foreign-principal" ? "foreign@%" : active.User + "@%")) +
@@ -69,7 +74,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
                 {
                     using var stdout = new MemoryStream(output, writable: false);
                     using var stderr = new MemoryStream(error, writable: false);
-                    await consume(stdout, stderr, token);
+                    await consume(arg1: stdout, arg2: stderr, token);
                     return matches ? 0 : 1;
                 }
                 finally
@@ -112,14 +117,19 @@ public sealed class InfisicalRotationCredentialHistoryTests
     public async Task IntendedSdkConsumerUsesProtectedPostgresSessionBinding(string method, string mode, string reason)
     {
         var input = Input(InfisicalRotationProfile.PostgresCredentials);
-        var store = new CredentialStore(input.Backend, input.Username1, input.Username2);
-        using var wire = new RotationWire(store, false, 1);
-        await using var reads = new StaticReadBackend(store, wire, mode == "bad-delivery", mode == "appended-password");
+        var store = new CredentialStore(input.Backend, accountA: input.Username1, accountB: input.Username2);
+        using var wire = new RotationWire(store, revokePrevious: false, 1);
+        await using var reads = new StaticReadBackend(store, wire, corruptPassword: mode == "bad-delivery", appendPassword: mode == "appended-password");
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a =>
             a.Operation == "i.runtime.InfisicalRotationClient." + method);
-        var row = new NativeCaseDefinition(new("Infisical", admission.Operation,
-            method == "GetAsync" ? "selector.exact" : "profile.PostgresCredentials",
-            "owned-postgres-consumer-auth", "independent-effect"), admission.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = method == "GetAsync" ? "selector.exact" : "profile.PostgresCredentials",
+            Scope = "owned-postgres-consumer-auth",
+            Case = "independent-effect"
+        }, admission.Member);
         var profile = new JsonObject
         {
             ["host"] = input.Backend.Host,
@@ -134,7 +144,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
         var mysqlProfile = (JsonObject)profile.DeepClone();
         mysqlProfile["accountHost1"] = "%";
         mysqlProfile["accountHost2"] = "%";
-        using var env = Environment(row, input, mysqlProfile, profile);
+        using var env = Environment(row, input, nativeAuthentication: mysqlProfile, postgresAuthentication: profile);
         using var remote = new UnexpectedObserverTransport();
         bool native = false, mysql = false;
         var observer = InfisicalLifecycleObservers.FromInputs(env, InfisicalRotationClientEffects.Family, remote,
@@ -148,7 +158,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
                 byte[] expectedService = Encoding.ASCII.GetBytes("[secretkit]\nuser=" + active.User + "\n");
                 byte[] expectedPassfile = Encoding.ASCII.GetBytes(input.Backend.Host + ":" + input.Backend.Port + ":" +
                     input.Backend.Database + ":" + active.User + ":" +
-                    active.Password.Replace("\\", "\\\\").Replace(":", "\\:") + "\n");
+                    active.Password.Replace(oldValue: "\\", newValue: "\\\\").Replace(oldValue: ":", newValue: "\\:") + "\n");
                 bool matches = service.AsSpan().SequenceEqual(expectedService) && passfile.AsSpan().SequenceEqual(expectedPassfile);
                 byte[] output = matches ? Encoding.ASCII.GetBytes(
                     Convert.ToHexString(Encoding.UTF8.GetBytes(mode == "foreign-session" ? "foreign" : active.User)).ToLowerInvariant() +
@@ -160,7 +170,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
                 {
                     using var stdout = new MemoryStream(output, writable: false);
                     using var stderr = new MemoryStream(error, writable: false);
-                    await consume(stdout, stderr, token);
+                    await consume(arg1: stdout, arg2: stderr, token);
                     return matches ? 0 : 1;
                 }
                 finally
@@ -228,13 +238,19 @@ public sealed class InfisicalRotationCredentialHistoryTests
     {
         // Given: independent account passwords, an owned rotation, and a real public static client.
         var input = Input(profile);
-        var store = new CredentialStore(input.Backend, input.Username1, input.Username2);
+        var store = new CredentialStore(input.Backend, accountA: input.Username1, accountB: input.Username2);
         using var wire = new RotationWire(store, revokePrevious, generationStep);
         await using var reads = new StaticReadBackend(store, wire);
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a =>
             a.Operation == "i.runtime.InfisicalRotationClient.RotateSecretsAsync");
-        var row = new NativeCaseDefinition(new("Infisical", admission.Operation, "profile." + profile,
-            "owned-history", "independent-effect"), admission.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = "profile." + profile,
+            Scope = "owned-history",
+            Case = "independent-effect"
+        }, admission.Member);
         using var env = Environment(row, input);
         var registry = new NativeCaseRegistry();
         InfisicalRotationClientEffects.Register(registry, env, [row], new RotationFactory(wire, store),
@@ -266,12 +282,12 @@ public sealed class InfisicalRotationCredentialHistoryTests
         InfisicalRotationProfile profile)
     {
         var input = Input(profile);
-        var store = new CredentialStore(input.Backend, input.Username1, input.Username2);
+        var store = new CredentialStore(input.Backend, accountA: input.Username1, accountB: input.Username2);
         var address = new InfisicalRotationAddress(input.Sandbox.ProjectId, input.Sandbox.Environment,
-            input.Sandbox.Parent + "/history", profile, Guid.NewGuid().ToString("D"));
-        var row = InfisicalRotationMutationTests.Row("RotateSecretsAsync", "profile." + profile, "independent-effect");
+            path: input.Sandbox.Parent + "/history", profile, Guid.NewGuid().ToString("D"));
+        var row = InfisicalRotationMutationTests.Row(method: "RotateSecretsAsync", variant: "profile." + profile, boundary: "independent-effect");
         using var environment = Environment(row, input);
-        using var wire = new RotationWire(store, false, 1) { Address = address };
+        using var wire = new RotationWire(store, revokePrevious: false, 1) { Address = address };
         await using var reads = new StaticReadBackend(store, wire);
         using var http = new HttpClient(wire, disposeHandler: false);
         var runtime = environment.Tokens(NativeIdentityRole.Runtime);
@@ -289,22 +305,22 @@ public sealed class InfisicalRotationCredentialHistoryTests
         {
             using var a0User = await ReadAsync("owned-user");
             using var a0Password = await ReadAsync("owned-password");
-            await Assert.That(await AuthenticateAsync(a0User, a0Password)).IsEqualTo(BackendAuthentication.Accepted);
+            await Assert.That(await AuthenticateAsync(user: a0User, password: a0Password)).IsEqualTo(BackendAuthentication.Accepted);
 
             await RotateAsync(1);
             using var b1User = await ReadAsync("owned-user");
             using var b1Password = await ReadAsync("owned-password");
-            await Assert.That(await AuthenticateAsync(b1User, b1Password)).IsEqualTo(BackendAuthentication.Accepted);
-            await Assert.That(await AuthenticateAsync(a0User, a0Password)).IsEqualTo(BackendAuthentication.Accepted);
+            await Assert.That(await AuthenticateAsync(user: b1User, password: b1Password)).IsEqualTo(BackendAuthentication.Accepted);
+            await Assert.That(await AuthenticateAsync(user: a0User, password: a0Password)).IsEqualTo(BackendAuthentication.Accepted);
 
             await RotateAsync(2);
             using var a2User = await ReadAsync("owned-user");
             using var a2Password = await ReadAsync("owned-password");
-            await Assert.That(await AuthenticateAsync(a2User, a2Password)).IsEqualTo(BackendAuthentication.Accepted);
-            await Assert.That(await AuthenticateAsync(a0User, a0Password)).IsEqualTo(BackendAuthentication.Rejected);
-            await Assert.That(await AuthenticateAsync(b1User, b1Password)).IsEqualTo(BackendAuthentication.Accepted);
-            await Assert.That(SameUsername(a2User.Material, a0User.Material) &&
-                !SameUsername(a2User.Material, b1User.Material)).IsTrue();
+            await Assert.That(await AuthenticateAsync(user: a2User, password: a2Password)).IsEqualTo(BackendAuthentication.Accepted);
+            await Assert.That(await AuthenticateAsync(user: a0User, password: a0Password)).IsEqualTo(BackendAuthentication.Rejected);
+            await Assert.That(await AuthenticateAsync(user: b1User, password: b1Password)).IsEqualTo(BackendAuthentication.Accepted);
+            await Assert.That(SameUsername(left: a2User.Material, right: a0User.Material) &&
+                !SameUsername(left: a2User.Material, right: b1User.Material)).IsTrue();
             await Assert.That(store.Mutations).IsEqualTo(2);
         }
         finally { store.RevokeAll(); }
@@ -323,7 +339,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
         }
 
         ValueTask<BackendAuthentication> AuthenticateAsync(SecretRead user, SecretRead password) =>
-            store.AuthenticateAsync(input.Backend, user.Material, password.Material, token);
+            store.AuthenticateAsync(input.Backend, username: user.Material, password: password.Material, token);
 
         static bool SameUsername(SecretMaterial left, SecretMaterial right)
         {
@@ -356,10 +372,10 @@ public sealed class InfisicalRotationCredentialHistoryTests
     }
 
     private static InfisicalRotationClientEffects.RotationInput Input(InfisicalRotationProfile profile) =>
-        new(new("project", "project-slug", "env", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "/owned"),
+        new(new(ProjectId: "project", ProjectSlug: "project-slug", Environment: "env", EnvironmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", Parent: "/owned"),
             "organization", profile, Guid.NewGuid().ToString("D"),
-            new(profile, "owned-backend.invalid", 5432, "owned-database", "owned-account"),
-            "owned-a", "owned-b", null, 1, false, 128, ["select"], ["write"]);
+            new(profile, "owned-backend.invalid", 5432, Database: "owned-database", Account: "owned-account"),
+            Username1: "owned-a", Username2: "owned-b", null, 1, Enabled: false, 128, AllowedActions: ["select"], DeniedActions: ["write"]);
 
     private static NativeEnvironment Environment(NativeCaseDefinition row,
         InfisicalRotationClientEffects.RotationInput input, JsonObject? nativeAuthentication = null,
@@ -428,7 +444,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
         internal int ConsumerAuthentications { get; private set; }
 
         private BackendAuthentication Authenticate((string User, string Password) pair) =>
-            accounts.TryGetValue(pair.User, out var password) && password == pair.Password ?
+            accounts.TryGetValue(key: pair.User, value: out var password) && password == pair.Password ?
                 BackendAuthentication.Accepted : BackendAuthentication.Rejected;
 
         internal void Rotate(bool revokePrevious, int generationStep)
@@ -444,8 +460,8 @@ public sealed class InfisicalRotationCredentialHistoryTests
                 if (revokePrevious) accounts.Remove(previousActive.User);
                 active = (nextUser, nextPassword);
                 Mutations++;
-                armed.Signal(new(coordinate, generation, Authenticate(active), Authenticate(previousActive),
-                    ["select"], ["write"], RotationBackendEvent.ManualCredentialChange, DateTimeOffset.UtcNow));
+                armed.Signal(new(coordinate, generation, Authentication: Authenticate(active), PreviousActiveCredentialAuthentication: Authenticate(previousActive),
+                    AllowedActions: ["select"], DeniedActions: ["write"], RotationBackendEvent.ManualCredentialChange, DateTimeOffset.UtcNow));
             }
         }
 
@@ -456,8 +472,8 @@ public sealed class InfisicalRotationCredentialHistoryTests
             lock (gate)
             {
                 if (requested != coordinate) throw new InvalidOperationException("fixture-coordinate");
-                return ValueTask.FromResult(new RotationBackendFacts(coordinate, generation, Authenticate(active),
-                    BackendAuthentication.Rejected, ["select"], ["write"], RotationBackendEvent.Snapshot, DateTimeOffset.UtcNow));
+                return ValueTask.FromResult(new RotationBackendFacts(coordinate, generation, Authentication: Authenticate(active),
+                    PreviousActiveCredentialAuthentication: BackendAuthentication.Rejected, AllowedActions: ["select"], DeniedActions: ["write"], RotationBackendEvent.Snapshot, DateTimeOffset.UtcNow));
             }
         }
 
@@ -510,7 +526,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
         {
             token.ThrowIfCancellationRequested();
             wire.Address = new(input.Sandbox.ProjectId, input.Sandbox.Environment,
-                input.Sandbox.Parent + "/history-" + Guid.NewGuid().ToString("N"), input.Profile, Guid.NewGuid().ToString("D"));
+                path: input.Sandbox.Parent + "/history-" + Guid.NewGuid().ToString("N"), input.Profile, Guid.NewGuid().ToString("D"));
             return ValueTask.FromResult<IInfisicalRotationOwnedFixture>(new OwnedFixture(wire.Address, input.Backend, store));
         }
 
@@ -558,7 +574,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
             projection.Add("rotationStatus", store.Mutations == 0 ? "success" : "pending");
             projection.Add("lastRotationAttemptedAt", DateTimeOffset.UnixEpoch);
             projection.Add("lastRotatedAt", DateTimeOffset.UnixEpoch);
-            projection.Add("isAutoRotationEnabled", false);
+            projection.Add("isAutoRotationEnabled", value: false);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new { secretRotation = projection }),
@@ -623,7 +639,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
                 var uri = new Uri(Origin, request[1]);
                 var address = wire.Address ?? throw new InvalidOperationException("fixture-address");
                 var query = uri.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2))
-                    .ToDictionary(p => Uri.UnescapeDataString(p[0]), p => Uri.UnescapeDataString(p[1]));
+                    .ToDictionary(keySelector: p => Uri.UnescapeDataString(p[0]), elementSelector: p => Uri.UnescapeDataString(p[1]));
                 if (request[0] != "GET" || !lines.Any(l => l.Equals("Authorization: Bearer runtime",
                     StringComparison.OrdinalIgnoreCase)) || query["projectId"] != address.ProjectId ||
                     query["environment"] != address.Environment || query["secretPath"] != address.Folder)

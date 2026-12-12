@@ -187,9 +187,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var child = f.Native.Read().Resources.Single(r => r.SelectedAttempted);
         var forged = new Service.StatusNotificationUpdateCancellationSettlement(f.Source, child.ActiveDispatch);
         await Assert.That(() => f.Native.Journal.CompleteStatusNotificationUpdateCancellationRead(Owner,
-            f.Native.Selector, lease.Facts.LeaseId, child.ActiveDispatch, forged)).Throws<InvalidOperationException>();
+            f.Native.Selector, lease.Facts.LeaseId, dispatch: child.ActiveDispatch, forged)).Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.EndDispatch(Owner, f.Native.Selector, child.Id,
-            child.ActiveDispatch, true)).Throws<InvalidOperationException>();
+            child.ActiveDispatch, nativeSettled: true)).Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.SettleDispatch(Owner, f.Native.Selector, child.Id,
             child.ActiveDispatch)).Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().Resources.Single(r => r.Id == child.Id).ActiveDispatch).IsEqualTo(child.ActiveDispatch);

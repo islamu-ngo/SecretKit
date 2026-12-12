@@ -655,8 +655,7 @@ internal static class InfisicalDynamicProfileInputs
                     p.Roles,
                     p.Port,
                     p.Ca,
-                    p.ClearPort,
-                    p.ClearCa),
+                    new() { Port = p.ClearPort, Ca = p.ClearCa }),
             InfisicalDynamicProvider.ElasticSearch when input.ElasticSearch is { } p &&
                 p.Host is not null && p.Username is not null && p.Password is not null && p.Roles is not null =>
                 new NativeElasticsearchDefinitionProfile(
@@ -684,7 +683,7 @@ internal static class InfisicalDynamicProfileInputs
                 new NativeKubernetesDefinitionProfile(
                     p.NameSpace,
                     p.Role,
-                    p.ClusterRole,
+                    p.ClusterRole ? NativeKubernetesRoleScope.Cluster : NativeKubernetesRoleScope.Namespace,
                     p.Audiences,
                     p.ClusterToken,
                     p.Url,
@@ -740,8 +739,7 @@ internal static class InfisicalDynamicProfileInputs
                 new NativeTailscaleDefinitionProfile(
                     p.ApiKey,
                     p.Tailnet,
-                    p.Reusable,
-                    p.Preauthorized,
+                    new() { Reusable = p.Reusable, Preauthorized = p.Preauthorized },
                     p.Tags,
                     p.Description),
             InfisicalDynamicProvider.Couchbase when input.Couchbase is { } p &&
@@ -771,7 +769,7 @@ internal static class InfisicalDynamicProfileInputs
 
     private static NativeGatewayOptions? Gateway(DynamicGatewayInput? input, OwnedOptions owned) =>
         input is null ? null : owned.Add(new NativeGatewayOptions(input.GatewayId, input.GatewayPoolId,
-            input.ClearGatewayId, input.ClearGatewayPoolId));
+            new() { GatewayId = input.ClearGatewayId, GatewayPoolId = input.ClearGatewayPoolId }));
 
     private static NativePasswordRequirements? Password(DynamicPasswordInput? input, OwnedOptions owned) =>
         input is null ? null : owned.Add(new NativePasswordRequirements(input.Length, input.Lowercase,

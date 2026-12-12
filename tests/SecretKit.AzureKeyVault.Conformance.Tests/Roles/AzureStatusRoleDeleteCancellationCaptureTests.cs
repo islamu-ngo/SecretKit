@@ -11,7 +11,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(true)]
     public async Task StatusRoleDeleteCancellationCaptureRetainsReal204AndActualTasks(bool nullIngress)
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "cancellation-boundary");
         f.Backend.NullResponseStream = nullIngress;
         Task? start = null, canceled = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -44,7 +44,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         foreign.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(later, foreign.Task)).IsFalse();
         await Assert.That(f.Source.OwnsStatusRoleDeleteCancellationCompletion(f.Window, f.Binding, f.Client,
-            (RoleAssignmentScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, foreign.Task)).IsFalse();
+            (RoleAssignmentScope)f.Scope, f.Receipt, start!, f.Handle!, canceledTask: canceled, statusTask: foreign.Task)).IsFalse();
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out _)).IsFalse();
         await Assert.That(f.Window.Status!.Attempts.Count).IsEqualTo(0);
@@ -64,7 +64,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusRoleDeleteCancellationCaptureRejectsAsyncOrPartialResponse(string header)
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "cancellation-boundary");
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" :
                 Origin + Role + "?api-version=2022-04-01"));
@@ -85,7 +85,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusRoleDeleteCancellationCaptureCannotInventSynchronous204Proof(string fault)
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "cancellation-boundary");
         f.Backend.StartStatus = fault == "200" ? 200 : fault == "202" ? 202 : fault == "denied" ? 403 : 204;
         if (fault == "nonempty") f.Backend.StartBody = """{"status":"Succeeded"}""";
         if (fault == "declared-length") f.Backend.DeclaredLength = 1;
@@ -105,7 +105,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusRoleDeleteCancellationCaptureRejectsPhysicalEmptyResponseSubstitution(string change)
     {
         NotificationEmptySubstitution? substitution = null;
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "cancellation-boundary",
             decorate: inner => substitution = new(inner, change));
         Task? start = null;
         await f.Start(retained: t => start = t);
@@ -121,7 +121,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("retention")]
     public async Task StatusRoleDeleteCancellationCaptureRejectsInvalidFirstStatus(string fault)
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "cancellation-boundary");
         using var other = new Fixture("DeleteRoleAssignment");
         Task? start = null, canceled = null;
         await f.Start(retained: t => start = t);
@@ -155,7 +155,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusRoleDeleteCancellationCaptureMissingAndRepeatedCancelCannotStealLaterSlot()
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "cancellation-boundary");
         await f.Start();
         await Assert.That(async () => await f.Check()).Throws<InvalidOperationException>();
         await Assert.That(f.Window.Status).IsNull();
@@ -174,7 +174,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusRoleDeleteCancellationCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("DeleteRoleAssignment", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteRoleAssignment", boundary: "cancellation-boundary");
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();
         Task? sealing = null;

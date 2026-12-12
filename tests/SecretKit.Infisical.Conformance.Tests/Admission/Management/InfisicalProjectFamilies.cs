@@ -63,7 +63,7 @@ internal static class InfisicalProjectFamilies
             ["roles.permanent", "roles.permanent-discriminator-omitted", "roles.relative-time"], true),
         ["i.management.ProjectOperations.CreateEnvironment"] = new("SecretKit.Infisical.Management.ProjectOperations.CreateEnvironment(System.String,System.String,System.String,System.String,System.Nullable<System.Double>)",
             ["position.omitted", "position.value"], true),
-        ["i.management.ProjectOperations.CreateProject"] = new("SecretKit.Infisical.Management.ProjectOperations.CreateProject(System.String,System.String,System.String,System.String,System.Boolean,System.Boolean,System.String,System.String)",
+        ["i.management.ProjectOperations.CreateProject"] = new("SecretKit.Infisical.Management.ProjectOperations.CreateProject(System.String,SecretKit.Infisical.Management.ProjectCreation)",
             ["description.omitted", "description.value", "deleteProtection.false", "deleteProtection.true", "createDefaultEnvironments.false", "createDefaultEnvironments.true", "template.omitted", "template.value", "kmsKeyId.omitted", "kmsKeyId.value"], true),
         ["i.management.ProjectOperations.CreateTag"] = new("SecretKit.Infisical.Management.ProjectOperations.CreateTag(System.String,System.String,System.String,System.String)",
             ["input.organizationId-projectId-slug-color"], true),
@@ -101,7 +101,7 @@ internal static class InfisicalProjectFamilies
             ["input.organizationId-projectId-environmentId"], true),
         ["i.management.ProjectOperations.UpdateEnvironment"] = new("SecretKit.Infisical.Management.ProjectOperations.UpdateEnvironment(System.String,System.String,System.String,System.String,System.String,System.Nullable<System.Double>)",
             ["name.omitted", "name.value", "slug.omitted", "slug.value", "position.omitted", "position.value"], true),
-        ["i.management.ProjectOperations.UpdateProject"] = new("SecretKit.Infisical.Management.ProjectOperations.UpdateProject(System.String,System.String,System.String,System.String,System.String,System.Nullable<System.Boolean>,System.Nullable<System.Int32>,System.Nullable<System.Boolean>,System.Nullable<System.Boolean>,System.Nullable<System.Boolean>,System.Nullable<System.Int32>,System.Nullable<System.Boolean>,System.Collections.Generic.IReadOnlyList<System.String>)",
+        ["i.management.ProjectOperations.UpdateProject"] = new("SecretKit.Infisical.Management.ProjectOperations.UpdateProject(System.String,System.String,SecretKit.Infisical.Management.ProjectUpdate)",
             ["name.omitted", "name.value", "slug.omitted", "slug.value", "description.omitted", "description.value", "deleteProtection.omitted", "deleteProtection.false", "deleteProtection.true", "auditRetentionDays.omitted", "auditRetentionDays.value", "secretSharing.omitted", "secretSharing.false", "secretSharing.true", "autoCapitalization.omitted", "autoCapitalization.false", "autoCapitalization.true", "encryptedMetadata.omitted", "encryptedMetadata.false", "encryptedMetadata.true", "pointInTimeVersionLimit.omitted", "pointInTimeVersionLimit.value", "showLegacySnapshots.omitted", "showLegacySnapshots.false", "showLegacySnapshots.true", "secretDetectionIgnoreValues.omitted", "secretDetectionIgnoreValues.value"], true),
         ["i.management.ProjectOperations.UpdateTag"] = new("SecretKit.Infisical.Management.ProjectOperations.UpdateTag(System.String,System.String,System.String,System.String,System.String)",
             ["input.organizationId-projectId-tagId-slug-color"], true),
@@ -570,7 +570,7 @@ internal sealed class ProjectFamilyContext
     {
         var owned = OwnProjectCreate(slug, NativeIdentityRole.Setup, mayRemove);
         ProjectSummary project = await NeedAsync(() => ProjectOperations.CreateProject(OrganizationId,
-            slug, slug, createDefaultEnvironments: false), NativeIdentityRole.Setup, token, owned.Capture);
+            new ProjectCreation(name: slug, slug) { CreateDefaultEnvironments = false }), NativeIdentityRole.Setup, token, owned.Capture);
         Probe.Contract(project.Name == slug, NativeFailure.MissingPrerequisite);
         ProjectSummary corroborated = await NeedAsync(() => ProjectOperations.GetProjectBySlug(
             OrganizationId, slug), NativeIdentityRole.Setup, token);
@@ -661,7 +661,7 @@ internal sealed class ProjectFamilyContext
             found.Value.HasDeleteProtection.Value)
         {
             SecretOutcome<ProjectSummary> cleared = await ExecuteAsync(
-                () => ProjectOperations.UpdateProject(OrganizationId, id, deleteProtection: false), owner, token);
+                () => ProjectOperations.UpdateProject(OrganizationId, id, new ProjectUpdate { DeleteProtection = false }), owner, token);
             if (!cleared.IsSuccess) return false;
         }
         SecretOutcome<ProjectSummary> deleted = await ExecuteAsync(

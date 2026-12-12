@@ -14,7 +14,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // source reads this store and the independent validation/action inventories.
 internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
 {
-    internal static readonly DateTimeOffset Epoch = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    internal static readonly DateTimeOffset Epoch = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     internal const string ProjectId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     internal const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
@@ -85,8 +85,8 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
         {
             var sample = InfisicalDynamicAlternativeProfileInputTests.Sample(alternative, 1);
             using var unused = sample.Profile;
-            BaselineAlternative = Contrast(sample.Input, false, variant);
-            SelectedAlternative = Contrast(sample.Input, true);
+            BaselineAlternative = Contrast(sample.Input, selected: false, variant);
+            SelectedAlternative = Contrast(sample.Input, selected: true);
             if (provider == InfisicalDynamicProvider.Totp)
             {
                 var baselineAlgorithm = alternative == "Totp.manual.Sha1" ? NativeTotpAlgorithm.Sha256 : NativeTotpAlgorithm.Sha1;
@@ -138,8 +138,8 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
             }
             if (variant == "Couchbase.buckets.text")
                 input = input with { Couchbase = input.Couchbase! with { Buckets = new(Text: "owned-bucket") } };
-            Baseline = Contrast(input, false, variant);
-            Selected = Contrast(input, true);
+            Baseline = Contrast(input, selected: false, variant);
+            Selected = Contrast(input, selected: true);
             if (provider == InfisicalDynamicProvider.Totp)
                 Selected = new(Totp: new("otpauth://totp/owned?secret=KRSXG5DSNFXGOIDB&algorithm=SHA256&digits=8&period=45"));
         }
@@ -186,7 +186,7 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
         }
         if (InfisicalDynamicNestedProfileOptions.Supports(Variant))
             return AlternativeVariant is { } alternative ?
-                (null, InfisicalDynamicNestedProfileOptions.SelectAlternative(Variant, alternative, SelectedAlternative!)) :
+                (null, InfisicalDynamicNestedProfileOptions.SelectAlternative(Variant, alternativeVariant: alternative, SelectedAlternative!)) :
                 (InfisicalDynamicNestedProfileOptions.Select(Variant, Provider, Selected!), null);
         if (InfisicalDynamicProfileVariants.TryProvider(Variant, out _))
             return (InfisicalDynamicProfileVariants.Select(Variant, Selected!), null);
@@ -201,13 +201,13 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
     }
 
     internal InfisicalDynamicClientEffects.DynamicInput PrivateInput(bool witness = true) => new(
-        new(ProjectId, "project-slug", "env", EnvironmentId, "/borrowed"), null,
-        60, 300, 120, "owned-selected", [new("marker", "selected")], [], [],
+        new(ProjectId, ProjectSlug: "project-slug", Environment: "env", EnvironmentId, Parent: "/borrowed"), null,
+        DefaultSeconds: 60, MaximumSeconds: 300, TtlSeconds: 120, "owned-selected", [new(Key: "marker", Value: "selected")], AllowedActions: [], DeniedActions: [],
         Selected, SelectedAlternative,
         InfisicalDynamicNestedProfileOptions.Supports(Variant) ? Provider : null,
         InfisicalDynamicNestedProfileOptions.Supports(Variant) ? AlternativeVariant : null,
-        NonSqlInputWitness: witness ? new("controlled-nonsql", "controlled-fixture",
-            Guid.NewGuid().ToString("N"), 15, Baseline, BaselineAlternative, BaselineAlternativeVariant) : null);
+        NonSqlInputWitness: witness ? new(DeploymentId: "controlled-nonsql", SourceProfile: "controlled-fixture",
+            RootNonce: Guid.NewGuid().ToString("N"), 15, Baseline, BaselineAlternative, BaselineAlternativeVariant) : null);
 
     internal JsonObject Input(bool witness = true) => JsonSerializer.SerializeToNode(PrivateInput(witness),
         InfisicalNonSqlInputEffectTests.Options)!.AsObject();
@@ -232,10 +232,10 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
                             obj[pair.Key] = variant.EndsWith(".Api", StringComparison.Ordinal) ? "Gateway" : "Api";
                         else if (!selected && pair.Key == "credentialKind")
                             obj[pair.Key] = s == "IamUser" ? "Temporary" : "IamUser";
-                        else obj[pair.Key] = s.Replace("canary", selected ? "selected" : "baseline", StringComparison.Ordinal)
-                            .Replace("offline.test", selected ? "selected.test" : "baseline.test", StringComparison.Ordinal)
-                            .Replace("url.test", selected ? "selected.test" : "baseline.test", StringComparison.Ordinal)
-                            .Replace("owned-role", selected ? "selected-role" : "baseline-role", StringComparison.Ordinal);
+                        else obj[pair.Key] = s.Replace(oldValue: "canary", newValue: selected ? "selected" : "baseline", StringComparison.Ordinal)
+                            .Replace(oldValue: "offline.test", newValue: selected ? "selected.test" : "baseline.test", StringComparison.Ordinal)
+                            .Replace(oldValue: "url.test", newValue: selected ? "selected.test" : "baseline.test", StringComparison.Ordinal)
+                            .Replace(oldValue: "owned-role", newValue: selected ? "selected-role" : "baseline-role", StringComparison.Ordinal);
                     }
                     else if (!selected && pair.Value is JsonValue flag && flag.TryGetValue<bool>(out _) &&
                         pair.Key is "sslEnabled" or "reusable" or "preauthorized")
@@ -294,13 +294,13 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
             int count = 0;
             do
             {
-                if (count == header.Length || await stream.ReadAsync(header.AsMemory(count, 1), token) == 0)
+                if (count == header.Length || await stream.ReadAsync(header.AsMemory(start: count, length: 1), token) == 0)
                     return false;
                 count++;
             }
-            while (count < 4 || !header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8));
+            while (count < 4 || !header.AsSpan(start: count - 4, length: 4).SequenceEqual("\r\n\r\n"u8));
 
-            string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
+            string[] lines = Encoding.ASCII.GetString(header, index: 0, count).Split("\r\n");
             string[] request = lines[0].Split(' ');
             const string contentLength = "Content-Length:";
             var lengths = lines.Where(l => l.StartsWith(contentLength, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -363,14 +363,14 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
             {
                 string id = Guid.NewGuid().ToString();
                 folders.Add(id, (Text(body, "name"), Text(body, "path").TrimEnd('/') + "/" + Text(body, "name")));
-                return (200, new { folder = Folder(id, "POST") });
+                return (200, new { folder = Folder(id, operation: "POST") });
             }
             if (path == "/api/v2/folders")
-                return (200, new { folders = folders.Keys.Select(id => Folder(id, "LIST")).ToArray() });
+                return (200, new { folders = folders.Keys.Select(id => Folder(id, operation: "LIST")).ToArray() });
             string selector = Uri.UnescapeDataString(path.Split('/').Last());
             string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
             if (found is null) return (404, new { });
-            object folder = Folder(found, method);
+            object folder = Folder(id: found, operation: method);
             if (method == "DELETE")
             {
                 folders.Remove(found);
@@ -406,12 +406,26 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
         long dispatch = Tick();
         if (role == "denied")
         {
-            Requests.Add(new(dispatch, name, method, false, null));
+            Requests.Add(new()
+            {
+                Sequence = dispatch,
+                Name = name,
+                Method = method,
+                Applied = false,
+                DefinitionId = null
+            });
             return (403, new { });
         }
         if (method == "GET")
         {
-            Requests.Add(new(dispatch, name, method, false, definitions.GetValueOrDefault(name)?.Id));
+            Requests.Add(new()
+            {
+                Sequence = dispatch,
+                Name = name,
+                Method = method,
+                Applied = false,
+                DefinitionId = definitions.GetValueOrDefault(name)?.Id
+            });
             return path == "/api/v1/dynamic-secrets" ?
                 (200, new { dynamicSecrets = definitions.Values.Select(Projection).ToArray() }) :
                 definitions.TryGetValue(name, out var read) ? (200, new { dynamicSecret = Projection(read) }) : (404, new { });
@@ -423,17 +437,40 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
             var validation = Validate(candidate, id, name);
             bool committed = validation.Accepted && Mode != "uncommitted-save" &&
                 !Mode.StartsWith("uncommitted-", StringComparison.Ordinal);
-            var saved = new Saved(id, name, folders.Single(f => f.Value.Path == Text(body, "path")).Key,
-                Text(body["provider"]!.AsObject(), "type"), Text(body, "defaultTTL"),
-                body["maxTTL"]?.GetValue<string>(), candidate, body["metadata"]?.DeepClone(),
-                body["usernameTemplate"]?.DeepClone(), validation.Sequence);
+            var saved = new Saved
+            {
+                Id = id,
+                Name = name,
+                FolderId = folders.Single(f => f.Value.Path == Text(body, "path")).Key,
+                Type = Text(body["provider"]!.AsObject(), "type"),
+                DefaultTtl = Text(body, "defaultTTL"),
+                MaximumTtl = body["maxTTL"]?.GetValue<string>(),
+                Inputs = candidate,
+                Metadata = body["metadata"]?.DeepClone(),
+                UsernameTemplate = body["usernameTemplate"]?.DeepClone(),
+                ValidationSequence = validation.Sequence
+            };
             if (committed) definitions.Add(name, saved);
-            Requests.Add(new(Tick(), name, method, committed, committed ? id : null));
+            Requests.Add(new()
+            {
+                Sequence = Tick(),
+                Name = name,
+                Method = method,
+                Applied = committed,
+                DefinitionId = committed ? id : null
+            });
             return validation.Accepted ? (200, new { dynamicSecret = Projection(saved) }) : (400, new { });
         }
         if (!definitions.TryGetValue(name, out var original))
         {
-            if (method == "DELETE") Requests.Add(new(dispatch, name, method, false, null));
+            if (method == "DELETE") Requests.Add(new()
+            {
+                Sequence = dispatch,
+                Name = name,
+                Method = method,
+                Applied = false,
+                DefinitionId = null
+            });
             return (404, new { });
         }
         if (method == "PATCH")
@@ -466,15 +503,36 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
                 ValidationSequence = validation.Sequence
             };
             if (committed) { definitions.Remove(name); definitions[changed.Name] = changed; }
-            Requests.Add(new(Tick(), name, method, committed, original.Id));
-            if (Mode == "replay") Requests.Add(new(Tick(), name, method, committed, original.Id));
+            Requests.Add(new()
+            {
+                Sequence = Tick(),
+                Name = name,
+                Method = method,
+                Applied = committed,
+                DefinitionId = original.Id
+            });
+            if (Mode == "replay") Requests.Add(new()
+            {
+                Sequence = Tick(),
+                Name = name,
+                Method = method,
+                Applied = committed,
+                DefinitionId = original.Id
+            });
             return validation.Accepted ? (200, new { dynamicSecret = Projection(changed) }) : (400, new { });
         }
         if (method == "DELETE")
         {
             definitions.Remove(name);
             original.Inputs.Clear();
-            Requests.Add(new(Tick(), name, method, true, original.Id));
+            Requests.Add(new()
+            {
+                Sequence = Tick(),
+                Name = name,
+                Method = method,
+                Applied = true,
+                DefinitionId = original.Id
+            });
             return (200, new { dynamicSecret = Projection(original) });
         }
         return (404, new { });
@@ -508,8 +566,18 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
                     upstreamResources.Remove(actionId);
                     if (upstreamMaterials.Remove(actionId, out var revoked)) revoked.Dispose();
                 }
-                Actions.Add(new(actionId, sequence, id, name, material, resource, Mode != "pending-admin", disposed,
-                    Mode.Contains("orphan-material", StringComparison.Ordinal) ? DateTimeOffset.MaxValue : clock.AddSeconds(10)));
+                Actions.Add(new()
+                {
+                    Id = actionId,
+                    Sequence = sequence,
+                    DefinitionId = id,
+                    Name = name,
+                    Material = material,
+                    Resource = resource,
+                    Settled = Mode != "pending-admin",
+                    Disposed = disposed,
+                    ExpiresAt = Mode.Contains("orphan-material", StringComparison.Ordinal) ? DateTimeOffset.MaxValue : clock.AddSeconds(10)
+                });
             }
         }
         Normalize(inputs, id);
@@ -519,8 +587,21 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
         string deployment = "controlled-deployment-identity";
         if (Mode == "ignored-transport") { route = "direct"; trust = ""; }
         if (Mode == "retained-wrong-authority") deployment = "foreign-deployment-identity";
-        var result = new ValidationEvent(Tick(), id, name, action, principal, target, accepted,
-            local, route, trust, deployment, inputs.DeepClone().AsObject());
+        var result = new ValidationEvent
+        {
+            Sequence = Tick(),
+            DefinitionId = id,
+            Name = name,
+            Action = action,
+            Principal = principal,
+            Target = target,
+            Accepted = accepted,
+            Local = local,
+            Route = route,
+            Trust = trust,
+            DeploymentIdentity = deployment,
+            Inputs = inputs.DeepClone().AsObject()
+        };
         Validations.Add(result);
         return result;
     }
@@ -551,15 +632,15 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
                 {
                     var uri = new Uri(Text(data, "url"));
                     var query = uri.Query.TrimStart('?').Split('&').Select(v => v.Split('=', 2))
-                        .ToDictionary(v => v[0], v => Uri.UnescapeDataString(v[1]));
-                    data["secret"] = query["secret"].Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
-                    data["algorithm"] = query.GetValueOrDefault("algorithm", "SHA1").ToLowerInvariant();
-                    data["digits"] = int.Parse(query.GetValueOrDefault("digits", "6"));
-                    data["period"] = int.Parse(query.GetValueOrDefault("period", "30"));
+                        .ToDictionary(keySelector: v => v[0], elementSelector: v => Uri.UnescapeDataString(v[1]));
+                    data["secret"] = query["secret"].Replace(oldValue: " ", newValue: "", StringComparison.Ordinal).ToUpperInvariant();
+                    data["algorithm"] = query.GetValueOrDefault(key: "algorithm", defaultValue: "SHA1").ToLowerInvariant();
+                    data["digits"] = int.Parse(query.GetValueOrDefault(key: "digits", defaultValue: "6"));
+                    data["period"] = int.Parse(query.GetValueOrDefault(key: "period", defaultValue: "30"));
                 }
                 else
                 {
-                    data["secret"] = Text(data, "secret").Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
+                    data["secret"] = Text(data, "secret").Replace(oldValue: " ", newValue: "", StringComparison.Ordinal).ToUpperInvariant();
                     data["digits"] ??= 6; data["period"] ??= 30;
                 }
                 break;
@@ -657,13 +738,53 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
         }
     }
 
-    internal sealed record Saved(Guid Id, string Name, string FolderId, string Type, string DefaultTtl,
-        string? MaximumTtl, JsonObject Inputs, JsonNode? Metadata, JsonNode? UsernameTemplate, long ValidationSequence);
-    internal sealed record RequestEvent(long Sequence, string Name, string Method, bool Applied, Guid? DefinitionId);
-    internal sealed record ValidationEvent(long Sequence, Guid DefinitionId, string Name, string Action,
-        string Principal, string Target, bool Accepted, bool Local, string Route, string Trust,
-        string DeploymentIdentity, JsonObject Inputs);
-    internal sealed record UpstreamAction(string Id, long Sequence, Guid DefinitionId, string Name,
-        bool Material, bool Resource, bool Settled, bool Disposed, DateTimeOffset ExpiresAt);
+    internal sealed record Saved
+    {
+        public required Guid Id { get; init; }
+        public required string Name { get; init; }
+        public required string FolderId { get; init; }
+        public required string Type { get; init; }
+        public required string DefaultTtl { get; init; }
+        public required string? MaximumTtl { get; init; }
+        public required JsonObject Inputs { get; init; }
+        public required JsonNode? Metadata { get; init; }
+        public required JsonNode? UsernameTemplate { get; init; }
+        public required long ValidationSequence { get; init; }
+    }
+    internal sealed record RequestEvent
+    {
+        public required long Sequence { get; init; }
+        public required string Name { get; init; }
+        public required string Method { get; init; }
+        public required bool Applied { get; init; }
+        public required Guid? DefinitionId { get; init; }
+    }
+    internal sealed record ValidationEvent
+    {
+        public required long Sequence { get; init; }
+        public required Guid DefinitionId { get; init; }
+        public required string Name { get; init; }
+        public required string Action { get; init; }
+        public required string Principal { get; init; }
+        public required string Target { get; init; }
+        public required bool Accepted { get; init; }
+        public required bool Local { get; init; }
+        public required string Route { get; init; }
+        public required string Trust { get; init; }
+        public required string DeploymentIdentity { get; init; }
+        public required JsonObject Inputs { get; init; }
+    }
+    internal sealed record UpstreamAction
+    {
+        public required string Id { get; init; }
+        public required long Sequence { get; init; }
+        public required Guid DefinitionId { get; init; }
+        public required string Name { get; init; }
+        public required bool Material { get; init; }
+        public required bool Resource { get; init; }
+        public required bool Settled { get; init; }
+        public required bool Disposed { get; init; }
+        public required DateTimeOffset ExpiresAt { get; init; }
+    }
     internal sealed record KeyEvent(long Sequence, Guid DefinitionId, string Algorithm, string Lineage);
 }

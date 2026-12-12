@@ -137,8 +137,12 @@ internal static class MemberPermissionEffects
         if (trial.Outcome != MemberPermissionOutcome.Applied) return;
         var issued = trial.Issued;
         if (MemberPermissionContract.Template(root.Operation))
-            trial.Activated(await SendAsync(env, root, ProjectOperations.CreateProject(root.Organization, issued.CopySlug, issued.CopySlug,
-                template: issued.PolicySlug, createDefaultEnvironments: false), token, true));
+            trial.Activated(await SendAsync(env, root, ProjectOperations.CreateProject(root.Organization,
+                new ProjectCreation(name: issued.CopySlug, slug: issued.CopySlug)
+                {
+                    Template = issued.PolicySlug,
+                    CreateDefaultEnvironments = false
+                }), token, true));
         else if (root.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal))
             trial.Activated(await SendAsync(env, root, ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization,
                 issued.Project, issued.Principals[0].ProjectMembership, [new(issued.PolicySlug)]), token, true));

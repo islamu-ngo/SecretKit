@@ -30,7 +30,14 @@ public sealed class InfisicalProxyPermissionOriginalTests
     public async Task OriginalGenericRetainsAllSixFactoriesAndConfiguredAction(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalProxyPermissionFixture(); using var env = provider.Environment(operation, (ProxyPermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalProxyPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalProxyPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalProxyPermissionGateTests.Execute].Member);
         var selected = ManagementClientEffects.Resolve(definition, env);
         await Assert.That(selected?.Key.Variant).IsEqualTo(ProxyPermissionContract.Variant((ProxyPermissionAction)action));
@@ -78,7 +85,7 @@ public sealed class InfisicalProxyPermissionOriginalTests
     {
         await using var provider = new InfisicalProxyPermissionFixture(fault);
         using var env = provider.Environment(operation, (ProxyPermissionAction)action);
-        var definition = Definition(operation, ProxyPermissionContract.Variant((ProxyPermissionAction)action), "independent-effect", generic);
+        var definition = Definition(operation, variant: ProxyPermissionContract.Variant((ProxyPermissionAction)action), boundary: "independent-effect", generic);
         var registry = Register(provider, env, definition, generic);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
@@ -88,7 +95,14 @@ public sealed class InfisicalProxyPermissionOriginalTests
     }
 
     private static NativeCaseDefinition Definition(string operation, string variant, string boundary, bool generic) =>
-        generic ? new(new("Infisical", InfisicalProxyPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        generic ? new(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalProxyPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalProxyPermissionGateTests.Execute].Member) :
             InfisicalProxyPermissionGateTests.Definition(operation, variant, boundary);
 

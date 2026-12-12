@@ -23,11 +23,11 @@ public sealed class EnterpriseHardeningAdmissionTests
             string hash = Manifest.Hash(bytes);
             // This deliberately well-shaped declaration can bind every digest to
             // bytes, but those bytes contain no enterprise principal/effect receipt.
-            var binding = new EnterpriseHardeningBinding(hash, selected.Binding.SourceRevision, hash,
-                report.RunId, selected.Binding.Sdk, selected.Binding.Runtime, selected.Binding.Platform, hash)
+            var binding = new EnterpriseHardeningBinding(ProfileSha256: hash, selected.Binding.SourceRevision, SourceContentSha256: hash,
+                report.RunId, selected.Binding.Sdk, selected.Binding.Runtime, selected.Binding.Platform, EvidenceSha256: hash)
             {
                 Archives = selected.Binding.Archives.Packages.Select(p =>
-                    new EnterpriseHardeningArchive(p.Id, selected.Binding.Archives.Version, p.Sha256)).ToArray(),
+                    new EnterpriseHardeningArchive(PackageId: p.Id, selected.Binding.Archives.Version, p.Sha256)).ToArray(),
                 CohortSha256 = hash,
                 TransportSha256 = hash,
                 DeploymentSha256 = hash,
@@ -37,12 +37,12 @@ public sealed class EnterpriseHardeningAdmissionTests
                 AuthorizationSha256 = hash
             };
             var expected = new EnterpriseHardeningExpectation("native-observation", ["S24"], "Infisical", binding);
-            var observation = new EnterpriseHardeningObservation(1, "enterprise-hardening",
-                expected.Kind, expected.ScenarioIds, "passed", false, binding);
+            var observation = new EnterpriseHardeningObservation(1, Profile: "enterprise-hardening",
+                expected.Kind, expected.ScenarioIds, "passed", NativeQualified: false, binding);
             File.WriteAllBytes(Path.Combine(directory, "observation.json"),
                 JsonSerializer.SerializeToUtf8Bytes(observation, EnterpriseHardeningProfile.JsonOptions));
 
-            var admitted = EnterpriseHardeningProfile.Admit(directory, "observation.json", expected);
+            var admitted = EnterpriseHardeningProfile.Admit(directory, file: "observation.json", expected);
             await Assert.That(admitted.Status).IsEqualTo("unavailable");
             await Assert.That(admitted.Gate).IsEqualTo("G1");
             await Assert.That(admitted.NativeQualified).IsFalse();
@@ -118,8 +118,8 @@ public sealed class EnterpriseHardeningAdmissionTests
         {
             FreshLoginRun = run,
             CausalTokenHandoffRun = run,
-            ObservedPolicy = new(60, 120, 0, 0),
-            PolicyObservationSha256 = RuntimeHardeningProfile.PolicyHash(new(60, 120, 0, 0)),
+            ObservedPolicy = new(TtlSeconds: 60, MaximumTtlSeconds: 120, UseLimit: 0, PeriodSeconds: 0),
+            PolicyObservationSha256 = RuntimeHardeningProfile.PolicyHash(new(TtlSeconds: 60, MaximumTtlSeconds: 120, UseLimit: 0, PeriodSeconds: 0)),
             ExecutionCompleted = true,
             LoginEvidence = "applied",
             RenewalEvidence = "applied",
@@ -128,7 +128,7 @@ public sealed class EnterpriseHardeningAdmissionTests
             RecoveryRequiredObserved = true,
             RecoveryLoginEvidence = "applied",
             RecoveryReadObserved = true,
-            Cases = RuntimeHardeningProfile.NativeCases.Select(id => new LocalNativeCase(id, "passed", "observed")).ToArray()
+            Cases = RuntimeHardeningProfile.NativeCases.Select(id => new LocalNativeCase(id, Status: "passed", Reason: "observed")).ToArray()
         };
     }
 }

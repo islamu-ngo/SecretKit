@@ -32,7 +32,14 @@ public sealed class InfisicalGroupPermissionOriginalTests
     public async Task OriginalGenericFactorySelectsConfiguredGroupAction(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalGroupPermissionFixture(); using var env = provider.Environment(operation, (GroupPermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalGroupPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalGroupPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalGroupPermissionGateTests.Execute].Member);
         var selected = ManagementClientEffects.Resolve(definition, env);
         await Assert.That(selected?.Key.Variant).IsEqualTo(GroupPermissionContract.Variant((GroupPermissionAction)action));
@@ -57,10 +64,16 @@ public sealed class InfisicalGroupPermissionOriginalTests
     {
         await using var provider = new InfisicalGroupPermissionFixture(fault);
         using var env = provider.Environment(operation, GroupPermissionAction.Read);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalGroupPermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalGroupPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalGroupPermissionGateTests.Execute].Member) :
-            InfisicalGroupPermissionGateTests.Definition(operation, "permission.Groups.read", "independent-effect");
+            InfisicalGroupPermissionGateTests.Definition(operation, variant: "permission.Groups.read", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, env, [definition],

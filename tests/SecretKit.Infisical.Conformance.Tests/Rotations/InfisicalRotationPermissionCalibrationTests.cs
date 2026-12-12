@@ -13,7 +13,7 @@ public sealed class InfisicalRotationPermissionCalibrationTests
         InfisicalRotationPermissionGateTests.Cases();
     [Test]
     public Task DirectSdkSmoke() => DirectSdkSourceAndSqlCalibrateBeforeEffects(
-        "i.management.RoleChangeOperations.UpdateProjectRole", "permission.SecretRotation.edit", "independent-effect");
+        operation: "i.management.RoleChangeOperations.UpdateProjectRole", variant: "permission.SecretRotation.edit", boundary: "independent-effect");
     public static IEnumerable<(int Profile, int Action)> OtherProfiles() =>
         from profile in new[] { InfisicalRotationProfile.MysqlCredentials, InfisicalRotationProfile.MssqlCredentials }
         from action in Enum.GetValues<RotationPermissionAction>()
@@ -21,8 +21,8 @@ public sealed class InfisicalRotationPermissionCalibrationTests
     [Test]
     [MethodDataSource(nameof(OtherProfiles))]
     public Task OtherSqlSdkSourceAndBackendCalibrateBeforeEffects(int profile, int action) =>
-        CalibrateAsync("i.management.RoleChangeOperations.UpdateProjectRole",
-            RotationPermissionContract.Variant((RotationPermissionAction)action), "independent-effect",
+        CalibrateAsync(operation: "i.management.RoleChangeOperations.UpdateProjectRole",
+            variant: RotationPermissionContract.Variant((RotationPermissionAction)action), boundary: "independent-effect",
             (InfisicalRotationProfile)profile);
     [Test]
     [MethodDataSource(nameof(Cases))]
@@ -77,12 +77,12 @@ internal static class RotationPermissionDirectClient
     {
         var p = s.Parameters; var r = p.PasswordRequirements;
         RotationPermissionContract.Require(r is not null && p.RotationStatement is not null, "effect-mismatch");
-        return new(s.Id, s.ProjectId, s.Environment, s.SecretPath, s.ConnectionId, s.Name, p.Username1, p.Username2,
-            s.SecretsMapping.Username, s.SecretsMapping.Password, s.RotationInterval, s.RotateAtUtc.Hours,
-            s.RotateAtUtc.Minutes, s.IsAutoRotationEnabled == true, s.Description.IsPresent,
+        return new(s.Id, Project: s.ProjectId, s.Environment, Path: s.SecretPath, Connection: s.ConnectionId, s.Name, p.Username1, p.Username2,
+            UsernameKey: s.SecretsMapping.Username, PasswordKey: s.SecretsMapping.Password, Interval: s.RotationInterval, s.RotateAtUtc.Hours,
+            s.RotateAtUtc.Minutes, Enabled: s.IsAutoRotationEnabled == true, HasDescription: s.Description.IsPresent,
             s.Description is { IsPresent: true, IsNull: false } description ? description.Value : null, r!.Length,
-            r.Digits, r.Lowercase, r.Symbols, r.Uppercase, r.AllowedSymbols ?? "",
-            RotationPermissionContract.Hash(p.RotationStatement!.Reveal()), s.EnvironmentId, s.FolderId,
+            r.Digits, r.Lowercase, r.Symbols, r.Uppercase, AllowedSymbols: r.AllowedSymbols ?? "",
+            StatementHash: RotationPermissionContract.Hash(p.RotationStatement!.Reveal()), s.EnvironmentId, s.FolderId,
             profile);
     }
     internal static async ValueTask<RotationPermissionAttempt> ExecuteAsync(NativeEnvironment env,
@@ -103,7 +103,7 @@ internal static class RotationPermissionDirectClient
             await using var native = new InfisicalRotationClient(client, authority);
             var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
             var result = await native.RotateSecretsAsync(target, receipt, cancellationToken: token);
-            return new(row, tokens.Hash, result.Error?.Category, null, receipt.Dispatch, [], true, []);
+            return new(row, tokens.Hash, result.Error?.Category, null, receipt.Dispatch, [], Complete: true, []);
         }
         if (row.SqlProfile == InfisicalRotationProfile.MysqlCredentials)
             return await MySqlAsync(env, root, row, tokens, token);
@@ -112,12 +112,12 @@ internal static class RotationPermissionDirectClient
         var management = env.CreateManagementClient();
         using var statement = SecretMaterial.FromText(RotationPermissionContract.Statement);
         using var parameters = new SqlRotationParameters(row.Username1, row.Username2,
-            new(24, 2, 2, 2, 2, "!@"), statement);
+            new(length: 24, digits: 2, lowercase: 2, symbols: 2, uppercase: 2, "!@"), statement);
         var initial = RotationPermissionContract.Initial(row);
         var edited = RotationPermissionContract.Edited(initial);
         using var editedStatement = SecretMaterial.FromText(RotationPermissionContract.Statement + " -- changed");
         using var editedParameters = new SqlRotationParameters(row.Username1, row.Username2,
-            new(32, 3, 3, 3, 3, "!@#"), editedStatement);
+            new(length: 32, digits: 3, lowercase: 3, symbols: 3, uppercase: 3, "!@#"), editedStatement);
         RotationPermissionAttempt Result(SecretErrorCategory? status, ManagementReceipt? receipt,
             RotationPermissionConfiguration[] values, bool complete = true, string[]? hashes = null) =>
             new(row, tokens.Hash, status,
@@ -125,14 +125,14 @@ internal static class RotationPermissionDirectClient
                 null, values, complete, hashes ?? []);
         async ValueTask<(SecretOutcome<T> Outcome, ManagementReceipt? Receipt)> Send<T>(ManagementRequest<T> request) where T : notnull
         {
-            var authority = new ManagementAuthority(management.Authority, tokens, root.Organization, row.Project);
+            var authority = new ManagementAuthority(management.Authority, tokens, organizationId: root.Organization, projectId: row.Project);
             var receipt = request.IsMutation ? management.CreateReceipt(request) : null;
             return (await management.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, request.Target), receipt, token), receipt);
         }
         if (row.List)
         {
-            using var request = PostgresSecretRotationOperations.List(root.Organization, row.Project);
+            using var request = PostgresSecretRotationOperations.List(organizationId: root.Organization, projectId: row.Project);
             var (outcome, receipt) = await Send(request);
             if (!outcome.IsSuccess) return Result(outcome.Error?.Category, receipt, []);
             using var value = outcome.Value;
@@ -147,20 +147,20 @@ internal static class RotationPermissionDirectClient
             RotationPermissionContract.Require(value.RotationId == row.Id.ToString() && value.Items.Count == 2 &&
                 value.ActiveIndex is 0 or 1, "effect-mismatch");
             return Result(outcome.Error?.Category, receipt, [], hashes: value.Items.Select(x =>
-                RotationPermissionContract.MaterialHash(x.Username.Reveal(), x.Password.Reveal())).ToArray());
+                RotationPermissionContract.MaterialHash(username: x.Username.Reveal(), password: x.Password.Reveal())).ToArray());
         }
         using var operation = row.Action switch
         {
             RotationPermissionAction.Read => PostgresSecretRotationOperations.Get(root.Organization, row.Address),
             RotationPermissionAction.Create => PostgresSecretRotationOperations.Create(root.Organization,
-                new(row.Name, row.Project, row.Environment, row.Path, row.Connection, initial.Interval, parameters,
-                    new(row.UsernameKey, row.PasswordKey), new(initial.Hours, initial.Minutes), new(initial.Description), false)),
+                new(row.Name, projectId: row.Project, row.Environment, secretPath: row.Path, connectionId: row.Connection, initial.Interval, parameters,
+                    new(username: row.UsernameKey, password: row.PasswordKey), new(initial.Hours, initial.Minutes), new(initial.Description), isAutoRotationEnabled: false)),
             RotationPermissionAction.Edit => PostgresSecretRotationOperations.Update(root.Organization, row.Address,
                 new(name: edited.Name, description: new(edited.Description), isAutoRotationEnabled: edited.Enabled,
                     rotationInterval: edited.Interval, parameters: editedParameters,
-                    secretsMapping: new(edited.UsernameKey, edited.PasswordKey), rotateAtUtc: new(edited.Hours, edited.Minutes))),
+                    secretsMapping: new(username: edited.UsernameKey, password: edited.PasswordKey), rotateAtUtc: new(edited.Hours, edited.Minutes))),
             RotationPermissionAction.Delete => PostgresSecretRotationOperations.Delete(root.Organization, row.Address,
-                deleteSecrets: true, revokeGeneratedCredentials: true),
+                new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         var (selected, original) = await Send(operation);
@@ -172,11 +172,11 @@ internal static class RotationPermissionDirectClient
         RotationPermissionRoot root, RotationPermissionRow row, RotationPermissionTokens tokens, CancellationToken token)
     {
         var client = env.CreateManagementClient();
-        var authority = new ManagementAuthority(client.Authority, tokens, root.Organization, row.Project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: root.Organization, projectId: row.Project);
         using var statement = SecretMaterial.FromText("ALTER USER '{{username}}'@'%' IDENTIFIED BY '{{password}}';");
         using var editedStatement = SecretMaterial.FromText("ALTER USER '{{username}}'@'%' IDENTIFIED BY '{{password}}'; -- changed");
-        using var parameters = new SqlRotationParameters(row.Username1, row.Username2, new(24, 2, 2, 2, 2, "!@"), statement);
-        using var editedParameters = new SqlRotationParameters(row.Username1, row.Username2, new(32, 3, 3, 3, 3, "!@#"), editedStatement);
+        using var parameters = new SqlRotationParameters(row.Username1, row.Username2, new(length: 24, digits: 2, lowercase: 2, symbols: 2, uppercase: 2, "!@"), statement);
+        using var editedParameters = new SqlRotationParameters(row.Username1, row.Username2, new(length: 32, digits: 3, lowercase: 3, symbols: 3, uppercase: 3, "!@#"), editedStatement);
         var initial = RotationPermissionContract.Initial(row); var edited = RotationPermissionContract.Edited(initial);
         async ValueTask<(SecretOutcome<T>, ManagementReceipt?)> Send<T>(ManagementRequest<T> request) where T : notnull
         {
@@ -189,7 +189,7 @@ internal static class RotationPermissionDirectClient
             new(row, tokens.Hash, status, receipt?.Evidence, null, values, complete, material ?? []);
         if (row.List)
         {
-            using var request = MySqlSecretRotationOperations.List(root.Organization, row.Project);
+            using var request = MySqlSecretRotationOperations.List(organizationId: root.Organization, projectId: row.Project);
             var (result, receipt) = await Send(request);
             if (!result.IsSuccess) return Result(result.Error?.Category, receipt, []);
             using var list = result.Value;
@@ -204,20 +204,20 @@ internal static class RotationPermissionDirectClient
             RotationPermissionContract.Require(credentials.RotationId == row.Id.ToString() &&
                 credentials.Items.Count == 2 && credentials.ActiveIndex is 0 or 1, "effect-mismatch");
             return Result(result.Error?.Category, receipt, [], material: credentials.Items.Select(p =>
-                RotationPermissionContract.MaterialHash(p.Username.Reveal(), p.Password.Reveal())).ToArray());
+                RotationPermissionContract.MaterialHash(username: p.Username.Reveal(), password: p.Password.Reveal())).ToArray());
         }
         using var operation = row.Action switch
         {
             RotationPermissionAction.Read => MySqlSecretRotationOperations.Get(root.Organization, row.Address),
             RotationPermissionAction.Create => MySqlSecretRotationOperations.Create(root.Organization,
-                new(row.Name, row.Project, row.Environment, row.Path, row.Connection, initial.Interval, parameters,
-                    new(row.UsernameKey, row.PasswordKey), new(initial.Hours, initial.Minutes), new(initial.Description), false)),
+                new(row.Name, projectId: row.Project, row.Environment, secretPath: row.Path, connectionId: row.Connection, initial.Interval, parameters,
+                    new(username: row.UsernameKey, password: row.PasswordKey), new(initial.Hours, initial.Minutes), new(initial.Description), isAutoRotationEnabled: false)),
             RotationPermissionAction.Edit => MySqlSecretRotationOperations.Update(root.Organization, row.Address,
                 new(name: edited.Name, description: new(edited.Description), isAutoRotationEnabled: edited.Enabled,
                     rotationInterval: edited.Interval, parameters: editedParameters,
-                    secretsMapping: new(edited.UsernameKey, edited.PasswordKey), rotateAtUtc: new(edited.Hours, edited.Minutes))),
+                    secretsMapping: new(username: edited.UsernameKey, password: edited.PasswordKey), rotateAtUtc: new(edited.Hours, edited.Minutes))),
             RotationPermissionAction.Delete => MySqlSecretRotationOperations.Delete(root.Organization, row.Address,
-                deleteSecrets: true, revokeGeneratedCredentials: true),
+                new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         var (selected, original) = await Send(operation);
@@ -229,11 +229,11 @@ internal static class RotationPermissionDirectClient
         RotationPermissionRoot root, RotationPermissionRow row, RotationPermissionTokens tokens, CancellationToken token)
     {
         var client = env.CreateManagementClient();
-        var authority = new ManagementAuthority(client.Authority, tokens, root.Organization, row.Project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: root.Organization, projectId: row.Project);
         using var statement = SecretMaterial.FromText("ALTER LOGIN [{{username}}] WITH PASSWORD = '{{password}}';");
         using var editedStatement = SecretMaterial.FromText("ALTER LOGIN [{{username}}] WITH PASSWORD = '{{password}}'; -- changed");
-        using var parameters = new SqlRotationParameters(row.Username1, row.Username2, new(24, 2, 2, 2, 2, "!@"), statement);
-        using var editedParameters = new SqlRotationParameters(row.Username1, row.Username2, new(32, 3, 3, 3, 3, "!@#"), editedStatement);
+        using var parameters = new SqlRotationParameters(row.Username1, row.Username2, new(length: 24, digits: 2, lowercase: 2, symbols: 2, uppercase: 2, "!@"), statement);
+        using var editedParameters = new SqlRotationParameters(row.Username1, row.Username2, new(length: 32, digits: 3, lowercase: 3, symbols: 3, uppercase: 3, "!@#"), editedStatement);
         var initial = RotationPermissionContract.Initial(row); var edited = RotationPermissionContract.Edited(initial);
         async ValueTask<(SecretOutcome<T>, ManagementReceipt?)> Send<T>(ManagementRequest<T> request) where T : notnull
         {
@@ -246,7 +246,7 @@ internal static class RotationPermissionDirectClient
             new(row, tokens.Hash, status, receipt?.Evidence, null, values, complete, material ?? []);
         if (row.List)
         {
-            using var request = MsSqlSecretRotationOperations.List(root.Organization, row.Project);
+            using var request = MsSqlSecretRotationOperations.List(organizationId: root.Organization, projectId: row.Project);
             var (result, receipt) = await Send(request);
             if (!result.IsSuccess) return Result(result.Error?.Category, receipt, []);
             using var list = result.Value;
@@ -261,20 +261,20 @@ internal static class RotationPermissionDirectClient
             RotationPermissionContract.Require(credentials.RotationId == row.Id.ToString() &&
                 credentials.Items.Count == 2 && credentials.ActiveIndex is 0 or 1, "effect-mismatch");
             return Result(result.Error?.Category, receipt, [], material: credentials.Items.Select(p =>
-                RotationPermissionContract.MaterialHash(p.Username.Reveal(), p.Password.Reveal())).ToArray());
+                RotationPermissionContract.MaterialHash(username: p.Username.Reveal(), password: p.Password.Reveal())).ToArray());
         }
         using var operation = row.Action switch
         {
             RotationPermissionAction.Read => MsSqlSecretRotationOperations.Get(root.Organization, row.Address),
             RotationPermissionAction.Create => MsSqlSecretRotationOperations.Create(root.Organization,
-                new(row.Name, row.Project, row.Environment, row.Path, row.Connection, initial.Interval, parameters,
-                    new(row.UsernameKey, row.PasswordKey), new(initial.Hours, initial.Minutes), new(initial.Description), false)),
+                new(row.Name, projectId: row.Project, row.Environment, secretPath: row.Path, connectionId: row.Connection, initial.Interval, parameters,
+                    new(username: row.UsernameKey, password: row.PasswordKey), new(initial.Hours, initial.Minutes), new(initial.Description), isAutoRotationEnabled: false)),
             RotationPermissionAction.Edit => MsSqlSecretRotationOperations.Update(root.Organization, row.Address,
                 new(name: edited.Name, description: new(edited.Description), isAutoRotationEnabled: edited.Enabled,
                     rotationInterval: edited.Interval, parameters: editedParameters,
-                    secretsMapping: new(edited.UsernameKey, edited.PasswordKey), rotateAtUtc: new(edited.Hours, edited.Minutes))),
+                    secretsMapping: new(username: edited.UsernameKey, password: edited.PasswordKey), rotateAtUtc: new(edited.Hours, edited.Minutes))),
             RotationPermissionAction.Delete => MsSqlSecretRotationOperations.Delete(root.Organization, row.Address,
-                deleteSecrets: true, revokeGeneratedCredentials: true),
+                new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         var (selected, original) = await Send(operation);
@@ -294,25 +294,25 @@ internal static class RotationPermissionDirectOriginal
         if (RotationPermissionContract.Template(root.Operation))
         {
             var configuration = new ProjectTemplateConfiguration(
-                [new(issued.PolicySlug, issued.PolicySlug, [new(ProjectRoleSubject.SecretRotation, action, conditions: RotationPermissionContract.Conditions(issued.Connection)
+                [new(name: issued.PolicySlug, slug: issued.PolicySlug, [new(ProjectRoleSubject.SecretRotation, action, conditions: RotationPermissionContract.Conditions(issued.Connection)
                     .Select(c => new ProjectTemplateCondition(c.Field, ProjectTemplateStringClause.Literal(c.Field == RoleConditionField.Environment ? "witness" : c.Field == RoleConditionField.SecretPath ? "/owned" : issued.Connection))).ToArray())])],
-                ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Witness", "witness", 1)]),
+                ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Witness", slug: "witness", 1)]),
                 identities: ProjectTemplateCollection<ProjectTemplateIdentity>.FromValues(
                     [new(root.Authorities.Runtime, [issued.PolicySlug])]));
             return await SendAsync(env, root, () => create ?
-                ProjectTemplateOperations.CreateProjectTemplate(root.Organization, issued.PolicySlug, configuration: configuration) :
-                ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.TemplateId, configuration: configuration), token);
+                ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: issued.PolicySlug, configuration: configuration) :
+                ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, issued.TemplateId, configuration: configuration), token);
         }
         ProjectRolePermission[] permissions = [new(ProjectRoleSubject.SecretRotation, action, conditions: RotationPermissionContract.Conditions(issued.Connection))];
         if (root.Operation.Contains(".RoleChangeOperations.", StringComparison.Ordinal))
         {
-            var change = new ProjectRoleChange(issued.PolicySlug, issued.PolicySlug, permissions: permissions);
+            var change = new ProjectRoleChange(name: issued.PolicySlug, slug: issued.PolicySlug, permissions: permissions);
             return await SendAsync(env, root, () => create ?
-                RoleChangeOperations.CreateProjectRole(root.Organization, issued.Project, change) :
-                RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Project, issued.PolicyId, change), token);
+                RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: issued.Project, change) :
+                RoleChangeOperations.UpdateProjectRole(organizationId: root.Organization, projectId: issued.Project, roleId: issued.PolicyId, change), token);
         }
-        var selection = new LegacyPrivilegeSelection(root.Organization, issued.Project, issued.Slug,
-            root.Authorities.Runtime, issued.Membership);
+        var selection = new LegacyPrivilegeSelection(organizationId: root.Organization, projectId: issued.Project, projectSlug: issued.Slug,
+            identityId: root.Authorities.Runtime, membershipId: issued.Membership);
         var privilege = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), issued.PolicySlug);
         return await SendAsync(env, root, () => create ?
             IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, privilege) :
@@ -328,7 +328,7 @@ internal static class RotationPermissionDirectOriginal
         var selectedTokens = new RotationPermissionTokens(env.Tokens(role));
         var barrier = root.Boundary == "cancellation-boundary" ? new ProjectTokenBarrier(selectedTokens) : null;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var authority = new ManagementAuthority(client.Authority, barrier ?? (IInfisicalTokenSource)selectedTokens, root.Organization,
+        var authority = new ManagementAuthority(client.Authority, barrier ?? (IInfisicalTokenSource)selectedTokens, organizationId: root.Organization,
             request.Target.ProjectId);
         using var loss = root.Boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancellation) : null;
         using var scope = loss?.Enter();
@@ -343,7 +343,7 @@ internal static class RotationPermissionDirectOriginal
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested)
             { cancelled = true; }
             RotationPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-            return new(original, outcome?.Error?.Category, cancelled, request.Target.SecondaryId ?? "", selectedTokens.Hash);
+            return new(original, outcome?.Error?.Category, cancelled, IntentHash: request.Target.SecondaryId ?? "", TokenHash: selectedTokens.Hash);
         }
         finally
         {
@@ -359,25 +359,29 @@ internal static class RotationPermissionDirectOriginal
         var issued = trial.Issued; var client = env.CreateManagementClient();
         if (root.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal))
         {
-            using var request = MembershipOperations.UpdateProjectIdentityRoles(root.Organization, issued.Project,
-                root.Authorities.Runtime, [new(issued.PolicySlug)]);
-            var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization, issued.Project);
+            using var request = MembershipOperations.UpdateProjectIdentityRoles(organizationId: root.Organization, projectId: issued.Project,
+                identityId: root.Authorities.Runtime, [new(issued.PolicySlug)]);
+            var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, organizationId: root.Organization, projectId: issued.Project);
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                 receipt, token);
             RotationPermissionContract.Require(result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied, "effect-mismatch");
-            trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
+            trial.Activated(new(receipt, result.Error?.Category, Cancelled: false, request.Target.SecondaryId ?? ""));
         }
         else if (RotationPermissionContract.Template(root.Operation))
         {
-            using var request = ProjectOperations.CreateProject(root.Organization, issued.CopySlug, issued.CopySlug,
-                template: issued.PolicySlug, createDefaultEnvironments: false);
+            using var request = ProjectOperations.CreateProject(organizationId: root.Organization,
+                new ProjectCreation(name: issued.CopySlug, slug: issued.CopySlug)
+                {
+                    Template = issued.PolicySlug,
+                    CreateDefaultEnvironments = false
+                });
             var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization);
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
             RotationPermissionContract.Require(result.IsSuccess && result.Value.Id == issued.CopyProject &&
                 receipt.Evidence == DispatchEvidence.Applied, "effect-mismatch");
-            trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
+            trial.Activated(new(receipt, result.Error?.Category, Cancelled: false, request.Target.SecondaryId ?? ""));
         }
     }
 }

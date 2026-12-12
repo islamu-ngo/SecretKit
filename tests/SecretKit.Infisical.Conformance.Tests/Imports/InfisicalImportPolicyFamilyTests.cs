@@ -88,7 +88,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task OrganizationUsesPublicSdkAndIndependentOwnedState(string method)
     {
         await using var backend = new Backend();
-        var d = await DefinitionAsync(method, "independent-effect");
+        var d = await DefinitionAsync(method, @case: "independent-effect");
         var input = OrganizationInput(true);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Organization", d, input));
         await Assert.That((await RunAsync(env, d)).ReasonCode).IsEqualTo("observed");
@@ -110,7 +110,7 @@ public sealed class InfisicalImportPolicyFamilyTests
         string mode, string method, string reason, bool incomplete, bool administrativeDelete)
     {
         await using var backend = new Backend { TagCleanupMode = mode };
-        var d = await DefinitionAsync(method, "independent-effect");
+        var d = await DefinitionAsync(method, @case: "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Organization", d, OrganizationInput(true)));
 
         var result = await RunAsync(env, d);
@@ -135,7 +135,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             WrongDeletedEnvironmentName = !invalidRead,
             InvalidSoftDeletedRead = invalidRead
         };
-        var d = await DefinitionAsync(method, "independent-effect");
+        var d = await DefinitionAsync(method, @case: "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin,
             Family("C08-IR-Organization", d, OrganizationInput(true)));
 
@@ -163,7 +163,7 @@ public sealed class InfisicalImportPolicyFamilyTests
         string mode, string method, string reason, bool incomplete, bool deleted)
     {
         await using var backend = new Backend { EnvironmentCleanupMode = mode };
-        var d = await DefinitionAsync(method, "independent-effect");
+        var d = await DefinitionAsync(method, @case: "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Organization", d, OrganizationInput(true)));
         var result = await RunAsync(env, d);
         await Assert.That(backend.AdminEnvironmentDeletes.ToArray()).IsEquivalentTo(
@@ -181,7 +181,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task FolderDeletionRequiresOriginalIdAndNameToBeAbsent(bool replace, string reason)
     {
         await using var backend = new Backend { ReplaceDeletedFolder = replace };
-        var d = await DefinitionAsync("DeleteFolderAsync", "independent-effect");
+        var d = await DefinitionAsync(method: "DeleteFolderAsync", @case: "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin,
             Family("C08-IR-Organization", d, OrganizationInput(true)));
 
@@ -200,7 +200,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task EnvironmentCleanupRejectsRetainedLiveOrDeletedInventory(string method)
     {
         await using var backend = new Backend { RetainEnvironmentOnHardDelete = true };
-        var d = await DefinitionAsync(method, "independent-effect");
+        var d = await DefinitionAsync(method, @case: "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin,
             Family("C08-IR-Organization", d, OrganizationInput(true)));
 
@@ -214,7 +214,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task RestoredPositionMustMatchIndependentRead()
     {
         await using var backend = new Backend { WrongRestorePosition = true };
-        var d = await DefinitionAsync("RestoreEnvironmentAsync", "independent-effect");
+        var d = await DefinitionAsync(method: "RestoreEnvironmentAsync", @case: "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin,
             Family("C08-IR-Organization", d, OrganizationInput(true)));
 
@@ -233,7 +233,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task OrganizationInventoryRejectsDuplicatesAndIncompletePages(string method, bool bounded)
     {
         await using var backend = new Backend { DuplicateOrganizationInventory = true };
-        var d = await DefinitionAsync(method, "independent-effect");
+        var d = await DefinitionAsync(method, @case: "independent-effect");
         var input = OrganizationInput(true) with { MaximumItems = bounded ? 1 : 1000 };
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Organization", d, input));
         var result = await RunAsync(env, d);
@@ -313,7 +313,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task ImportsRequireActualSourceAndIntendedDelivery(string method)
     {
         await using var backend = new Backend();
-        var d = await DefinitionAsync(method, "independent-effect");
+        var d = await DefinitionAsync(method, @case: "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, ImportInput(true)));
         await Assert.That((await RunAsync(env, d)).ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ResourceCount).IsEqualTo(0);
@@ -330,7 +330,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             ReportReplacementAfterImportRemoval = fault == "replacement-inventory",
             ReportExactReadAfterImportRemoval = fault == "retained-exact-read"
         };
-        var d = await DefinitionAsync("DeleteImportAsync", "independent-effect", "input.target");
+        var d = await DefinitionAsync(method: "DeleteImportAsync", @case: "independent-effect", variant: "input.target");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, ImportInput(true)));
 
         var result = await RunAsync(env, d);
@@ -346,7 +346,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task SelectedImportInventoryRejectsAConfigurationWithTheWrongImportId()
     {
         await using var backend = new Backend { SubstituteSelectedImportListId = true };
-        var d = await DefinitionAsync("ListImportsAsync", "independent-effect", "collection.bounded");
+        var d = await DefinitionAsync(method: "ListImportsAsync", @case: "independent-effect", variant: "collection.bounded");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, ImportInput(true)));
 
         var result = await RunAsync(env, d);
@@ -361,7 +361,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task ImportedGroupOrderDistinguishesEnvironmentsSharingAPath(bool reverseObserver)
     {
         await using var backend = new Backend { ReverseObserverImportedGroups = reverseObserver };
-        var d = await DefinitionAsync("ReadImportedSecretsAsync", "independent-effect", "group-order.preserved");
+        var d = await DefinitionAsync(method: "ReadImportedSecretsAsync", @case: "independent-effect", variant: "group-order.preserved");
         var defaults = ImportInput(true);
         var input = defaults with
         {
@@ -392,12 +392,12 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task ImportedInventoryCannotReplaceMissingCoordinatesWithDuplicates(string kind, bool observerOnly)
     {
         await using var backend = new Backend { DuplicateImported = kind, DuplicateObserverOnly = observerOnly };
-        var d = await DefinitionAsync("ReadImportedSecretsAsync", "independent-effect", "group-order.preserved");
+        var d = await DefinitionAsync(method: "ReadImportedSecretsAsync", @case: "independent-effect", variant: "group-order.preserved");
         var input = ImportInput(true) with
         {
             TwoGroups = true,
-            Source = Fixture(new StaticSeed("TARGET", "source-value"), new StaticSeed("SECOND", "second-source")),
-            Replacement = Fixture(new StaticSeed("TARGET", "replacement-value"), new StaticSeed("SECOND", "second-replacement"))
+            Source = Fixture(new StaticSeed(Key: "TARGET", Value: "source-value"), new StaticSeed(Key: "SECOND", Value: "second-source")),
+            Replacement = Fixture(new StaticSeed(Key: "TARGET", Value: "replacement-value"), new StaticSeed(Key: "SECOND", Value: "second-replacement"))
         };
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, input));
         var result = await RunAsync(env, d);
@@ -412,7 +412,7 @@ public sealed class InfisicalImportPolicyFamilyTests
         using NativeEnvironment env = Environment(backend.Origin, new JsonObject());
         var probe = new NativeCaseProbe();
         await using var fixture = new ImportsEffects.OwnedImports(env, ImportInput(false), probe, "local");
-        await fixture.InitializeAsync(true, CancellationToken.None);
+        await fixture.InitializeAsync(seedImport: true, CancellationToken.None);
         var result = await new InfisicalImportClient(fixture.Destination.Runtime).ReadImportedSecretsAsync(
             fixture.Target(fixture.Destination.Runtime));
         await Assert.That(result.IsSuccess).IsTrue();
@@ -420,7 +420,7 @@ public sealed class InfisicalImportPolicyFamilyTests
         SecretMaterial held = owned.Items.Single().Material;
         await Assert.That(held.Reveal()).IsEqualTo("source-value");
         await Assert.That(() => InfisicalImportPolicyFamilies.Result(
-            new StaticDispatch<InfisicalImportedSecrets>(result, false), null,
+            new StaticDispatch<InfisicalImportedSecrets>(result, Cancelled: false), null,
             SecretErrorCategory.Denied, default, probe)).Throws<NativeCaseFailureException>();
         await Assert.That(() => held.Reveal()).Throws<ObjectDisposedException>();
     }
@@ -439,12 +439,12 @@ public sealed class InfisicalImportPolicyFamilyTests
                 LoseResponse = caseName == "lost-response-no-replay",
                 SelectedPath = "/api/v2/secret-imports"
             };
-            var d = await DefinitionAsync("UpdateImportAsync", caseName, variant);
+            var d = await DefinitionAsync(method: "UpdateImportAsync", @case: caseName, variant);
             var input = ImportInput(applied) with
             {
                 SupplySourceEnvironment = true,
                 SupplySourcePath = false,
-                Replacement = Fixture(new StaticSeed("TARGET", "replacement-value")) with
+                Replacement = Fixture(new StaticSeed(Key: "TARGET", Value: "replacement-value")) with
                 { Environment = "replacement-env", EnvironmentId = ReplacementEnvironmentId }
             };
             using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, input));
@@ -466,12 +466,12 @@ public sealed class InfisicalImportPolicyFamilyTests
             IgnoreImportEnvironmentChange = ignoredUpdate,
             DeliverFromOldEnvironment = !ignoredUpdate
         };
-        var d = await DefinitionAsync("UpdateImportAsync", "independent-effect", "sourceEnvironment.value");
+        var d = await DefinitionAsync(method: "UpdateImportAsync", @case: "independent-effect", variant: "sourceEnvironment.value");
         var input = ImportInput(true) with
         {
             SupplySourceEnvironment = true,
             SupplySourcePath = false,
-            Replacement = Fixture(new StaticSeed("TARGET", "replacement-value")) with
+            Replacement = Fixture(new StaticSeed(Key: "TARGET", Value: "replacement-value")) with
             { Environment = "replacement-env", EnvironmentId = ReplacementEnvironmentId }
         };
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, input));
@@ -504,8 +504,8 @@ public sealed class InfisicalImportPolicyFamilyTests
                 Position = v == "position.value" ? 2 : null,
                 TwoGroups = v == "group-order.preserved",
                 MaximumItems = v == "collection.item-budget" ? 1 : 1000,
-                Source = Fixture(new StaticSeed("TARGET", "source-value"), new StaticSeed("SECOND", "second-source")),
-                Replacement = Fixture(new StaticSeed("TARGET", "replacement-value"), new StaticSeed("SECOND", "second-replacement")) with
+                Source = Fixture(new StaticSeed(Key: "TARGET", Value: "source-value"), new StaticSeed(Key: "SECOND", Value: "second-source")),
+                Replacement = Fixture(new StaticSeed(Key: "TARGET", Value: "replacement-value"), new StaticSeed(Key: "SECOND", Value: "second-replacement")) with
                 {
                     Environment = v == "sourceEnvironment.value" ? "replacement-env" : "env",
                     EnvironmentId = v == "sourceEnvironment.value" ? ReplacementEnvironmentId : EnvironmentId
@@ -535,7 +535,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task ValidationRequiresAllowedAndViolatingOperations(string method)
     {
         await using var backend = new Backend();
-        var d = await DefinitionAsync(method, "independent-effect");
+        var d = await DefinitionAsync(method, @case: "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ValidationPolicies", d, PolicyInput(method)));
         await Assert.That((await RunAsync(env, d)).ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ResourceCount).IsEqualTo(0);
@@ -548,7 +548,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     {
         await using var backend = new Backend { ReportReplacementRuleAfterRemoval = reportReplacement };
         const string method = "DeleteValidationRuleAsync";
-        var d = await DefinitionAsync(method, "independent-effect", "kind.StaticSecrets");
+        var d = await DefinitionAsync(method, @case: "independent-effect", variant: "kind.StaticSecrets");
         using NativeEnvironment env = Environment(backend.Origin,
             Family("C08-IR-ValidationPolicies", d, PolicyInput(method)));
 
@@ -580,7 +580,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             "authorized-rename-and-clear" => "UpdateValidationRuleAsync",
             _ => "CreateValidationRuleAsync"
         };
-        var d = await DefinitionAsync(method, "independent-effect", "kind.StaticSecrets");
+        var d = await DefinitionAsync(method, @case: "independent-effect", variant: "kind.StaticSecrets");
         var input = PolicyInput(method);
         if (fault == "authorized-rename-and-clear")
             input = input with
@@ -611,7 +611,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task ValidationClearsAndDisableProveTheChangedEnforcement(string variant)
     {
         await using var backend = new Backend();
-        var d = await DefinitionAsync("UpdateValidationRuleAsync", "independent-effect", variant);
+        var d = await DefinitionAsync(method: "UpdateValidationRuleAsync", @case: "independent-effect", variant);
         var input = PolicyInput("UpdateValidationRuleAsync");
         var change = input.Change with
         {
@@ -639,11 +639,11 @@ public sealed class InfisicalImportPolicyFamilyTests
         foreach (string method in PolicyMethods)
             foreach (var kind in new[] { InfisicalValidationKind.DynamicSecrets, InfisicalValidationKind.SecretRotations })
             {
-                var d = await DefinitionAsync(method, "independent-effect", "kind." + kind);
+                var d = await DefinitionAsync(method, @case: "independent-effect", variant: "kind." + kind);
                 var rule = Rule("^good") with
                 {
                     ValueConstraints = null,
-                    PasswordConstraints = new(null, 2048, "^good", null, null, null, null),
+                    PasswordConstraints = new(null, MaximumLength: 2048, RegexPattern: "^good", RequiredPrefix: null, RequiredSuffix: null, UniqueAcrossLastVersions: null, UniqueWithinScope: null),
                     Providers = [kind == InfisicalValidationKind.DynamicSecrets ?
                     InfisicalValidationProvider.SqlDatabase : InfisicalValidationProvider.PostgresCredentials]
                 };
@@ -664,7 +664,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task DeniedAuthorityCannotMutateOwnedState(string method, string family)
     {
         await using var backend = new Backend();
-        var d = await DefinitionAsync(method, "denied-authority");
+        var d = await DefinitionAsync(method, @case: "denied-authority");
         JsonNode input = family == "C08-IR-Organization" ? Node(OrganizationInput(false)) :
             family == "C08-IR-Imports" ? Node(ImportInput(false)) : Node(PolicyInput(method, applied: false));
         using NativeEnvironment env = Environment(backend.Origin, Family(family, d, input));
@@ -689,7 +689,7 @@ public sealed class InfisicalImportPolicyFamilyTests
                 method.Contains("Import", StringComparison.Ordinal) ? "/api/v2/secret-imports" :
                 "/api/v1/secret-validation-rules/static-secrets"
         };
-        var d = await DefinitionAsync(method, lost ? "lost-response-no-replay" : "cancellation-boundary");
+        var d = await DefinitionAsync(method, @case: lost ? "lost-response-no-replay" : "cancellation-boundary");
         JsonNode input = family == "C08-IR-Organization" ? Node(OrganizationInput(lost)) :
             family == "C08-IR-Imports" ? Node(ImportInput(lost)) : Node(PolicyInput(method, applied: lost));
         using NativeEnvironment env = Environment(backend.Origin, Family(family, d, input));
@@ -720,7 +720,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             DenyCleanup = failure == "cleanup"
         };
         string method = failure == "validation-metadata" ? "CreateValidationRuleAsync" : "CreateImportAsync";
-        var d = await DefinitionAsync(method, "independent-effect");
+        var d = await DefinitionAsync(method, @case: "independent-effect");
         JsonNode input = failure == "validation-metadata" ? Node(PolicyInput(method)) : Node(ImportInput(true));
         using NativeEnvironment env = Environment(backend.Origin,
             Family(failure == "validation-metadata" ? "C08-IR-ValidationPolicies" : "C08-IR-Imports", d, input));
@@ -744,9 +744,9 @@ public sealed class InfisicalImportPolicyFamilyTests
             UseDistinctDestinationVersion = true,
             SubstituteSelectedDeliveryVersion = wrongVersion
         };
-        var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", variant);
+        var d = await DefinitionAsync(method: "ObserveImportEffectsAsync", @case: "independent-effect", variant);
         var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true),
-            variant == "import-absent", variant == "import-visible.delivery-denied");
+            RemoveImport: variant == "import-absent", DeliveryDenied: variant == "import-visible.delivery-denied");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
         var result = await RunAsync(env, d);
         await Assert.That(result.ReasonCode).IsEqualTo(wrongVersion ? "effect-mismatch" : "observer-unavailable");
@@ -761,8 +761,8 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task ImportEffectObservationRequiresExactIndependentSeedInventory(string fault)
     {
         await using var backend = new Backend { ObserverImportInventoryFault = fault };
-        var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", "import-visible.delivery-success");
-        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), false, false);
+        var d = await DefinitionAsync(method: "ObserveImportEffectsAsync", @case: "independent-effect", variant: "import-visible.delivery-success");
+        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), RemoveImport: false, DeliveryDenied: false);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
 
         var result = await RunAsync(env, d);
@@ -776,8 +776,8 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task ImportEffectObservationRejectsAReplacementInThePostRemovalInventory()
     {
         await using var backend = new Backend { ReportReplacementAfterImportRemoval = true };
-        var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", "import-absent");
-        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), true, false);
+        var d = await DefinitionAsync(method: "ObserveImportEffectsAsync", @case: "independent-effect", variant: "import-absent");
+        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), RemoveImport: true, DeliveryDenied: false);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
 
         var result = await RunAsync(env, d);
@@ -799,8 +799,8 @@ public sealed class InfisicalImportPolicyFamilyTests
             DropSetupImportDeletionReply = deletionCommitted,
             ObserverStillListsDeletedImportDestination = observerStillListsDestination
         };
-        var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", "import-absent");
-        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), true, false);
+        var d = await DefinitionAsync(method: "ObserveImportEffectsAsync", @case: "independent-effect", variant: "import-absent");
+        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), RemoveImport: true, DeliveryDenied: false);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
 
         var result = await RunAsync(env, d);
@@ -824,8 +824,8 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task SelectedImportObservationRejectsContradictoryConfiguration(string contradiction)
     {
         await using var backend = new Backend { SelectedImportContradiction = contradiction };
-        var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", "import-visible.delivery-success");
-        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), false, false);
+        var d = await DefinitionAsync(method: "ObserveImportEffectsAsync", @case: "independent-effect", variant: "import-visible.delivery-success");
+        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), RemoveImport: false, DeliveryDenied: false);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
 
         var result = await RunAsync(env, d);
@@ -842,7 +842,7 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task EntitlementIsRequiredBeforeAnyValidationWrite()
     {
         await using var backend = new Backend();
-        var d = await DefinitionAsync("CreateValidationRuleAsync", "selected-contract");
+        var d = await DefinitionAsync(method: "CreateValidationRuleAsync", @case: "selected-contract");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ValidationPolicies",
             d, PolicyInput("CreateValidationRuleAsync") with { Entitled = false }));
         await Assert.That((await RunAsync(env, d)).ReasonCode).IsEqualTo("missing-prerequisite");
@@ -853,22 +853,22 @@ public sealed class InfisicalImportPolicyFamilyTests
     public async Task SuccessfulImportDoesNotCertifyPrincipalsOrDeployedApiRevision()
     {
         await using var backend = new Backend();
-        var d = await DefinitionAsync("CreateImportAsync", "independent-effect");
+        var d = await DefinitionAsync(method: "CreateImportAsync", @case: "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, ImportInput(true)));
         await Assert.That((await RunAsync(env, d)).Passed).IsTrue();
         var prerequisites = env.PrerequisiteResults([
-            new("Infisical", "local", "selected-runtime-identity"),
-            new("Infisical", "local", "separate-observer-identity"),
-            new("Infisical", "local", "owned-origin-api-revision")]);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "selected-runtime-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "separate-observer-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "owned-origin-api-revision")]);
         await Assert.That(prerequisites.Where(p => p.Confirmed).Select(p => p.Prerequisite).ToArray()).IsEmpty();
     }
 
     private static OrganizationEffects.OrganizationInput OrganizationInput(bool applied) =>
-        new(Fixture(), null, false, null, null, false, false, false, false, null, 1000, applied, false,
+        new(Fixture(), null, ClearDescription: false, Position: null, Name: null, RenameSlug: false, ForceDelete: false, HardDelete: false, Recursive: false, null, 1000, ExpectedApplied: applied, PartialBatch: false,
             OrganizationId: OrganizationId);
     private static ImportsEffects.ImportInput ImportInput(bool applied) =>
-        new(Fixture(), Fixture(new StaticSeed("TARGET", "source-value")), Fixture(new StaticSeed("TARGET", "replacement-value")),
-            false, false, false, false, null, 1000, applied, false);
+        new(Destination: Fixture(), Source: Fixture(new StaticSeed(Key: "TARGET", Value: "source-value")), Replacement: Fixture(new StaticSeed(Key: "TARGET", Value: "replacement-value")),
+            Replication: false, ExplicitSourceProject: false, SupplySourceEnvironment: false, SupplySourcePath: false, null, 1000, ExpectedApplied: applied, TwoGroups: false);
     private static ValidationPoliciesEffects.PolicyInput PolicyInput(string method, bool applied = true)
     {
         var seed = Rule("^good");
@@ -877,16 +877,16 @@ public sealed class InfisicalImportPolicyFamilyTests
         bool absent = create && !applied || method == "DeleteValidationRuleAsync" && applied;
         string allowed = method == "UpdateValidationRuleAsync" && applied ? "new-value" : "good-value";
         ValidationPoliciesEffects.Trial[] before = create ? [] :
-            [new("BEFORE_OK", "baseline", "good-value", false, null),
-                new("BEFORE_BAD", "baseline", "bad", false, SecretErrorCategory.Invalid)];
+            [new(Key: "BEFORE_OK", BaselineValue: "baseline", Value: "good-value", Update: false, null),
+                new(Key: "BEFORE_BAD", BaselineValue: "baseline", Value: "bad", Update: false, SecretErrorCategory.Invalid)];
         return new(Fixture(), InfisicalValidationKind.StaticSecrets, seed, change, before,
-            [new("AFTER_OK", "baseline", allowed, false, null),
-                new("AFTER_BAD", "baseline", "bad", false, absent ? null : SecretErrorCategory.Invalid)],
-            1000, false, applied, true);
+            After: [new(Key: "AFTER_OK", BaselineValue: "baseline", Value: allowed, Update: false, null),
+                new(Key: "AFTER_BAD", BaselineValue: "baseline", Value: "bad", Update: false, absent ? null : SecretErrorCategory.Invalid)],
+            1000, AllKinds: false, ExpectedApplied: applied, Entitled: true);
     }
     private static ValidationPoliciesEffects.RuleInput Rule(string regex) =>
-        new(null, null, true, null, new(null, null, regex, null, null, null, null), null, null,
-            true, true, false, false, false, false);
+        new(Name: null, Description: null, IsActive: true, null, ValueConstraints: new(MinimumLength: null, MaximumLength: null, RegexPattern: regex, RequiredPrefix: null, RequiredSuffix: null, UniqueAcrossLastVersions: null, UniqueWithinScope: null), PasswordConstraints: null, Providers: null,
+            SupplyEnvironment: true, SupplySecretPath: true, ClearDescription: false, ClearEnvironment: false, ClearKeyConstraints: false, ClearValueConstraints: false);
     private static async Task<NativeCaseResult> RunAsync(NativeEnvironment env, NativeCaseDefinition d)
     {
         var registry = new NativeCaseRegistry();
@@ -899,7 +899,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             d.Key.Case == @case && (variant is null || d.Key.Variant == variant));
     private static async Task<NativeCaseDefinition[]> DefinitionsAsync()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         string[] methods = [.. OrganizationMethods, .. ImportMethods, .. PolicyMethods, "ObserveImportEffectsAsync"];
@@ -907,7 +907,14 @@ public sealed class InfisicalImportPolicyFamilyTests
             .Where(o => methods.Any(m => o.GetProperty("id").GetString() == "i.runtime.InfisicalClient." + m))
             .SelectMany(o => o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                    new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
+                    new()
+                    {
+                        Provider = "Infisical",
+                        Operation = o.GetProperty("id").GetString()!,
+                        Variant = v.GetString()!,
+                        Scope = "local",
+                        Case = c.GetString()!
+                    },
                     o.GetProperty("member").GetString()!)))).ToArray();
     }
 
@@ -1617,10 +1624,10 @@ public sealed class InfisicalImportPolicyFamilyTests
                             {
                                 ["environment"] = sourceEnvironment,
                                 ["secretPath"] = sourcePath,
-                                ["secrets"] = Rows(Text(source, "projectId"), sourceEnvironment, sourcePath)
+                                ["secrets"] = Rows(selectedProject: Text(source, "projectId"), selectedEnvironment: sourceEnvironment, selectedPath: sourcePath)
                             });
                         }
-                    return (200, new JsonObject { ["secrets"] = Rows(project, environment, folder), ["imports"] = groups });
+                    return (200, new JsonObject { ["secrets"] = Rows(selectedProject: project, selectedEnvironment: environment, selectedPath: folder), ["imports"] = groups });
                 }
                 if (secrets.TryGetValue((project, environment, folder, key), out var value))
                     return (200, Response("secret", Secret((project, environment, folder, key), value)));
@@ -1662,7 +1669,7 @@ public sealed class InfisicalImportPolicyFamilyTests
                     r["isActive"]?.GetValue<bool>() != false))
                 {
                     string? regex = rule["valueConstraints"]?["regexPattern"]?.GetValue<string>();
-                    if (regex is not null && !Regex.IsMatch(material, regex)) return (400, new());
+                    if (regex is not null && !Regex.IsMatch(input: material, pattern: regex)) return (400, new());
                 }
             var coordinate = (Text(b, "projectId"), Text(b, "environment"), selectedFolder, key);
             int version = secrets.TryGetValue(coordinate, out var old) ? old.Version + 1 : 1;

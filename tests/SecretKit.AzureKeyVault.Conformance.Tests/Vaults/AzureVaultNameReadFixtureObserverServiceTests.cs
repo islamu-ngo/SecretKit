@@ -254,26 +254,26 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 var transport = new HttpClientTransport(client);
                 return role == "read-name-metadata-arm" ? new NameMetadataTrace(transport, this) : transport;
             }
-            provisioner = new(Native.Journal, new(Subscription, "fixture-group", "eastus", Tenant, true, true), Native.Baseline,
-                new("setup-arm", new Credential("setup-arm"), Transport("setup-arm")),
-                new("setup-secret", new Credential("setup-secret"), Transport("setup-secret")),
-                new("read-arm", new Credential("read-arm"), Transport("read-arm")),
-                new("read-secret", new Credential("read-secret"), Transport("read-secret")),
+            provisioner = new(Native.Journal, new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Native.Baseline,
+                setupArm: new("setup-arm", new Credential("setup-arm"), Transport("setup-arm")),
+                setupSecret: new("setup-secret", new Credential("setup-secret"), Transport("setup-secret")),
+                readArm: new("read-arm", new Credential("read-arm"), Transport("read-arm")),
+                readSecret: new("read-secret", new Credential("read-secret"), Transport("read-secret")),
                 new(65536, TimeSpan.FromSeconds(20)));
             metadataTransport = Transport("read-name-metadata-arm");
             selectedTransport = Transport("selected-arm");
             Source = Reopen(time);
             Observer = ObserverFor(Source);
         }
-        internal ReadSource Reopen(TimeProvider? time = null) => new(Origin, Owner, "name-read-source", capability,
-            new(Subscription, "fixture-group", "eastus", Tenant, true, true), provisioner,
-            new("name-metadata", new NameReadCredential(this, true), metadataTransport), selectedTransport,
-            new(2, 32, 65536, 8192, TimeSpan.FromSeconds(20)),
-            new(65536, 65536, TimeSpan.FromSeconds(20)), time);
+        internal ReadSource Reopen(TimeProvider? time = null) => new(Origin, Owner, observerIdentity: "name-read-source", capability,
+            new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), provisioner,
+            new("name-metadata", new NameReadCredential(this, observer: true), metadataTransport), selectedTransport,
+            new(MaximumPages: 2, MaximumItems: 32, MaximumResponseBytes: 65536, MaximumRowBytes: 8192, TimeSpan.FromSeconds(20)),
+            new(MaximumRequestBytes: 65536, MaximumBodyBytes: 65536, TimeSpan.FromSeconds(20)), time);
         internal OwnedManagementObserver ObserverFor(ReadSource source) =>
             new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(source.DispatchAsync));
         internal Effects.Prepare PrepareRequest() => new(Native.Selector, Subscription, "fixture-group",
-            Native.Baseline, [new(Tenant, Principal, [SecretPermission.Get], null)], Guid.Empty);
+            Native.Baseline, [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null)], Guid.Empty);
         internal async Task<Effects.Lease> PrepareAndArm()
         {
             var lease = await Observer.PostAsync<Effects.Prepare, Effects.Lease>("vault/prepare", PrepareRequest(), default);
@@ -291,7 +291,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 new(lease.Facts.LeaseId, lease.Facts.Nonce, "baseline-before-dispatch", subscription!.SubscriptionId), default);
         internal Task<SecretOutcome<VaultNameAvailability>> Start(Effects.Lease lease) =>
             Source.RunCheckNameAvailabilityAsync(Native.Selector,
-                new VaultAdministration(new NameReadCredential(this, false), new NameReadSdk(Source.SelectedTransport, this)),
+                new VaultAdministration(new NameReadCredential(this, observer: false), new NameReadSdk(Source.SelectedTransport, this)),
                 new(Subscription), lease.VaultName, default).AsTask();
         internal ValueTask<RoleFixtureRelease.Measurement> Release() =>
             Observer.PostAsync<FixtureSelector, RoleFixtureRelease.Measurement>("vault/release", Native.Selector, default);
@@ -310,15 +310,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new Effects.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-arm"), Arm("denied-arm"), Arm("observer-arm")),
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-arm"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
                         Subscription, "fixture-group", Native.Baseline, PrepareRequest().IntendedPolicies,
-                        Guid.Empty, 2, 32, TimeSpan.FromSeconds(20))
+                        Guid.Empty, MaximumPages: 2, MaximumItems: 32, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = Effects.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, "selector.exact",
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = "selector.exact",
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             Effects.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
@@ -385,7 +391,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var response = new HttpResponseMessage((HttpStatusCode)status)
             { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            response.Headers.Add("x-ms-request-id", "controlled-name-read");
+            response.Headers.Add(name: "x-ms-request-id", value: "controlled-name-read");
             return response;
         }
         public async ValueTask DisposeAsync()

@@ -153,7 +153,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(() => f.Native.Journal.SettleDispatch(Owner, f.Native.Selector, row.Id, row.ActiveDispatch))
             .Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.CompleteStatusVaultDeleteCancellationRead(Owner, f.Native.Selector,
-            lease.Facts.LeaseId, row.ActiveDispatch, new Service.StatusVaultDeleteCancellationSettlement(f.Source, row.ActiveDispatch)))
+            lease.Facts.LeaseId, dispatch: row.ActiveDispatch, new Service.StatusVaultDeleteCancellationSettlement(f.Source, row.ActiveDispatch)))
             .Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().Resources.Single(r => r.Id == row.Id).ActiveDispatch).IsEqualTo(row.ActiveDispatch);
         await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);

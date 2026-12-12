@@ -376,7 +376,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal FileStream? JournalLock;
         internal bool Prejournaled = true;
         internal readonly TaskCompletionSource Entered = Signal(), Resume = Signal();
-        private static VaultFixtureProvisioner.HostScope Host => new(Subscription, "fixture-group", "eastus", Tenant, true, true);
+        private static VaultFixtureProvisioner.HostScope Host => new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true);
 
         internal OriginalVaultDeleteFixture(string boundary = "selected-contract", TimeProvider? time = null)
         {
@@ -389,14 +389,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             setupTransport = Transport("setup-arm");
             parentTransport = Transport("read-arm");
             Parent = VaultFixtureProvisioner.ForDeleteVault(Native.Journal, Host, Native.Baseline,
-                new("delete-admin", new DeleteCredential(this, "setup-arm"), setupTransport),
-                new("delete-parent", new DeleteCredential(this, "read-arm"), parentTransport),
+                setupArm: new("delete-admin", new DeleteCredential(this, "setup-arm"), setupTransport),
+                readArm: new("delete-parent", new DeleteCredential(this, "read-arm"), parentTransport),
                 new(65536, TimeSpan.FromSeconds(20)), time);
-            Source = new(Origin, Owner, "original-delete-source", capability, Host,
+            Source = new(Origin, Owner, observerIdentity: "original-delete-source", capability, Host,
                 new DeleteService.DeleteVaultSource(Parent,
                     new("delete-status", new DeleteCredential(this, "status-arm"), Transport("status-arm")),
-                    Transport("selected-arm"), new(65536, 8192, 512, TimeSpan.FromSeconds(20))),
-                new(65536, 65536, TimeSpan.FromSeconds(20)), time);
+                    Transport("selected-arm"), new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20))),
+                new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time);
             Observer = ObserverFor(Source);
             Tap = new(Source);
         }
@@ -408,11 +408,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         }
         internal OwnedManagementObserver ObserverFor(DeleteService source) =>
             new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(source.DispatchAsync));
-        internal DeleteService CleanupSource() => DeleteService.ForDeleteVaultCleanup(Origin, Owner, "delete-cleanup",
+        internal DeleteService CleanupSource() => DeleteService.ForDeleteVaultCleanup(Origin, Owner, observerIdentity: "delete-cleanup",
             capability, Host, VaultFixtureProvisioner.ForCleanup(Native.Journal, Host,
-                new("delete-admin", new DeleteCredential(this, "setup-arm"), setupTransport),
-                new("delete-parent", new DeleteCredential(this, "read-arm"), parentTransport),
-                new(65536, TimeSpan.FromSeconds(20))), new(65536, 65536, TimeSpan.FromSeconds(20)));
+                setupArm: new("delete-admin", new DeleteCredential(this, "setup-arm"), setupTransport),
+                readArm: new("delete-parent", new DeleteCredential(this, "read-arm"), parentTransport),
+                new(65536, TimeSpan.FromSeconds(20))), new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)));
         internal async Task<V.Lease> PrepareAndBaseline()
         {
             var lease = await Observer.PostAsync<V.Prepare, V.Lease>("vault/prepare",
@@ -449,16 +449,22 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new V.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-original"), Arm("denied-arm"), Arm("observer-arm")),
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-original"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
                         Subscription, "fixture-group", Native.Baseline,
-                        [new(Tenant, Principal, [SecretPermission.Get], null)], Guid.Empty,
-                        2, 32, TimeSpan.FromSeconds(20))
+                        [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null)], Guid.Empty,
+                        MaximumPages: 2, MaximumItems: 32, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = V.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             V.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
@@ -496,7 +502,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             string channel = role == "read-arm" && path.Contains("/deletedVaults/", StringComparison.Ordinal)
                 ? "deleted-arm" : role;
             if (role == "read-arm") ParentReads++;
-            await Block(channel, "transport");
+            await Block(channel, stage: "transport");
             if (role == "selected-arm")
             {
                 if (request.Method == HttpMethod.Get) SelectedGets++;
@@ -515,8 +521,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 {
                     string target = (Fault == "foreign-target" ? "https://foreign.invalid" : "https://management.azure.com") +
                         StatusPath + "?api-version=2026-02-01";
-                    reply.Headers.Add("Azure-AsyncOperation", target);
-                    reply.Headers.Add("Location", target);
+                    reply.Headers.Add(name: "Azure-AsyncOperation", value: target);
+                    reply.Headers.Add(name: "Location", value: target);
                 }
                 return await Body(reply, channel);
             }
@@ -632,7 +638,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
             {
                 fixture.requests.TryGetValue(role, out var request);
-                await fixture.Block(fixture.Channel(role, request), "credential");
+                await fixture.Block(channel: fixture.Channel(role, request), stage: "credential");
                 cancellationToken.ThrowIfCancellationRequested();
                 return new(role, DateTimeOffset.MaxValue);
             }
@@ -658,7 +664,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (role == "selected-arm" && fixture.LockJournalOnFinalization)
                     message.Response = new DeleteFinalizationResponse(message.Response, fixture);
                 if (message.Request.Headers.Contains("Authorization"))
-                    await fixture.Block(fixture.Channel(role, message.Request), "sdk");
+                    await fixture.Block(channel: fixture.Channel(role, message.Request), stage: "sdk");
             }
         }
         private sealed class DeleteFinalizationResponse(Response original, OriginalVaultDeleteFixture fixture) : Response
@@ -717,7 +723,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
-                await fixture.Block(channel, "body");
+                await fixture.Block(channel, stage: "body");
                 return await base.ReadAsync(buffer, cancellationToken);
             }
         }

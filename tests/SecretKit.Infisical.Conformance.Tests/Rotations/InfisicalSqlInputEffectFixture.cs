@@ -14,7 +14,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // administrative sessions, and issued principals have separate lifetimes.
 internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisicalDynamicBackendObserver
 {
-    internal static readonly DateTimeOffset Epoch = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    internal static readonly DateTimeOffset Epoch = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     internal const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     internal const string ProjectId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
@@ -70,13 +70,13 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
     {
         Engine = engine;
         this.mode = mode;
-        Baseline = new(engine, "baseline.invalid", 5432, "baseline-db", "baseline-admin",
-            "baseline-admin-secret", "create-baseline", "revoke-baseline", "renew-baseline",
-            "owned-baseline-ca", false, "baseline-gateway", "baseline-pool");
-        Selected = new(engine, "selected.invalid", 6543, "selected-db", "selected-admin",
-            "selected-admin-secret", "create-selected", "revoke-selected", "renew-selected",
-            "owned-selected-ca", true, "selected-gateway", "selected-pool",
-            new(24, 1, 1, 1, 1, "!"), new(32, 8, 8, 8, 8, "!"));
+        Baseline = new(engine, "baseline.invalid", 5432, Database: "baseline-db", Username: "baseline-admin",
+            Password: "baseline-admin-secret", CreationStatement: "create-baseline", RevocationStatement: "revoke-baseline", RenewalStatement: "renew-baseline",
+            Ca: "owned-baseline-ca", SslEnabled: false, GatewayId: "baseline-gateway", GatewayPoolId: "baseline-pool");
+        Selected = new(engine, "selected.invalid", 6543, Database: "selected-db", Username: "selected-admin",
+            Password: "selected-admin-secret", CreationStatement: "create-selected", RevocationStatement: "revoke-selected", RenewalStatement: "renew-selected",
+            Ca: "owned-selected-ca", SslEnabled: true, GatewayId: "selected-gateway", GatewayPoolId: "selected-pool",
+            PasswordRequirements: new(Length: 24, Lowercase: 1, Uppercase: 1, Digits: 1, Symbols: 1, "!"), BaselinePasswordRequirements: new(Length: 32, Lowercase: 8, Uppercase: 8, Digits: 8, Symbols: 8, "!"));
         listener.Start();
         Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         Source = new(this);
@@ -86,9 +86,9 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
     internal JsonObject Input(bool witness = true)
     {
         var input = JsonSerializer.SerializeToNode(new InfisicalDynamicClientEffects.DynamicInput(
-            new(ProjectId, "project-slug", "env", EnvironmentId, "/borrowed"),
-            Selected, 60, 300, 120, "owned-selected", [new("marker", "selected")],
-            ["select"], ["write"]), InfisicalSqlInputEffectTests.Options)!.AsObject();
+            new(ProjectId, ProjectSlug: "project-slug", Environment: "env", EnvironmentId, Parent: "/borrowed"),
+            Selected, DefaultSeconds: 60, MaximumSeconds: 300, TtlSeconds: 120, "owned-selected", [new(Key: "marker", Value: "selected")],
+            AllowedActions: ["select"], DeniedActions: ["write"]), InfisicalSqlInputEffectTests.Options)!.AsObject();
         if (witness) input["sqlInputWitness"] = new JsonObject
         {
             ["deploymentId"] = "controlled-sql",
@@ -165,7 +165,14 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             {
                 string rejectedName = method == "POST" ? Text(body, "name") :
                     Uri.UnescapeDataString(path.Split('/').Last());
-                Mutations.Add(new(++sequence, role, false, rejectedName, ""));
+                Mutations.Add(new()
+                {
+                    Sequence = ++sequence,
+                    Role = role,
+                    Applied = false,
+                    Name = rejectedName,
+                    Definition = ""
+                });
             }
             return (403, new { });
         }
@@ -178,14 +185,14 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             {
                 string id = Guid.NewGuid().ToString();
                 folders.Add(id, (Text(body, "name"), Text(body, "path").TrimEnd('/') + "/" + Text(body, "name")));
-                return (200, new { folder = Folder(id, "path") });
+                return (200, new { folder = Folder(id, pathField: "path") });
             }
             if (path == "/api/v2/folders")
-                return (200, new { folders = folders.Keys.Select(id => Folder(id, "relativePath")).ToArray() });
+                return (200, new { folders = folders.Keys.Select(id => Folder(id, pathField: "relativePath")).ToArray() });
             string selector = Uri.UnescapeDataString(path.Split('/').Last());
             string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
             if (found is null) return (404, new { });
-            object folder = method == "DELETE" ? Folder(found) : Folder(found, "path", includeScope: true);
+            object folder = method == "DELETE" ? Folder(found) : Folder(id: found, pathField: "path", includeScope: true);
             if (method == "DELETE")
             {
                 folders.Remove(found);
@@ -200,13 +207,27 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             string name = Text(body, "name");
             var inputs = body["provider"]!["inputs"]!.DeepClone().AsObject();
             if (!Capture(inputs, "save", Guid.Empty)) return (400, new { });
-            var definition = new Definition(Guid.NewGuid(), name,
-                folders.Single(f => f.Value.Path == Text(body, "path")).Key,
-                Text(body, "defaultTTL"), Text(body, "maxTTL"), inputs,
-                body["metadata"]?.DeepClone(), body["usernameTemplate"]?.DeepClone());
+            var definition = new Definition
+            {
+                Id = Guid.NewGuid(),
+                Name = name,
+                FolderId = folders.Single(f => f.Value.Path == Text(body, "path")).Key,
+                DefaultTtl = Text(body, "defaultTTL"),
+                MaximumTtl = Text(body, "maxTTL"),
+                Inputs = inputs,
+                Metadata = body["metadata"]?.DeepClone(),
+                UsernameTemplate = body["usernameTemplate"]?.DeepClone()
+            };
             definition = definition with { CommitSequence = sequence + 1 };
             definitions.Add(name, definition);
-            Mutations.Add(new(++sequence, role, true, name, definition.Id.ToString()));
+            Mutations.Add(new()
+            {
+                Sequence = ++sequence,
+                Role = role,
+                Applied = true,
+                Name = name,
+                Definition = definition.Id.ToString()
+            });
             return (200, new { dynamicSecret = Projection(definition) });
         }
         if (path == "/api/v1/dynamic-secrets/leases")
@@ -217,10 +238,19 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             string password = mode != "password-policy-ignored" &&
                 definition.Inputs["passwordRequirements"] is JsonObject requirements ?
                 "aA1!" + new string('a', requirements["length"]!.GetValue<int>() - 4) : "issued-" + id.ToString("N");
-            var issued = new Issued(id, definition.Id, "owned-" + id.ToString("N"),
-                password, Engine, Text(definition.Inputs, "host"),
-                definition.Inputs["port"]!.GetValue<int>(), Text(definition.Inputs, "database"),
-                Epoch.AddSeconds(121), Text(definition.Inputs, "creationStatement"));
+            var issued = new Issued
+            {
+                Id = id,
+                Definition = definition.Id,
+                User = "owned-" + id.ToString("N"),
+                Password = password,
+                Engine = Engine,
+                Host = Text(definition.Inputs, "host"),
+                Port = definition.Inputs["port"]!.GetValue<int>(),
+                Database = Text(definition.Inputs, "database"),
+                Expires = Epoch.AddSeconds(121),
+                CreationStatement = Text(definition.Inputs, "creationStatement")
+            };
             leases.Add(id, issued);
             principals.Add(issued.User, issued);
             Issuances.Add(issued);
@@ -303,8 +333,22 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
                 };
                 definitions[selectedName] = selected;
             }
-            Mutations.Add(new(++sequence, role, true, selected.Name, selected.Id.ToString()));
-            if (mode == "replay") Mutations.Add(new(++sequence, role, true, selected.Name, selected.Id.ToString()));
+            Mutations.Add(new()
+            {
+                Sequence = ++sequence,
+                Role = role,
+                Applied = true,
+                Name = selected.Name,
+                Definition = selected.Id.ToString()
+            });
+            if (mode == "replay") Mutations.Add(new()
+            {
+                Sequence = ++sequence,
+                Role = role,
+                Applied = true,
+                Name = selected.Name,
+                Definition = selected.Id.ToString()
+            });
         }
         if (method == "DELETE") definitions.Remove(selectedName);
         return (200, new { dynamicSecret = Projection(selected) });
@@ -319,14 +363,24 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
         bool accepted = target is not null && Text(inputs, "username") == target.Username &&
             Text(inputs, "password") == target.Password && Text(inputs, "database") == target.Database &&
             inputs["port"]!.GetValue<int>() == target.Port &&
-            (Text(inputs, "ca") == "" || TrustAccepted(host, Text(inputs, "ca"))) &&
-            RouteAccepted(host, Text(inputs, "gatewayId"), Text(inputs, "gatewayPoolId"));
+            (Text(inputs, "ca") == "" || TrustAccepted(host, chain: Text(inputs, "ca"))) &&
+            RouteAccepted(host, gateway: Text(inputs, "gatewayId"), pool: Text(inputs, "gatewayPoolId"));
         string admin = mode == "admin-path-wrong" ? Baseline.Username : Text(inputs, "username");
-        Sessions.Add(new(++sequence, phase, definition, host, admin,
-            Text(inputs, "ca"), Text(inputs, "gatewayId"), Text(inputs, "gatewayPoolId"),
-            Engine == NativeSqlEngine.SqlServer && inputs["sslEnabled"]?.GetValue<bool>() == true,
-            accepted, Text(inputs, phase == "issue" ? "creationStatement" :
-                phase == "revoke" ? "revocationStatement" : "renewStatement")));
+        Sessions.Add(new()
+        {
+            Sequence = ++sequence,
+            Phase = phase,
+            Definition = definition,
+            Host = host,
+            Admin = admin,
+            Ca = Text(inputs, "ca"),
+            Gateway = Text(inputs, "gatewayId"),
+            Pool = Text(inputs, "gatewayPoolId"),
+            MssqlEncryption = Engine == NativeSqlEngine.SqlServer && inputs["sslEnabled"]?.GetValue<bool>() == true,
+            Accepted = accepted,
+            Statement = Text(inputs, phase == "issue" ? "creationStatement" :
+            phase == "revoke" ? "revocationStatement" : "renewStatement")
+        });
         return accepted;
     }
 
@@ -390,7 +444,7 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             bool accepted = MatchPrincipalLocked(username, password, coordinate, out var principal);
             return ValueTask.FromResult(new DynamicBackendFacts(coordinate,
                 accepted ? BackendAuthentication.Accepted : BackendAuthentication.Rejected,
-                accepted ? ["select"] : [], accepted ? ["write"] : [], accepted ? principal!.Expires : null));
+                AllowedActions: accepted ? ["select"] : [], DeniedActions: accepted ? ["write"] : [], accepted ? principal!.Expires : null));
         }
     }
 
@@ -408,9 +462,9 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             try
             {
                 bool userMatches = username.UseUtf8(expectedUser, static (actual, expected) =>
-                    actual.Length == expected.Length && CryptographicOperations.FixedTimeEquals(actual, expected));
+                    actual.Length == expected.Length && CryptographicOperations.FixedTimeEquals(left: actual, right: expected));
                 bool passwordMatches = password.UseUtf8(expectedPassword, static (actual, expected) =>
-                    actual.Length == expected.Length && CryptographicOperations.FixedTimeEquals(actual, expected));
+                    actual.Length == expected.Length && CryptographicOperations.FixedTimeEquals(left: actual, right: expected));
                 if (userMatches && passwordMatches)
                 {
                     matched = candidate;
@@ -480,17 +534,55 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
         shutdown.Dispose();
     }
 
-    private sealed record Definition(Guid Id, string Name, string FolderId, string DefaultTtl,
-        string MaximumTtl, JsonObject Inputs, JsonNode? Metadata, JsonNode? UsernameTemplate, long CommitSequence = 0);
-    internal sealed record Issued(Guid Id, Guid Definition, string User, string Password, NativeSqlEngine Engine,
-        string Host, int Port, string Database, DateTimeOffset Expires, string CreationStatement)
+    private sealed record Definition
     {
+        public required Guid Id { get; init; }
+        public required string Name { get; init; }
+        public required string FolderId { get; init; }
+        public required string DefaultTtl { get; init; }
+        public required string MaximumTtl { get; init; }
+        public required JsonObject Inputs { get; init; }
+        public required JsonNode? Metadata { get; init; }
+        public required JsonNode? UsernameTemplate { get; init; }
+        public long CommitSequence { get; init; }
+    }
+    internal sealed record Issued
+    {
+        public required Guid Id { get; init; }
+        public required Guid Definition { get; init; }
+        public required string User { get; init; }
+        public required string Password { get; init; }
+        public required NativeSqlEngine Engine { get; init; }
+        public required string Host { get; init; }
+        public required int Port { get; init; }
+        public required string Database { get; init; }
+        public required DateTimeOffset Expires { get; init; }
+        public required string CreationStatement { get; init; }
+
         public override string ToString() => "[Issued]";
     }
-    internal sealed record Session(long Sequence, string Phase, Guid Definition, string Host, string Admin,
-        string Ca, string Gateway, string Pool, bool MssqlEncryption, bool Accepted, string Statement)
+    internal sealed record Session
     {
+        public required long Sequence { get; init; }
+        public required string Phase { get; init; }
+        public required Guid Definition { get; init; }
+        public required string Host { get; init; }
+        public required string Admin { get; init; }
+        public required string Ca { get; init; }
+        public required string Gateway { get; init; }
+        public required string Pool { get; init; }
+        public required bool MssqlEncryption { get; init; }
+        public required bool Accepted { get; init; }
+        public required string Statement { get; init; }
+
         public override string ToString() => "[Session]";
     }
-    internal sealed record Mutation(long Sequence, string Role, bool Applied, string Name, string Definition);
+    internal sealed record Mutation
+    {
+        public required long Sequence { get; init; }
+        public required string Role { get; init; }
+        public required bool Applied { get; init; }
+        public required string Name { get; init; }
+        public required string Definition { get; init; }
+    }
 }

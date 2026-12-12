@@ -13,7 +13,7 @@ public sealed class InfisicalGatewayPermissionGateTests
         from boundary in GatewayPermissionContract.Boundaries
         select (pair.Key, variant, boundary);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
             binding.Member : InfisicalProjectFamilies.Bindings[operation].Member);
     internal static GatewayPermissionAction Action(string variant) => Enum.GetValues<GatewayPermissionAction>().Single(a => GatewayPermissionContract.Variant(a) == variant);
     internal static IEnumerable<(string Operation, string Variant, string Boundary)> SupportedCases() => Cases().Where(c => GatewayPermissionContract.Gate(GatewayPermissionScope.Organization, Action(c.Variant)) is null);
@@ -31,7 +31,14 @@ public sealed class InfisicalGatewayPermissionGateTests
     public async Task ConfiguredGenericResolverKeepsEveryActionEvenWhenGated(string operation, string variant, string boundary)
     {
         await using var provider = new InfisicalGatewayPermissionFixture(); using var env = provider.Environment(operation, Action(variant));
-        var definition = new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", boundary), InfisicalGovernanceFamilies.Bindings[Execute].Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        }, InfisicalGovernanceFamilies.Bindings[Execute].Member);
         await Assert.That(GatewayPermissionContract.Resolve(definition, env)?.Key.Variant).IsEqualTo(variant);
     }
     public static IEnumerable<(string Operation, string Variant, string Boundary)> MissingCases() => Cases().Except(SupportedCases());
@@ -51,7 +58,7 @@ public sealed class InfisicalGatewayPermissionGateTests
     [MethodDataSource(nameof(Cases))]
     public async Task SourceAbsentGateRemainsFailClosed(string operation, string variant, string boundary)
     {
-        await using var provider = new InfisicalGatewayPermissionFixture(); using var env = provider.Environment(operation, Action(variant), false);
+        await using var provider = new InfisicalGatewayPermissionFixture(); using var env = provider.Environment(operation, Action(variant), configured: false);
         var definition = Definition(operation, variant, boundary); var registry = new NativeCaseRegistry();
         if (InfisicalPermissionFamilies.Owns(operation)) InfisicalPermissionFamilies.Register(registry, env, [definition]);
         else InfisicalProjectFamilies.Register(registry, env, [definition]);
@@ -65,8 +72,15 @@ public sealed class InfisicalGatewayPermissionGateTests
     [MethodDataSource(nameof(GenericCases))]
     public async Task SourceAbsentGenericNeverSelectsOrCertifiesRoleCrud(string operation, string boundary, int action)
     {
-        await using var provider = new InfisicalGatewayPermissionFixture(); using var env = provider.Environment(operation, (GatewayPermissionAction)action, false);
-        var definition = new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", boundary),
+        await using var provider = new InfisicalGatewayPermissionFixture(); using var env = provider.Environment(operation, (GatewayPermissionAction)action, configured: false);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[Execute].Member);
         await Assert.That(ManagementClientEffects.Resolve(definition, env)?.Key.Variant == GatewayPermissionContract.Variant((GatewayPermissionAction)action)).IsFalse();
         var registry = new NativeCaseRegistry(); InfisicalGovernanceFamilies.Register(registry, env, [definition]);

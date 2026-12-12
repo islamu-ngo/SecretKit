@@ -154,7 +154,9 @@ internal static class NativeBulkEffects
         new(item.Key, material, item.NewName, item.Comment,
             item.Metadata?.Select(m => new InfisicalSecretMetadata(m.Key, m.Value, m.Encrypted)).ToArray(),
             item.TagIds, item.SelectedFolder ? folder : null, item.SkipMultilineEncoding,
-            item.ReminderNote, item.ReminderRepeatDays, item.ClearReminderNote, item.ClearReminderRepeatDays,
+            item.ReminderNote, item.ReminderRepeatDays,
+            (item.ClearReminderNote ? InfisicalReminderClearFields.Note : 0) |
+            (item.ClearReminderRepeatDays ? InfisicalReminderClearFields.RepeatDays : 0),
             item.CreationMetadata, item.Type);
 
     private static bool StateMatchesIntent(string operation, BulkInput input)

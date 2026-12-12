@@ -282,7 +282,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         f.Native.Journal.Close(Owner, f.Native.Selector);
         bool created = false;
         var completion = f.Native.Journal.RegisterPurgeDeletedVaultTermination(Owner, f.Native.Selector,
-            lease.Facts.LeaseId, row.ActiveDispatch, () =>
+            lease.Facts.LeaseId, dispatch: row.ActiveDispatch, () =>
             {
                 created = true;
                 return new PurgeService.PurgeDeletedVaultTermination(f.Source, row.ActiveDispatch);
@@ -399,7 +399,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal bool Prejournaled = true, LockOnFinalization, IndependentFinalResponse, DisposeReplacedResponse;
         internal FileStream? JournalLock;
         internal readonly TaskCompletionSource Entered = Signal(), Resume = Signal();
-        private static VaultFixtureProvisioner.HostScope Host => new(Subscription, "fixture-group", "eastus", Tenant, true, true);
+        private static VaultFixtureProvisioner.HostScope Host => new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true);
         private string DeletedId =>
             $"/subscriptions/{Subscription:D}/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/{Native.Wire.VaultName}";
 
@@ -414,14 +414,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             setupTransport = Transport("setup-arm");
             parentTransport = Transport("read-arm");
             Parent = VaultFixtureProvisioner.ForPurgeDeletedVault(Native.Journal, Host, Native.Baseline,
-                new("purge-admin", new PurgeCredential(this, "setup-arm"), setupTransport),
-                new("purge-parent", new PurgeCredential(this, "read-arm"), parentTransport),
+                setupArm: new("purge-admin", new PurgeCredential(this, "setup-arm"), setupTransport),
+                readArm: new("purge-parent", new PurgeCredential(this, "read-arm"), parentTransport),
                 new(65536, TimeSpan.FromSeconds(20)), time);
-            Source = new(Origin, Owner, "original-purge-source", capability, Host,
+            Source = new(Origin, Owner, observerIdentity: "original-purge-source", capability, Host,
                 new PurgeService.PurgeDeletedVaultSource(Parent,
                     new("purge-status", new PurgeCredential(this, "status-arm"), Transport("status-arm")),
-                    Transport("selected-arm"), new(65536, 8192, 512, TimeSpan.FromSeconds(20))),
-                new(65536, 65536, TimeSpan.FromSeconds(20)), time);
+                    Transport("selected-arm"), new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20))),
+                new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time);
             Observer = ObserverFor(Source);
             Tap = new(Source);
         }
@@ -433,11 +433,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         }
         internal OwnedManagementObserver ObserverFor(PurgeService source) =>
             new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(source.DispatchAsync));
-        internal PurgeService CleanupSource() => PurgeService.ForPurgeDeletedVaultCleanup(Origin, Owner, "purge-cleanup",
+        internal PurgeService CleanupSource() => PurgeService.ForPurgeDeletedVaultCleanup(Origin, Owner, observerIdentity: "purge-cleanup",
             capability, Host, VaultFixtureProvisioner.ForCleanup(Native.Journal, Host,
-                new("purge-admin", new PurgeCredential(this, "setup-arm"), setupTransport),
-                new("purge-parent", new PurgeCredential(this, "read-arm"), parentTransport),
-                new(65536, TimeSpan.FromSeconds(20))), new(65536, 65536, TimeSpan.FromSeconds(20)));
+                setupArm: new("purge-admin", new PurgeCredential(this, "setup-arm"), setupTransport),
+                readArm: new("purge-parent", new PurgeCredential(this, "read-arm"), parentTransport),
+                new(65536, TimeSpan.FromSeconds(20))), new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)));
         internal async Task<V.Lease> PrepareAndBaseline()
         {
             var lease = await Observer.PostAsync<V.Prepare, V.Lease>("vault/prepare",
@@ -451,7 +451,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var client = new VaultAdministration(new PurgeCredential(this, denied ? "denied-arm" : "selected-original"),
                 new PurgeSdk(Source.SelectedTransport, this, "selected-original"));
-            var scope = new DeletedVaultScope(new(Subscription), "eastus", lease.VaultName);
+            var scope = new DeletedVaultScope(new(Subscription), location: "eastus", lease.VaultName);
             return Tap.RunPurgeDeletedVaultAsync(Native.Selector, client, scope,
                 client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault), default).AsTask();
         }
@@ -474,16 +474,22 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new V.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-original"), Arm("denied-arm"), Arm("observer-arm")),
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-original"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
                         Subscription, "fixture-group", Native.Baseline,
-                        [new(Tenant, Principal, [SecretPermission.Get], null)], Guid.Empty,
-                        2, 32, TimeSpan.FromSeconds(20))
+                        [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null)], Guid.Empty,
+                        MaximumPages: 2, MaximumItems: 32, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = V.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             V.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
@@ -536,11 +542,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 SelectedGets++;
                 channel = SelectedGets == 1 ? "selected-poll" : "selected-final";
                 if (path != StatusPath || SelectedGets > 2) throw new InvalidOperationException("unexpected-purge-check");
-                await Block(channel, "transport");
+                await Block(channel, stage: "transport");
                 if (SelectedGets == 2 && Fault == "final-lost") throw new IOException("controlled-final-get-loss");
                 return await Body(StatusReply(SelectedGets == 1 ? "poll" : "final"), channel);
             }
-            await Block(channel, "transport");
+            await Block(channel, stage: "transport");
             if (role == "selected-arm")
             {
                 if (request.Method != HttpMethod.Post || path != DeletedId + "/purge")
@@ -558,8 +564,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 {
                     string target = (Fault == "foreign-target" ? "https://foreign.invalid" : "https://management.azure.com") +
                         StatusPath + "?api-version=2026-02-01";
-                    response.Headers.Add("Azure-AsyncOperation", target);
-                    response.Headers.Add("Location", target);
+                    response.Headers.Add(name: "Azure-AsyncOperation", value: target);
+                    response.Headers.Add(name: "Location", value: target);
                 }
                 return await Body(response, channel);
             }
@@ -687,7 +693,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
             {
                 fixture.requests.TryGetValue(role, out var request);
-                await fixture.Block(fixture.Channel(role, request), "credential");
+                await fixture.Block(channel: fixture.Channel(role, request), stage: "credential");
                 cancellationToken.ThrowIfCancellationRequested();
                 return new(role, DateTimeOffset.MaxValue);
             }
@@ -718,14 +724,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 }
                 if (role == "selected-arm" && message.Request.Method == RequestMethod.Post && fixture.LockOnFinalization)
                     message.Response = new PurgeFinalizeResponse(message.Response, fixture);
-                if (message.Request.Headers.Contains("Authorization")) await fixture.Block(channel, "sdk");
+                if (message.Request.Headers.Contains("Authorization")) await fixture.Block(channel, stage: "sdk");
             }
         }
         private sealed class PurgeBody(byte[] bytes, OriginalVaultPurgeFixture fixture, string channel) : MemoryStream(bytes)
         {
             public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
-                await fixture.Block(channel, "body");
+                await fixture.Block(channel, stage: "body");
                 return await base.ReadAsync(buffer, cancellationToken);
             }
         }

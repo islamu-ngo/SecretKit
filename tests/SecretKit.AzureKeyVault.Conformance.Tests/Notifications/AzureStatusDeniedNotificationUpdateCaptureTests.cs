@@ -8,7 +8,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusDeniedNotificationUpdateRawFactsCannotEnrollQualifiedProofs()
     {
-        using var f = new Fixture("UpdateNotification", boundary: "denied-authority", statusDeniedNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "denied-authority", statusDeniedNotificationUpdate: true);
         f.Backend.StatusStatus = 403;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
         Task? start = null, check = null;
@@ -28,7 +28,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusDeniedNotificationUpdateBindsFirstActualScopeWithoutAllowingLaterSubstitution()
     {
-        using var f = new Fixture("UpdateNotification", boundary: "denied-authority", statusDeniedNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "denied-authority", statusDeniedNotificationUpdate: true);
         var planned = (NotificationScope)f.Scope;
         var actual = new NotificationScope(planned.Vault, planned.SubscriptionName);
         var receipt = f.Client.PrepareReceipt(actual, ManagementMutation.UpdateNotification);
@@ -56,7 +56,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(403)]
     public async Task StatusDeniedNotificationUpdateOwnsActualStartAndDeniedTasks(int status)
     {
-        using var f = new Fixture("UpdateNotification", boundary: "denied-authority", statusDeniedNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "denied-authority", statusDeniedNotificationUpdate: true);
         f.Backend.StatusStatus = status;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
         Task? start = null, check = null;
@@ -92,7 +92,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusDeniedNotificationUpdateUnqualifiedWireCannotMintDenial(string fault)
     {
-        using var f = new Fixture("UpdateNotification", boundary: "denied-authority", statusDeniedNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "denied-authority", statusDeniedNotificationUpdate: true);
         Task? start = null, check = null;
         await f.Start(retained: task => start = task);
         f.Backend.StatusStatus = fault == "success" ? 200 : 403;
@@ -102,7 +102,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             "missing-message" => """{"error":{"code":"AuthorizationFailed"}}""",
             "duplicate" => """{"error":{"code":"AuthorizationFailed","message":"one","message":"two"}}""",
             "state-only" => """{"status":"Forbidden"}""",
-            "success" => f.Backend.StartBody.Replace("Updating", "Succeeded", StringComparison.Ordinal),
+            "success" => f.Backend.StartBody.Replace(oldValue: "Updating", newValue: "Succeeded", StringComparison.Ordinal),
             _ => "{"
         };
         if (fault == "lost") f.Backend.LoseStatus = true;

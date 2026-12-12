@@ -29,7 +29,7 @@ public sealed class InfisicalGatewayPermissionEffectTests
     public async Task ConfiguredActionEffectsRetainGenericFactoryLabel(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalGatewayPermissionFixture();
-        var result = await RunAsync(provider, operation, GatewayPermissionContract.Variant((GatewayPermissionAction)action), boundary, true);
+        var result = await RunAsync(provider, operation, variant: GatewayPermissionContract.Variant((GatewayPermissionAction)action), boundary, generic: true);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode); await Assert.That(result.Variant).IsEqualTo("factory." + operation); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, bool Generic)> Faults() =>
@@ -47,7 +47,7 @@ public sealed class InfisicalGatewayPermissionEffectTests
     public async Task ForgedOrIncompleteEvidenceCannotCertifyEffectsOrCleanup(string operation, string fault, bool generic)
     {
         await using var provider = new InfisicalGatewayPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.Gateway.create-gateways", "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: "permission.Gateway.create-gateways", boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Assert.That(provider.Closes).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change" or "borrowed-config-change" or "config-cleanup") await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete"); else await Clean(provider);
     }
@@ -62,7 +62,7 @@ public sealed class InfisicalGatewayPermissionEffectTests
     public async Task FullPersistedAwsConfigurationCannotBeReplacedByMetadataEcho(string operation, int action, string fault, bool generic)
     {
         await using var provider = new InfisicalGatewayPermissionFixture(fault, retainConfigId: false);
-        var result = await RunAsync(provider, operation, GatewayPermissionContract.Variant((GatewayPermissionAction)action), "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: GatewayPermissionContract.Variant((GatewayPermissionAction)action), boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, int Outcome)> Lost() =>
@@ -78,12 +78,12 @@ public sealed class InfisicalGatewayPermissionEffectTests
         try
         {
             var trial = await GatewayPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await GatewayPermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await GatewayPermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             var receipt = await GatewayPermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome); await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();
             await Assert.That(receipt.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await GatewayPermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+            if (outcome == 0) await GatewayPermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1); await Clean(provider);
@@ -93,7 +93,14 @@ public sealed class InfisicalGatewayPermissionEffectTests
         using var env = provider.Environment(operation, InfisicalGatewayPermissionGateTests.Action(variant));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var selected = InfisicalGatewayPermissionGateTests.Definition(operation, variant, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalGatewayPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalGatewayPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalGatewayPermissionGateTests.Execute].Member) : selected;
         if (generic) selected = GatewayPermissionContract.Resolve(definition, env) ?? throw new NativeCaseFailureException("missing-input");
         var registry = new NativeCaseRegistry(); registry.Add(new(definition, async (probe, token) =>

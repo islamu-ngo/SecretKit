@@ -27,7 +27,14 @@ public sealed class InfisicalGatewayPermissionOriginalTests
     public async Task OriginalGenericMustResolveConfiguredGatewayAction(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalGatewayPermissionFixture(); using var env = provider.Environment(operation, (GatewayPermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalGatewayPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalGatewayPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalGatewayPermissionGateTests.Execute].Member);
         await Assert.That(ManagementClientEffects.Resolve(definition, env)?.Key.Variant).IsEqualTo(GatewayPermissionContract.Variant((GatewayPermissionAction)action));
         var registry = new NativeCaseRegistry(); InfisicalGovernanceFamilies.Register(registry, env, [definition],
@@ -74,7 +81,7 @@ public sealed class InfisicalGatewayPermissionOriginalTests
     {
         await using var provider = new InfisicalGatewayPermissionFixture(fault, retainConfigId: false);
         using var env = provider.Environment(operation, (GatewayPermissionAction)action);
-        var definition = Definition(operation, GatewayPermissionContract.Variant((GatewayPermissionAction)action), "independent-effect", generic);
+        var definition = Definition(operation, variant: GatewayPermissionContract.Variant((GatewayPermissionAction)action), boundary: "independent-effect", generic);
         var registry = Register(provider, env, definition, generic);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
@@ -84,7 +91,14 @@ public sealed class InfisicalGatewayPermissionOriginalTests
     }
 
     private static NativeCaseDefinition Definition(string operation, string variant, string boundary, bool generic) =>
-        generic ? new(new("Infisical", InfisicalGatewayPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        generic ? new(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalGatewayPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalGatewayPermissionGateTests.Execute].Member) :
             InfisicalGatewayPermissionGateTests.Definition(operation, variant, boundary);
 

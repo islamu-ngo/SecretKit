@@ -147,10 +147,10 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             C.StatusDeniedVaultUpdateReadPhase.FinalActiveAbsent;
         bool present = active && phase != C.StatusDeniedVaultUpdateReadPhase.FinalActiveAbsent;
         var expected = new VaultAdministrationEffects.Configuration("eastus", Guid.Parse(Tenant), VaultSku.Standard,
-            true, false, 7, phase is not (C.StatusDeniedVaultUpdateReadPhase.ReadyActive or
+            Rbac: true, PurgeProtection: false, 7, phase is not (C.StatusDeniedVaultUpdateReadPhase.ReadyActive or
                 C.StatusDeniedVaultUpdateReadPhase.ReadyDeletedAbsent or C.StatusDeniedVaultUpdateReadPhase.BaselineActive or
                 C.StatusDeniedVaultUpdateReadPhase.BaselineDeletedAbsent), []);
-        ManagementScope scope = active ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, "eastus", name);
+        ManagementScope scope = active ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, location: "eastus", vaultName: name);
         var binding = f.Binding with { Resource = scope };
         f.Path = active ? vault.ExportResourceId() :
             "/subscriptions/" + Subscription + "/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/" + name;

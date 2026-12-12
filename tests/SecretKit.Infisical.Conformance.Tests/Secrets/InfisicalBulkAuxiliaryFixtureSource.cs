@@ -9,8 +9,15 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // It cannot create effects from an expected row or the returned SDK metadata.
 internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliaryFixture provider) : IBulkAuxiliarySource
 {
-    private sealed record RecoveryGrant(BulkAuxiliaryRoot Root, string RecoverEvent, string CensusHash,
-        string Registration, long Sequence, DateTimeOffset At);
+    private sealed record RecoveryGrant
+    {
+        public required BulkAuxiliaryRoot Root { get; init; }
+        public required string RecoverEvent { get; init; }
+        public required string CensusHash { get; init; }
+        public required string Registration { get; init; }
+        public required long Sequence { get; init; }
+        public required DateTimeOffset At { get; init; }
+    }
 
     public BulkAuxiliarySourceKind Kind => BulkAuxiliarySourceKind.ControlledFixture;
     public string Identity => "controlled-bulk-storage";
@@ -31,7 +38,7 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
     private readonly Dictionary<string, RecoveryGrant> grants = [];
     internal IBulkAuxiliarySource CreateObserver(Func<int, byte[]>? allocate = null) =>
         new InfisicalBulkAuxiliarySource(new(new(new("https://bulk-source.invalid/"),
-            "private-source-token", Identity, 15), new Channel(this), allocate), Identity, Kind);
+            Token: "private-source-token", Identity, 15), new Channel(this), allocate), Identity, Kind);
 
     // The source protocol transport is host-owned, distinct from provider HTTP.
     // Only private typed fixture commands are decoded here.
@@ -116,9 +123,9 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
         {
             opens++;
             provider.Open(root, baseline);
-            var binding = new BulkAuxiliaryBinding(root, Guid.NewGuid().ToString("D"), Identity,
-                "provider-application-clock", "controlled-epoch", provider.Tick(), provider.Now,
-                true, true, provider.Fault != "unqualified", true, provider.BorrowedPreserved, provider.Storage(root));
+            var binding = new BulkAuxiliaryBinding(root, Registration: Guid.NewGuid().ToString("D"), SourceIdentity: Identity,
+                ClockAuthority: "provider-application-clock", ClockEpoch: "controlled-epoch", provider.Tick(), provider.Now,
+                NamespaceCollisionCheckedBeforeSetup: true, RootInitiallyAbsent: true, ProtectedStorageQualified: provider.Fault != "unqualified", OriginalCaptureArmed: true, provider.BorrowedPreserved, provider.Storage(root));
             sessions.Add(root.Id, binding with { Baseline = [] });
             if (provider.Fault == "lost-open")
             {
@@ -143,10 +150,10 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
                 r.Folder == root.Folder && r.Role == root.Role);
             bool settled = provider.Fault is not ("late" or "replay");
             provider.Seal(root); // Future original deliveries cannot apply.
-            var fence = new BulkAuxiliaryFence(root, binding.Registration, Guid.NewGuid().ToString("D"),
-                original?.Id, requests.Sum(r => r.Count), provider.Commits.Where(c => c.Root == root.Id).Sum(c => c.Rows),
-                provider.Tick(), provider.Now, receipt, exact && provider.Fault != "wrong-shape",
-                settled, settled, requests.Sum(r => r.Count) <= 1);
+            var fence = new BulkAuxiliaryFence(root, binding.Registration, EventId: Guid.NewGuid().ToString("D"),
+                RequestId: original?.Id, OriginalRequests: requests.Sum(r => r.Count), CommittedRows: provider.Commits.Where(c => c.Root == root.Id).Sum(c => c.Rows),
+                provider.Tick(), provider.Now, receipt, ExactOriginalScopeIdentityMethodShape: exact && provider.Fault != "wrong-shape",
+                settled, LateWorkExcluded: settled, NoReplay: requests.Sum(r => r.Count) <= 1);
             fences.Add(root.Id, fence); Fences.Add(fence);
             if (provider.Fault == "lost-complete") throw new NativeCaseFailureException("observer-unavailable");
             return ValueTask.FromResult(fence);
@@ -162,15 +169,15 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
             observations++;
             var rows = provider.Fault == "metadata-echo" ? [] : provider.Storage(root);
             if (provider.Fault == "extra-row")
-                rows = [.. rows, new("EXTRA", "extra"u8.ToArray(), [], [], [], [], false, null, null, 1)];
+                rows = [.. rows, new("EXTRA", Material: "extra"u8.ToArray(), Comment: [], [], [], [], SkipMultilineEncoding: false, ReminderNote: null, ReminderRepeatDays: null, 1)];
             if (provider.Fault == "wrong-plaintext" && rows.Length > 0)
             {
                 rows[0].Erase();
                 rows[0] = rows[0] with { Material = "incorrect"u8.ToArray() };
             }
             return ValueTask.FromResult(new BulkAuxiliarySnapshot(root, binding.Registration,
-                fence.EventId, Guid.NewGuid().ToString("D"), provider.Tick(), provider.Now,
-                provider.Fault != "incomplete-inventory", provider.Fault != "metadata-echo",
+                FenceEvent: fence.EventId, EventId: Guid.NewGuid().ToString("D"), provider.Tick(), provider.Now,
+                FullBatchMappedBackendInventory: provider.Fault != "incomplete-inventory", IndependentProtectedStorageRead: provider.Fault != "metadata-echo",
                 provider.BorrowedPreserved, rows));
         }
     }
@@ -189,7 +196,15 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
             DateTimeOffset now = provider.Now;
             snapshot = BuildRecoveryLocked(root, eventId, seq, now);
             if (BulkAuxiliaryRecovery.Releasable(root, snapshot))
-                grants[root.Id] = new(root, eventId, snapshot.Fingerprint(), snapshot.Registration, seq, now);
+                grants[root.Id] = new()
+                {
+                    Root = root,
+                    RecoverEvent = eventId,
+                    CensusHash = snapshot.Fingerprint(),
+                    Registration = snapshot.Registration,
+                    Sequence = seq,
+                    At = now
+                };
             else
                 grants.Remove(root.Id);
             callback = OnRecovered;
@@ -225,7 +240,7 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
                 releases++;
             }
             return new BulkAuxiliaryCleanup(root, live.OriginalSettled, live.LateWorkExcluded,
-                removed, removed, provider.BorrowedPreserved, removed, sessions.Count, live.PendingDeliveries);
+                RootAbsent: removed, FullInventoryEmpty: removed, provider.BorrowedPreserved, PrivateCopiesReleased: removed, Registrations: sessions.Count, live.PendingDeliveries);
         }
     }
 
@@ -251,11 +266,11 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
         int pendingWork = provider.Fault == "late" || provider.SecondaryFault == "recover-work" ? 1 : 0;
         return new BulkAuxiliaryRecovery(
             root,
-            registered ? binding!.Registration : "",
+            Registration: registered ? binding!.Registration : "",
             eventId,
             sequence,
             at,
-            settled,
+            OriginalSettled: settled,
             lateWorkExcluded,
             noReplay,
             originalRequests,
@@ -264,7 +279,7 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
             provider.HasRoot(root),
             provider.OwnedKeys(root),
             provider.BorrowedPreserved,
-            sessions.Count,
+            Registrations: sessions.Count,
             pendingDeliveries,
             pendingWork);
     }

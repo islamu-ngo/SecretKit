@@ -54,7 +54,7 @@ public sealed class InfisicalPostgresRoleCatalogTests
                     nonce = body.RootElement.GetProperty("nonce").GetString(),
                     observerIdentity = "independent-service",
                     observedAt = DateTimeOffset.UtcNow,
-                    facts = new DynamicBackendFacts(coordinate, BackendAuthentication.Accepted, ["select"], ["write"], null)
+                    facts = new DynamicBackendFacts(coordinate, BackendAuthentication.Accepted, AllowedActions: ["select"], DeniedActions: ["write"], null)
                 }, Json), Encoding.UTF8, "application/json")
             };
         });
@@ -84,7 +84,7 @@ public sealed class InfisicalPostgresRoleCatalogTests
         using var username = SecretMaterial.FromText("issued-user");
         using var password = SecretMaterial.FromText("issued-password");
         var backend = new DynamicBackendCoordinate(NativeSqlEngine.Postgres, Coordinate.Host, Coordinate.Port,
-            Coordinate.Database, Guid.NewGuid(), Guid.NewGuid());
+            Coordinate.Database, DefinitionId: Guid.NewGuid(), LeaseId: Guid.NewGuid());
         var measurement = await observer.MeasureAsync(backend, username, password, default);
         await Assert.That(measurement.Authentication).IsEqualTo(BackendAuthentication.Accepted);
         await Assert.That(measured).IsTrue();

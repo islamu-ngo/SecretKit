@@ -16,7 +16,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         await using var provider = new InfisicalWorkloadTransitionFixture();
         using var env = provider.Environment(InfisicalWorkloadTransitionCalibrationTests.Families());
         var root = InfisicalWorkloadTransitionCalibrationTests.Root(env,
-            InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, "templateId.value", "independent-effect");
+            operation: InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         var source = provider.Source.CreateClient();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var capability = SecretMaterial.FromText("workload-capability");
@@ -29,7 +29,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         {
             var result = await env.Tokens(NativeIdentityRole.Observer).GetTokenAsync(deadline.Token);
             using var credential = result.Value;
-            var read = WorkloadTransitionEffects.ReadAsync(env, credential.Material, issued.Target, true, deadline.Token).AsTask();
+            var read = WorkloadTransitionEffects.ReadAsync(env, credential.Material, issued.Target, allowed: true, deadline.Token).AsTask();
             await written.WaitAsync(deadline.Token);
             await read;
             var recovering = source.RecoverAsync(root, deadline.Token).AsTask();
@@ -37,7 +37,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
             provider.ResponseRelease.TrySetResult();
             var recovered = await recovering;
             var release = WorkloadTransitionRelease.Admit(root, recovered, reserved.Stamp.Registration,
-                issued.Stamp.Sequence, issued.Stamp.At, reserved, issued, null, null, null);
+                issued.Stamp.Sequence, issued.Stamp.At, reserved, issued, liveReceipt: null, fence: null, tokenIds: null);
             await source.ReleaseAsync(root, release, deadline.Token);
             await Assert.That(provider.Copies.All(b => b.All(v => v == 0))).IsTrue();
             await Assert.That(provider.Remaining).IsEqualTo(0);
@@ -51,7 +51,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         await using var provider = new InfisicalWorkloadTransitionFixture();
         using var env = provider.Environment(InfisicalWorkloadTransitionCalibrationTests.Families());
         var root = InfisicalWorkloadTransitionCalibrationTests.Root(env,
-            InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, "templateId.value", "independent-effect");
+            operation: InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         var source = provider.Source.CreateClient();
         using var capability = SecretMaterial.FromText("workload-capability");
         var reserved = await source.ReserveAsync(root, capability, CancellationToken.None);
@@ -61,7 +61,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         await entered.WaitAsync(TimeSpan.FromSeconds(15));
         var recovered = await source.RecoverAsync(root, CancellationToken.None);
         var release = WorkloadTransitionRelease.Admit(root, recovered, reserved.Stamp.Registration,
-            reserved.Stamp.Sequence, reserved.Stamp.At, reserved, null, null, null, null);
+            reserved.Stamp.Sequence, reserved.Stamp.At, reserved, issuance: null, liveReceipt: null, fence: null, tokenIds: null);
         var closed = await source.ReleaseAsync(root, release, CancellationToken.None);
         await FailsAsync(async () => { await opening; });
         provider.Source.IssuerRelease.TrySetResult();
@@ -81,7 +81,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         await using var provider = new InfisicalWorkloadTransitionFixture();
         using var env = provider.Environment(InfisicalWorkloadTransitionCalibrationTests.Families());
         var first = InfisicalWorkloadTransitionCalibrationTests.Root(env,
-            InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, "templateId.value", "independent-effect");
+            operation: InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         var second = first with { Id = Guid.NewGuid().ToString("N"), Nonce = Guid.NewGuid().ToString("N") };
         var a = provider.Source.CreateClient(); var b = provider.Source.CreateClient();
         using var capability = SecretMaterial.FromText("workload-capability");
@@ -90,15 +90,15 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         int before = provider.Remaining;
         await FailsAsync(() => b.ReserveAsync(second, capability, CancellationToken.None).AsTask());
         var otherRecovered = await b.RecoverAsync(second, CancellationToken.None);
-        var otherRelease = WorkloadTransitionRelease.Admit(second, otherRecovered, null, -1, default,
-            null, null, null, null, null);
+        var otherRelease = WorkloadTransitionRelease.Admit(second, otherRecovered, null, -1, at: default,
+            reservation: null, issuance: null, liveReceipt: null, fence: null, tokenIds: null);
         var otherClose = await b.ReleaseAsync(second, otherRelease, CancellationToken.None);
         await Assert.That(otherClose.Enrolled.Length).IsEqualTo(0);
         await Assert.That(provider.Remaining).IsEqualTo(before);
         await Assert.That(provider.Owns(first)).IsTrue();
         var recoveredA = await a.RecoverAsync(first, CancellationToken.None);
         var releaseA = WorkloadTransitionRelease.Admit(first, recoveredA, reservedA.Stamp.Registration,
-            issuedA.Stamp.Sequence, issuedA.Stamp.At, reservedA, issuedA, null, null, null);
+            issuedA.Stamp.Sequence, issuedA.Stamp.At, reservedA, issuedA, liveReceipt: null, fence: null, tokenIds: null);
         await a.ReleaseAsync(first, releaseA, CancellationToken.None);
         await Assert.That(provider.Remaining).IsEqualTo(0);
         await Assert.That(provider.BorrowedPreserved).IsTrue();
@@ -110,7 +110,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         await using var provider = new InfisicalWorkloadTransitionFixture();
         using var env = provider.Environment(InfisicalWorkloadTransitionCalibrationTests.Families());
         var root = InfisicalWorkloadTransitionCalibrationTests.Root(env,
-            InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, "templateId.value", "independent-effect");
+            operation: InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         var source = provider.Source.CreateClient();
         using var capability = SecretMaterial.FromText("workload-capability");
         var reserved = await source.ReserveAsync(root, capability, CancellationToken.None);
@@ -126,7 +126,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
 
         var recovered = await source.RecoverAsync(root, CancellationToken.None);
         var release = WorkloadTransitionRelease.Admit(root, recovered, reserved.Stamp.Registration,
-            issued.Stamp.Sequence, issued.Stamp.At, reserved, issued, null, null, null);
+            issued.Stamp.Sequence, issued.Stamp.At, reserved, issued, liveReceipt: null, fence: null, tokenIds: null);
         await source.ReleaseAsync(root, release, CancellationToken.None);
         await Assert.That(provider.Remaining).IsEqualTo(0);
         await Assert.That(provider.Source.Registrations).IsEqualTo(0);
@@ -138,7 +138,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         await using var provider = new InfisicalWorkloadTransitionFixture();
         using var env = provider.Environment(InfisicalWorkloadTransitionCalibrationTests.Families());
         var root = InfisicalWorkloadTransitionCalibrationTests.Root(env,
-            InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, "templateId.value", "independent-effect");
+            operation: InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         var source = provider.Source.CreateClient();
         using var capability = SecretMaterial.FromText("workload-capability");
         _ = await source.ReserveAsync(root, capability, CancellationToken.None);
@@ -185,7 +185,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         await using var provider = new InfisicalWorkloadTransitionFixture();
         using var env = provider.Environment(InfisicalWorkloadTransitionCalibrationTests.Families());
         var root = InfisicalWorkloadTransitionCalibrationTests.Root(env,
-            InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, "templateId.value", "independent-effect");
+            operation: InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         var source = provider.Source.CreateClient();
         WorkloadTransitionTrial? retained = null;
         using var capability = SecretMaterial.FromText("workload-capability");
@@ -193,7 +193,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         {
             var trial = await WorkloadTransitionTrial.OpenAsync(source, root, capability, 15,
                 t => retained = t, CancellationToken.None);
-            await WorkloadTransitionEffects.WitnessAsync(env, root, trial, false, CancellationToken.None);
+            await WorkloadTransitionEffects.WitnessAsync(env, root, trial, after: false, CancellationToken.None);
             await trial.ArmAsync(CancellationToken.None);
             await FailsAsync(() => trial.ArmAsync(CancellationToken.None).AsTask());
             var receipt = await WorkloadTransitionEffects.DispatchAsync(env, root, trial.Issued,
@@ -203,8 +203,8 @@ public sealed class InfisicalWorkloadTransitionSourceTests
             var client = env.CreateManagementClient();
             using var input = new KubernetesAuthConfigurationInput(templateId:
                 WorkloadAuthNullableText.FromValue(trial.Issued.TemplateB));
-            using var request = WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(root.Organization,
-                trial.Issued.Target.Identity, input);
+            using var request = WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(organizationId: root.Organization,
+                identityId: trial.Issued.Target.Identity, input);
             var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Administrative, root.Organization);
             var second = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, request.Target), client.CreateReceipt(request));
@@ -216,7 +216,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await FailsAsync(() =>
         {
-            lock (provider.Gate) provider.Enroll("identity", Guid.NewGuid().ToString());
+            lock (provider.Gate) provider.Enroll(kind: "identity", id: Guid.NewGuid().ToString());
             return Task.CompletedTask;
         });
         await Assert.That(provider.Remaining).IsEqualTo(0);
@@ -226,7 +226,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
     public async Task MissingProfileAndUnqualifiedSemanticsRemainGated()
     {
         var d = InfisicalWorkloadTransitionCalibrationTests.Definition(
-            InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, "reviewerJwt.null", "selected-contract");
+            operation: InfisicalWorkloadTransitionEffectTests.UpdateKubernetes, variant: "reviewerJwt.null", boundary: "selected-contract");
         await Assert.That(WorkloadTransitionContract.Gate(d, null)).IsNotNull();
         var input = InfisicalWorkloadTransitionCalibrationTests.Input();
         await Assert.That(WorkloadTransitionContract.Gate(d, input with
@@ -244,7 +244,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
     [Test]
     public async Task ProtectedMaterialFormattingDoesNotRevealOwnedCredentials()
     {
-        var proof = new WorkloadTransitionProof("proof", "private-jwt", "public-key", "subject");
+        var proof = new WorkloadTransitionProof(Name: "proof", Jwt: "private-jwt", PublicKey: "public-key", Subject: "subject");
         await Assert.That(proof.ToString().Contains("private-jwt", StringComparison.Ordinal)).IsFalse();
         await Assert.That(InfisicalWorkloadTransitionCalibrationTests.Input().ToString()
             .Contains("workload-capability", StringComparison.Ordinal)).IsFalse();
@@ -253,7 +253,7 @@ public sealed class InfisicalWorkloadTransitionSourceTests
     private static async Task<HttpResponseMessage> PostDirectAsync(HttpClient http, string path, object body)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://workload-source.invalid/" + path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "source-channel-token");
+        request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "source-channel-token");
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(body, WorkloadTransitionContract.Options);
         try
         {

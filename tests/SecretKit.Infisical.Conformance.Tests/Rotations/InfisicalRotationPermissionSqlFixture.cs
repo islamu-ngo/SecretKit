@@ -25,7 +25,7 @@ internal sealed class InfisicalRotationPermissionSqlFixture : IDisposable
     internal RotationPermissionSigned<RotationPermissionSeal> Seal(RotationPermissionRoot root, string window,
         RotationPermissionSeal content) => writer.Sign(root, window, content);
     internal RotationPermissionSigned<RotationPermissionStoreInventory> Inventory(RotationPermissionRoot root, string window) =>
-        writer.Sign(root, window, new RotationPermissionStoreInventory(Remaining, 0, 0, BorrowedPreserved, ProtectedRows));
+        writer.Sign(root, window, new RotationPermissionStoreInventory(Count: Remaining, Pending: 0, Registrations: 0, BorrowedPreserved, ProtectedRows));
     internal InfisicalRotationPermissionSqlFixture(string fault)
     {
         this.fault = fault;
@@ -39,7 +39,7 @@ internal sealed class InfisicalRotationPermissionSqlFixture : IDisposable
     internal void Set(SecretMaterial username, SecretMaterial password)
     {
         string user = RotationPermissionContract.Hash(username.Reveal());
-        string hash = RotationPermissionContract.MaterialHash(username.Reveal(), password.Reveal());
+        string hash = RotationPermissionContract.MaterialHash(username: username.Reveal(), password: password.Reveal());
         Execute("INSERT INTO credentials VALUES ('" + user + "','" + hash +
             "') ON CONFLICT(username) DO UPDATE SET hash=excluded.hash;");
     }
@@ -50,7 +50,7 @@ internal sealed class InfisicalRotationPermissionSqlFixture : IDisposable
         bool found = false;
         Sqlite.Row capture = (_, _, _, _) => { found = true; return 0; };
         Execute("SELECT username FROM credentials WHERE username='" + RotationPermissionContract.Hash(username.Reveal()) +
-            "' AND hash='" + RotationPermissionContract.MaterialHash(username.Reveal(), password.Reveal()) + "';", capture);
+            "' AND hash='" + RotationPermissionContract.MaterialHash(username: username.Reveal(), password: password.Reveal()) + "';", capture);
         GC.KeepAlive(capture);
         return found;
     }
@@ -59,7 +59,7 @@ internal sealed class InfisicalRotationPermissionSqlFixture : IDisposable
     {
         bool authenticated = Authenticate(username, password);
         using var wrong = SecretMaterial.FromText("wrong-" + Guid.NewGuid().ToString("N"));
-        bool wrongRejected = !Authenticate(username, wrong);
+        bool wrongRejected = !Authenticate(username, password: wrong);
         bool writeDenied = true, readAllowed = false;
         string selected = "";
         Sqlite.Authorizer authorizer = (_, code, _, _, _, _) =>
@@ -83,8 +83,8 @@ internal sealed class InfisicalRotationPermissionSqlFixture : IDisposable
         Execute("SELECT value FROM protected_data;", read);
         GC.KeepAlive(read);
         return writer.Sign(root, window, new RotationPermissionBackend(request, rotation,
-            RotationPermissionContract.MaterialHash(username.Reveal(), password.Reveal()), authenticated, wrongRejected,
-            readAllowed && selected == protectedValue, writeDenied, RotationPermissionContract.Hash(actual)));
+            RotationPermissionContract.MaterialHash(username: username.Reveal(), password: password.Reveal()), authenticated, wrongRejected,
+            ReadAllowed: readAllowed && selected == protectedValue, writeDenied, RotationPermissionContract.Hash(actual)));
     }
     internal int Remaining
     {
@@ -121,7 +121,7 @@ internal sealed class InfisicalRotationPermissionSqlFixture : IDisposable
     internal void Clear() => Execute("DELETE FROM credentials WHERE username<>'borrowed'; DELETE FROM protected_data;");
     private int Exec(string sql, Sqlite.Row? capture)
     {
-        int result = Sqlite.Exec(database, sql, capture, IntPtr.Zero, out var error);
+        int result = Sqlite.Exec(database, sql, capture, state: IntPtr.Zero, error: out var error);
         if (error != IntPtr.Zero) Sqlite.Free(error);
         GC.KeepAlive(capture); return result;
     }

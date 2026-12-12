@@ -90,11 +90,11 @@ internal sealed class InfisicalGroupPermissionWriter : IDisposable
     private long sequence;
     internal GroupPermissionPin Pin { get; }
     internal InfisicalGroupPermissionWriter(GroupPermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "group-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "group-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal GroupPermissionSigned<T> Sign<T>(GroupPermissionRoot root, GroupPermissionStep step, T value)
     {
         var payload = new GroupPermissionPayload<T>(new(GroupPermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, GroupPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: GroupPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = GroupPermissionContract.Bytes(payload);
         try
         {

@@ -25,14 +25,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("DeleteNotification", 403)]
     public async Task NativeOriginalHandleDeterminesWhetherConfiguredStatusDenialIsRead(string operation, int denied)
     {
-        using var f = new Fixture(operation, boundary: "denied-authority");
+        using var f = new Fixture(name: operation, boundary: "denied-authority");
         string body = f.Backend.StartBody;
         f.AsyncStart();
         if (operation is "CreateOrUpdateVault" or "RecoverVault" or
             "CreateOrUpdateNotification" or "UpdateNotification")
         {
             f.Backend.StartStatus = 201;
-            f.Backend.StartBody = body.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+            f.Backend.StartBody = body.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         }
         if (operation == "DeleteVault")
         {
@@ -91,7 +91,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("UpdatePrivateConnection")]
     public async Task CachedNativeCompletionCannotObserveConfiguredStatusDenial(string operation)
     {
-        using var f = new Fixture(operation, boundary: "denied-authority");
+        using var f = new Fixture(name: operation, boundary: "denied-authority");
         f.Backend.StatusStatus = 403;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed"}}""";
         await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);

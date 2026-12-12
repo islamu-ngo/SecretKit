@@ -21,19 +21,19 @@ public sealed class NativeTokenPolicyTests
         {
             var policy = new UniversalAuthConfigurationInput(accessTokenTTL: 10, accessTokenMaxTTL: 20,
                 accessTokenNumUsesLimit: 0, accessTokenPeriod: periodic ? 60 : 0);
-            using var update = IdentityAuthenticationOperations.UpdateUniversalAuth(organization, identity, policy);
+            using var update = IdentityAuthenticationOperations.UpdateUniversalAuth(organizationId: organization, identityId: identity, policy);
             var configuration = await Apply(update,
-                IdentityAuthenticationOperations.UniversalAuthConfigurationTarget(organization, identity, policy, true));
+                IdentityAuthenticationOperations.UniversalAuthConfigurationTarget(organizationId: organization, identityId: identity, policy, update: true));
             await Assert.That(configuration.AccessTokenTTL?.GetInt64()).IsEqualTo(10L);
             await Assert.That(configuration.AccessTokenMaxTTL?.GetInt64()).IsEqualTo(20L);
             await Assert.That(configuration.AccessTokenPeriod?.GetInt64()).IsEqualTo(periodic ? 60L : 0L);
             await Assert.That(configuration.AccessTokenNumUsesLimit?.GetInt64()).IsEqualTo(0L);
-            using var create = IdentityAuthenticationOperations.CreateUniversalClientSecret(organization, identity,
+            using var create = IdentityAuthenticationOperations.CreateUniversalClientSecret(organizationId: organization, identityId: identity,
                 ttl: 600, numUsesLimit: 1);
             using var secret = await Apply(create,
-                IdentityAuthenticationOperations.ClientSecretCreateTarget(organization, identity,
+                IdentityAuthenticationOperations.ClientSecretCreateTarget(organizationId: organization, identityId: identity,
                     ttl: 600, numUsesLimit: 1));
-            record("client-secret", secret.Metadata.Id);
+            record(arg1: "client-secret", arg2: secret.Metadata.Id);
             using var authentication = new InfisicalUniversalAuthentication(origin, network);
             var loginReceipt = authentication.CreateReceipt();
             DateTimeOffset sentAt = DateTimeOffset.UtcNow;
@@ -54,13 +54,13 @@ public sealed class NativeTokenPolicyTests
                     ReportedMaximumTtl = issued.AccessTokenMaxTtl,
                     Lifetime = periodic ? InfisicalTokenLifetime.Periodic : InfisicalTokenLifetime.Finite,
                     Period = periodic ? TimeSpan.FromSeconds(60) : null
-                }, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), network);
+                }, renewBefore: TimeSpan.FromSeconds(2), requestTimeout: TimeSpan.FromSeconds(10), network);
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.Ready);
             await Assert.That((await session.RenewAsync(cancellationToken)).IsSuccess).IsTrue();
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.Applied);
             await using var reader = new InfisicalConnection(origin, session, network);
             var result = await new InfisicalSecretClient(reader).ReadAsync(new SecretReference(reader.Authority,
-                new InfisicalSecretAddress(project, "dev", "/", key)), cancellationToken);
+                new InfisicalSecretAddress(projectId: project, environment: "dev", folder: "/", key)), cancellationToken);
             Require(result.Error?.Category, DispatchEvidence.NotDispatched);
             using var value = result.Value;
             await Assert.That(value.Material.Reveal() == expected.Reveal()).IsTrue();

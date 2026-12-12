@@ -16,7 +16,14 @@ public sealed class InfisicalSpiffeRefreshGateTests
         using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture);
         const string operation = "i.management.ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle";
         var binding = InfisicalIdentityAuthenticationFamilies.Bindings[operation];
-        var row = new NativeCaseDefinition(new("Infisical", operation, "input.organizationId-identityId", "local", boundary),
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = "input.organizationId-identityId",
+            Scope = "local",
+            Case = boundary
+        },
             binding.Member);
         var registry = new NativeCaseRegistry();
         InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row],
@@ -39,8 +46,14 @@ public sealed class InfisicalSpiffeRefreshGateTests
         await using var fixture = new InfisicalSpiffeRefreshFixture();
         using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture);
         const string operation = "i.management.ManagementClient.ExecuteAsync";
-        var row = new NativeCaseDefinition(new("Infisical", operation,
-            "factory." + InfisicalSpiffeRefreshEffects.Operation, "local", boundary),
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = "factory." + InfisicalSpiffeRefreshEffects.Operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[operation].Member);
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, env, [row],
@@ -69,7 +82,14 @@ public sealed class InfisicalSpiffeRefreshGateTests
         string variant = generic ? "factory." + InfisicalSpiffeRefreshEffects.Operation : "input.organizationId-identityId";
         string member = generic ? InfisicalGovernanceFamilies.Bindings[operation].Member :
             InfisicalIdentityAuthenticationFamilies.Bindings[operation].Member;
-        var row = new NativeCaseDefinition(new("Infisical", operation, variant, "local", "independent-effect"), member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = variant,
+            Scope = "local",
+            Case = "independent-effect"
+        }, member);
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, env, [row],
@@ -101,7 +121,14 @@ public sealed class InfisicalSpiffeRefreshGateTests
         string variant = generic ? "factory." + InfisicalSpiffeRefreshEffects.Operation : "input.organizationId-identityId";
         string member = generic ? InfisicalGovernanceFamilies.Bindings[operation].Member :
             InfisicalIdentityAuthenticationFamilies.Bindings[operation].Member;
-        var row = new NativeCaseDefinition(new("Infisical", operation, variant, "local", "independent-effect"), member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = variant,
+            Scope = "local",
+            Case = "independent-effect"
+        }, member);
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, env, [row],
@@ -127,8 +154,14 @@ public sealed class InfisicalSpiffeRefreshGateTests
         using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture);
         const string operation = InfisicalSpiffeRefreshEffects.Operation;
         var binding = InfisicalIdentityAuthenticationFamilies.Bindings[operation];
-        var row = new NativeCaseDefinition(new("Infisical", operation, "input.organizationId-identityId",
-            "local", "independent-effect"), binding.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = "input.organizationId-identityId",
+            Scope = "local",
+            Case = "independent-effect"
+        }, binding.Member);
         var registry = new NativeCaseRegistry();
         InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row],
             spiffeRefresh: fixture.Source.Client());
@@ -158,21 +191,67 @@ public sealed class InfisicalSpiffeRefreshGateTests
             revision: NativeEnvironment.AdmittedManagementRelease);
         NativeProviderScope[] scopes = declaration switch
         {
-            "matching" => [new("local", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "stale" => [new("local", "Infisical", "owned-local", "v0.166.3",
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-deployment" => [new("local", "Infisical", "other-deployment", NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-scope" => [new("other-scope", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
+            "matching" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "stale" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = "v0.166.3",
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-deployment" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "other-deployment",
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-scope" => [new()
+            {
+                Label = "other-scope",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
             _ => []
         };
         using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture, nativeInput, scopes);
         const string operation = InfisicalSpiffeRefreshEffects.Operation;
         var binding = InfisicalIdentityAuthenticationFamilies.Bindings[operation];
-        var row = new NativeCaseDefinition(new("Infisical", operation, "input.organizationId-identityId",
-            "local", "independent-effect"), binding.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = "input.organizationId-identityId",
+            Scope = "local",
+            Case = "independent-effect"
+        }, binding.Member);
         var registry = new NativeCaseRegistry();
         InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row],
             spiffeRefreshTransport: fixture.Source);
@@ -213,8 +292,14 @@ public sealed class InfisicalSpiffeRefreshGateTests
         using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture);
         const string operation = InfisicalSpiffeRefreshEffects.Operation;
         var binding = InfisicalIdentityAuthenticationFamilies.Bindings[operation];
-        var row = new NativeCaseDefinition(new("Infisical", operation, "input.organizationId-identityId",
-            "local", "independent-effect"), binding.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = "input.organizationId-identityId",
+            Scope = "local",
+            Case = "independent-effect"
+        }, binding.Member);
         var registry = new NativeCaseRegistry();
         InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row],
             spiffeRefresh: fixture.Source.Client());
@@ -244,8 +329,14 @@ public sealed class InfisicalSpiffeRefreshGateTests
         using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture);
         const string operation = InfisicalSpiffeRefreshEffects.Operation;
         var binding = InfisicalIdentityAuthenticationFamilies.Bindings[operation];
-        var row = new NativeCaseDefinition(new("Infisical", operation, "input.organizationId-identityId",
-            "local", "independent-effect"), binding.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = "input.organizationId-identityId",
+            Scope = "local",
+            Case = "independent-effect"
+        }, binding.Member);
         var registry = new NativeCaseRegistry();
         InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row],
             spiffeRefresh: new TamperedRecoverySource(fixture.Source.Client(), fault));

@@ -175,7 +175,9 @@ internal static class BulkAuxiliaryEffects
         return new InfisicalBulkSecret(i.Key, material, i.NewName, i.Comment,
             i.Metadata?.Select(m => new InfisicalSecretMetadata(m.Key, m.Value, m.Encrypted)).ToArray(),
             i.TagIds, i.SelectedFolder ? folder : null, i.SkipMultilineEncoding,
-            i.ReminderNote, i.ReminderRepeatDays, i.ClearReminderNote, i.ClearReminderRepeatDays,
+            i.ReminderNote, i.ReminderRepeatDays,
+            (i.ClearReminderNote ? InfisicalReminderClearFields.Note : 0) |
+            (i.ClearReminderRepeatDays ? InfisicalReminderClearFields.RepeatDays : 0),
             i.CreationMetadata, i.Type);
     }).ToArray();
 

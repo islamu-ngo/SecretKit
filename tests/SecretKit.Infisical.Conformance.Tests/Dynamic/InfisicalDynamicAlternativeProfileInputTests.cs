@@ -34,7 +34,7 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
             await Assert.That(InfisicalDynamicAlternativeProfileInputs.TryProvider(variant, out var provider)).IsTrue();
             await Assert.That(provider).IsEqualTo(expected.Provider);
             await Assert.That(actual.Provider).IsEqualTo(provider);
-            await Assert.That(JsonElement.DeepEquals(await Capture(actual), await Capture(expected))).IsTrue();
+            await Assert.That(JsonElement.DeepEquals(element1: await Capture(actual), element2: await Capture(expected))).IsTrue();
             await Assert.That(input.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
             await Assert.That(actual.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
 
@@ -65,14 +65,14 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
         await Assert.That(() => InfisicalDynamicAlternativeProfileInputs.Create(variant, new())).Throws<ArgumentException>();
         await Assert.That(() => InfisicalDynamicAlternativeProfileInputs.Create(variant, null!)).Throws<ArgumentNullException>();
         var wrong = variant.StartsWith("Totp.", StringComparison.Ordinal)
-            ? new InfisicalDynamicAlternativeProfileInput(LdapStaticAccount: new("url", "dn", "pass", "ldif"))
+            ? new InfisicalDynamicAlternativeProfileInput(LdapStaticAccount: new(Url: "url", BindDn: "dn", BindPassword: "pass", RotationLdif: "ldif"))
             : new InfisicalDynamicAlternativeProfileInput(TotpManualSecret: new("secret"));
         await Assert.That(() => InfisicalDynamicAlternativeProfileInputs.Create(variant, wrong)).Throws<ArgumentException>();
         var sampleInput = Sample(variant, 0);
         using var unused = sampleInput.Profile;
         var multiple = sampleInput.Input.TotpManualSecret is null
             ? sampleInput.Input with { TotpManualSecret = new("secret") }
-            : sampleInput.Input with { LdapStaticAccount = new("url", "dn", "pass", "ldif") };
+            : sampleInput.Input with { LdapStaticAccount = new(Url: "url", BindDn: "dn", BindPassword: "pass", RotationLdif: "ldif") };
         await Assert.That(() => InfisicalDynamicAlternativeProfileInputs.Create(variant, multiple)).Throws<ArgumentException>();
     }
 
@@ -114,28 +114,28 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
     {
         (string Variant, InfisicalDynamicAlternativeProfileInput Input)[] invalid =
         [
-            ("ElasticSearch.api-key", new(ElasticSearchApiKey: new(null!, 9200, "id", "key", ["role"]))),
-            ("ElasticSearch.api-key", new(ElasticSearchApiKey: new("host", 0, "id", "key", ["role"]))),
+            ("ElasticSearch.api-key", new(ElasticSearchApiKey: new(null!, 9200, ApiKeyId: "id", ApiKey: "key", ["role"]))),
+            ("ElasticSearch.api-key", new(ElasticSearchApiKey: new("host", 0, ApiKeyId: "id", ApiKey: "key", ["role"]))),
             ("ElasticSearch.api-key", new(ElasticSearchApiKey: new("host", 9200, null!, "key", ["role"]))),
             ("ElasticSearch.api-key", new(ElasticSearchApiKey: new("host", 9200, "id", null!, ["role"]))),
-            ("ElasticSearch.api-key", new(ElasticSearchApiKey: new("host", 9200, "id", "key", null!))),
+            ("ElasticSearch.api-key", new(ElasticSearchApiKey: new("host", 9200, ApiKeyId: "id", ApiKey: "key", null!))),
             ("Kubernetes.static-account", new(KubernetesStaticAccount: new("ns", null!, []))),
-            ("Kubernetes.static-account", new(KubernetesStaticAccount: new("ns", "account", null!))),
-            ("Kubernetes.static-account", new(KubernetesStaticAccount: new("ns", "account", [],
+            ("Kubernetes.static-account", new(KubernetesStaticAccount: new(NameSpace: "ns", ServiceAccountName: "account", null!))),
+            ("Kubernetes.static-account", new(KubernetesStaticAccount: new(NameSpace: "ns", ServiceAccountName: "account", [],
                 Authentication: (NativeKubernetesAuthentication)999))),
-            ("Kubernetes.static-account", new(KubernetesStaticAccount: new("ns", "account", [],
+            ("Kubernetes.static-account", new(KubernetesStaticAccount: new(NameSpace: "ns", ServiceAccountName: "account", [],
                 Gateway: new("id", ClearGatewayId: true)))),
-            ("Ldap.static-account", new(LdapStaticAccount: new("url", "dn", null!, "ldif"))),
+            ("Ldap.static-account", new(LdapStaticAccount: new(Url: "url", BindDn: "dn", null!, "ldif"))),
             ("Totp.manual.Sha1", new(TotpManualSecret: new(null!))),
             ("Totp.manual.Sha1", new(TotpManualSecret: new("secret", Digits: 0))),
             ("Totp.manual.Sha1", new(TotpManualSecret: new("secret", Period: 0))),
             ("Tailscale.auth_keys.oauth", new(TailscaleOAuthAuthority: new("id", null!))),
-            ("Tailscale.auth_keys.oauth", new(TailscaleOAuthAuthority: new("id", "secret", new(Audience: "audience")))),
+            ("Tailscale.auth_keys.oauth", new(TailscaleOAuthAuthority: new(ClientId: "id", ClientSecret: "secret", new(Audience: "audience")))),
             ("Tailscale.federated_keys.api_key", new(TailscaleFederatedApiKey: new("key", null!, "subject", ["scope"]))),
-            ("Tailscale.federated_keys.oauth", new(TailscaleFederatedOAuth: new("id", "secret", "issuer", "subject",
+            ("Tailscale.federated_keys.oauth", new(TailscaleFederatedOAuth: new(ClientId: "id", ClientSecret: "secret", Issuer: "issuer", Subject: "subject",
                 ["scope"], new(Reusable: false)))),
             ("Tailscale.oauth_keys.api_key", new(TailscaleOAuthKeyApiKey: new("key", null!))),
-            ("Tailscale.oauth_keys.oauth", new(TailscaleOAuthKeyOAuth: new("id", "secret", ["scope"],
+            ("Tailscale.oauth_keys.oauth", new(TailscaleOAuthKeyOAuth: new(ClientId: "id", ClientSecret: "secret", ["scope"],
                 new(Audience: "audience"))))
         ];
         foreach (var item in invalid)
@@ -148,7 +148,7 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
     {
         string[] audiences = ["audience-canary"];
         var kubernetes = new InfisicalDynamicAlternativeProfileInput(KubernetesStaticAccount:
-            new("ns-canary", "account-canary", audiences, Gateway: new(ClearGatewayId: true, ClearGatewayPoolId: true)));
+            new(NameSpace: "ns-canary", ServiceAccountName: "account-canary", audiences, Gateway: new(ClearGatewayId: true, ClearGatewayPoolId: true)));
         using var first = InfisicalDynamicAlternativeProfileInputs.Create("Kubernetes.static-account", kubernetes);
         using var second = InfisicalDynamicAlternativeProfileInputs.Create("Kubernetes.static-account", kubernetes);
         audiences[0] = "changed";
@@ -161,7 +161,7 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
         string[] scopes = ["scope-canary"];
         string[] tags = ["tag-canary"];
         var tailscale = new InfisicalDynamicAlternativeProfileInput(TailscaleFederatedOAuth:
-            new("id", "secret", "issuer", "subject", scopes, new(Tags: tags, Audience: "audience-canary")));
+            new(ClientId: "id", ClientSecret: "secret", Issuer: "issuer", Subject: "subject", scopes, new(Tags: tags, Audience: "audience-canary")));
         using var tailFirst = InfisicalDynamicAlternativeProfileInputs.Create("Tailscale.federated_keys.oauth", tailscale);
         using var tailSecond = InfisicalDynamicAlternativeProfileInputs.Create("Tailscale.federated_keys.oauth", tailscale);
         scopes[0] = "changed";
@@ -175,11 +175,11 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
         tailSecond.Dispose();
         using var handler = new CaptureTransport();
         await using var connection = Connection(handler);
-        await using var client = new InfisicalDynamicClient(connection, new("project", "environment", "/folder", CaptureTransport.FolderId));
+        await using var client = new InfisicalDynamicClient(connection, new(projectSlug: "project", environmentSlug: "environment", path: "/folder", CaptureTransport.FolderId));
         var target = client.Definition("offline");
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
-        await Assert.That(async () => await client.CreateDefinitionAsync(target, tailSecond, new(TimeSpan.FromSeconds(60)),
-            new(TimeSpan.FromSeconds(120)), receipt)).Throws<ObjectDisposedException>();
+        await Assert.That(async () => await client.CreateDefinitionAsync(target, tailSecond, defaultTtl: new(TimeSpan.FromSeconds(60)),
+            maximumTtl: new(TimeSpan.FromSeconds(120)), receipt)).Throws<ObjectDisposedException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(handler.Provider).IsNull();
     }
@@ -191,13 +191,13 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
         bool federated = variant.StartsWith("Tailscale.federated_keys.", StringComparison.Ordinal);
         bool authKeys = variant == "Tailscale.auth_keys.oauth";
         string? ca = selected ? "ca-canary" : null;
-        using var gateway = selected ? new NativeGatewayOptions("gateway-canary", "pool-canary") : null;
-        var gatewayInput = selected ? new DynamicGatewayInput("gateway-canary", "pool-canary") : null;
+        using var gateway = selected ? new NativeGatewayOptions(gatewayId: "gateway-canary", gatewayPoolId: "pool-canary") : null;
+        var gatewayInput = selected ? new DynamicGatewayInput(GatewayId: "gateway-canary", GatewayPoolId: "pool-canary") : null;
         var tailInput = selected ? new DynamicTailscaleOptionsInput("tailnet-canary",
-            mode == 2 ? [] : ["tag-canary"], "description-canary", federated ? "audience-canary" : null,
-            authKeys ? mode == 1 : null, authKeys ? mode == 1 : null) : null;
+            mode == 2 ? [] : ["tag-canary"], Description: "description-canary", Audience: federated ? "audience-canary" : null,
+            Reusable: authKeys ? mode == 1 : null, Preauthorized: authKeys ? mode == 1 : null) : null;
         using var tail = tailInput is null ? null : new NativeTailscaleOptions(tailInput.Tailnet, tailInput.Tags,
-            tailInput.Description, tailInput.Audience, tailInput.Reusable, tailInput.Preauthorized);
+            tailInput.Description, tailInput.Audience, new() { Reusable = tailInput.Reusable, Preauthorized = tailInput.Preauthorized });
         NativeTotpAlgorithm algorithm = variant switch
         {
             "Totp.manual.Sha256" => NativeTotpAlgorithm.Sha256,
@@ -206,43 +206,43 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
         };
         return variant switch
         {
-            "ElasticSearch.api-key" => (new(ElasticSearchApiKey: new("host-canary", 9200, mode == 2 ? "" : "id-canary",
-                mode == 2 ? "" : "key-canary", ["role-canary"], ca)),
-                NativeElasticsearchDefinitionProfile.ForApiKey("host-canary", 9200, mode == 2 ? "" : "id-canary",
-                    mode == 2 ? "" : "key-canary", ["role-canary"], ca), "host"),
-            "Kubernetes.static-account" => (new(KubernetesStaticAccount: new("ns-canary", "account-canary",
-                mode == 2 ? [] : ["audience-canary"], selected ? "token-canary" : null,
-                selected ? "https://cluster.test" : null, ca,
+            "ElasticSearch.api-key" => (new(ElasticSearchApiKey: new("host-canary", 9200, ApiKeyId: mode == 2 ? "" : "id-canary",
+                ApiKey: mode == 2 ? "" : "key-canary", ["role-canary"], ca)),
+                NativeElasticsearchDefinitionProfile.ForApiKey("host-canary", 9200, apiKeyId: mode == 2 ? "" : "id-canary",
+                    apiKey: mode == 2 ? "" : "key-canary", ["role-canary"], ca), "host"),
+            "Kubernetes.static-account" => (new(KubernetesStaticAccount: new(NameSpace: "ns-canary", ServiceAccountName: "account-canary",
+                mode == 2 ? [] : ["audience-canary"], ClusterToken: selected ? "token-canary" : null,
+                Url: selected ? "https://cluster.test" : null, ca,
                 selected ? mode == 1 ? NativeKubernetesAuthentication.Api : NativeKubernetesAuthentication.Gateway : null,
                 gatewayInput, selected ? mode == 1 : null)),
-                NativeKubernetesDefinitionProfile.ForStaticAccount("ns-canary", "account-canary",
-                    mode == 2 ? [] : ["audience-canary"], selected ? "token-canary" : null,
-                    selected ? "https://cluster.test" : null, ca,
+                NativeKubernetesDefinitionProfile.ForStaticAccount(nameSpace: "ns-canary", serviceAccountName: "account-canary",
+                    mode == 2 ? [] : ["audience-canary"], clusterToken: selected ? "token-canary" : null,
+                    url: selected ? "https://cluster.test" : null, ca,
                     selected ? mode == 1 ? NativeKubernetesAuthentication.Api : NativeKubernetesAuthentication.Gateway : null,
                     gateway, selected ? mode == 1 : null), "nameSpace"),
-            "Ldap.static-account" => (new(LdapStaticAccount: new("ldaps://ldap.test", "dn-canary", "password-canary",
-                "rotation-canary", ca)),
-                NativeLdapDefinitionProfile.ForStaticAccount("ldaps://ldap.test", "dn-canary", "password-canary",
-                    "rotation-canary", ca), "url"),
+            "Ldap.static-account" => (new(LdapStaticAccount: new(Url: "ldaps://ldap.test", BindDn: "dn-canary", BindPassword: "password-canary",
+                RotationLdif: "rotation-canary", ca)),
+                NativeLdapDefinitionProfile.ForStaticAccount(url: "ldaps://ldap.test", bindDn: "dn-canary", bindPassword: "password-canary",
+                    rotationLdif: "rotation-canary", ca), "url"),
             "Totp.manual.Sha1" or "Totp.manual.Sha256" or "Totp.manual.Sha512" =>
-                (new(TotpManualSecret: new("secret-canary", algorithm, selected ? 8 : null, selected ? 45 : null)),
-                NativeTotpDefinitionProfile.ForManualSecret("secret-canary", algorithm, selected ? 8 : null,
-                    selected ? 45 : null), "secret"),
-            "Tailscale.auth_keys.oauth" => (new(TailscaleOAuthAuthority: new("id-canary", "secret-canary", tailInput)),
-                NativeTailscaleDefinitionProfile.ForOAuthAuthority("id-canary", "secret-canary", tail), "clientId"),
+                (new(TotpManualSecret: new("secret-canary", algorithm, Digits: selected ? 8 : null, Period: selected ? 45 : null)),
+                NativeTotpDefinitionProfile.ForManualSecret("secret-canary", algorithm, digits: selected ? 8 : null,
+                    period: selected ? 45 : null), "secret"),
+            "Tailscale.auth_keys.oauth" => (new(TailscaleOAuthAuthority: new(ClientId: "id-canary", ClientSecret: "secret-canary", tailInput)),
+                NativeTailscaleDefinitionProfile.ForOAuthAuthority(clientId: "id-canary", clientSecret: "secret-canary", tail), "clientId"),
             "Tailscale.federated_keys.api_key" => (new(TailscaleFederatedApiKey:
-                new("key-canary", "issuer-canary", "subject-canary", ["scope-canary"], tailInput)),
-                NativeTailscaleDefinitionProfile.ForFederatedApiKey("key-canary", "issuer-canary", "subject-canary",
+                new(ApiKey: "key-canary", Issuer: "issuer-canary", Subject: "subject-canary", ["scope-canary"], tailInput)),
+                NativeTailscaleDefinitionProfile.ForFederatedApiKey(apiKey: "key-canary", issuer: "issuer-canary", subject: "subject-canary",
                     ["scope-canary"], tail), "apiKey"),
             "Tailscale.federated_keys.oauth" => (new(TailscaleFederatedOAuth:
-                new("id-canary", "secret-canary", "issuer-canary", "subject-canary", ["scope-canary"], tailInput)),
-                NativeTailscaleDefinitionProfile.ForFederatedOAuth("id-canary", "secret-canary", "issuer-canary",
-                    "subject-canary", ["scope-canary"], tail), "clientId"),
+                new(ClientId: "id-canary", ClientSecret: "secret-canary", Issuer: "issuer-canary", Subject: "subject-canary", ["scope-canary"], tailInput)),
+                NativeTailscaleDefinitionProfile.ForFederatedOAuth(clientId: "id-canary", clientSecret: "secret-canary", issuer: "issuer-canary",
+                    subject: "subject-canary", ["scope-canary"], tail), "clientId"),
             "Tailscale.oauth_keys.api_key" => (new(TailscaleOAuthKeyApiKey: new("key-canary", ["scope-canary"], tailInput)),
                 NativeTailscaleDefinitionProfile.ForOAuthKeyApiKey("key-canary", ["scope-canary"], tail), "apiKey"),
             "Tailscale.oauth_keys.oauth" => (new(TailscaleOAuthKeyOAuth:
-                new("id-canary", "secret-canary", ["scope-canary"], tailInput)),
-                NativeTailscaleDefinitionProfile.ForOAuthKeyOAuth("id-canary", "secret-canary", ["scope-canary"], tail), "clientId"),
+                new(ClientId: "id-canary", ClientSecret: "secret-canary", ["scope-canary"], tailInput)),
+                NativeTailscaleDefinitionProfile.ForOAuthKeyOAuth(clientId: "id-canary", clientSecret: "secret-canary", ["scope-canary"], tail), "clientId"),
             _ => throw new ArgumentException()
         };
     }
@@ -254,10 +254,10 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
     {
         using var handler = new CaptureTransport();
         await using var connection = Connection(handler);
-        await using var client = new InfisicalDynamicClient(connection, new("project", "environment", "/folder", CaptureTransport.FolderId));
+        await using var client = new InfisicalDynamicClient(connection, new(projectSlug: "project", environmentSlug: "environment", path: "/folder", CaptureTransport.FolderId));
         var target = client.Definition("offline");
-        var result = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(60)),
-            new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition));
+        var result = await client.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromSeconds(60)),
+            maximumTtl: new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition));
         await Assert.That(result.IsSuccess).IsTrue();
         return handler.Provider!.Value;
     }

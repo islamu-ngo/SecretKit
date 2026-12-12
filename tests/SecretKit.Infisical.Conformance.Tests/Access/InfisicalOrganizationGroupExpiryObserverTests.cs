@@ -13,17 +13,17 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
+        new(new("https://observer.invalid/owned/"), Token: "service-token", Identity: "independent-service", 30);
     private static readonly DateTimeOffset Clock = DateTimeOffset.UnixEpoch.AddDays(1);
     private const string Family = "C08-IM-ProjectMemberships";
-    private static string Id(int value) => new Guid(value, 0, 0, new byte[8]).ToString();
+    private static string Id(int value) => new Guid(value, b: 0, c: 0, new byte[8]).ToString();
     private static OrganizationGroupExpiryIntent Intent(bool update = true,
         OrganizationGroupExpiredMetadata policy = OrganizationGroupExpiredMetadata.RetainedInactive, int lead = 10) =>
-        new(new("attempt", "case", "i.management.MembershipOperations." +
-            (update ? "UpdateOrganizationGroupRoles" : "AddOrganizationGroup"), NativeEnvironment.AdmittedManagementRelease,
-            "fixture-deployment",
-            new(Id(1), Id(3), Id(4), Id(2), Id(5), Id(6), Id(7), Id(8), Id(9)),
-            Id(10), Id(11), Id(12), Id(13), "custom-groups-reader", update ? Id(14) : null,
+        new(new(Id: "attempt", CaseIdentity: "case", Operation: "i.management.MembershipOperations." +
+            (update ? "UpdateOrganizationGroupRoles" : "AddOrganizationGroup"), ProviderVersion: NativeEnvironment.AdmittedManagementRelease,
+            DeploymentId: "fixture-deployment",
+            new(OwnerOrganizationId: Id(1), OwnerSetupIdentityId: Id(3), OwnerObserverIdentityId: Id(4), TargetOrganizationId: Id(2), TargetSetupIdentityId: Id(5), TargetAdministrativeIdentityId: Id(6), TargetObserverIdentityId: Id(7), TargetRuntimeIdentityId: Id(8), TargetDeniedIdentityId: Id(9)),
+            GroupId: Id(10), OwnerMembershipId: Id(11), RuntimeLinkId: Id(12), RoleId: Id(13), RoleSlug: "custom-groups-reader", ExistingTargetMembershipId: update ? Id(14) : null,
             MembershipExpirySource.ControlledFixture, policy), "1m", lead);
 
     [Test]
@@ -110,7 +110,7 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
             "runtimeLinkId" => intent with { Attempt = attempt with { RuntimeLinkId = "" } },
             "roleId" => intent with { Attempt = attempt with { RoleId = "" } },
             "roleSlug" => intent with { Attempt = attempt with { RoleSlug = "bad\nslug" } },
-            "addExisting" => intent with { Attempt = attempt with { Operation = Intent(false).Attempt.Operation } },
+            "addExisting" => intent with { Attempt = attempt with { Operation = Intent(update: false).Attempt.Operation } },
             "updateAbsent" => intent with { Attempt = attempt with { ExistingTargetMembershipId = null } },
             "ownerTargetMembership" => intent with { Attempt = attempt with { ExistingTargetMembershipId = attempt.OwnerMembershipId } },
             "metadata" => intent with { Attempt = attempt with { ExpiredMetadata = (OrganizationGroupExpiredMetadata)99 } },
@@ -615,19 +615,19 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
     public async Task EveryWireFieldIncludingNestedFieldsIsRequired(string route)
     {
         var intent = Intent();
-        OrganizationGroupExpiryArm arm = new(intent, "registration", Settings.Identity, "fixture-clock", "epoch",
-            Clock, Clock.AddSeconds(10), Clock.AddSeconds(70), 1, true, intent.Attempt.Scopes, true);
+        OrganizationGroupExpiryArm arm = new(intent, RegistrationId: "registration", SourceIdentity: Settings.Identity, ClockAuthority: "fixture-clock", ClockEpoch: "epoch",
+            ArmedAt: Clock, StartsAt: Clock.AddSeconds(10), EndsAt: Clock.AddSeconds(70), 1, CaptureArmed: true, intent.Attempt.Scopes, AuthenticatedScopesObserved: true);
         OrganizationGroupExpiryFence fence = new(arm, "provider-request", MembershipExpiryDisposition.Applied,
-            intent.Attempt.ExistingTargetMembershipId, Id(15), intent.Attempt.Scopes.TargetOrganizationId,
-            intent.Attempt.Scopes.TargetAdministrativeIdentityId, 2, true);
+            TargetMembershipId: intent.Attempt.ExistingTargetMembershipId, TemporaryAssignmentId: Id(15), MutationOrganizationId: intent.Attempt.Scopes.TargetOrganizationId,
+            MutationIdentityId: intent.Attempt.Scopes.TargetAdministrativeIdentityId, 2, ExcludesLateCommit: true);
         object evidence = route switch
         {
             "arm" => arm,
             "complete" => fence,
             "open" or "close-window" => new OrganizationGroupExpiryWindow(fence, MembershipExpiryPhase.BeforeActivation,
-                "window", "event", 3, Clock, Clock, true, true, intent.Attempt.Scopes.TargetOrganizationId,
-                intent.Attempt.Scopes.TargetRuntimeIdentityId),
-            _ => new OrganizationGroupExpiryCleanup(intent.Attempt, true, true, true, true, 0, 0)
+                WindowId: "window", EventId: "event", 3, OpenedAt: Clock, ClosedAt: Clock, Authoritative: true, EventObserved: true, RuntimeOrganizationId: intent.Attempt.Scopes.TargetOrganizationId,
+                RuntimeIdentityId: intent.Attempt.Scopes.TargetRuntimeIdentityId),
+            _ => new OrganizationGroupExpiryCleanup(intent.Attempt, Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, RemainingRegistrations: 0, PendingDeliveries: 0)
         };
         foreach (string[] path in FieldPaths(JsonSerializer.SerializeToNode(evidence, Json)!.AsObject(), []))
         {
@@ -698,8 +698,8 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
     }
 
     private static OrganizationGroupExpiryFence LocalFence(OrganizationGroupExpiryArm arm) =>
-        new(arm, null, MembershipExpiryDisposition.NotDispatched, arm.Intent.Attempt.ExistingTargetMembershipId,
-            null, null, null, arm.Cursor + 1, true);
+        new(arm, null, MembershipExpiryDisposition.NotDispatched, TargetMembershipId: arm.Intent.Attempt.ExistingTargetMembershipId,
+            TemporaryAssignmentId: null, MutationOrganizationId: null, MutationIdentityId: null, arm.Cursor + 1, ExcludesLateCommit: true);
 
     private static ValueTask<bool> Sample(CancellationToken token)
     {
@@ -769,21 +769,21 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
                 case "arm":
                     var intent = body["intent"]!.Deserialize<OrganizationGroupExpiryIntent>(Json)!;
                     Registered = true;
-                    arm = new(intent, "registration", Settings.Identity, "fixture-clock", "epoch", ArmedAt,
-                        ArmedAt.AddSeconds(intent.ActivationLeadSeconds), ArmedAt.AddSeconds(intent.ActivationLeadSeconds + 60),
-                        1, true, intent.Attempt.Scopes, true);
+                    arm = new(intent, RegistrationId: "registration", SourceIdentity: Settings.Identity, ClockAuthority: "fixture-clock", ClockEpoch: "epoch", ArmedAt,
+                        StartsAt: ArmedAt.AddSeconds(intent.ActivationLeadSeconds), EndsAt: ArmedAt.AddSeconds(intent.ActivationLeadSeconds + 60),
+                        1, CaptureArmed: true, intent.Attempt.Scopes, AuthenticatedScopesObserved: true);
                     evidence = arm;
                     break;
                 case "complete":
                     CompletionRequests++;
                     await Assert.That(body["arm"]!.Deserialize<OrganizationGroupExpiryArm>(Json)).IsEqualTo(arm);
                     evidence = new OrganizationGroupExpiryFence(arm!, "provider-request", Disposition,
-                        arm!.Intent.Attempt.ExistingTargetMembershipId ??
+                        TargetMembershipId: arm!.Intent.Attempt.ExistingTargetMembershipId ??
                             (Disposition == MembershipExpiryDisposition.Applied ? Id(14) : null),
-                        Disposition == MembershipExpiryDisposition.Applied ? Id(15) : null,
-                        arm.Intent.Attempt.Scopes.TargetOrganizationId,
-                        Disposition == MembershipExpiryDisposition.Applied ? arm.Intent.Attempt.Scopes.TargetAdministrativeIdentityId :
-                            arm.Intent.Attempt.Scopes.TargetDeniedIdentityId, sequence, true);
+                        TemporaryAssignmentId: Disposition == MembershipExpiryDisposition.Applied ? Id(15) : null,
+                        MutationOrganizationId: arm.Intent.Attempt.Scopes.TargetOrganizationId,
+                        MutationIdentityId: Disposition == MembershipExpiryDisposition.Applied ? arm.Intent.Attempt.Scopes.TargetAdministrativeIdentityId :
+                            arm.Intent.Attempt.Scopes.TargetDeniedIdentityId, sequence, ExcludesLateCommit: true);
                     break;
                 case "open":
                     var binding = body["binding"]!.Deserialize<OrganizationGroupExpiryFence>(Json)!;
@@ -796,8 +796,8 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
                         _ => arm!.ArmedAt
                     };
                     WindowOpen = true;
-                    window = new(binding, phase, "window-" + phase, "event-" + phase, ++sequence, Time, Time, true, true,
-                        arm!.Intent.Attempt.Scopes.TargetOrganizationId, arm.Intent.Attempt.Scopes.TargetRuntimeIdentityId);
+                    window = new(binding, phase, WindowId: "window-" + phase, EventId: "event-" + phase, ++sequence, OpenedAt: Time, ClosedAt: Time, Authoritative: true, EventObserved: true,
+                        RuntimeOrganizationId: arm!.Intent.Attempt.Scopes.TargetOrganizationId, RuntimeIdentityId: arm.Intent.Attempt.Scopes.TargetRuntimeIdentityId);
                     evidence = window;
                     break;
                 case "close-window":
@@ -810,7 +810,7 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
                     await Assert.That(body["attempt"]!.Deserialize<OrganizationGroupExpiryAttempt>(Json)).IsEqualTo(arm!.Intent.Attempt);
                     Registered = false;
                     WindowOpen = false;
-                    evidence = new OrganizationGroupExpiryCleanup(arm.Intent.Attempt, true, true, true, true, 0, 0);
+                    evidence = new OrganizationGroupExpiryCleanup(arm.Intent.Attempt, Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, RemainingRegistrations: 0, PendingDeliveries: 0);
                     break;
                 default: throw new InvalidOperationException("unexpected-route");
             }

@@ -13,9 +13,9 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
 {
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal static TagPermissionAuthorities Authorities { get; } =
-        new("20000000-0000-0000-0000-000000000001", "20000000-0000-0000-0000-000000000002",
-            "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
-            "20000000-0000-0000-0000-000000000005");
+        new(Setup: "20000000-0000-0000-0000-000000000001", Runtime: "20000000-0000-0000-0000-000000000002",
+            Denied: "20000000-0000-0000-0000-000000000003", Administrative: "20000000-0000-0000-0000-000000000004",
+            Observer: "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
     private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<TagPermissionJournal, TagPermissionWriter> writers = [];
@@ -68,7 +68,7 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
         Fault = fault; borrowed = Borrowed();
         foreach (var journal in Enum.GetValues<TagPermissionJournal>())
             writers.Add(journal, new(journal, journal + "-writer"));
-        Profile = new("controlled-tag", "controlled-epoch", "controlled-v1",
+        Profile = new(Deployment: "controlled-tag", Epoch: "controlled-epoch", Revision: "controlled-v1",
             writers.Values.Select(w => w.Pin).ToArray());
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
@@ -77,7 +77,7 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal TagPermissionInput Input(TagPermissionAction action) =>
-        new(new(new("https://tag-source.invalid/"), "coordinator-token", "tag-coordinator", 30),
+        new(new(new("https://tag-source.invalid/"), Token: "coordinator-token", Identity: "tag-coordinator", 30),
             "tag-capability", Profile, action, 30);
     internal NativeEnvironment Environment(TagPermissionAction action = TagPermissionAction.Read)
     {
@@ -116,17 +116,17 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
         }, TagPermissionContract.Options));
     }
     internal TagPermissionRoot Root(string operation, TagPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization,
-            operation, TagPermissionContract.Variant(operation, action), boundary, "local", "tag-coordinator",
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization,
+            operation, Variant: TagPermissionContract.Variant(operation, action), boundary, Scope: "local", Source: "tag-coordinator",
             TagPermissionSourceKind.ControlledFixture, action, Authorities, Profile);
     private TagPermissionSigned<T> Sign<T>(TagPermissionJournal journal, string selectedWindow, T value) =>
         writers[journal].Sign(root!, selectedWindow, value);
     private TagPermissionBorrowed[] Borrowed() => hostTokens.Select(p =>
-        new TagPermissionBorrowed("host-token", p.Key, TagPermissionContract.Hash(p.Value))).ToArray();
+        new TagPermissionBorrowed(Kind: "host-token", Id: p.Key, Revision: TagPermissionContract.Hash(p.Value))).ToArray();
     private void Enroll(string kind, string id)
     {
         TagPermissionContract.Require(root is not null && !closed);
-        var entry = new TagPermissionResource(kind, id, root!.Id, root.Nonce);
+        var entry = new TagPermissionResource(kind, id, Root: root!.Id, root.Nonce);
         TagPermissionContract.Require(!enrolled.Any(e => e.Kind == kind && e.Id == id) &&
             !borrowed.Any(e => e.Kind == kind && e.Id == id));
         enrolled.Add(entry);
@@ -156,10 +156,10 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
                     {
                         bool outside = boundary == "project", copiedProject = phase == "copy";
                         string selectedProject = outside ? control : copiedProject ? copyProject : project;
-                        rows.Add(new("name-" + rows.Count, selectedProject,
-                            outside ? "outside" + selected.Id : copiedProject ? copySlug : slug,
-                            "slug-" + rows.Count, "#" + (rows.Count + 1).ToString("X6"),
-                            Guid.NewGuid(), phase, principal, boundary, probe.Item1, probe.Item2));
+                        rows.Add(new(Name: "name-" + rows.Count, Project: selectedProject,
+                            Slug: outside ? "outside" + selected.Id : copiedProject ? copySlug : slug,
+                            TagSlug: "slug-" + rows.Count, Color: "#" + (rows.Count + 1).ToString("X6"),
+                            Guid.NewGuid(), Window: phase, principal, Control: boundary, probe.Item1, probe.Item2));
                     }
         if (Fault.StartsWith("list-principal-", StringComparison.Ordinal))
         {
@@ -168,12 +168,12 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
                 r.Principal == Authorities.Runtime && r.Control == "project");
             rows[index] = rows[index] with { Principal = Authorities.Denied };
         }
-        issued = new(project, slug, control, copyProject, copySlug, Guid.NewGuid().ToString(), "role" + selected.Id,
-            Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), revision, rows.ToArray());
-        foreach (string id in new[] { project, control, copyProject }) Enroll("project", id);
-        foreach (var row in rows) Enroll("tag", row.Id.ToString());
-        Enroll("policy", issued.PolicyId); Enroll("template", issued.TemplateId);
-        Enroll("membership", issued.Membership); Enroll("dispatch-work", selected.Id); Enroll("issuer-work", selected.Id);
+        issued = new(project, slug, ControlProject: control, copyProject, copySlug, PolicyId: Guid.NewGuid().ToString(), PolicySlug: "role" + selected.Id,
+            Membership: Guid.NewGuid().ToString(), TemplateId: Guid.NewGuid().ToString(), BaselineRevision: revision, rows.ToArray());
+        foreach (string id in new[] { project, control, copyProject }) Enroll(kind: "project", id);
+        foreach (var row in rows) Enroll(kind: "tag", id: row.Id.ToString());
+        Enroll(kind: "policy", id: issued.PolicyId); Enroll(kind: "template", id: issued.TemplateId);
+        Enroll(kind: "membership", id: issued.Membership); Enroll(kind: "dispatch-work", selected.Id); Enroll(kind: "issuer-work", selected.Id);
         // Complete plan, including future copying and issuer work, precedes Open.
         if (!selected.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal))
         {
@@ -234,9 +234,9 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
             }
             bool observe = step is TagPermissionStep.ObserveBefore or TagPermissionStep.ObserveAfter;
             string selectedWindow = step == TagPermissionStep.Settle ? "original" : "after";
-            var owner = new TagPermissionOwner(step, true, true, true,
-                step is TagPermissionStep.Settle or TagPermissionStep.Close, 0, closed ? 0 : 1,
-                step == TagPermissionStep.Open ? issued : null, enrolled.ToArray(), resources.Values.ToArray(), Borrowed());
+            var owner = new TagPermissionOwner(step, CollisionChecked: true, PreEnrolled: true, Exclusive: true,
+                Terminal: step is TagPermissionStep.Settle or TagPermissionStep.Close, Pending: 0, Registrations: closed ? 0 : 1,
+                step == TagPermissionStep.Open ? issued : null, Enrolled: enrolled.ToArray(), Remaining: resources.Values.ToArray(), Borrowed());
             var packet = new TagPermissionPacket(Sign(TagPermissionJournal.Ownership, step.ToString(), owner),
                 observe ? ingress.Where(i => i.Payload.Header.Window == (step == TagPermissionStep.ObserveBefore ? "before" : "after")).ToArray() :
                     step == TagPermissionStep.Settle ? ingress.Where(i => i.Payload.Header.Window == "original").ToArray() : [],
@@ -252,7 +252,7 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
                     TagPermissionJournal.Resources, TagPermissionJournal.Issuance }.Select(j =>
                 {
                     var content = TagPermissionContract.Contents(packet, j);
-                    return Sign(j, step.ToString(), new TagPermissionSeal(content.Hash, content.Headers.Length, true, 0));
+                    return Sign(j, step.ToString(), new TagPermissionSeal(content.Hash, content.Headers.Length, Terminal: true, 0));
                 }).ToArray()
             };
         }
@@ -260,8 +260,8 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
     private void Bootstrap(TagPermissionRow row)
     {
         if (row.Action == TagPermissionAction.Create) return;
-        Create("tag", row.Id.ToString());
-        definitions.Add(row.Id, new(row, new(row.Id, row.Project, row.Name, row.TagSlug, row.Color), 1));
+        Create(kind: "tag", id: row.Id.ToString());
+        definitions.Add(row.Id, new(row, new(row.Id, row.Project, row.Name, Slug: row.TagSlug, row.Color), 1));
     }
     private TagPermissionState[] Inventory(TagPermissionStep step)
     {
@@ -298,12 +298,12 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
             byte[] intent = JsonSerializer.SerializeToUtf8Bytes(new object?[] { null, body });
             try
             {
-                Ingress(request, principal, bearer, method, uri.AbsolutePath, bytes,
-                TagPermissionContract.RawHash(intent), null, false, true, "after");
+                Ingress(request, principal, bearer, method, path: uri.AbsolutePath, bytes,
+                TagPermissionContract.RawHash(intent), null, bootstrap: false, allowed: true, "after");
             }
             finally { CryptographicOperations.ZeroMemory(intent); }
-            commits.Add(Sign(TagPermissionJournal.Policy, "after", new TagPermissionCommit(request, issued.Membership,
-                "unassigned", "assigned", assigned ? PolicyHash(policy) : "empty", Authorities.Runtime, issued.Project, revision)));
+            commits.Add(Sign(TagPermissionJournal.Policy, "after", new TagPermissionCommit(request, Resource: issued.Membership,
+                PreviousRevision: "unassigned", Revision: "assigned", PolicyHash: assigned ? PolicyHash(policy) : "empty", Principal: Authorities.Runtime, issued.Project, SourceRevision: revision)));
             return (200, new
             {
                 identityMembership = new
@@ -334,7 +334,7 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
             finally { CryptographicOperations.ZeroMemory(intent); }
         }
         bool authorized = principal == Authorities.Administrative;
-        Ingress(requestId, principal, bearer, method, uri.AbsolutePath, bytes, intentHash, null, false, authorized, "original");
+        Ingress(request: requestId, principal, bearer, method, path: uri.AbsolutePath, bytes, intentHash, null, bootstrap: false, allowed: authorized, "original");
         if (!authorized) return (403, new { });
         var permissions = isTemplate ? body.GetProperty("roles")[0].GetProperty("permissions") : body.GetProperty("permissions");
         string selectedPrincipal = isTemplate ? body.GetProperty("identities")[0].GetProperty("identityId").GetString()! :
@@ -348,9 +348,9 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
             if (isTemplate) { template = stored; templateRevision = "policy-2"; }
             else { policy = stored; policyRevision = "policy-2"; }
             string previous = revision; revision = "policy-2";
-            commits.Add(Sign(TagPermissionJournal.Policy, "original", new TagPermissionCommit(requestId,
-                isTemplate ? issued.TemplateId : issued.PolicyId, previous, revision, PolicyHash(stored),
-                selectedPrincipal, issued.Project, null)));
+            commits.Add(Sign(TagPermissionJournal.Policy, "original", new TagPermissionCommit(Request: requestId,
+                Resource: isTemplate ? issued.TemplateId : issued.PolicyId, PreviousRevision: previous, revision, PolicyHash: PolicyHash(stored),
+                Principal: selectedPrincipal, issued.Project, null)));
         }
         // Echo only acknowledges metadata; decisions read persisted policy above.
         var row = new JsonObject
@@ -381,13 +381,13 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
             body.GetProperty("slug").GetString() != issued.CopySlug) return (403, new { });
         copied = true; copy = Fault == "template-echo" ? null : template with { Actions = template.Actions.ToArray() };
         copyRevision = templateRevision;
-        Create("project", issued.CopyProject);
+        Create(kind: "project", id: issued.CopyProject);
         foreach (var row in issued.Rows.Where(r => r.Window == "copy" && r.Control != "project")) Bootstrap(row);
         string request = Guid.NewGuid().ToString("N");
-        Ingress(request, principal, bearer, "POST", "/api/v1/projects", bytes, TagPermissionContract.RawHash(bytes),
-            null, false, true, "after");
-        commits.Add(Sign(TagPermissionJournal.Policy, "after", new TagPermissionCommit(request, issued.CopyProject,
-            "absent", "copied", copy is null ? "empty" : PolicyHash(copy), template.Principal, issued.CopyProject, revision)));
+        Ingress(request, principal, bearer, method: "POST", path: "/api/v1/projects", bytes, TagPermissionContract.RawHash(bytes),
+            null, bootstrap: false, allowed: true, "after");
+        commits.Add(Sign(TagPermissionJournal.Policy, "after", new TagPermissionCommit(request, Resource: issued.CopyProject,
+            PreviousRevision: "absent", Revision: "copied", PolicyHash: copy is null ? "empty" : PolicyHash(copy), template.Principal, Project: issued.CopyProject, SourceRevision: revision)));
         return (200, new
         {
             project = new
@@ -408,8 +408,8 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
     private void Ingress(string request, string principal, string bearer, string method, string path, byte[] body,
         string intent, Guid? tag, bool bootstrap, bool allowed, string selectedWindow) =>
         ingress.Add(Sign(TagPermissionJournal.Ingress, selectedWindow, new TagPermissionIngress(request,
-            principal, TagPermissionContract.Hash(bearer), method, path, TagPermissionContract.RawHash(body),
-            intent, tag, bootstrap, allowed)));
+            principal, TokenHash: TagPermissionContract.Hash(bearer), method, path, BodyHash: TagPermissionContract.RawHash(body),
+            IntentHash: intent, tag, bootstrap, Authorized: allowed)));
     private (int, object) Tags(string method, Uri uri, string principal, string bearer, JsonElement body, byte[] bytes)
     {
         if (window is not ("before" or "after") || principal == "unknown") return (403, new { });
@@ -441,9 +441,9 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
             (copy ?? policy ?? template)?.Actions.Contains(wire) == true) allowed = true;
         string actor = Fault == "wrong-principal" && allowed && principal == Authorities.Runtime ? Authorities.Observer : principal;
         string request = Guid.NewGuid().ToString("N");
-        Ingress(request, actor, bearer, method, uri.AbsolutePath, bytes, "", row.Id, false, allowed, window);
-        decisions.Add(Sign(TagPermissionJournal.Policy, window, new TagPermissionDecision(request, actor,
-            TagPermissionContract.Hash(bearer), project, row.Id, revision, action, allowed)));
+        Ingress(request, principal: actor, bearer, method, path: uri.AbsolutePath, bytes, "", row.Id, bootstrap: false, allowed, window);
+        decisions.Add(Sign(TagPermissionJournal.Policy, window, new TagPermissionDecision(request, Principal: actor,
+            TokenHash: TagPermissionContract.Hash(bearer), project, row.Id, revision, action, allowed)));
         var previous = State(row.Id); object result = new { };
         if (allowed)
         {
@@ -461,7 +461,7 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
                     else result = new { tag = Tag(definitions[row.Id], row) };
                     break;
                 case TagPermissionAction.Create:
-                    Create("tag", row.Id.ToString());
+                    Create(kind: "tag", id: row.Id.ToString());
                     definitions.Add(row.Id, new(row, new(row.Id, project, row.Name,
                         body.GetProperty("slug").GetString()!, body.GetProperty("color").GetString()!), 1));
                     result = new { tag = Tag(definitions[row.Id], row) }; break;
@@ -479,7 +479,7 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
             }
             if (Fault == "wrong-tag" && !list) result = new { tag = Tag(definitions.Values.First(v => v.Row.Id != row.Id), row) };
         }
-        changes.Add(Sign(TagPermissionJournal.Resources, window, new TagPermissionChange(request, previous, State(row.Id))));
+        changes.Add(Sign(TagPermissionJournal.Resources, window, new TagPermissionChange(request, Before: previous, After: State(row.Id))));
         return (allowed ? 200 : 403, result);
     }
     private static Policy ParsePolicy(JsonElement permissions, string principal)
@@ -497,16 +497,16 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
     {
         var result = new List<TagPermissionPolicyState>();
         if (policy is not null && resources.ContainsKey("project/" + issued!.Project))
-            result.Add(new(issued!.PolicyId, policy.Principal, issued.Project, policyRevision, PolicyHash(policy)));
+            result.Add(new(Resource: issued!.PolicyId, policy.Principal, issued.Project, Revision: policyRevision, PolicyHash: PolicyHash(policy)));
         if (template is not null && (resources.ContainsKey("template/" + issued!.TemplateId) || closed && Fault == "policy-cleanup"))
-            result.Add(new(issued!.TemplateId, template.Principal, issued.Project, templateRevision, PolicyHash(template)));
-        if (copy is not null) result.Add(new(issued!.CopyProject, copy.Principal, issued.CopyProject, copyRevision, PolicyHash(copy)));
+            result.Add(new(Resource: issued!.TemplateId, template.Principal, issued.Project, Revision: templateRevision, PolicyHash: PolicyHash(template)));
+        if (copy is not null) result.Add(new(Resource: issued!.CopyProject, copy.Principal, Project: issued.CopyProject, Revision: copyRevision, PolicyHash: PolicyHash(copy)));
         if (closed && Fault == "policy-cleanup" && policy is not null)
-            result.Add(new(issued!.PolicyId, policy.Principal, issued.Project, policyRevision, PolicyHash(policy)));
+            result.Add(new(Resource: issued!.PolicyId, policy.Principal, issued.Project, Revision: policyRevision, PolicyHash: PolicyHash(policy)));
         return result.OrderBy(p => p.Resource).ToArray();
     }
-    private TagPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, false, 0, null);
-    private static TagPermissionState State(StoredDefinition value) => new(value.Row.Id, true, value.Version, value.Value);
+    private TagPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, Exists: false, 0, null);
+    private static TagPermissionState State(StoredDefinition value) => new(value.Row.Id, Exists: true, value.Version, value.Value);
     private JsonObject Tag(StoredDefinition value, TagPermissionRow request)
     {
         var tag = new JsonObject

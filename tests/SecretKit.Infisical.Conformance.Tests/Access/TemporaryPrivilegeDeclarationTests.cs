@@ -10,7 +10,7 @@ public sealed partial class InfisicalPermissionFamilyTests
 {
     private const string PrivilegeDeployment = "privilege-declaration-fixture";
     private static readonly InfisicalLifecycleObservers.Settings PrivilegeChannel =
-        new(new("https://privilege-expiry.invalid/"), "fixture-channel", "fixture-privilege-source", 60);
+        new(new("https://privilege-expiry.invalid/"), Token: "fixture-channel", Identity: "fixture-privilege-source", 60);
     private static readonly JsonSerializerOptions PrivilegeJson = new(InfisicalLifecycleFamilies.Options)
     { IgnoreReadOnlyProperties = false };
 
@@ -28,11 +28,20 @@ public sealed partial class InfisicalPermissionFamilyTests
         using var spec = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(root!.FullName,
             "eng", "openapi", "infisical-wire-management.openapi.json")));
         string release = spec.RootElement.GetProperty("x-secretkit-source").GetProperty("release").GetString()!;
-        var row = Definition("IdentityPrivilegeChangeOperations." +
-            (legacy ? "CreateTemporaryLegacyPrivilege" : "UpdateProjectPrivilege"), "lifetime.relative-minute");
-        var scope = new NativeProviderScope(declaration == "other-scope" ? "other" : row.Key.Scope, "Infisical",
-            declaration == "other-deployment" ? "other" : PrivilegeDeployment,
-            declaration == "stale" ? "v0.166.3" : release, "runtime", "observer", "setup", "denied", "administrative");
+        var row = Definition(operation: "IdentityPrivilegeChangeOperations." +
+            (legacy ? "CreateTemporaryLegacyPrivilege" : "UpdateProjectPrivilege"), variant: "lifetime.relative-minute");
+        var scope = new NativeProviderScope
+        {
+            Label = declaration == "other-scope" ? "other" : row.Key.Scope,
+            Provider = "Infisical",
+            Deployment = declaration == "other-deployment" ? "other" : PrivilegeDeployment,
+            ApiVersion = declaration == "stale" ? "v0.166.3" : release,
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         await using var backend = new Backend();
         using var observer = new LostPrivilegeArm(backend);
         using var environment = Environment(backend.Origin, temporalDuration: "1m",
@@ -94,7 +103,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                 SetupAtArm = backend.PrivilegeSetupInventory;
                 throw new HttpRequestException("fixture-lost-arm-reply");
             }
-            if (path != "/privilege-expiry/close" || Armed is null || !JsonNode.DeepEquals(original, body["attempt"]))
+            if (path != "/privilege-expiry/close" || Armed is null || !JsonNode.DeepEquals(node1: original, node2: body["attempt"]))
                 return new(HttpStatusCode.BadRequest);
 
             var attempt = body["attempt"].Deserialize<PrivilegeExpiryAttempt>(PrivilegeJson)!;
@@ -107,7 +116,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                     nonce = body["nonce"]!.GetValue<string>(),
                     observerIdentity = PrivilegeChannel.Identity,
                     observedAt = DateTimeOffset.UtcNow,
-                    facts = new PrivilegeExpiryCleanup(attempt, true, true, true, true, 0, 0)
+                    facts = new PrivilegeExpiryCleanup(attempt, Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, RemainingRegistrations: 0, PendingDeliveries: 0)
                 }, options: PrivilegeJson)
             };
         }

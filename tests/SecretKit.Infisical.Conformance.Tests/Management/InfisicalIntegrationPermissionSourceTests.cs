@@ -11,7 +11,7 @@ public sealed class InfisicalIntegrationPermissionSourceTests
     public async Task RoleAndTemplateAssignmentsHaveCanonicalCreationAndRetirementBindings(string operation)
     {
         await using var provider = new InfisicalIntegrationPermissionFixture();
-        var result = await InfisicalIntegrationPermissionEffectTests.RunAsync(provider, operation, "permission.Integrations.read", "independent-effect");
+        var result = await InfisicalIntegrationPermissionEffectTests.RunAsync(provider, operation, variant: "permission.Integrations.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         var packet = provider.ClosedPacket!;
         var assignments = packet.Values<IntegrationPermissionBinding>(IntegrationPermissionJournal.Storage, "bind").Where(b => b.Kind == "role-assignment").ToArray();
@@ -31,7 +31,7 @@ public sealed class InfisicalIntegrationPermissionSourceTests
         using var cap = SecretMaterial.FromText("integration-capability"); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         IntegrationPermissionTrial? retained = null;
         var trial = await IntegrationPermissionTrial.OpenAsync(source, root, cap, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
+        await trial.BeginAsync(after: false, deadline.Token);
         Task entered = provider.DispatchEntered.Task;
         var read = IntegrationPermissionEffects.ReadAsync(env, root, trial.Issued, trial.Rows(false)[0], deadline.Token).AsTask();
         try
@@ -108,7 +108,7 @@ public sealed class InfisicalIntegrationPermissionSourceTests
         using var cap = SecretMaterial.FromText("integration-capability"); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         IntegrationPermissionTrial? retained = null;
         var trial = await IntegrationPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
+        await trial.BeginAsync(after: false, deadline.Token);
         Task entered = provider.DispatchEntered.Task, closing = provider.CloseEntered.Task;
         var read = IntegrationPermissionEffects.ReadAsync(env, root, trial.Issued, trial.Rows(false)[0], deadline.Token).AsTask();
         Task? cleanup = null;
@@ -177,7 +177,7 @@ public sealed class InfisicalIntegrationPermissionSourceTests
     public async Task ReadWitnessUsesPooledTransportAndFreshOneUseTokens()
     {
         await using var provider = new InfisicalIntegrationPermissionFixture();
-        var result = await InfisicalIntegrationPermissionEffectTests.RunAsync(provider, IntegrationPermissionContract.Operations[0], "permission.Integrations.read", "independent-effect");
+        var result = await InfisicalIntegrationPermissionEffectTests.RunAsync(provider, operation: IntegrationPermissionContract.Operations[0], variant: "permission.Integrations.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(provider.ConnectionCount <= 2).IsTrue(); // Actual sockets for eleven SDK calls.
         await InfisicalIntegrationPermissionEffectTests.Clean(provider);

@@ -78,7 +78,7 @@ internal static class AbsenceWitness
             observer.Authority, address.ProjectId, address.Environment, address.Folder,
             includeImports: address.IncludeImports), token);
         return inventory.IsSuccess && Omits(inventory.Value.IsComplete, inventory.Value.Entries,
-            new AbsenceTarget<InfisicalInventoryEntry>(null, address.Key, _ => null, e => e.Key));
+            new AbsenceTarget<InfisicalInventoryEntry>(null, name: address.Key, itemId: _ => null, itemName: e => e.Key));
     }
 
     // A dynamic definition is absent only when the observer's exact inspection is concealed and the
@@ -88,7 +88,7 @@ internal static class AbsenceWitness
     {
         if (!Concealed(exact)) return false;
         return Omits(await observer.ListDefinitionsAsync(token), new AbsenceTarget<InfisicalDynamicDefinition>(
-            id?.ToString("D"), name, d => d.Id.ToString("D"), d => d.Target.Name));
+            id: id?.ToString("D"), name, itemId: d => d.Id.ToString("D"), itemName: d => d.Target.Name));
     }
 
     // The complete project-wide SQL rotation inventory for the selected credential profile.
@@ -102,7 +102,7 @@ internal static class AbsenceWitness
         };
 
     internal static AbsenceTarget<SqlSecretRotationSummary> Rotation(string? id, string? name) =>
-        new(id, name, rotation => rotation.Id, rotation => rotation.Name);
+        new(id, name, itemId: rotation => rotation.Id, itemName: rotation => rotation.Name);
 
     internal static bool Holds<TRead>(SecretOutcome<TRead> exact, SecretOutcome<SqlSecretRotationList> inventory,
         AbsenceTarget<SqlSecretRotationSummary> target) where TRead : notnull =>

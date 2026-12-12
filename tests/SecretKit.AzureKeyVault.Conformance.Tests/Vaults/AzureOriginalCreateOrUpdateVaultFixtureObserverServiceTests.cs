@@ -457,8 +457,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal readonly V.Configuration Baseline, Selected;
         internal readonly V.Policy[] IntendedPolicies =
         [
-            new(Tenant, Principal, [SecretPermission.Get, SecretPermission.Set], null),
-            new(Tenant, Guid.Parse("33333333-3333-3333-3333-333333333334"), [SecretPermission.Get],
+            new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get, SecretPermission.Set], null),
+            new(TenantId: Tenant, PrincipalId: Guid.Parse("33333333-3333-3333-3333-333333333334"), [SecretPermission.Get],
                 Guid.Parse("44444444-4444-4444-4444-444444444445"))
         ];
         internal readonly VaultFixtureProvisioner Parent;
@@ -479,7 +479,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal int CleanupDeletes, CleanupPurges, SecretRequests, ParentReads;
         internal bool Prejournaled = true;
         internal readonly TaskCompletionSource Entered = Signal(), Resume = Signal();
-        private static VaultFixtureProvisioner.HostScope Host => new(Subscription, "fixture-group", "eastus", Tenant, true, true);
+        private static VaultFixtureProvisioner.HostScope Host => new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true);
         private string DeletedId =>
             $"/subscriptions/{Subscription:D}/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/{Native.Wire.VaultName}";
 
@@ -508,14 +508,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             };
             Parent = VaultFixtureProvisioner.ForCreateOrUpdateVault(Native.Journal, Host,
                 Native.Selector.Variant, Baseline, Selected,
-                new("create-admin", new CreateCredential(this, "setup-arm"), Transport("setup-arm")),
-                new("create-parent", new CreateCredential(this, "read-arm"), Transport("read-arm")),
+                setupArm: new("create-admin", new CreateCredential(this, "setup-arm"), Transport("setup-arm")),
+                readArm: new("create-parent", new CreateCredential(this, "read-arm"), Transport("read-arm")),
                 new(65536, TimeSpan.FromSeconds(20)));
-            Source = new(Origin, Owner, "original-create-source", capability, Host,
+            Source = new(Origin, Owner, observerIdentity: "original-create-source", capability, Host,
                 new CreateService.CreateOrUpdateVaultSource(Parent,
                     new("create-status", new CreateCredential(this, "status-arm"), Transport("status-arm")),
-                    Transport("selected-arm"), new(65536, 8192, 512, TimeSpan.FromSeconds(20))),
-                new(65536, 65536, TimeSpan.FromSeconds(20)));
+                    Transport("selected-arm"), new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20))),
+                new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)));
             Observer = new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(Source.DispatchAsync));
             Tap = new(Source);
         }
@@ -550,13 +550,13 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             string directory = Path.GetDirectoryName(Native.JournalPath) ?? throw new InvalidOperationException("journal-directory");
             return VaultFixtureProvisioner.ForCleanup(new RoleFixtureJournal(directory), Host,
-                new("create-cleanup-admin", new CreateCredential(this, "setup-arm"), Transport("setup-arm")),
-                new("create-cleanup-parent", new CreateCredential(this, "read-arm"), Transport("read-arm")),
+                setupArm: new("create-cleanup-admin", new CreateCredential(this, "setup-arm"), Transport("setup-arm")),
+                readArm: new("create-cleanup-parent", new CreateCredential(this, "read-arm"), Transport("read-arm")),
                 new(65536, TimeSpan.FromSeconds(20)));
         }
         internal CreateService CleanupSource(VaultFixtureProvisioner parent) =>
-            CreateService.ForCreateOrUpdateVaultCleanup(Origin, Owner, "original-create-cleanup", capability,
-                Host, parent, new(65536, 65536, TimeSpan.FromSeconds(20)));
+            CreateService.ForCreateOrUpdateVaultCleanup(Origin, Owner, observerIdentity: "original-create-cleanup", capability,
+                Host, parent, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)));
         internal OwnedManagementObserver ObserverFor(CreateService source) =>
             new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(source.DispatchAsync));
         internal async Task<NativeCaseResult> RunOriginal()
@@ -574,15 +574,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new V.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-original"), Arm("denied-arm"), Arm("observer-arm")),
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-original"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
                         Subscription, "fixture-group", Selected, IntendedPolicies,
-                        Guid.Empty, 2, 32, TimeSpan.FromSeconds(20))
+                        Guid.Empty, MaximumPages: 2, MaximumItems: 32, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = V.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             V.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
@@ -624,7 +630,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             string channel = role == "selected-arm" && request.Method == HttpMethod.Get
                 ? path == StatusPath ? "selected-poll" : "selected-final" :
                 role == "read-arm" && path.Contains("/deletedVaults/", StringComparison.Ordinal) ? "deleted-arm" : role;
-            await Block(channel, "transport");
+            await Block(channel, stage: "transport");
             if (role == "read-arm") ParentReads++;
             if (role == "selected-arm" && request.Method == HttpMethod.Put)
             {
@@ -653,8 +659,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 var response = Reply(Fault == "synchronous" ? 200 : 201,
                     Fault == "selected-malformed" ? "{" : payload.ToJsonString());
                 if (Fault is not ("no-target" or "synchronous"))
-                    response.Headers.Add("Azure-AsyncOperation",
-                        (Fault == "foreign-target" ? "https://foreign.invalid" : "https://management.azure.com") +
+                    response.Headers.Add(name: "Azure-AsyncOperation",
+                        value: (Fault == "foreign-target" ? "https://foreign.invalid" : "https://management.azure.com") +
                         StatusPath + "?api-version=2026-02-01");
                 return await Body(response, channel);
             }
@@ -788,7 +794,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext context, CancellationToken token)
             {
                 fixture.requests.TryGetValue(role, out var request);
-                await fixture.Block(fixture.Channel(role, request), "credential");
+                await fixture.Block(channel: fixture.Channel(role, request), stage: "credential");
                 token.ThrowIfCancellationRequested();
                 return new(role, DateTimeOffset.MaxValue);
             }
@@ -825,14 +831,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     if (fixture.DisposeReplacedResponse) message.Response.Dispose();
                     message.Response = new CreateIndependentResponse(status, body, headers);
                 }
-                if (message.Request.Headers.Contains("Authorization")) await fixture.Block(channel, "sdk");
+                if (message.Request.Headers.Contains("Authorization")) await fixture.Block(channel, stage: "sdk");
             }
         }
         private sealed class CreateBody(byte[] bytes, OriginalVaultCreateOrUpdateFixture fixture, string channel) : MemoryStream(bytes)
         {
             public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
-                await fixture.Block(channel, "body");
+                await fixture.Block(channel, stage: "body");
                 return await base.ReadAsync(buffer, cancellationToken);
             }
         }
@@ -873,7 +879,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             }
             protected override bool TryGetHeaderValues(string name, [NotNullWhen(true)] out IEnumerable<string>? values)
             {
-                bool found = TryGetHeader(name, out var value);
+                bool found = TryGetHeader(name, value: out var value);
                 values = found ? [value!] : null;
                 return found;
             }

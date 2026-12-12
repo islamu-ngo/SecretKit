@@ -42,7 +42,7 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
         // after its last write; no job can apply an additional part of the original CREATE.
         int pending = SeedStarts - SeedCommits.Count;
         var seed = new SqlRotationSeedSettlement(binding, SeedCommits.Count == 1 ? SeedCommits[0] : "",
-            SeedStarts, SeedCommits.Count, pending, pending, pending == 0);
+            MatchedCreates: SeedStarts, TerminalCommits: SeedCommits.Count, pending, Locks: pending, pending == 0);
         return ValueTask.FromResult(Store.Mode switch
         {
             "seed-binding" => seed with { Binding = binding with { Nonce = "foreign" } },
@@ -65,13 +65,13 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
         string S(JsonNode n, string key) => n[key]!.GetValue<string>();
         double N(JsonNode n, string key) => n[key]!.GetValue<double>();
         DatabasePasswordRequirements? requirements = p["passwordRequirements"] is not JsonObject r ? null :
-            new(N(r, "length"), N(r["required"]!, "digits"), N(r["required"]!, "lowercase"),
-                N(r["required"]!, "symbols"), N(r["required"]!, "uppercase"),
+            new(Length: N(r, "length"), Digits: N(r["required"]!, "digits"), Lowercase: N(r["required"]!, "lowercase"),
+                Symbols: N(r["required"]!, "symbols"), Uppercase: N(r["required"]!, "uppercase"),
                 r["allowedSymbols"]?.GetValue<string>());
-        var configuration = new DatabaseConfiguration(S(row, "name"), S(row, "connectionId"),
-            S(row["environment"]!, "slug"), S(row["folder"]!, "path"), S(p, "username1"),
-            S(p, "username2"), S(m, "username"), S(m, "password"), N(row, "rotationInterval"),
-            N(t, "hours"), N(t, "minutes"), row["isAutoRotationEnabled"]!.GetValue<bool>(),
+        var configuration = new DatabaseConfiguration(Name: S(row, "name"), ConnectionId: S(row, "connectionId"),
+            Environment: S(row["environment"]!, "slug"), Path: S(row["folder"]!, "path"), Username1: S(p, "username1"),
+            Username2: S(p, "username2"), UsernameKey: S(m, "username"), PasswordKey: S(m, "password"), Interval: N(row, "rotationInterval"),
+            Hours: N(t, "hours"), Minutes: N(t, "minutes"), row["isAutoRotationEnabled"]!.GetValue<bool>(),
             row.ContainsKey("description"), row["description"]?.GetValue<string>(), requirements);
         if (Store.Mode == "echo-only" && Store.Attempts[rotationId] == 1)
             configuration = new SqlRotationPatchPlan(lease, binding.Case.Key.Variant).Expected;
@@ -87,9 +87,9 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
             _ => binding
         };
         return ValueTask.FromResult(new SqlRotationPatchMeasurement(returned, rotationId, configuration,
-            Store.Statements.TryGetValue(rotationId, out string? statement) ? SecretMaterial.FromText(statement) : null,
-            Store.Attempts[rotationId], Store.Pending[rotationId], Store.Pending[rotationId],
-            Store.Attempts[rotationId], Registrations, Store.Configurations.Count,
+            Store.Statements.TryGetValue(key: rotationId, value: out string? statement) ? SecretMaterial.FromText(statement) : null,
+            Attempts: Store.Attempts[rotationId], Pending: Store.Pending[rotationId], Locks: Store.Pending[rotationId],
+            Scheduled: Store.Attempts[rotationId], SourceRegistrations: Registrations, OwnedRotations: Store.Configurations.Count,
             Store.BorrowedIntact, Store.Mode == "epoch" ? binding.Epoch + 1 : binding.Epoch,
             DateTimeOffset.Parse(InfisicalSqlRotationPatchFixture.Date),
             Store.Completion[rotationId].Task.IsCompletedSuccessfully ? Store.Attempts[rotationId] : 0));
@@ -127,7 +127,7 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
         ControlAttempts++;
         Bound(binding);
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "administrative");
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "administrative");
         string type = Store.Configurations[rotationId]["type"]!.GetValue<string>();
         List<SqlRotationPatchControl> rows = [];
         try
@@ -167,8 +167,8 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
         Bound(binding);
         RecoveryRoots.Add(binding);
         Registrations = 0;
-        return ValueTask.FromResult(new SqlRotationPatchCleanup(binding, Store.Pending.Values.Sum(), 0,
-            Registrations, Store.Residual, Store.BorrowedIntact));
+        return ValueTask.FromResult(new SqlRotationPatchCleanup(binding, Pending: Store.Pending.Values.Sum(), Locks: 0,
+            SourceRegistrations: Registrations, OwnedResources: Store.Residual, Store.BorrowedIntact));
     }
     public override string ToString() => "[IndependentSqlRotationPatchJournals]";
 }

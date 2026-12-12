@@ -31,7 +31,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(true)]
     public async Task StatusFailedPurgeCancellationRequiresCanceledOperandBeforeNormalCall(bool uncanceledOperand)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Failed", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Failed", boundary: "cancellation-boundary",
             statusFailedPurgeCancellation: true);
         await f.Start();
         int before = f.Backend.Requests.Count;
@@ -53,7 +53,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusFailedPurgeCancellationHookOceCannotBecomeActualCanceledWitness()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Failed", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Failed", boundary: "cancellation-boundary",
             statusFailedPurgeCancellation: true);
         Task? start = null, native = null;
         await f.Start(retained: task => start = task);
@@ -78,7 +78,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("independent-effect")]
     public async Task StatusFailedPurgeCancellationCannotBorrowOtherFailedTaskAuthority(string boundary)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Failed", boundary: boundary,
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Failed", boundary: boundary,
             statusFailedPurge: boundary == "selected-contract",
             statusFailedPurgeIndependent: boundary == "independent-effect");
         f.Backend.StatusBody = "{\"status\":\"Failed\"}";
@@ -101,10 +101,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusFailedPurgeCancellationDoesNotBlockGenericNonPurgeNativeFacts()
     {
-        using var f = new Fixture("CreateOrUpdateVault", "status.Failed", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "CreateOrUpdateVault", variant: "status.Failed", boundary: "cancellation-boundary");
         f.AsyncStart();
         f.Backend.StartStatus = 201;
-        f.Backend.StartBody = f.Backend.FinalBody!.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        f.Backend.StartBody = f.Backend.FinalBody!.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         f.Backend.StatusBody = "{\"status\":\"Succeeded\"}";
         await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -116,7 +116,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusFailedPurgeCancellationProofRequiresActualTerminalFailureTaskNotCachedUnknown()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Failed", boundary: "cancellation-boundary", statusFailedPurgeCancellation: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Failed", boundary: "cancellation-boundary", statusFailedPurgeCancellation: true);
         f.Backend.StatusBody = "{\"status\":\"Failed\"}";
         Task? start = null, selected = null;
         await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
@@ -145,7 +145,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var fabricated = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
         fabricated.SetResult(ProvisioningCheck.Failure(new SecretError(SecretErrorCode.Unknown)));
         await Assert.That(f.Source.TryGetStatusFailedPurgeCancellationTerminalFailure(f.Window, f.Binding, f.Client,
-            (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, fabricated.Task, out _)).IsFalse();
+            (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, canceledTask: canceled, checkTask: fabricated.Task, out _)).IsFalse();
         await Assert.That((await f.Handle!.CheckStatusAsync())?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.Source.OwnsStatusFailedPurgeCancellationTerminalFailure(failure, f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle, canceled, selected!)).IsTrue();
@@ -165,7 +165,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusFailedPurgeCancellationOtherOrUnavailableNativeResultCannotMintFailure(string state)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Failed", boundary: "cancellation-boundary", statusFailedPurgeCancellation: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Failed", boundary: "cancellation-boundary", statusFailedPurgeCancellation: true);
         Task? start = null, selected = null;
         await f.Start(retained: task => start = task);
         Task canceled = await ActualFailedCancellation(f);
@@ -185,7 +185,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("cancellation-boundary")]
     public async Task StatusFailedPurgeCancellationCannotBorrowPendingStartAuthority(string boundary)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: boundary,
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: boundary,
             statusPendingPurge: boundary == "selected-contract",
             statusPendingPurgeIndependent: boundary == "independent-effect",
             statusPendingPurgeCancellation: boundary == "cancellation-boundary");
@@ -199,7 +199,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusFailedPurgeCancellationRegistrationCannotAuthorizePendingOrGenericCompletion()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Failed", boundary: "cancellation-boundary", statusFailedPurgeCancellation: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Failed", boundary: "cancellation-boundary", statusFailedPurgeCancellation: true);
         Task? start = null;
         await f.Start(retained: task => start = task);
         await Assert.That(f.Source.TryGetStatusPendingPurgeStart(f.Window, f.Binding, f.Client,

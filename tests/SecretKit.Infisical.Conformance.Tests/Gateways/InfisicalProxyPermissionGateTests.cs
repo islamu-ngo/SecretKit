@@ -15,7 +15,7 @@ public sealed class InfisicalProxyPermissionGateTests
     public static IEnumerable<(string Operation, string Variant, string Boundary)> SupportedCases() => Cases().Where(c => ProxyPermissionContract.Gate(ProxyPermissionScope.Project, Action(c.Variant)) is null);
     public static IEnumerable<(string Operation, string Variant, string Boundary)> RuntimeCases() => Cases().Where(c => ProxyPermissionContract.Gate(ProxyPermissionScope.Project, Action(c.Variant)) is not null);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
             binding.Member : InfisicalProjectFamilies.Bindings[operation].Member);
     internal static ProxyPermissionAction Action(string variant) => Enum.GetValues<ProxyPermissionAction>().Single(a => ProxyPermissionContract.Variant(a) == variant);
     [Test]
@@ -35,7 +35,7 @@ public sealed class InfisicalProxyPermissionGateTests
     [MethodDataSource(nameof(Cases))]
     public async Task SourceAbsentGateRemainsFailClosed(string operation, string variant, string boundary)
     {
-        await using var provider = new InfisicalProxyPermissionFixture(); using var env = provider.Environment(operation, Action(variant), false);
+        await using var provider = new InfisicalProxyPermissionFixture(); using var env = provider.Environment(operation, Action(variant), configured: false);
         var definition = Definition(operation, variant, boundary); var registry = new NativeCaseRegistry();
         if (InfisicalPermissionFamilies.Owns(operation)) InfisicalPermissionFamilies.Register(registry, env, [definition]);
         else InfisicalProjectFamilies.Register(registry, env, [definition]);
@@ -49,8 +49,15 @@ public sealed class InfisicalProxyPermissionGateTests
     [MethodDataSource(nameof(GenericCases))]
     public async Task SourceAbsentGenericNeverSelectsOrCertifiesRoleCrud(string operation, string boundary, int action)
     {
-        await using var provider = new InfisicalProxyPermissionFixture(); using var env = provider.Environment(operation, (ProxyPermissionAction)action, false);
-        var definition = new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", boundary),
+        await using var provider = new InfisicalProxyPermissionFixture(); using var env = provider.Environment(operation, (ProxyPermissionAction)action, configured: false);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[Execute].Member);
         await Assert.That(ManagementClientEffects.Resolve(definition, env)?.Key.Variant == ProxyPermissionContract.Variant((ProxyPermissionAction)action)).IsFalse();
         var registry = new NativeCaseRegistry(); InfisicalGovernanceFamilies.Register(registry, env, [definition]);
@@ -72,9 +79,16 @@ public sealed class InfisicalProxyPermissionGateTests
     public async Task ConfiguredGenericRuntimeGatesRetainOriginalFactoryAndSelection(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalProxyPermissionFixture(); using var env = provider.Environment(operation, (ProxyPermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", boundary), InfisicalGovernanceFamilies.Bindings[Execute].Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        }, InfisicalGovernanceFamilies.Bindings[Execute].Member);
         await Assert.That(ProxyPermissionContract.Resolve(definition, env)?.Key.Variant).IsEqualTo(ProxyPermissionContract.Variant((ProxyPermissionAction)action));
-        var result = await InfisicalProxyPermissionEffectTests.RunAsync(provider, operation, ProxyPermissionContract.Variant((ProxyPermissionAction)action), boundary, true);
+        var result = await InfisicalProxyPermissionEffectTests.RunAsync(provider, operation, variant: ProxyPermissionContract.Variant((ProxyPermissionAction)action), boundary, generic: true);
         await Assert.That(result.Passed).IsFalse(); await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Variant).IsEqualTo(definition.Key.Variant); await Assert.That(provider.Opens).IsEqualTo(0);
     }

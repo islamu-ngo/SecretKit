@@ -45,7 +45,7 @@ public sealed class InfisicalPostgresConsumerAuthenticationSelectionTests
         using var password = SecretMaterial.FromText("private-password");
 
         var result = await observer.AuthenticateAsync(
-            new(profile, "foreign.invalid", 5432, "owned", "fixture-account"), user, password, default);
+            new(profile, "foreign.invalid", 5432, Database: "owned", Account: "fixture-account"), username: user, password, default);
 
         await Assert.That(result).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(launched).IsFalse();
@@ -74,8 +74,8 @@ public sealed class InfisicalPostgresConsumerAuthenticationSelectionTests
         cancellation.Cancel();
 
         await Assert.That(async () => await observer.AuthenticateAsync(
-            new(InfisicalRotationProfile.MssqlCredentials, "database.invalid", 5432, "owned", "fixture-account"),
-            user, password, cancellation.Token)).Throws<OperationCanceledException>();
+            new(InfisicalRotationProfile.MssqlCredentials, "database.invalid", 5432, Database: "owned", Account: "fixture-account"),
+            username: user, password, cancellation.Token)).Throws<OperationCanceledException>();
         await Assert.That(transport.Requests).IsEqualTo(0);
     }
 

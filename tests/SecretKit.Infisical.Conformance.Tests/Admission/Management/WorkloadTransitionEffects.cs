@@ -93,7 +93,7 @@ internal static class WorkloadTransitionEffects
                 templateId: template, tokenReviewerJwt: intent.Reviewer == WorkloadTransitionField.Value ? reviewer : null,
                 clearTokenReviewerJwt: intent.Reviewer == WorkloadTransitionField.Null,
                 tokenReviewMode: attach ? KubernetesTokenReviewMode.Api : null,
-                verifyTlsCertificate: attach ? true : null, policy: new(600, 1800, 2000));
+                verifyTlsCertificate: attach ? KubernetesCertificateVerification.Required : null, policy: new(600, 1800, 2000));
             return await OriginalAsync(env, root, () => attach ?
                 WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(root.Organization, issued.Target.Identity, input) :
                 WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(root.Organization, issued.Target.Identity, input),

@@ -104,12 +104,12 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         Fault = fault;
         foreach (var journal in Enum.GetValues<ValidationPermissionJournal>().Where(j => j is not (ValidationPermissionJournal.Enforcement or ValidationPermissionJournal.Backend))) writers.Add(journal, new(journal));
         enforcer = new(() => states.Values.ToArray(), fault); backend = new(fault, borrowedMaterial);
-        Profile = new("controlled-validation", "controlled-epoch", "controlled-v1", [.. writers.Values.Select(w => w.Pin), enforcer.Pin, backend.Pin]);
+        Profile = new(Deployment: "controlled-validation", Epoch: "controlled-epoch", Revision: "controlled-v1", [.. writers.Values.Select(w => w.Pin), enforcer.Pin, backend.Pin]);
         borrowed = Borrowed(); listener.Start();
         Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"); Source = new(this); accept = AcceptAsync();
     }
     internal ValidationPermissionInput Input(string operation, ValidationPermissionAction action) =>
-        new(new(new("https://environment-source.invalid/"), "coordinator-token", "validation-coordinator", 30), "validation-capability", Profile,
+        new(new(new("https://environment-source.invalid/"), Token: "coordinator-token", Identity: "validation-coordinator", 30), "validation-capability", Profile,
             ValidationPermissionContract.Scope(operation), ValidationPermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, ValidationPermissionAction action, bool configured = true)
     {
@@ -149,13 +149,13 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         }, ValidationPermissionContract.Options));
     }
     internal ValidationPermissionRoot Root(string operation, ValidationPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            ValidationPermissionContract.Variant(action), boundary, "local", "validation-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: ValidationPermissionContract.Variant(action), boundary, Scope: "local", Source: "validation-coordinator", MemberPermissionSourceKind.ControlledFixture,
             ValidationPermissionContract.Scope(operation), ValidationPermissionContract.ActorKind(operation), action, Authorities, Profile);
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key, ValidationPermissionContract.Hash(p.Value)))
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: ValidationPermissionContract.Hash(p.Value)))
         .Concat(writers.Values.Select(w => w.Pin).Concat([enforcer.Pin, backend.Pin])
-            .Select(pin => new MemberPermissionBorrowed("host-key", pin.Writer, ValidationPermissionContract.Hash(pin.Spki))))
-        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(p.Value, p.Key, ValidationPermissionContract.Hash(p.Value))))
+            .Select(pin => new MemberPermissionBorrowed(Kind: "host-key", Id: pin.Writer, Digest: ValidationPermissionContract.Hash(pin.Spki))))
+        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(Kind: p.Value, Id: p.Key, Digest: ValidationPermissionContract.Hash(p.Value))))
         .Concat(backend.Borrowed).ToArray();
     private ValidationPermissionIssued Issued => new(actors, storageBindings.ToArray());
     private string Id(string key) => Issued.Id(key);
@@ -167,9 +167,9 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         ValidationPermissionContract.Require(Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         // There is deliberately no ID-generation path in Reserve or plan construction.
         string canonical = nativeId ?? Guid.NewGuid().ToString();
-        var binding = new ValidationPermissionBinding(key, ValidationPermissionContract.Hash(intent), intent.Work, intent.Kind, Id(intent.Scope),
-            ValidationPermissionPlan.InputHash(intent, Id), canonical, request ?? Guid.NewGuid().ToString("N"), commitId ?? Guid.NewGuid().ToString("N"));
-        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(key, canonical));
+        var binding = new ValidationPermissionBinding(Intent: key, IntentHash: ValidationPermissionContract.Hash(intent), intent.Work, intent.Kind, Scope: Id(intent.Scope),
+            InputHash: ValidationPermissionPlan.InputHash(intent, Id), CanonicalId: canonical, Request: request ?? Guid.NewGuid().ToString("N"), Commit: commitId ?? Guid.NewGuid().ToString("N"));
+        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(Intent: key, CanonicalId: canonical));
         return canonical;
     }
     private ValidationPermissionActor IssueActor(int i)
@@ -180,17 +180,17 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         string principal = Id(key); ValidationPermissionCredential credential; byte[] bytes;
         if (owned)
         {
-            (credential, bytes) = IssueCredential("actor-credential-" + i, principal, kind, scope);
+            (credential, bytes) = IssueCredential(key: "actor-credential-" + i, principal, kind, scope);
         }
         else
         {
             bytes = Encoding.UTF8.GetBytes(hostTokens[principal]);
-            credential = new("host-" + principal, principal, kind, scope, ValidationPermissionContract.RawHash(bytes), false);
+            credential = new(Id: "host-" + principal, principal, kind, Organization: scope, Hash: ValidationPermissionContract.RawHash(bytes), Owned: false);
             CryptographicOperations.ZeroMemory(bytes); bytes = [];
             if (!credentials.Any(c => c.Id == credential.Id)) { credentials.Add(credential); credentialHistory.Add(credential); }
         }
         CommitCreation(plan.ActorMembership(i));
-        return new(principal, kind, scope, credential.Id, credential.Hash, bytes, owned);
+        return new(principal, kind, Organization: scope, CredentialId: credential.Id, CredentialHash: credential.Hash, bytes, owned);
     }
     private (ValidationPermissionCredential Credential, byte[] Bytes) IssueCredential(string key, string principal, MemberPermissionActorKind kind, string scope)
     {
@@ -198,7 +198,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes);
-        var credential = new ValidationPermissionCredential(id, principal, kind, scope, ValidationPermissionContract.RawHash(bytes), true);
+        var credential = new ValidationPermissionCredential(id, principal, kind, Organization: scope, Hash: ValidationPermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(credential); credentialHistory.Add(credential); tokens.Add(Encoding.ASCII.GetString(bytes), credential); return (credential, bytes);
     }
     private void Open()
@@ -208,7 +208,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         CommitCreation(ValidationPermissionPlan.Project); CommitCreation(ValidationPermissionPlan.OtherProject);
         foreach (string key in new[] { "issuer-work", "dispatch-work", "enforcement-work", "backend-work", "registration", "canary", "owned-key" }) CommitCreation(key);
         ownedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        actors = Enumerable.Range(0, 4).Select(IssueActor).ToArray();
+        actors = Enumerable.Range(start: 0, count: 4).Select(IssueActor).ToArray();
         foreach (var row in plan!.Rows.Where(r => r.Window != "copy")) Bootstrap(row);
         Grants(ValidationPermissionPlan.Project); Grants(ValidationPermissionPlan.OtherProject);
         assigned = !root!.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal);
@@ -217,8 +217,8 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
             CommitCreation(plan.PolicyKey);
             string[] actions = ["read", "create", "edit", "delete"];
             string baseline = actions[(Array.IndexOf(actions, ValidationPermissionContract.Wire(root.Action)) + 1) % actions.Length];
-            policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, actors[0].Kind, Organization,
-                root.ScopeProfile == ValidationPermissionScope.Project ? Id(ValidationPermissionPlan.Project) : "", "secret-validation-rules", [baseline], [], plan.Slug, "bootstrap-policy");
+            policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, actors[0].Kind, Organization,
+                Project: root.ScopeProfile == ValidationPermissionScope.Project ? Id(ValidationPermissionPlan.Project) : "", Subject: "secret-validation-rules", Actions: [baseline], Names: [], Role: plan.Slug, Configuration: "bootstrap-policy");
         }
         if (Fault == "delayed-issuer")
         {
@@ -234,7 +234,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
     private void Grants(string project)
     {
         CommitCreation("write-grant-" + project); CommitCreation("write-membership-" + project);
-        writeGrants.Add(new(Id("write-grant-" + project), "write-1", actors[3].Principal, Organization, Id(project), Id("write-membership-" + project), ["create", "edit"]));
+        writeGrants.Add(new(Resource: Id("write-grant-" + project), Revision: "write-1", actors[3].Principal, Organization, Project: Id(project), Membership: Id("write-membership-" + project), ["create", "edit"]));
     }
     private void Bootstrap(ValidationPermissionRow row)
     {
@@ -287,7 +287,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
                     states.Clear(); credentials.Clear(); tokens.Clear(); policy = copiedPolicy = null; writeGrants.Clear(); copiedEnvironments = []; backend.Clear();
                     foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
                     ownedKey?.Dispose(); ownedKey = null; closed = settled = true; armed = false; window = "";
-                    if (Fault == "cleanup") resources.Add("residual", new("canary", Id("canary")));
+                    if (Fault == "cleanup") resources.Add("residual", new(Intent: "canary", CanonicalId: Id("canary")));
                     if (Fault == "borrowed-change") borrowedObjects[borrowedObjects.Keys.First()] = "modified";
                     break;
             }
@@ -302,13 +302,13 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
     {
         if (closed) return [];
         var joins = actors.Take(3).Select((actor, i) => new ValidationPermissionJoin(actor.Principal,
-            actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization,
-            root!.ScopeProfile == ValidationPermissionScope.Project ? Id(ValidationPermissionPlan.Project) : "", Id(plan!.ActorMembership(i)),
-            i == 0 && (!ValidationPermissionContract.Create(root.Operation) || assigned && !copied), i == 0 && (!ValidationPermissionContract.Create(root.Operation) || assigned && !copied) ? Id(plan.PolicyKey) : "",
-            i == 0 && (!ValidationPermissionContract.Create(root.Operation) || assigned && !copied) ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", true, "accepted")).ToList();
-        if (copied) joins.Add(new(actors[0].Principal, "user", Organization, Id(ValidationPermissionPlan.CopyProject), Id(plan!.ActorMembership(0, true)),
-            true, Id(ValidationPermissionPlan.CopiedRole), Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug, true, "accepted"));
-        joins.AddRange(writeGrants.Select(g => new ValidationPermissionJoin(actors[3].Principal, "machine", Organization, g.Project, g.Membership, true, g.Resource, "static-writer", true, "accepted")));
+            Kind: actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization,
+            Project: root!.ScopeProfile == ValidationPermissionScope.Project ? Id(ValidationPermissionPlan.Project) : "", Membership: Id(plan!.ActorMembership(i)),
+            i == 0 && (!ValidationPermissionContract.Create(root.Operation) || assigned && !copied), RoleId: i == 0 && (!ValidationPermissionContract.Create(root.Operation) || assigned && !copied) ? Id(plan.PolicyKey) : "",
+            RoleSlug: i == 0 && (!ValidationPermissionContract.Create(root.Operation) || assigned && !copied) ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", Active: true, "accepted")).ToList();
+        if (copied) joins.Add(new(actors[0].Principal, Kind: "user", Organization, Project: Id(ValidationPermissionPlan.CopyProject), Membership: Id(plan!.ActorMembership(0, copy: true)),
+            Assigned: true, RoleId: Id(ValidationPermissionPlan.CopiedRole), RoleSlug: Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug, Active: true, "accepted"));
+        joins.AddRange(writeGrants.Select(g => new ValidationPermissionJoin(actors[3].Principal, Kind: "machine", Organization, g.Project, g.Membership, Assigned: true, RoleId: g.Resource, RoleSlug: "static-writer", Active: true, "accepted")));
         return joins.ToArray();
     }
     private ValidationPermissionPacket Packet(ValidationPermissionStep step)
@@ -343,12 +343,12 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         var intents = plan!.Intents.ToArray();
         if (open && Fault == "intent-mutation") intents[0] = intents[0] with { Input = "changed" };
         var packet = new ValidationPermissionPacket(
-            Sign(step, ValidationPermissionJournal.Ownership, new ValidationPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), true, true,
-                settled || closed, settled || closed, open && Fault == "pending-issuer" ? 1 : 0, closed ? 0 : 1, open ? actors : [], settled || closed, settled || closed)),
-            Sign(step, ValidationPermissionJournal.Ingress, new ValidationPermissionIngresses(observe || step == ValidationPermissionStep.Settle ? ingress.ToArray() : [], ingressHistory.ToArray())),
+            Sign(step, ValidationPermissionJournal.Ownership, new ValidationPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), CollisionChecked: true, Exclusive: true,
+                IssuerFence: settled || closed, IngressFence: settled || closed, Pending: open && Fault == "pending-issuer" ? 1 : 0, Registrations: closed ? 0 : 1, open ? actors : [], EnforcementFence: settled || closed, BackendFence: settled || closed)),
+            Sign(step, ValidationPermissionJournal.Ingress, new ValidationPermissionIngresses(Events: observe || step == ValidationPermissionStep.Settle ? ingress.ToArray() : [], History: ingressHistory.ToArray())),
             Sign(step, ValidationPermissionJournal.Policy, new ValidationPermissionPolicies(allPolicies, committed, writeGrants.ToArray(), commitHistory.ToArray())),
             Sign(step, ValidationPermissionJournal.Storage, new ValidationPermissionStorage(storage, inventory, observe ? changes.ToArray() : [], copiedEnvironments, changeHistory.ToArray())),
-            Sign(step, ValidationPermissionJournal.Issuer, new ValidationPermissionIssuance(issue, credentialRows, credentialHistory.ToArray())),
+            Sign(step, ValidationPermissionJournal.Issuer, new ValidationPermissionIssuance(issue, Credentials: credentialRows, History: credentialHistory.ToArray())),
             Sign(step, ValidationPermissionJournal.Membership, joins), Sign(step, ValidationPermissionJournal.Access, new ValidationPermissionAccesses(observe ? decisions.ToArray() : [], observe ? writeDecisions.ToArray() : [], accessHistory.ToArray(), authorizationHistory.ToArray())),
             enforcer.Publish(root!, step), backend.Publish(root!, step), []);
         var seals = new List<ValidationPermissionSigned<MemberPermissionSeal>>();
@@ -358,7 +358,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         seals.Add(enforcer.Seal(root!, step, packet.Enforcement.Payload)); seals.Add(backend.Seal(root!, step, packet.Backend.Payload));
         return packet with { Seals = open && Fault == "missing-seal" ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(ValidationPermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
-            new MemberPermissionSeal(ValidationPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), 0, 1)));
+            new MemberPermissionSeal(ValidationPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), Pending: 0, Count: 1)));
     }
     private async Task AcceptAsync()
     {
@@ -387,11 +387,11 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
                     int count = 0;
                     while (count < header.Length)
                     {
-                        if (await stream.ReadAsync(header.AsMemory(count, 1), ingressStop.Token) == 0) return;
+                        if (await stream.ReadAsync(header.AsMemory(start: count, length: 1), ingressStop.Token) == 0) return;
                         count++;
-                        if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
+                        if (count >= 4 && header.AsSpan(start: count - 4, length: 4).SequenceEqual("\r\n\r\n"u8)) break;
                     }
-                    string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
+                    string[] lines = Encoding.ASCII.GetString(header, index: 0, count).Split("\r\n");
                     string[] request = lines[0].Split(' ');
                     int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
                         .Split(':')[1].Trim() ?? "0");
@@ -426,11 +426,11 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         if (tokens.TryGetValue(bearer, out var credential)) return credential;
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, ValidationPermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, Hash: ValidationPermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, ValidationPermissionCredential actor, string method, string path, byte[] bytes, string intent, bool allowed, string phase) =>
-        RecordIngress(new(request, actor.Principal, actor.Kind, actor.Hash, actor.Organization, method, path, ValidationPermissionContract.RawHash(bytes), intent, allowed, phase));
+        RecordIngress(new(request, Actor: actor.Principal, actor.Kind, CredentialHash: actor.Hash, actor.Organization, method, path, BodyHash: ValidationPermissionContract.RawHash(bytes), IntentHash: intent, allowed, phase));
     private void RecordIngress(ValidationPermissionIngress value) { ingress.Add(value); ingressHistory.Add(value); }
     private void CommitPolicy(ValidationPermissionCommit value) { commits.Add(value); commitHistory.Add(value); }
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes, bool admitted)
@@ -460,12 +460,12 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
             string role = plan!.Slug;
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
-                if (create) CommitCreation(plan!.PolicyKey, request);
+                if (create) CommitCreation(key: plan!.PolicyKey, request);
                 string old = revision; revision = "policy-2";
-                policy = new(Id(plan!.PolicyKey), revision, principal, actors[0].Kind, Organization, organization ? "" : Id(ValidationPermissionPlan.Project),
-                    permission.GetProperty("subject").GetString()!, Fault == "partial" ? [] : selected, Fault == "wrong-condition" ? ["forged-condition"] : names, Fault == "incomplete-policy" ? "" : role, Fault == "wrong-configuration" ? "foreign-configuration" : ValidationPermissionContract.RawHash(bytes));
+                policy = new(Resource: Id(plan!.PolicyKey), revision, Actor: principal, actors[0].Kind, Organization, Project: organization ? "" : Id(ValidationPermissionPlan.Project),
+                    permission.GetProperty("subject").GetString()!, Actions: Fault == "partial" ? [] : selected, Names: Fault == "wrong-condition" ? ["forged-condition"] : names, Role: Fault == "incomplete-policy" ? "" : role, Configuration: Fault == "wrong-configuration" ? "foreign-configuration" : ValidationPermissionContract.RawHash(bytes));
                 if (template) templateConfiguration = body.Clone();
-                CommitPolicy(new(request, old, policy)); if (privilege) assigned = true;
+                CommitPolicy(new(request, PreviousRevision: old, policy)); if (privilege) assigned = true;
             }
             var result = new JsonObject
             {
@@ -528,7 +528,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         }
         if (method == "GET" && path == "/api/v4/secrets")
             return actor.Principal != Authorities.Observer ? (403, new { }) :
-                (200, new { secrets = backend.Inventory(Query(uri, "projectId"), Query(uri, "environment"), Query(uri, "secretPath")) });
+                (200, new { secrets = backend.Inventory(project: Query(uri, "projectId"), environment: Query(uri, "environment"), path: Query(uri, "secretPath")) });
         if (path.StartsWith("/api/v4/secrets/", StringComparison.Ordinal)) return SecretAction(actor, method, uri, body, bytes);
         return TargetAction(actor, method, uri, body, bytes);
     }
@@ -538,13 +538,13 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         if (path == "/api/v1/projects")
         {
             if (copied || method != "POST" || body.GetProperty("template").GetString() != plan!.Slug || body.GetProperty("slug").GetString() != plan.CopySlug) return (403, new { });
-            CommitCreation(ValidationPermissionPlan.CopyProject, request); CommitCreation(ValidationPermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, true));
+            CommitCreation(key: ValidationPermissionPlan.CopyProject, request); CommitCreation(ValidationPermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, copy: true));
             copied = true; assigned = true;
             foreach (var row in plan.Rows.Where(r => r.Window == "copy")) Bootstrap(row);
             Grants(ValidationPermissionPlan.CopyProject);
             var environment = templateConfiguration.GetProperty("environments")[0]; CommitCreation("template-environment");
-            copiedEnvironments = [new(Id(ValidationPermissionPlan.CopyProject), Id("template-environment"), environment.GetProperty("name").GetString()!,
-                environment.GetProperty("slug").GetString()!, Fault == "template-environment-echo" ? 9.5 : environment.GetProperty("position").GetDouble(), Id(plan.PolicyKey), policy!.Configuration)];
+            copiedEnvironments = [new(Project: Id(ValidationPermissionPlan.CopyProject), Id: Id("template-environment"), environment.GetProperty("name").GetString()!,
+                environment.GetProperty("slug").GetString()!, Fault == "template-environment-echo" ? 9.5 : environment.GetProperty("position").GetDouble(), Template: Id(plan.PolicyKey), policy!.Configuration)];
             copiedPolicy = policy! with
             {
                 Resource = Id(ValidationPermissionPlan.CopiedRole),
@@ -552,8 +552,8 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
                 Actions = Fault == "template-echo" ? [] : policy.Actions,
                 Configuration = Fault == "template-configuration-echo" ? "foreign-configuration" : policy.Configuration
             };
-            Record(request, actor, method, path, bytes, ValidationPermissionContract.RawHash(bytes), true, "activation");
-            CommitPolicy(new(request, revision, copiedPolicy));
+            Record(request, actor, method, path, bytes, ValidationPermissionContract.RawHash(bytes), allowed: true, "activation");
+            CommitPolicy(new(request, PreviousRevision: revision, copiedPolicy));
             return (200, new
             {
                 project = new
@@ -576,9 +576,9 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         string selected = org ? body.GetProperty("role").GetString()! : body.GetProperty("roles")[0].GetProperty("role").GetString()!;
         if (selected != plan!.Slug) return (403, new { });
         assigned = Fault != "assignment-echo";
-        if (!org && assigned) CommitCreation(ValidationPermissionPlan.Assignment, request);
-        Record(request, actor, method, path, bytes, org ? ValidationPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), true, "activation");
-        CommitPolicy(new(request, revision, policy!));
+        if (!org && assigned) CommitCreation(key: ValidationPermissionPlan.Assignment, request);
+        Record(request, actor, method, path, bytes, org ? ValidationPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), allowed: true, "activation");
+        CommitPolicy(new(request, PreviousRevision: revision, policy!));
         return org ? (200, new
         {
             membership = new
@@ -593,7 +593,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
                 updatedAt = "2026-01-01T00:00:00Z"
             }
         }) :
-            (200, new { roles = new[] { Role(Id(plan.ActorMembership(0)), selected) } });
+            (200, new { roles = new[] { Role(membership: Id(plan.ActorMembership(0)), role: selected) } });
     }
     private (int, object) TargetAction(ValidationPermissionCredential actor, string method, Uri uri, JsonElement body, byte[] bytes)
     {
@@ -637,7 +637,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
             switch (action)
             {
                 case ValidationPermissionAction.Create:
-                    CommitCreation(row.Target, request); states.Add(row.Key, Persist(row, body, 1)); response = new { secretValidationRule = TargetRow(states[row.Key]) }; break;
+                    CommitCreation(key: row.Target, request); states.Add(row.Key, Persist(row, body, 1)); response = new { secretValidationRule = TargetRow(states[row.Key]) }; break;
                 case ValidationPermissionAction.Edit:
                     states[row.Key] = Persist(row, body, 2); response = new { secretValidationRule = TargetRow(states[row.Key]) }; break;
                 case ValidationPermissionAction.Delete:
@@ -657,17 +657,17 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
             };
             if (Fault == "self-policy-overwrite" && policy is not null) policy = policy with { Actions = ["delete"] };
         }
-        decisions.Add(new(request, recorded.Principal, recorded.Kind, recorded.Id, recorded.Hash, Fault == "wrong-organization" ? Id(ValidationPermissionPlan.OtherOrganization) : org,
-            Fault == "wrong-project" ? Id(ValidationPermissionPlan.OtherProject) : projectId, Id(row.Target), revision, action, allowed));
+        decisions.Add(new(request, Actor: recorded.Principal, recorded.Kind, CredentialId: recorded.Id, CredentialHash: recorded.Hash, Organization: Fault == "wrong-organization" ? Id(ValidationPermissionPlan.OtherOrganization) : org,
+            Project: Fault == "wrong-project" ? Id(ValidationPermissionPlan.OtherProject) : projectId, Target: Id(row.Target), revision, action, allowed));
         accessHistory.Add(decisions[^1]);
-        changes.Add(new(request, row.Key, previous, states.GetValueOrDefault(row.Key))); changeHistory.Add(changes[^1]);
+        changes.Add(new(request, Row: row.Key, Before: previous, After: states.GetValueOrDefault(row.Key))); changeHistory.Add(changes[^1]);
         return (allowed ? action == ValidationPermissionAction.Create ? 201 : 200 : 403, response);
     }
-    private ValidationPermissionState Persist(ValidationPermissionRow row, JsonElement body, int version) => new(row.Key, Id(row.Target), Id(row.Organization), Id(row.Project),
-        body.GetProperty("name").GetString()!, body.GetProperty("description").GetString(), body.GetProperty("environment").GetString(), body.GetProperty("secretPath").GetString()!,
-        body.GetProperty("isActive").GetBoolean(), version, Constraints(body.GetProperty("keyConstraints")), Constraints(body.GetProperty("valueConstraints")));
-    private static ValidationPermissionConstraints Constraints(JsonElement e) => new(e.GetProperty("minLength").GetInt32(), e.GetProperty("maxLength").GetInt32(),
-        e.GetProperty("regexPattern").GetString(), e.GetProperty("requiredPrefix").GetString(), e.GetProperty("requiredSuffix").GetString(), null, null);
+    private ValidationPermissionState Persist(ValidationPermissionRow row, JsonElement body, int version) => new(Row: row.Key, Target: Id(row.Target), Organization: Id(row.Organization), Project: Id(row.Project),
+        body.GetProperty("name").GetString()!, Description: body.GetProperty("description").GetString(), Environment: body.GetProperty("environment").GetString(), body.GetProperty("secretPath").GetString()!,
+        body.GetProperty("isActive").GetBoolean(), version, Key: Constraints(body.GetProperty("keyConstraints")), Value: Constraints(body.GetProperty("valueConstraints")));
+    private static ValidationPermissionConstraints Constraints(JsonElement e) => new(MinimumLength: e.GetProperty("minLength").GetInt32(), MaximumLength: e.GetProperty("maxLength").GetInt32(),
+        RegexPattern: e.GetProperty("regexPattern").GetString(), RequiredPrefix: e.GetProperty("requiredPrefix").GetString(), RequiredSuffix: e.GetProperty("requiredSuffix").GetString(), UniqueAcrossLastVersions: null, UniqueWithinScope: null);
     private static object TargetRow(ValidationPermissionState s) => new
     {
         id = s.Target,
@@ -702,7 +702,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         if (method == "GET")
         {
             if (actor.Principal != Authorities.Observer) return (403, new { });
-            var found = backend.Read(Query(uri, "projectId"), Query(uri, "environment"), Query(uri, "secretPath"), name);
+            var found = backend.Read(project: Query(uri, "projectId"), environment: Query(uri, "environment"), path: Query(uri, "secretPath"), name);
             return found is null ? (404, new { }) : (200, new { secret = found });
         }
         if (window is not ("before" or "after")) return (403, new { });
@@ -713,12 +713,12 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
             g.Actions.Contains(method == "POST" ? "create" : "edit") && Joins().Any(j => j.Principal == actor.Principal && j.Kind == "machine" && j.Membership == g.Membership && j.Assigned && j.Active));
         bool allowed = grant is not null && actor.Kind == MemberPermissionActorKind.Machine;
         string request = Guid.NewGuid().ToString("N"), hash = ValidationPermissionContract.RawHash(bytes);
-        var authorization = new ValidationPermissionAuthorization(request, actor.Principal, actor.Kind, actor.Id, actor.Hash, actor.Organization, project, environment, path, name, method, hash,
-            grant?.Resource ?? "", grant?.Revision ?? "", allowed);
+        var authorization = new ValidationPermissionAuthorization(request, Actor: actor.Principal, actor.Kind, CredentialId: actor.Id, CredentialHash: actor.Hash, actor.Organization, project, environment, path, name, method, InputHash: hash,
+            Grant: grant?.Resource ?? "", Revision: grant?.Revision ?? "", allowed);
         if (Fault == "enforcement-actor") authorization = authorization with { Actor = Authorities.Observer };
         if (Fault == "enforcement-credential") authorization = authorization with { CredentialHash = "foreign" };
         if (Fault == "enforcement-authority") authorization = authorization with { Grant = "foreign" };
-        Record(request, actor, method, uri.AbsolutePath, bytes, "", allowed, "write"); writeDecisions.Add(authorization); authorizationHistory.Add(authorization);
+        Record(request, actor, method, path: uri.AbsolutePath, bytes, "", allowed, "write"); writeDecisions.Add(authorization); authorizationHistory.Add(authorization);
         var decision = enforcer.Decide(authorization, bytes); var change = backend.Apply(authorization, decision, probe, bytes);
         if (change.After is not null && Id(probe.Key).Length == 0) CommitCreation(probe.Key, request, admitted: closing, nativeId: change.After.Id, commitId: change.Commit);
         bool accepted = allowed && decision.Decision == ValidationPermissionConstraintDecision.Allowed;

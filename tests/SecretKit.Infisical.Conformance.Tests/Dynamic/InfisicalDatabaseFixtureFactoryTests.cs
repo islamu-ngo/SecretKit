@@ -14,7 +14,7 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
     private const string Connection = "00000000-0000-0000-0000-000000000003";
     private const string Name = "sk00000000000000000000000000000004";
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://fixture.invalid/owned/"), "service-token", "fixture-identity", 30);
+        new(new("https://fixture.invalid/owned/"), Token: "service-token", Identity: "fixture-identity", 30);
     private static readonly JsonSerializerOptions Json = new(InfisicalLifecycleFamilies.Options)
     {
         IgnoreReadOnlyProperties = false
@@ -70,13 +70,13 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
             InfisicalDatabaseFamilies.Authentication(new(), rejected, fixture, DatabaseAuthentication.Rejected);
         }
         await Assert.That(service.Registrations).IsEqualTo(0);
-        using (var catalog = await fixture.ObserveCatalogAsync(false, CancellationToken.None))
+        using (var catalog = await fixture.ObserveCatalogAsync(options: false, CancellationToken.None))
         {
             await Assert.That(catalog.Rows.Count).IsEqualTo(2);
             await Assert.That(catalog.Rows[1].Type).IsEqualTo("other-profile");
         }
         SecretMaterial optionStatement;
-        using (var catalog = await fixture.ObserveCatalogAsync(true, CancellationToken.None))
+        using (var catalog = await fixture.ObserveCatalogAsync(options: true, CancellationToken.None))
         {
             await Assert.That(catalog.Options.Count).IsEqualTo(1);
             optionStatement = catalog.Options[0].RotationStatement;
@@ -85,7 +85,7 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
         await Assert.That(() => optionStatement.Reveal()).Throws<ObjectDisposedException>();
         await fixture.CleanupAsync(CancellationToken.None);
         var remaining = await fixture.ObserveCleanupAsync(CancellationToken.None);
-        await Assert.That(remaining).IsEqualTo(new DatabaseCleanupMeasurement(0, 0, 0));
+        await Assert.That(remaining).IsEqualTo(new DatabaseCleanupMeasurement(RemainingAccounts: 0, RemainingMappings: 0, RemainingRotations: 0));
         await Assert.That(service.Leases).IsEqualTo(0);
         await Assert.That(service.Accounts).IsEqualTo(0);
         await Assert.That(service.ForeignResources).IsEqualTo(7);
@@ -247,7 +247,7 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
         var factory = new InfisicalDatabaseFixtureFactory(new(Settings, service));
         await using var fixture = await factory.CreateAsync(environment, Definition("Postgres"), Project,
             Input(), Name, CancellationToken.None);
-        await Assert.That(async () => await fixture.ObserveCatalogAsync(false, CancellationToken.None))
+        await Assert.That(async () => await fixture.ObserveCatalogAsync(options: false, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         await fixture.CleanupAsync(CancellationToken.None);
         await fixture.ObserveCleanupAsync(CancellationToken.None);
@@ -268,11 +268,11 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
             if (duplicate)
                 await Assert.That(async () =>
                 {
-                    using var catalog = await fixture.ObserveCatalogAsync(true, CancellationToken.None);
+                    using var catalog = await fixture.ObserveCatalogAsync(options: true, CancellationToken.None);
                 }).Throws<NativeCaseFailureException>();
             else
             {
-                using var catalog = await fixture.ObserveCatalogAsync(true, CancellationToken.None);
+                using var catalog = await fixture.ObserveCatalogAsync(options: true, CancellationToken.None);
                 await Assert.That(catalog.Options.Select(o => o.Type).ToArray())
                     .IsEquivalentTo(["postgres-credentials", "mysql-credentials"]);
             }
@@ -281,7 +281,7 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
         {
             await fixture.CleanupAsync(CancellationToken.None);
             var remaining = await fixture.ObserveCleanupAsync(CancellationToken.None);
-            await Assert.That(remaining).IsEqualTo(new DatabaseCleanupMeasurement(0, 0, 0));
+            await Assert.That(remaining).IsEqualTo(new DatabaseCleanupMeasurement(RemainingAccounts: 0, RemainingMappings: 0, RemainingRotations: 0));
         }
     }
 
@@ -310,7 +310,14 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
     private static NativeCaseDefinition Definition(string profile)
     {
         string operation = "i.management." + profile + "SecretRotationOperations.Get";
-        return new(new("Infisical", operation, "selector.exact", "local", "independent-effect"),
+        return new(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = "selector.exact",
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalDatabaseFamilies.Bindings[operation].Member);
     }
     private static JsonElement Input() => JsonSerializer.SerializeToElement(new { organizationId = Organization });
@@ -557,7 +564,7 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
                 facts
             }, Json);
             if (mode == "duplicate" && action == "provision")
-                payload = payload.Replace("\"defaultHours\":0", "\"defaultHours\":0,\"defaultHours\":1", StringComparison.Ordinal);
+                payload = payload.Replace(oldValue: "\"defaultHours\":0", newValue: "\"defaultHours\":0,\"defaultHours\":1", StringComparison.Ordinal);
             return new(HttpStatusCode.OK) { Content = new StringContent(payload) };
         }
 

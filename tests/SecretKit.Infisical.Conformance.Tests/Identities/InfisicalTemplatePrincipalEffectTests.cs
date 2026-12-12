@@ -30,8 +30,8 @@ public sealed class InfisicalTemplatePrincipalEffectTests
     public async Task IndependentProviderAndSourceFaultsFailActualEffect(string field, string fault)
     {
         await using var fixture = new InfisicalTemplatePrincipalFixture(fault);
-        var result = await RunAsync(fixture, TemplatePrincipalContract.Update,
-            "ProjectTemplateConfiguration." + field + ".value", "independent-effect");
+        var result = await RunAsync(fixture, operation: TemplatePrincipalContract.Update,
+            variant: "ProjectTemplateConfiguration." + field + ".value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Opens).IsEqualTo(1);
         await Assert.That(fixture.Closes).IsEqualTo(1);
@@ -60,8 +60,8 @@ public sealed class InfisicalTemplatePrincipalEffectTests
     public async Task LostEffectsDistinguishNonAppliedFromPartialWithoutReplaying(string fault, bool passed)
     {
         await using var fixture = new InfisicalTemplatePrincipalFixture(fault);
-        var result = await RunAsync(fixture, TemplatePrincipalContract.Update,
-            "ProjectTemplateConfiguration.users.value", "lost-response-no-replay");
+        var result = await RunAsync(fixture, operation: TemplatePrincipalContract.Update,
+            variant: "ProjectTemplateConfiguration.users.value", boundary: "lost-response-no-replay");
         await Assert.That(result.Passed).IsEqualTo(passed);
         await Assert.That(fixture.Originals).IsEqualTo(1);
         await InfisicalTemplatePrincipalCalibrationTests.CleanAsync(fixture);
@@ -85,7 +85,7 @@ public sealed class InfisicalTemplatePrincipalEffectTests
     public async Task InterruptedOpenClosesOriginalRootWithoutReturnedIdentifiers()
     {
         await using var fixture = new InfisicalTemplatePrincipalFixture("blocked-open");
-        var root = fixture.Root(TemplatePrincipalContract.Create, "ProjectTemplateConfiguration.users.value", "independent-effect");
+        var root = fixture.Root(operation: TemplatePrincipalContract.Create, variant: "ProjectTemplateConfiguration.users.value", boundary: "independent-effect");
         using var capability = SecretMaterial.FromText("private-user-capability");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         TemplatePrincipalTrial? retained = null;
@@ -105,8 +105,8 @@ public sealed class InfisicalTemplatePrincipalEffectTests
     public async Task FailedReservationIssuesNothingAndOriginalRootStillCleans(string fault)
     {
         await using var fixture = new InfisicalTemplatePrincipalFixture(fault);
-        var result = await RunAsync(fixture, TemplatePrincipalContract.Create,
-            "ProjectTemplateConfiguration.users.value", "independent-effect");
+        var result = await RunAsync(fixture, operation: TemplatePrincipalContract.Create,
+            variant: "ProjectTemplateConfiguration.users.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Opens).IsEqualTo(0);
         await Assert.That(fixture.Issuers.Count).IsEqualTo(0);
@@ -117,7 +117,7 @@ public sealed class InfisicalTemplatePrincipalEffectTests
     {
         await using var fixture = new InfisicalTemplatePrincipalFixture();
         using var env = fixture.Environment();
-        var root = fixture.Root(TemplatePrincipalContract.Update, "ProjectTemplateConfiguration.users.value", "independent-effect");
+        var root = fixture.Root(operation: TemplatePrincipalContract.Update, variant: "ProjectTemplateConfiguration.users.value", boundary: "independent-effect");
         using var capability = SecretMaterial.FromText("private-user-capability");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         TemplatePrincipalTrial? retained = null;
@@ -126,7 +126,7 @@ public sealed class InfisicalTemplatePrincipalEffectTests
             var trial = await TemplatePrincipalTrial.OpenAsync(fixture.Source.CreateClient(), root, capability, 20,
                 t => retained = t, timeout.Token);
             await TemplatePrincipalEffects.SetupAsync(env, trial, timeout.Token);
-            await TemplatePrincipalEffects.WitnessAsync(env, trial, false, timeout.Token);
+            await TemplatePrincipalEffects.WitnessAsync(env, trial, after: false, timeout.Token);
             using (var original = TemplatePrincipalEffects.Original(root, trial.Issued))
                 await trial.ArmAsync(original.Target.SecondaryId!, timeout.Token);
             await trial.SettleAsync(await TemplatePrincipalEffects.DispatchAsync(env, root, trial.Issued, timeout.Token), timeout.Token);

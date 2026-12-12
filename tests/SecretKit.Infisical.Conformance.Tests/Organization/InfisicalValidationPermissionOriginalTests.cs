@@ -30,7 +30,14 @@ public sealed class InfisicalValidationPermissionOriginalTests
     public async Task OriginalGenericRetainsFactoryAndConfiguredValidationAction(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalValidationPermissionFixture(); using var env = provider.Environment(operation, (ValidationPermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalValidationPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalValidationPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalValidationPermissionGateTests.Execute].Member);
         await Assert.That(ManagementClientEffects.Resolve(definition, env)?.Key.Variant).IsEqualTo(ValidationPermissionContract.Variant((ValidationPermissionAction)action));
         var registry = new NativeCaseRegistry(); InfisicalGovernanceFamilies.Register(registry, env, [definition],
@@ -54,10 +61,16 @@ public sealed class InfisicalValidationPermissionOriginalTests
     {
         await using var provider = new InfisicalValidationPermissionFixture(fault);
         using var env = provider.Environment(operation, ValidationPermissionAction.Read);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalValidationPermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalValidationPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalValidationPermissionGateTests.Execute].Member) :
-            InfisicalValidationPermissionGateTests.Definition(operation, "permission.SecretValidationRules.read", "independent-effect");
+            InfisicalValidationPermissionGateTests.Definition(operation, variant: "permission.SecretValidationRules.read", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, env, [definition],

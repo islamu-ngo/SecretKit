@@ -34,8 +34,8 @@ public sealed class InfisicalDynamicPermissionEffectTests
     public async Task IndependentProviderPolicyJournalBackendAndCleanupFaultsFail(string operation, string fault)
     {
         await using var fixture = new InfisicalDynamicPermissionFixture(fault);
-        var result = await RunAsync(fixture, operation, DynamicPermissionContract.Variant(operation, DynamicPermissionAction.Lease),
-            "independent-effect");
+        var result = await RunAsync(fixture, operation, variant: DynamicPermissionContract.Variant(operation, DynamicPermissionAction.Lease),
+            boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Opens).IsEqualTo(fault == "collision" ? 0 : 1);
         await Assert.That(fixture.Closes).IsEqualTo(1);
@@ -73,7 +73,7 @@ public sealed class InfisicalDynamicPermissionEffectTests
         try
         {
             var trial = await DynamicPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await DynamicPermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token);
+            await DynamicPermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
             var receipt = await DynamicPermissionEffects.DispatchAsync(env, root, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
@@ -82,7 +82,7 @@ public sealed class InfisicalDynamicPermissionEffectTests
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             await Assert.That(receipt.Cancelled).IsTrue();
             if (fault == "lost-nonapplied")
-                await DynamicPermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+                await DynamicPermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(fixture.Originals).IsEqualTo(1);
@@ -94,7 +94,14 @@ public sealed class InfisicalDynamicPermissionEffectTests
         foreach (var pair in InfisicalPermissionFamilies.Bindings.Concat(InfisicalProjectFamilies.Bindings))
             foreach (string variant in pair.Value.Variants)
             {
-                var d = new NativeCaseDefinition(new("Infisical", pair.Key, variant, "local", "independent-effect"), pair.Value.Member);
+                var d = new NativeCaseDefinition(new()
+                {
+                    Provider = "Infisical",
+                    Operation = pair.Key,
+                    Variant = variant,
+                    Scope = "local",
+                    Case = "independent-effect"
+                }, pair.Value.Member);
                 bool expected = DynamicPermissionContract.Operations.Contains(pair.Key) &&
                     Enum.GetValues<DynamicPermissionAction>().Any(a => DynamicPermissionContract.Variant(pair.Key, a) == variant);
                 await Assert.That(DynamicPermissionContract.Owns(d)).IsEqualTo(expected);

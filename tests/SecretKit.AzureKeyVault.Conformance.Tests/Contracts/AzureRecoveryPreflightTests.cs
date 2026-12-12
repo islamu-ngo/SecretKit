@@ -29,8 +29,14 @@ public sealed class AzureRecoveryPreflightTests
             }
             """);
         using var environment = OwnedAzureEnvironment.Create(settings.RootElement);
-        var definition = new NativeCaseDefinition(new("AzureKeyVault",
-            "a.runtime.AzureKeyVaultClient.CheckLifecycleStatusAsync", "kind.Recover.Pending", "owned", "selected-contract"),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = "a.runtime.AzureKeyVaultClient.CheckLifecycleStatusAsync",
+            Variant = "kind.Recover.Pending",
+            Scope = "owned",
+            Case = "selected-contract"
+        },
             "SecretKit.AzureKeyVault.AzureKeyVaultClient.CheckLifecycleStatusAsync(SecretKit.AzureKeyVault.AzureLifecycleOperation,System.Threading.CancellationToken)");
         var registry = new NativeCaseRegistry();
         registry.Add(new(definition, (probe, token) =>
@@ -61,11 +67,11 @@ public sealed class AzureRecoveryPreflightTests
             if (request.Headers.Authorization is null)
             {
                 var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
                 return Task.FromResult(challenge);
             }
-            return Task.FromResult(Respond(request.Method, uri.AbsolutePath.TrimEnd('/'), request.Headers.Authorization.Parameter));
+            return Task.FromResult(Respond(request.Method, path: uri.AbsolutePath.TrimEnd('/'), role: request.Headers.Authorization.Parameter));
         }
 
         private HttpResponseMessage Respond(HttpMethod method, string path, string? role)
@@ -84,14 +90,14 @@ public sealed class AzureRecoveryPreflightTests
             {
                 if (deleted) return Json(HttpStatusCode.NotFound, "{}");
                 deleted = true;
-                return Deleted(Latest, Host);
+                return Deleted(version: Latest, recoveryHost: Host);
             }
             if (name is not null && deleted && role == "synthetic-observer" && method == HttpMethod.Get)
             {
                 if (path == $"/deletedsecrets/{name}")
                     return observation == "concealed" ? Json(HttpStatusCode.NotFound, "{}") :
-                        Deleted(observation == "wrong-version" ? First : Latest,
-                            observation == "foreign-recovery" ? "foreign.vault.azure.net" : Host);
+                        Deleted(version: observation == "wrong-version" ? First : Latest,
+                            recoveryHost: observation == "foreign-recovery" ? "foreign.vault.azure.net" : Host);
                 if (path == $"/secrets/{name}") return Json(HttpStatusCode.NotFound, "{}");
                 if (path == "/secrets")
                     return Json(HttpStatusCode.OK, retainedInInventory

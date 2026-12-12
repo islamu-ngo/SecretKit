@@ -15,7 +15,7 @@ public sealed class InfisicalAuditPermissionGateTests
     public async Task ConfiguredEditNeverBecomesAnAuditSettingsWrite(string operation, string boundary, bool generic)
     {
         await using var provider = new InfisicalAuditPermissionFixture();
-        var result = await InfisicalAuditPermissionEffectTests.RunAsync(provider, operation, "permission.AuditLogs.edit", boundary, generic);
+        var result = await InfisicalAuditPermissionEffectTests.RunAsync(provider, operation, variant: "permission.AuditLogs.edit", boundary, generic);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(provider.Opens).IsEqualTo(0);
@@ -32,7 +32,7 @@ public sealed class InfisicalAuditPermissionGateTests
         from boundary in AuditPermissionContract.Boundaries
         select (pair.Key, variant, boundary);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
             binding.Member : InfisicalProjectFamilies.Bindings[operation].Member);
     internal static AuditPermissionAction Action(string variant) =>
         Enum.GetValues<AuditPermissionAction>().Single(a => AuditPermissionContract.Variant(a) == variant);
@@ -56,7 +56,7 @@ public sealed class InfisicalAuditPermissionGateTests
     public async Task MissingSourceRemainsUnavailableWithoutDispatch(string operation, string variant, string boundary)
     {
         await using var provider = new InfisicalAuditPermissionFixture();
-        using var environment = provider.Environment(operation, Action(variant), false);
+        using var environment = provider.Environment(operation, Action(variant), configured: false);
         var definition = Definition(operation, variant, boundary);
         var registry = new NativeCaseRegistry();
         if (InfisicalPermissionFamilies.Owns(operation)) InfisicalPermissionFamilies.Register(registry, environment, [definition]);

@@ -27,7 +27,7 @@ internal static class RuntimeHardeningProfile
             NativeWorkflow.Require(selection.SchemaVersion == 1 && selection.Profile == Name &&
                 selection.PackageProfile == "infisical-runtime" &&
                 selection.Authority == "selected-runtime-read-login-renew" &&
-                Same(selection.Binding, expected));
+                Same(left: selection.Binding, right: expected));
             NativeWorkflow.ValidateBinding(selection.Binding.Archives);
             NativeWorkflow.Require(Hash(selection.Binding.SourceRevision, 40) &&
                 Version10(selection.Binding.Sdk) && Version10(selection.Binding.Runtime) &&
@@ -70,12 +70,24 @@ internal static class RuntimeHardeningProfile
     internal static bool Same(RuntimeHardeningBinding left, RuntimeHardeningBinding right) =>
         left.SourceRevision == right.SourceRevision && left.Sdk == right.Sdk &&
         left.Runtime == right.Runtime && left.Platform == right.Platform &&
-        LocalProfileConformance.SameBinding(left.Archives, right.Archives);
+        LocalProfileConformance.SameBinding(left: left.Archives, right: right.Archives);
 
     internal static RuntimeHardeningReport EmptyReport(RuntimeHardeningSelection selection, string? runId = null) =>
-        new(1, "REPORT", Name, "native-observation-not-public-approval", SelectionHash(selection),
-            runId ?? Guid.NewGuid().ToString("N"), null, null, null, null, false,
-            NativeCases.Select(id => new LocalNativeCase(id, "unavailable", "not-observed")).ToArray());
+        new()
+        {
+            SchemaVersion = 1,
+            Record = "REPORT",
+            Profile = Name,
+            Kind = "native-observation-not-public-approval",
+            SelectionSha256 = SelectionHash(selection),
+            RunId = runId ?? Guid.NewGuid().ToString("N"),
+            FreshLoginRun = null,
+            CausalTokenHandoffRun = null,
+            PolicyObservationSha256 = null,
+            ObservedPolicy = null,
+            ExecutionCompleted = false,
+            Cases = NativeCases.Select(id => new LocalNativeCase(id, Status: "unavailable", Reason: "not-observed")).ToArray()
+        };
 
     internal static bool Accepts(RuntimeHardeningReport report, RuntimeHardeningSelection selected)
     {
@@ -90,7 +102,7 @@ internal static class RuntimeHardeningProfile
             report.ObservedPolicy is { } observed && PolicyMatches(observed, selected.Policy) &&
             report.PolicyObservationSha256 == PolicyHash(observed) &&
             report.PolicyObservationSha256 == selected.Policy.EvidenceSha256 &&
-            Guid.TryParseExact(report.RunId, "N", out _) && report.FreshLoginRun == report.RunId &&
+            Guid.TryParseExact(input: report.RunId, format: "N", out _) && report.FreshLoginRun == report.RunId &&
             report.CausalTokenHandoffRun == report.FreshLoginRun &&
             report.Cases.Length == NativeCases.Length &&
             report.Cases.Select(c => c.Id).Order(StringComparer.Ordinal)
@@ -102,7 +114,7 @@ internal static class RuntimeHardeningProfile
     {
         NativeWorkflow.Require(report.SchemaVersion == 1 && report.Record == "REPORT" && report.Profile == Name &&
             report.Kind == "native-observation-not-public-approval" && report.RunId == runId &&
-            Guid.TryParseExact(runId, "N", out _) && report.SelectionSha256 == SelectionHash(selected) &&
+            Guid.TryParseExact(input: runId, format: "N", out _) && report.SelectionSha256 == SelectionHash(selected) &&
             (report.FreshLoginRun is null || report.FreshLoginRun == runId) &&
             (report.CausalTokenHandoffRun is null || report.CausalTokenHandoffRun == report.FreshLoginRun) &&
             new[] { report.LoginEvidence, report.RenewalEvidence, report.LossEvidence, report.RecoveryLoginEvidence }
@@ -148,7 +160,7 @@ internal static class RuntimeHardeningProfile
                 input.DeadlineSeconds >= 2L * selected.Policy.TtlSeconds + 60 &&
                 selected.Policy.TtlSeconds > 4L * selected.Policy.RequestTimeoutSeconds);
             foreach (var bootstrap in new[] { input.Bootstrap, input.RecoveryBootstrap })
-                NativeWorkflow.Require(Guid.TryParseExact(bootstrap.IdentityId, "D", out _) &&
+                NativeWorkflow.Require(Guid.TryParseExact(input: bootstrap.IdentityId, format: "D", out _) &&
                     ProtectedText(bootstrap.ClientId, 1024) && ProtectedText(bootstrap.ClientSecret, 16384));
             NativeWorkflow.Require(input.Bootstrap.IdentityId == input.RecoveryBootstrap.IdentityId &&
                 input.Bootstrap.ClientId == input.RecoveryBootstrap.ClientId &&
@@ -156,7 +168,7 @@ internal static class RuntimeHardeningProfile
             NativeWorkflow.Require(input.AllowedReads.Length is >= 2 and <= 8 &&
                 input.AllowedReads.Distinct().Count() == input.AllowedReads.Length);
             foreach (var read in input.AllowedReads.Concat([input.DeniedRead, input.CrossScopeRead]))
-                NativeWorkflow.Require(Guid.TryParseExact(read.ProjectId, "D", out _) &&
+                NativeWorkflow.Require(Guid.TryParseExact(input: read.ProjectId, format: "D", out _) &&
                     Segment(read.Environment) && Segment(read.Key) &&
                     read.Folder.StartsWith('/') && read.Folder.Length <= 512 &&
                     (read.Folder == "/" || read.Folder[1..].Split('/').All(Segment)));
@@ -234,9 +246,15 @@ internal static class RuntimeHardeningProfile
         value.Length is > 0 and <= 128 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
     internal static RuntimeHardeningBinding CurrentBinding(LocalNativeBinding archives, string revision, string sdk) =>
-        new(archives, revision, sdk, Environment.Version.ToString(),
-            OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64 ?
-                "linux-x64" : "unsupported");
+        new()
+        {
+            Archives = archives,
+            SourceRevision = revision,
+            Sdk = sdk,
+            Runtime = Environment.Version.ToString(),
+            Platform = OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64 ?
+            "linux-x64" : "unsupported"
+        };
 
     private static bool Version10(string? value) =>
         Version.TryParse(value, out Version? version) && version.Major == 10 && version.Build >= 0;
@@ -261,37 +279,74 @@ internal static class RuntimeHardeningProfile
     }
 }
 
-internal sealed record RuntimeHardeningBinding(LocalNativeBinding Archives, string SourceRevision,
-    string Sdk, string Runtime, string Platform)
+internal sealed record RuntimeHardeningBinding
 {
+    public required LocalNativeBinding Archives { get; init; }
+    public required string SourceRevision { get; init; }
+    public required string Sdk { get; init; }
+    public required string Runtime { get; init; }
+    public required string Platform { get; init; }
+
     public override string ToString() => "[RuntimeHardeningBinding]";
 }
 internal sealed record RuntimeHardeningProvider(string Deployment, string Version, string Edition)
 {
     public override string ToString() => "[RuntimeHardeningProvider]";
 }
-internal sealed record RuntimeHardeningPolicy(string Lifetime, int TtlSeconds, int MaximumTtlSeconds,
-    int? PeriodSeconds, int UseLimit, int RenewBeforeSeconds, int RequestTimeoutSeconds,
-    string Evidence, string EvidenceSha256)
+internal sealed record RuntimeHardeningPolicy
 {
+    public required string Lifetime { get; init; }
+    public required int TtlSeconds { get; init; }
+    public required int MaximumTtlSeconds { get; init; }
+    public required int? PeriodSeconds { get; init; }
+    public required int UseLimit { get; init; }
+    public required int RenewBeforeSeconds { get; init; }
+    public required int RequestTimeoutSeconds { get; init; }
+    public required string Evidence { get; init; }
+    public required string EvidenceSha256 { get; init; }
+
     public override string ToString() => "[RuntimeHardeningPolicy]";
 }
-internal sealed record RuntimeHardeningNetwork(string Origin, string Mode, string Tls, string Proxy,
-    string? ProxyEvidenceSha256, string? PrivateRootsSha256, string? HostPipelineSha256)
+internal sealed record RuntimeHardeningNetwork
 {
+    public required string Origin { get; init; }
+    public required string Mode { get; init; }
+    public required string Tls { get; init; }
+    public required string Proxy { get; init; }
+    public required string? ProxyEvidenceSha256 { get; init; }
+    public required string? PrivateRootsSha256 { get; init; }
+    public required string? HostPipelineSha256 { get; init; }
+
     public override string ToString() => "[RuntimeHardeningNetwork]";
 }
-internal sealed record RuntimeHardeningSelection(int SchemaVersion, string Profile, string PackageProfile,
-    string Authority, RuntimeHardeningBinding Binding, RuntimeHardeningProvider Provider,
-    RuntimeHardeningPolicy Policy, RuntimeHardeningNetwork Network)
+internal sealed record RuntimeHardeningSelection
 {
+    public required int SchemaVersion { get; init; }
+    public required string Profile { get; init; }
+    public required string PackageProfile { get; init; }
+    public required string Authority { get; init; }
+    public required RuntimeHardeningBinding Binding { get; init; }
+    public required RuntimeHardeningProvider Provider { get; init; }
+    public required RuntimeHardeningPolicy Policy { get; init; }
+    public required RuntimeHardeningNetwork Network { get; init; }
+
     public override string ToString() => "[RuntimeHardeningSelection]";
 }
-internal sealed record RuntimeHardeningReport(int SchemaVersion, string Record, string Profile, string Kind,
-    string SelectionSha256, string RunId, string? FreshLoginRun, string? CausalTokenHandoffRun,
-    string? PolicyObservationSha256, RuntimeHardeningObservedPolicy? ObservedPolicy,
-    bool ExecutionCompleted, LocalNativeCase[] Cases)
+internal sealed record RuntimeHardeningReport
 {
+    public required int SchemaVersion { get; init; }
+    public required string Record { get; init; }
+    public required string Profile { get; init; }
+    public required string Kind { get; init; }
+    public required string SelectionSha256 { get; init; }
+    public required string RunId { get; init; }
+    public required string? FreshLoginRun { get; init; }
+    public required string? CausalTokenHandoffRun { get; init; }
+    public required string? PolicyObservationSha256 { get; init; }
+    public required RuntimeHardeningObservedPolicy? ObservedPolicy { get; init; }
+    public required bool ExecutionCompleted { get; init; }
+    public required LocalNativeCase[] Cases { get; init; }
+
     [System.Text.Json.Serialization.JsonRequired] public string LoginEvidence { get; init; } = "not-dispatched";
     [System.Text.Json.Serialization.JsonRequired] public string RenewalEvidence { get; init; } = "not-dispatched";
     [System.Text.Json.Serialization.JsonRequired] public string LossEvidence { get; init; } = "not-dispatched";
@@ -313,12 +368,24 @@ internal sealed record RuntimeHardeningRead(string ProjectId, string Environment
 {
     public override string ToString() => "[RuntimeHardeningRead]";
 }
-internal sealed record RuntimeHardeningInput(int SchemaVersion, string Profile, string SelectionSha256,
-    string Authority, string ReadAuthority, RuntimeHardeningBootstrap Bootstrap,
-    RuntimeHardeningBootstrap RecoveryBootstrap, RuntimeHardeningRead[] AllowedReads,
-    RuntimeHardeningRead DeniedRead, RuntimeHardeningRead CrossScopeRead,
-    bool AcknowledgeManagedStringExport, bool AcknowledgeResponseLoss, string[] PublicRootsDer,
-    string? ProxyUri, string ResponseLossPipelineSha256, int DeadlineSeconds)
+internal sealed record RuntimeHardeningInput
 {
+    public required int SchemaVersion { get; init; }
+    public required string Profile { get; init; }
+    public required string SelectionSha256 { get; init; }
+    public required string Authority { get; init; }
+    public required string ReadAuthority { get; init; }
+    public required RuntimeHardeningBootstrap Bootstrap { get; init; }
+    public required RuntimeHardeningBootstrap RecoveryBootstrap { get; init; }
+    public required RuntimeHardeningRead[] AllowedReads { get; init; }
+    public required RuntimeHardeningRead DeniedRead { get; init; }
+    public required RuntimeHardeningRead CrossScopeRead { get; init; }
+    public required bool AcknowledgeManagedStringExport { get; init; }
+    public required bool AcknowledgeResponseLoss { get; init; }
+    public required string[] PublicRootsDer { get; init; }
+    public required string? ProxyUri { get; init; }
+    public required string ResponseLossPipelineSha256 { get; init; }
+    public required int DeadlineSeconds { get; init; }
+
     public override string ToString() => "[RuntimeHardeningInput]";
 }

@@ -14,9 +14,9 @@ public sealed class InfisicalRotationValidationFixtureTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new Uri("https://observer.invalid/owned/"), "fixture-owner", "independent-owner", 30);
+        new(new Uri("https://observer.invalid/owned/"), Token: "fixture-owner", Identity: "independent-owner", 30);
     private static readonly ValidationPoliciesEffects.RotationValidationInput Input =
-        new("organization", "borrowed-connection", "database.invalid", 5432, "owned", 60, ["select"], ["write"]);
+        new(OrganizationId: "organization", ConnectionId: "borrowed-connection", Host: "database.invalid", 5432, "owned", 60, AllowedActions: ["select"], DeniedActions: ["write"]);
 
     [Test]
     [Arguments(InfisicalRotationProfile.MysqlCredentials, "observer-unavailable")]
@@ -48,7 +48,7 @@ public sealed class InfisicalRotationValidationFixtureTests
 
         // When a new pair is claimed and then disposed.
         IInfisicalRotationValidationAccounts accounts = await factory.CreateAsync("project", Input, CancellationToken.None);
-        await Assert.That(Regex.IsMatch(accounts.Username1, "^sk_rv_[0-9a-f]{16}_a$")).IsTrue();
+        await Assert.That(Regex.IsMatch(input: accounts.Username1, pattern: "^sk_rv_[0-9a-f]{16}_a$")).IsTrue();
         await Assert.That(accounts.Username2).IsEqualTo(accounts.Username1[..^1] + "b");
         await Assert.That(service.Roles[accounts.Username1]).IsEqualTo(service.Claim!["ownershipNonce"]!.GetValue<string>());
         await Assert.That(service.Roles[accounts.Username2]).IsEqualTo(service.Roles[accounts.Username1]);
@@ -161,9 +161,9 @@ public sealed class InfisicalRotationValidationFixtureTests
     {
         // Given independently returned facts rather than claimed action semantics.
         var coordinate = new RotationBackendCoordinate(InfisicalRotationProfile.PostgresCredentials,
-            Input.Host, Input.Port, Input.Database, "measured-account");
+            Input.Host, Input.Port, Input.Database, Account: "measured-account");
         var expected = new RotationCredentialFacts(coordinate, Enum.Parse<BackendAuthentication>(authentication),
-            authentication == "Accepted" ? "actual-account" : null, ["actual-select"], ["actual-write"]);
+            authentication == "Accepted" ? "actual-account" : null, AllowedActions: ["actual-select"], DeniedActions: ["actual-write"]);
         using var handler = new Handler(async (request, token) =>
         {
             await Assert.That(request.RequestUri!.AbsoluteUri)
@@ -201,11 +201,11 @@ public sealed class InfisicalRotationValidationFixtureTests
     {
         // Given a wire response with one broken envelope or required credential field.
         var coordinate = new RotationBackendCoordinate(InfisicalRotationProfile.PostgresCredentials,
-            Input.Host, Input.Port, Input.Database, "measured-account");
+            Input.Host, Input.Port, Input.Database, Account: "measured-account");
         using var handler = new Handler(async (request, token) =>
         {
             JsonObject response = Envelope(await Body(request, token),
-                new RotationCredentialFacts(coordinate, BackendAuthentication.Accepted, "supplied-account", ["select"], ["write"]));
+                new RotationCredentialFacts(coordinate, BackendAuthentication.Accepted, "supplied-account", AllowedActions: ["select"], DeniedActions: ["write"]));
             switch (fault)
             {
                 case "nonce": response["nonce"] = "other-request"; break;
@@ -249,7 +249,7 @@ public sealed class InfisicalRotationValidationFixtureTests
 
     private static bool SameTarget(JsonObject left, JsonObject right) =>
         new[] { "ownershipNonce", "organizationId", "projectId", "connectionId", "coordinate", "username1", "username2" }
-            .All(field => JsonNode.DeepEquals(left[field], right[field]));
+            .All(field => JsonNode.DeepEquals(node1: left[field], node2: right[field]));
 
     private static async Task<JsonObject> Body(HttpRequestMessage request, CancellationToken token) =>
         (JsonObject)JsonNode.Parse(await request.Content!.ReadAsByteArrayAsync(token))!;
@@ -294,7 +294,7 @@ public sealed class InfisicalRotationValidationFixtureTests
                 string ownership = body["ownershipNonce"]!.GetValue<string>();
                 string first = body["username1"]!.GetValue<string>();
                 string second = body["username2"]!.GetValue<string>();
-                await Assert.That(ownership.Length == 32 && Regex.IsMatch(ownership, "^[0-9a-f]+$")).IsTrue();
+                await Assert.That(ownership.Length == 32 && Regex.IsMatch(input: ownership, pattern: "^[0-9a-f]+$")).IsTrue();
                 await Assert.That(first == "sk_rv_" + ownership[..16] + "_a").IsTrue();
                 await Assert.That(second == "sk_rv_" + ownership[..16] + "_b").IsTrue();
                 await Assert.That(body["projectId"]!.GetValue<string>()).IsEqualTo("project");
@@ -302,9 +302,9 @@ public sealed class InfisicalRotationValidationFixtureTests
                 await Assert.That(body["connectionId"]!.GetValue<string>()).IsEqualTo(Input.ConnectionId);
                 await Assert.That(body["coordinate"]!.Deserialize<RotationBackendCoordinate>(ServiceJson))
                     .IsEqualTo(new RotationBackendCoordinate(InfisicalRotationProfile.PostgresCredentials,
-                        Input.Host, Input.Port, Input.Database, first));
-                Roles.Add(first, ownership);
-                Roles.Add(second, ownership);
+                        Input.Host, Input.Port, Input.Database, Account: first));
+                Roles.Add(key: first, value: ownership);
+                Roles.Add(key: second, value: ownership);
                 if (ClaimFault == "http-error") return new(HttpStatusCode.ServiceUnavailable);
                 if (ClaimFault == "malformed")
                     return new(HttpStatusCode.OK) { Content = new StringContent("{") };
@@ -342,7 +342,7 @@ public sealed class InfisicalRotationValidationFixtureTests
                     foreach (string field in new[] { "username1", "username2" })
                     {
                         string name = body[field]!.GetValue<string>();
-                        if (Roles.TryGetValue(name, out string? owner) && owner == body["ownershipNonce"]!.GetValue<string>())
+                        if (Roles.TryGetValue(key: name, value: out string? owner) && owner == body["ownershipNonce"]!.GetValue<string>())
                             Roles.Remove(name);
                     }
                 JsonObject response = Inventory(body);
@@ -368,11 +368,11 @@ public sealed class InfisicalRotationValidationFixtureTests
         {
             string nonce = body["ownershipNonce"]!.GetValue<string>();
             string[] owned = new[] { body["username1"]!.GetValue<string>(), body["username2"]!.GetValue<string>() }
-                .Where(name => Roles.TryGetValue(name, out string? owner) && owner == nonce).ToArray();
-            return Envelope(body, new InfisicalRotationValidationAccounts.Facts(nonce,
-                body["organizationId"]!.GetValue<string>(), body["projectId"]!.GetValue<string>(),
-                body["connectionId"]!.GetValue<string>(), body["coordinate"]!.Deserialize<RotationBackendCoordinate>(ServiceJson)!,
-                owned, [], owned.Length, ConnectionRetained));
+                .Where(name => Roles.TryGetValue(key: name, value: out string? owner) && owner == nonce).ToArray();
+            return Envelope(body, new InfisicalRotationValidationAccounts.Facts(OwnershipNonce: nonce,
+                OrganizationId: body["organizationId"]!.GetValue<string>(), ProjectId: body["projectId"]!.GetValue<string>(),
+                ConnectionId: body["connectionId"]!.GetValue<string>(), body["coordinate"]!.Deserialize<RotationBackendCoordinate>(ServiceJson)!,
+                OwnedUsernames: owned, UnownedUsernames: [], owned.Length, ConnectionRetained));
         }
     }
 }

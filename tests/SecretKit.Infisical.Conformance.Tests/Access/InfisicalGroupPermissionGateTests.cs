@@ -13,7 +13,7 @@ public sealed class InfisicalGroupPermissionGateTests
         from boundary in GroupPermissionContract.Boundaries
         select (pair.Key, variant, boundary);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
             binding.Member : InfisicalProjectFamilies.Bindings[operation].Member);
     internal static GroupPermissionAction Action(string variant) => Enum.GetValues<GroupPermissionAction>().Single(a => GroupPermissionContract.Variant(a) == variant);
     [Test]
@@ -30,7 +30,7 @@ public sealed class InfisicalGroupPermissionGateTests
     [MethodDataSource(nameof(Cases))]
     public async Task SourceAbsentGateRemainsFailClosed(string operation, string variant, string boundary)
     {
-        await using var provider = new InfisicalGroupPermissionFixture(); using var env = provider.Environment(operation, Action(variant), false);
+        await using var provider = new InfisicalGroupPermissionFixture(); using var env = provider.Environment(operation, Action(variant), configured: false);
         var definition = Definition(operation, variant, boundary); var registry = new NativeCaseRegistry();
         if (InfisicalPermissionFamilies.Owns(operation)) InfisicalPermissionFamilies.Register(registry, env, [definition]);
         else InfisicalProjectFamilies.Register(registry, env, [definition]);

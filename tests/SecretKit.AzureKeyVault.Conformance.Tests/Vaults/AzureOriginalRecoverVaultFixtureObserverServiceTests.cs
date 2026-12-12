@@ -163,8 +163,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task OriginalVaultRecoverRestartUsesOnlyDurableDisposition(string state)
     {
         bool denied = state == "denied";
-        await using var f = new OriginalVaultRecoverFixture(denied ? "denied-authority" : "selected-contract",
-            state == "protected" ? "purgeProtection.true" : "publicNetworkAccess.true");
+        await using var f = new OriginalVaultRecoverFixture(boundary: denied ? "denied-authority" : "selected-contract",
+            variant: state == "protected" ? "purgeProtection.true" : "publicNetworkAccess.true");
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease, denied);
         if (state != "unresolved")
@@ -174,8 +174,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         }
         await using var parent = f.CleanupParent();
         await using var source = RecoverService.ForRecoverVaultCleanup(OriginalVaultRecoverFixture.Origin, Owner,
-            "recover-restart", f.CapabilityMaterial, OriginalVaultRecoverFixture.Host, parent,
-            new(65536, 65536, TimeSpan.FromSeconds(20)));
+            observerIdentity: "recover-restart", f.CapabilityMaterial, OriginalVaultRecoverFixture.Host, parent,
+            new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)));
         using var observer = new OwnedManagementObserver(
             new(OriginalVaultRecoverFixture.Origin, OriginalVaultRecoverFixture.Capability, TimeSpan.FromSeconds(20)),
             new VaultForwarder(source.DispatchAsync));
@@ -331,8 +331,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal readonly V.Configuration Configuration;
         internal readonly V.Policy[] IntendedPolicies =
         [
-            new(Tenant, Principal, [SecretPermission.Get, SecretPermission.Set], null),
-            new(Tenant, Guid.Parse("33333333-3333-3333-3333-333333333334"), [SecretPermission.Get],
+            new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get, SecretPermission.Set], null),
+            new(TenantId: Tenant, PrincipalId: Guid.Parse("33333333-3333-3333-3333-333333333334"), [SecretPermission.Get],
                 Guid.Parse("44444444-4444-4444-4444-444444444445"))
         ];
         internal readonly VaultFixtureProvisioner Parent;
@@ -355,7 +355,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal int SelectedPuts, SetupPuts, SetupDeletes, StatusReads, SelectedPolls, SelectedFinals;
         internal int CleanupDeletes, CleanupPurges, SecretRequests, ParentReads;
         internal bool Prejournaled = true;
-        internal static VaultFixtureProvisioner.HostScope Host => new(Subscription, "fixture-group", "eastus", Tenant, true, true);
+        internal static VaultFixtureProvisioner.HostScope Host => new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true);
         private string DeletedId =>
             $"/subscriptions/{Subscription:D}/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/{Native.Wire.VaultName}";
 
@@ -369,15 +369,15 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             };
             Configuration = V.SelectConfiguration(Native.Baseline with
             { Sku = VaultSku.Standard, PublicNetworkAccess = true }, IntendedPolicies, variant);
-            Parent = VaultFixtureProvisioner.ForRecoverVault(Native.Journal, Host, variant, Configuration, Configuration,
-                new("recover-admin", new Credential("setup-arm"), Transport("setup-arm")),
-                new("recover-parent", new Credential("read-arm"), Transport("read-arm")),
+            Parent = VaultFixtureProvisioner.ForRecoverVault(Native.Journal, Host, variant, baseline: Configuration, selected: Configuration,
+                setupArm: new("recover-admin", new Credential("setup-arm"), Transport("setup-arm")),
+                readArm: new("recover-parent", new Credential("read-arm"), Transport("read-arm")),
                 new(65536, TimeSpan.FromSeconds(20)));
-            Source = new(Origin, Owner, "original-recover-source", capability, Host,
+            Source = new(Origin, Owner, observerIdentity: "original-recover-source", capability, Host,
                 new RecoverService.RecoverVaultSource(Parent,
                     new("recover-status", new Credential("status-arm"), Transport("status-arm")),
-                    Transport("selected-arm"), new(65536, 8192, 512, TimeSpan.FromSeconds(20))),
-                new(65536, 65536, TimeSpan.FromSeconds(20)));
+                    Transport("selected-arm"), new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20))),
+                new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)));
             Observer = new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(Source.DispatchAsync));
             Tap = new(Source);
         }
@@ -411,8 +411,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             Observer.PostAsync<FixtureSelector, RoleFixtureRelease.Measurement>("vault/release", Native.Selector, default);
         internal VaultFixtureProvisioner CleanupParent() => VaultFixtureProvisioner.ForCleanup(
             new RoleFixtureJournal(Path.GetDirectoryName(Native.JournalPath) ?? throw new InvalidOperationException("journal-directory")),
-            Host, new("recover-cleanup-admin", new Credential("setup-arm"), Transport("setup-arm")),
-            new("recover-cleanup-parent", new Credential("read-arm"), Transport("read-arm")),
+            Host, setupArm: new("recover-cleanup-admin", new Credential("setup-arm"), Transport("setup-arm")),
+            readArm: new("recover-cleanup-parent", new Credential("read-arm"), Transport("read-arm")),
             new(65536, TimeSpan.FromSeconds(20)));
         internal async Task<NativeCaseResult> RunOriginal()
         {
@@ -429,15 +429,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new V.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-original"), Arm("denied-arm"), Arm("observer-arm")),
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-original"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
                         Subscription, "fixture-group", Configuration, IntendedPolicies,
-                        Guid.Empty, 2, 32, TimeSpan.FromSeconds(20))
+                        Guid.Empty, MaximumPages: 2, MaximumItems: 32, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = V.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             V.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
@@ -486,8 +492,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 var response = Reply(Fault == "synchronous" ? 200 : Fault == "accepted" ? 202 : 201,
                     Fault == "selected-malformed" ? "{" : payload.ToJsonString());
                 if (Fault is not ("no-target" or "synchronous"))
-                    response.Headers.Add("Azure-AsyncOperation",
-                        (Fault == "foreign-target" ? "https://foreign.invalid" : "https://management.azure.com") +
+                    response.Headers.Add(name: "Azure-AsyncOperation",
+                        value: (Fault == "foreign-target" ? "https://foreign.invalid" : "https://management.azure.com") +
                         StatusPath + "?api-version=2026-02-01");
                 return response;
             }
@@ -688,7 +694,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             }
             protected override bool TryGetHeaderValues(string name, [NotNullWhen(true)] out IEnumerable<string>? values)
             {
-                bool found = TryGetHeader(name, out var value);
+                bool found = TryGetHeader(name, value: out var value);
                 values = found ? [value!] : null;
                 return found;
             }

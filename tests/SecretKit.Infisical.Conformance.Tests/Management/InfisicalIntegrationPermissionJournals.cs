@@ -23,19 +23,19 @@ internal abstract class InfisicalIntegrationPermissionJournal : IDisposable
     internal bool Fenced { get; private set; }
     internal int Pending { get { lock (admission) return pending; } }
     internal InfisicalIntegrationPermissionJournal(IntegrationPermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-capture", "integration-history-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-capture", Schema: "integration-history-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal void Enroll(IntegrationPermissionRoot root)
     {
         IntegrationPermissionContract.Require(rootHash.Length == 0);
         byte[] bytes = IntegrationPermissionContract.Bytes(root);
         try { Root = JsonSerializer.Deserialize<IntegrationPermissionRoot>(bytes, IntegrationPermissionContract.Options)!; }
         finally { CryptographicOperations.ZeroMemory(bytes); }
-        Plan = new(Root); rootHash = IntegrationPermissionContract.Hash(Root); Append("enroll", rootHash);
+        Plan = new(Root); rootHash = IntegrationPermissionContract.Hash(Root); Append(kind: "enroll", value: rootHash);
     }
     protected void Append<T>(string kind, T value)
     {
         IntegrationPermissionContract.Require(rootHash.Length != 0);
-        var entry = new IntegrationPermissionEvent(events.Count + 1, head, kind, JsonSerializer.SerializeToElement(value, IntegrationPermissionContract.Options));
+        var entry = new IntegrationPermissionEvent(events.Count + 1, Previous: head, kind, JsonSerializer.SerializeToElement(value, IntegrationPermissionContract.Options));
         head = IntegrationPermissionContract.Hash(entry); events.Add(IntegrationPermissionContract.Bytes(entry));
     }
     internal void Fence()
@@ -61,8 +61,8 @@ internal abstract class InfisicalIntegrationPermissionJournal : IDisposable
         IntegrationPermissionContract.Require(rootHash == IntegrationPermissionContract.Hash(root));
         var history = events.Select(b => JsonSerializer.Deserialize<IntegrationPermissionEvent>(b, IntegrationPermissionContract.Options)!).ToArray();
         var content = new IntegrationPermissionPublication(rootHash, Pin.Journal, Pin.Writer, Pin.Channel, Pin.Schema,
-            IntegrationPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), step, ++publications, history.Length, head,
-            Pending == 0, Fenced, Pending, history);
+            KeyHash: IntegrationPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), step, ++publications, history.Length, head,
+            Terminal: Pending == 0, Fenced, Pending, history);
         byte[] bytes = IntegrationPermissionContract.Bytes(content);
         try { return new(content, Convert.ToBase64String(key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -100,9 +100,9 @@ internal sealed class InfisicalIntegrationPermissionStorage(string fault) : Infi
         IntegrationPermissionContract.Require(intent.Kind != "credential" && Id(name).Length == 0 &&
             Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         string input = IntegrationPermissionPlan.InputHash(intent, Id);
-        var binding = new IntegrationPermissionBinding(name, IntegrationPermissionContract.Hash(intent), intent.Kind, Id(intent.Scope),
-            input, Guid.NewGuid().ToString(), request ?? "setup:" + Guid.NewGuid().ToString("N"), requestInput ?? input,
-            Guid.NewGuid().ToString("N"), intent.Scope.StartsWith('@') ? Root.Id : bindings.Single(b => b.Intent == intent.Scope).Commit);
+        var binding = new IntegrationPermissionBinding(Intent: name, IntentHash: IntegrationPermissionContract.Hash(intent), intent.Kind, Scope: Id(intent.Scope),
+            InputHash: input, CanonicalId: Guid.NewGuid().ToString(), Request: request ?? "setup:" + Guid.NewGuid().ToString("N"), RequestInputHash: requestInput ?? input,
+            Commit: Guid.NewGuid().ToString("N"), ParentCommit: intent.Scope.StartsWith('@') ? Root.Id : bindings.Single(b => b.Intent == intent.Scope).Commit);
         Add(binding); return binding;
     }
     internal void ObserveIssuer(InfisicalIntegrationPermissionIssuer issuer)
@@ -126,16 +126,16 @@ internal sealed class InfisicalIntegrationPermissionStorage(string fault) : Infi
             Create(project + "-row-" + i);
             // Setup is authorized to provision metadata canaries. No SDK CRUD or
             // sync/delivery claim is invented by this private setup interface.
-            var value = new IntegrationPermissionMetadata(Id(project + "-row-" + i), i == 0, "controlled-metadata-" + i,
-                Id(project + "-authorization"), Id(project + "-env"), "Development", "dev",
-                "2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z",
-                i == 0 ? "https://metadata.invalid/" + Root.Nonce : null, i == 0 ? "app-" + Root.Nonce : null,
-                i == 0 ? "app-id" : null, i == 0 ? "preview" : null, i == 0 ? "target-env" : null,
-                i == 0 ? "service" : null, i == 0 ? "service-id" : null, i == 0 ? "owner" : null,
-                i == 0 ? "/metadata" : null, i == 0 ? "region" : null, i == 0 ? "scope" : null,
-                i == 0 ? "/secrets" : null, i == 0 ? "2026-01-01T00:00:02Z" : null, i == 0 ? "unqualified-job" : null, i == 0 ? false : null);
+            var value = new IntegrationPermissionMetadata(Id(project + "-row-" + i), i == 0, Integration: "controlled-metadata-" + i,
+                AuthorizationId: Id(project + "-authorization"), EnvironmentId: Id(project + "-env"), EnvironmentName: "Development", EnvironmentSlug: "dev",
+                CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:01Z",
+                Url: i == 0 ? "https://metadata.invalid/" + Root.Nonce : null, App: i == 0 ? "app-" + Root.Nonce : null,
+                AppId: i == 0 ? "app-id" : null, TargetEnvironment: i == 0 ? "preview" : null, TargetEnvironmentId: i == 0 ? "target-env" : null,
+                TargetService: i == 0 ? "service" : null, TargetServiceId: i == 0 ? "service-id" : null, Owner: i == 0 ? "owner" : null,
+                Path: i == 0 ? "/metadata" : null, Region: i == 0 ? "region" : null, Scope: i == 0 ? "scope" : null,
+                SecretPath: i == 0 ? "/secrets" : null, LastUsed: i == 0 ? "2026-01-01T00:00:02Z" : null, LastSyncJobId: i == 0 ? "unqualified-job" : null, i == 0 ? false : null);
             if (fault == "metadata-storage" && i == 0) value = value with { TargetServiceId = "substituted" };
-            var row = new IntegrationPermissionStored(Root.Organization, Id(project), value);
+            var row = new IntegrationPermissionStored(Root.Organization, Project: Id(project), value);
             rows.Add(row); Append("row", row);
         }
     }
@@ -148,16 +148,16 @@ internal sealed class InfisicalIntegrationPermissionStorage(string fault) : Infi
         IntegrationPermissionContract.Require(environment.GetProperty("name").GetString() == "Development" &&
             environment.GetProperty("slug").GetString() == "dev" && environment.GetProperty("position").GetDouble() == 1.5 &&
             user.GetProperty("username").GetString() == Plan.Username(0) && user.GetProperty("roles")[0].GetString() == Plan.Slug);
-        var project = Create(IntegrationPermissionPlan.CopyProject, request.Id, request.BodyHash);
-        var role = Create(IntegrationPermissionPlan.CopyPolicy, request.Id, request.BodyHash);
-        var member = Create("copy-member", request.Id, request.BodyHash);
-        var assignment = Create("copy-assignment", request.Id, request.BodyHash);
+        var project = Create(name: IntegrationPermissionPlan.CopyProject, request: request.Id, requestInput: request.BodyHash);
+        var role = Create(name: IntegrationPermissionPlan.CopyPolicy, request: request.Id, requestInput: request.BodyHash);
+        var member = Create(name: "copy-member", request: request.Id, requestInput: request.BodyHash);
+        var assignment = Create(name: "copy-assignment", request: request.Id, requestInput: request.BodyHash);
         Seed(IntegrationPermissionPlan.CopyProject);
-        policies.Copy(request, template, role.CanonicalId, project.CanonicalId);
-        memberships.Assign(request.Id, new(member.CanonicalId, actor.Identity.Principal, actor.Identity.Kind, Root.Organization,
-            project.CanonicalId, role.CanonicalId, Plan.Slug, true, "accepted", assignment.CanonicalId));
-        Append("copy", new IntegrationPermissionCopy(request.Id, template.Id, fault == "copy-configuration" ? "foreign" : template.Configuration,
-            project.CanonicalId, role.CanonicalId, Id(IntegrationPermissionPlan.CopyProject + "-env"), environment.GetProperty("name").GetString()!,
+        policies.Copy(request, template, id: role.CanonicalId, project: project.CanonicalId);
+        memberships.Assign(request.Id, new(Id: member.CanonicalId, actor.Identity.Principal, actor.Identity.Kind, Root.Organization,
+            Project: project.CanonicalId, Role: role.CanonicalId, Plan.Slug, Active: true, Status: "accepted", Assignment: assignment.CanonicalId));
+        Append("copy", new IntegrationPermissionCopy(Request: request.Id, Template: template.Id, Configuration: fault == "copy-configuration" ? "foreign" : template.Configuration,
+            Project: project.CanonicalId, Policy: role.CanonicalId, Environment: Id(IntegrationPermissionPlan.CopyProject + "-env"), environment.GetProperty("name").GetString()!,
             environment.GetProperty("slug").GetString()!, fault == "copy-environment" ? 9.5 : environment.GetProperty("position").GetDouble(),
             member.CanonicalId, user.GetProperty("username").GetString()!, project.Commit));
     }
@@ -168,7 +168,7 @@ internal sealed class InfisicalIntegrationPermissionStorage(string fault) : Infi
         {
             if (fault == "cleanup" && binding.Intent == IntegrationPermissionPlan.Project) continue;
             live.Remove(binding.CanonicalId);
-            var retired = new IntegrationPermissionRetirement(binding.CanonicalId, IntegrationPermissionContract.Hash(binding));
+            var retired = new IntegrationPermissionRetirement(Id: binding.CanonicalId, BindingHash: IntegrationPermissionContract.Hash(binding));
             Append("retire", retired); Retired?.Invoke(retired);
         }
         rows.Clear();
@@ -210,7 +210,7 @@ internal sealed class InfisicalIntegrationPermissionIssuer : InfisicalIntegratio
         try
         {
             var c = new IntegrationPermissionCredential(id, principal, MemberPermissionActorKind.Machine, Root.Organization,
-                IntegrationPermissionContract.RawHash(bytes), false);
+                Hash: IntegrationPermissionContract.RawHash(bytes), Owned: false);
             credentials.Add(id, c); Append("credential", c); return c;
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -220,13 +220,13 @@ internal sealed class InfisicalIntegrationPermissionIssuer : InfisicalIntegratio
         Accept(); string principal = storage.Id(Plan.ActorKey(actor));
         var intent = Plan.Intents.Single(i => i.Key == "credential-" + actor);
         string input = IntegrationPermissionPlan.InputHash(intent, storage.Id);
-        var binding = new IntegrationPermissionBinding(intent.Key, IntegrationPermissionContract.Hash(intent), "credential",
-            Root.Organization, input, Guid.NewGuid().ToString(), "setup:" + Guid.NewGuid().ToString("N"), input, Guid.NewGuid().ToString("N"), Root.Id);
+        var binding = new IntegrationPermissionBinding(Intent: intent.Key, IntentHash: IntegrationPermissionContract.Hash(intent), Kind: "credential",
+            Scope: Root.Organization, InputHash: input, CanonicalId: Guid.NewGuid().ToString(), Request: "setup:" + Guid.NewGuid().ToString("N"), RequestInputHash: input, Commit: Guid.NewGuid().ToString("N"), ParentCommit: Root.Id);
         bindings.Add(binding.CanonicalId, binding); Append("bind", binding); Created?.Invoke(binding);
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
-        var c = new IntegrationPermissionCredential(binding.CanonicalId, principal, Plan.ActorKind(actor), Root.Organization,
-            IntegrationPermissionContract.RawHash(bytes), true);
+        var c = new IntegrationPermissionCredential(Id: binding.CanonicalId, principal, Plan.ActorKind(actor), Root.Organization,
+            Hash: IntegrationPermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(c.Id, c); material.Add(c.Id, bytes); Append("credential", c);
         return new(c, bytes);
     }
@@ -253,7 +253,7 @@ internal sealed class InfisicalIntegrationPermissionOwnership : InfisicalIntegra
     internal void Reserve(MemberPermissionBorrowed[] borrowed)
     {
         IntegrationPermissionContract.Require(baseline is null);
-        baseline = new(Plan.Intents, borrowed, true); Append("reserve", baseline);
+        baseline = new(Plan.Intents, borrowed, Exclusive: true); Append("reserve", baseline);
     }
     internal void Close(MemberPermissionBorrowed[] borrowed)
     {
@@ -270,8 +270,8 @@ internal sealed class InfisicalIntegrationPermissionIngress(InfisicalIntegration
     internal IntegrationPermissionRequest Capture(byte[] credential, string method, string path, byte[] body, string intent, string phase)
     {
         Accept(); var actor = issuer.Authenticate(credential);
-        var request = new IntegrationPermissionRequest(Guid.NewGuid().ToString("N"), actor.Principal, actor.Kind, actor.Id, actor.Hash,
-            actor.Organization, method, path, IntegrationPermissionContract.RawHash(body), intent, phase);
+        var request = new IntegrationPermissionRequest(Id: Guid.NewGuid().ToString("N"), Actor: actor.Principal, actor.Kind, CredentialId: actor.Id, CredentialHash: actor.Hash,
+            actor.Organization, method, path, BodyHash: IntegrationPermissionContract.RawHash(body), IntentHash: intent, phase);
         requests.Add(request.Id, request); Append("request", request); return request;
     }
     internal bool Contains(IntegrationPermissionRequest r) => requests.GetValueOrDefault(r.Id) == r;
@@ -289,8 +289,8 @@ internal sealed class InfisicalIntegrationPermissionPolicy(InfisicalIntegrationP
     {
         if (IntegrationPermissionContract.Create(Root.Operation)) return;
         var binding = storage.Create(Plan.PolicyKey);
-        Commit("bootstrap", new(binding.CanonicalId, "policy-1", actor.Identity.Principal, actor.Identity.Kind, Root.Organization,
-            IntegrationPermissionContract.Template(Root.Operation) ? "" : storage.Id(IntegrationPermissionPlan.Project), "integrations", ["edit"], Plan.Slug, "bootstrap", ""));
+        Commit("bootstrap", new(Id: binding.CanonicalId, Revision: "policy-1", Actor: actor.Identity.Principal, actor.Identity.Kind, Root.Organization,
+            Project: IntegrationPermissionContract.Template(Root.Operation) ? "" : storage.Id(IntegrationPermissionPlan.Project), Subject: "integrations", ["edit"], Role: Plan.Slug, Configuration: "bootstrap", Template: ""));
     }
     internal void Apply(IntegrationPermissionRequest r, byte[] bytes, IntegrationPermissionActor actor)
     {
@@ -299,12 +299,12 @@ internal sealed class InfisicalIntegrationPermissionPolicy(InfisicalIntegrationP
         bool template = IntegrationPermissionContract.Template(Root.Operation);
         var permission = (template ? body.GetProperty("roles")[0].GetProperty("permissions") : body.GetProperty("permissions")).EnumerateArray().Single();
         if (fault is "ignored-policy" or "lost-nonapplied") return;
-        if (storage.Id(Plan.PolicyKey).Length == 0) storage.Create(Plan.PolicyKey, r.Id, r.BodyHash);
+        if (storage.Id(Plan.PolicyKey).Length == 0) storage.Create(name: Plan.PolicyKey, request: r.Id, requestInput: r.BodyHash);
         var action = permission.GetProperty("action");
         string[] actions = action.ValueKind == JsonValueKind.Array ? action.EnumerateArray().Select(a => a.GetString()!).ToArray() : [action.GetString()!];
-        var policy = new IntegrationPermissionPolicy(storage.Id(Plan.PolicyKey), "policy-2", actor.Identity.Principal, actor.Identity.Kind,
-            Root.Organization, template ? "" : storage.Id(IntegrationPermissionPlan.Project), permission.GetProperty("subject").GetString()!,
-            fault == "partial" ? [] : actions, Plan.Slug, r.BodyHash, "");
+        var policy = new IntegrationPermissionPolicy(Id: storage.Id(Plan.PolicyKey), Revision: "policy-2", Actor: actor.Identity.Principal, actor.Identity.Kind,
+            Root.Organization, Project: template ? "" : storage.Id(IntegrationPermissionPlan.Project), permission.GetProperty("subject").GetString()!,
+            fault == "partial" ? [] : actions, Role: Plan.Slug, Configuration: r.BodyHash, Template: "");
         if (permission.TryGetProperty("conditions", out _) || fault == "wrong-subject") policy = policy with { Subject = "not-integrations" };
         if (fault == "wrong-actor") policy = policy with { Actor = Root.Authorities.Observer };
         if (fault == "wrong-scope") policy = policy with { Project = storage.Id(IntegrationPermissionPlan.OtherProject) };
@@ -321,12 +321,12 @@ internal sealed class InfisicalIntegrationPermissionPolicy(InfisicalIntegrationP
     {
         var before = policies.GetValueOrDefault(value.Id);
         policies[value.Id] = value;
-        Append("change", new IntegrationPermissionPolicyChange(request, IntegrationPermissionContract.Hash(before), before, value));
+        Append("change", new IntegrationPermissionPolicyChange(request, PreviousHash: IntegrationPermissionContract.Hash(before), before, After: value));
     }
     internal void Clear()
     {
         IntegrationPermissionContract.Require(Fenced);
-        foreach (var before in policies.Values) Append("change", new IntegrationPermissionPolicyChange("cleanup", IntegrationPermissionContract.Hash(before), before, null));
+        foreach (var before in policies.Values) Append("change", new IntegrationPermissionPolicyChange(Request: "cleanup", PreviousHash: IntegrationPermissionContract.Hash(before), before, null));
         policies.Clear(); configuration = default;
     }
     public override void Dispose() { policies.Clear(); configuration = default; base.Dispose(); }
@@ -340,7 +340,7 @@ internal sealed class InfisicalIntegrationPermissionMembership : InfisicalIntegr
     internal void Assign(string request, IntegrationPermissionMember member)
     {
         Accept(); var before = members.GetValueOrDefault(member.Id); members[member.Id] = member;
-        Append("change", new IntegrationPermissionMemberChange(request, before, member));
+        Append("change", new IntegrationPermissionMemberChange(request, before, After: member));
     }
     internal void Clear()
     {
@@ -369,9 +369,9 @@ internal sealed class InfisicalIntegrationPermissionAccess(InfisicalIntegrationP
             r.Actor == (r.Phase == "original" ? Root.Authorities.Administrative : Root.Authorities.Setup);
         if (fault == "scope-leak" && r.Phase == "read" && policies.Inventory.Any(p => p.Actor == r.Actor && p.Actions.Contains("read"))) allowed = true;
         if (fault == "actor-leak" && r.Phase == "read" && policies.Inventory.Any(p => p.Actions.Contains("read"))) allowed = true;
-        var decision = new IntegrationPermissionDecision(r.Id, IntegrationPermissionContract.Hash(r), r.CredentialHash,
-            r.Organization, project, "integrations", r.Phase == "read" ? "read" : r.Phase,
-            policy is null ? "" : IntegrationPermissionContract.Hash(policy), member is null ? "" : IntegrationPermissionContract.Hash(member), allowed);
+        var decision = new IntegrationPermissionDecision(Request: r.Id, RequestHash: IntegrationPermissionContract.Hash(r), r.CredentialHash,
+            r.Organization, project, Subject: "integrations", Action: r.Phase == "read" ? "read" : r.Phase,
+            PolicyHash: policy is null ? "" : IntegrationPermissionContract.Hash(policy), MembershipHash: member is null ? "" : IntegrationPermissionContract.Hash(member), allowed);
         if (fault == "wrong-credential" && r.Phase == "read") decision = decision with { CredentialHash = "foreign" };
         decisions.Add(r.Id, decision); Append("decision", decision); return decision;
     }
@@ -394,7 +394,7 @@ internal sealed class InfisicalIntegrationPermissionCollection(InfisicalIntegrat
             if (fault == "foreign-row") rows[0] = storage.Rows.First(r => r.Project != decision.Project).Value;
             if (fault == "optional-field") rows[0] = rows[0] with { LastSyncJobId = null };
         }
-        var result = new IntegrationPermissionCollection(decision.Request, IntegrationPermissionContract.Hash(decision),
+        var result = new IntegrationPermissionCollection(decision.Request, DecisionHash: IntegrationPermissionContract.Hash(decision),
             decision.Organization, decision.Project, fault != "incomplete", rows);
         Append("read", result); return result;
     }

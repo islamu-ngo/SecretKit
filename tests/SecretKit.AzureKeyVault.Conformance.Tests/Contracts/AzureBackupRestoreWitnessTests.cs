@@ -29,13 +29,13 @@ public sealed class AzureBackupRestoreWitnessTests
             Enabled = true,
             ContentType = "backup"
         };
-        source.Tags.Add("version", "first");
+        source.Tags.Add(key: "version", value: "first");
         var actual = new SecretProperties(new Uri($"https://{actualHost}/secrets/{actualName}/{actualVersion}"))
         {
             Enabled = true,
             ContentType = "backup"
         };
-        actual.Tags.Add("version", scenario == "wrong-tags" ? "other" : "first");
+        actual.Tags.Add(key: "version", value: scenario == "wrong-tags" ? "other" : "first");
 
         await Assert.That(AzureNativeLifecycleEffects.MatchesRestoredVersion(
             actual, source, new Uri($"https://{destinationHost}/"))).IsEqualTo(expected);

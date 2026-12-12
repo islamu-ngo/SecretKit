@@ -33,7 +33,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task SubscriptionVaultInventoryPreservesOriginalSubscriptionAndConstructsGroupScope(
         int pages, int items, bool nullNext)
     {
-        var limits = new CollectionLimits(pages, items, TimeSpan.FromSeconds(20));
+        var limits = new CollectionLimits(maximumPages: pages, maximumItems: items, TimeSpan.FromSeconds(20));
         await using var f = new ReadServiceFixture(subscriptionList: true, limits: limits);
         var lease = await f.PrepareAndBaseline();
         if (nullNext) f.Fault = "selected-null-continuation";

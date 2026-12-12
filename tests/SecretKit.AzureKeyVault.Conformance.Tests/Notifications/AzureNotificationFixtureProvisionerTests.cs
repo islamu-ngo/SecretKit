@@ -586,15 +586,15 @@ public sealed class AzureNotificationFixtureProvisionerTests
     {
         using var buffer = new Provisioner.RequestBuffer(4);
         byte[] value = [1, 2, 3, 4];
-        if (arrayOverload) await buffer.WriteAsync(value, 0, value.Length, CancellationToken.None);
+        if (arrayOverload) await buffer.WriteAsync(value, offset: 0, count: value.Length, CancellationToken.None);
         else await buffer.WriteAsync(value.AsMemory());
         value[0] = 99;
         await Assert.That(buffer.Written.Span[0]).IsEqualTo((byte)1);
         ReadOnlyMemory<byte> retained = buffer.Written;
         await Assert.That(async () =>
         {
-            if (arrayOverload) await buffer.WriteAsync(value, 0, 1, CancellationToken.None);
-            else await buffer.WriteAsync(value.AsMemory(0, 1));
+            if (arrayOverload) await buffer.WriteAsync(value, offset: 0, count: 1, CancellationToken.None);
+            else await buffer.WriteAsync(value.AsMemory(start: 0, length: 1));
         }).Throws<InvalidOperationException>();
         buffer.Dispose();
         await Assert.That(retained.ToArray().All(b => b == 0)).IsTrue();
@@ -610,14 +610,14 @@ public sealed class AzureNotificationFixtureProvisionerTests
         ReadOnlyMemory<byte> retained = stream.Bytes;
         bytes[0] = 99;
         byte[] result = new byte[4];
-        int count = arrayOverload ? await stream.ReadAsync(result, 0, 4, CancellationToken.None) :
+        int count = arrayOverload ? await stream.ReadAsync(result, offset: 0, count: 4, CancellationToken.None) :
             await stream.ReadAsync(result.AsMemory());
         await Assert.That(count).IsEqualTo(4);
         await Assert.That(result.SequenceEqual(new byte[] { 1, 2, 3, 4 })).IsTrue();
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         await Assert.That(async () => arrayOverload
-            ? await stream.ReadAsync(result, 0, 4, cancellation.Token)
+            ? await stream.ReadAsync(result, offset: 0, count: 4, cancellation.Token)
             : await stream.ReadAsync(result.AsMemory(), cancellation.Token)).Throws<OperationCanceledException>();
         stream.Dispose();
         await Assert.That(retained.ToArray().All(b => b == 0)).IsTrue();
@@ -662,8 +662,8 @@ public sealed class AzureNotificationFixtureProvisionerTests
         private readonly Credential[] credentials;
         private readonly Provisioner.Limits limits;
         internal readonly VaultScope Vault = new(new(new(Subscription), "fixture-group"), "fixture-vault");
-        internal readonly FixtureSelector Selector = new(Guid.NewGuid(), "controlled",
-            "a.management.VaultAdministration.CreateOrUpdateNotificationAsync", "events.multiple", "selected-contract");
+        internal readonly FixtureSelector Selector = new(Guid.NewGuid(), Scope: "controlled",
+            Operation: "a.management.VaultAdministration.CreateOrUpdateNotificationAsync", Variant: "events.multiple", Case: "selected-contract");
         internal readonly NotificationConfiguration Input;
         internal readonly RoleFixtureJournal Journal;
         internal readonly ManualTime Clock = new();
@@ -677,7 +677,7 @@ public sealed class AzureNotificationFixtureProvisionerTests
             Directory.CreateDirectory(directory);
             Journal = new(directory);
             Input = Config(events, longEndpoint);
-            limits = new(64 * 1024, requestBudget, rowBudget, 16, 32, 8192, TimeSpan.FromSeconds(10));
+            limits = new(MaximumResponseBytes: 64 * 1024, MaximumRequestBytes: requestBudget, MaximumRowBytes: rowBudget, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(10));
             Backends = new[] { "setup", "observer" }.Select(role => new Backend(role, Wire)).ToArray();
             clients = Backends.Select(b => new HttpClient(b)).ToArray();
             transports = clients.Select(c => new HttpClientTransport(c)).ToArray();
@@ -692,8 +692,8 @@ public sealed class AzureNotificationFixtureProvisionerTests
             Source = Construct(Input);
         }
         internal Provisioner Construct(NotificationConfiguration configuration, bool exclusive = true, bool webhook = true,
-            VaultScope? vault = null) => new(new RoleFixtureJournal(directory), new(vault ?? Vault, exclusive, webhook),
-                configuration, new(credentials[0], transports[0]), new(credentials[1], transports[1]), limits, Clock);
+            VaultScope? vault = null) => new(new RoleFixtureJournal(directory), new(vault ?? Vault, ExclusiveFixtureVault: exclusive, HttpsWebhookReady: webhook),
+                configuration, setup: new(credentials[0], transports[0]), observer: new(credentials[1], transports[1]), limits, Clock);
         internal Provisioner Reopen(VaultScope? vault = null)
         {
             using var configuration = Config();
@@ -717,7 +717,7 @@ public sealed class AzureNotificationFixtureProvisionerTests
             await Source.DisposeAsync();
             Input.Dispose();
             foreach (var client in clients) client.Dispose();
-            Directory.Delete(directory, true);
+            Directory.Delete(directory, recursive: true);
         }
     }
     private sealed class Credential(string role) : TokenCredential
@@ -878,12 +878,12 @@ public sealed class AzureNotificationFixtureProvisionerTests
             var response = Json(fault == "async" ? 201 :
                 fault is "202" or "foreign-status" or "unsupported-status" ? 202 : status, body);
             if (fault is "async" or "foreign-status" or "unsupported-status" || status == 201)
-                response.Headers.TryAddWithoutValidation("Location", fault == "foreign-status"
+                response.Headers.TryAddWithoutValidation(name: "Location", value: fault == "foreign-status"
                     ? "https://foreign.invalid/status" : "https://management.azure.com" +
                         (fault == "unsupported-status" ? Vault + "/operations/unknown" : Id) + "?api-version=2025-02-15");
             if (fault == "headers")
-                for (int i = 0; i < 40; i++) response.Headers.TryAddWithoutValidation("X-Fault-" + i, "x");
-            if (fault == "header-bytes") response.Headers.TryAddWithoutValidation("X-Fault", new string('x', 9000));
+                for (int i = 0; i < 40; i++) response.Headers.TryAddWithoutValidation(name: "X-Fault-" + i, value: "x");
+            if (fault == "header-bytes") response.Headers.TryAddWithoutValidation(name: "X-Fault", value: new string('x', 9000));
             if (fault == "length") response.Content.Headers.ContentLength = 70000;
             return response;
         }
@@ -894,7 +894,7 @@ public sealed class AzureNotificationFixtureProvisionerTests
     }
     internal sealed class ManualTime : TimeProvider
     {
-        private DateTimeOffset now = new(2026, 10, 15, 0, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset now = new(year: 2026, month: 10, day: 15, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         private readonly List<ManualTimer> timers = [];
         public override DateTimeOffset GetUtcNow() => now;
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)

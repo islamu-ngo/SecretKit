@@ -16,8 +16,14 @@ public sealed class InfisicalSettingsPermissionOriginalTests
         await using var provider = new InfisicalSettingsPermissionFixture();
         var action = InfisicalSettingsPermissionGateTests.Action(variant);
         using var env = provider.Environment(operation, action);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalSettingsPermissionGateTests.Execute,
-            "factory." + operation, "local", boundary), InfisicalGovernanceFamilies.Bindings[InfisicalSettingsPermissionGateTests.Execute].Member) :
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalSettingsPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        }, InfisicalGovernanceFamilies.Bindings[InfisicalSettingsPermissionGateTests.Execute].Member) :
             InfisicalSettingsPermissionGateTests.Definition(operation, variant, boundary);
         if (generic) await Assert.That(ManagementClientEffects.Resolve(definition, env)?.Key.Variant).IsEqualTo(variant);
         var registry = new NativeCaseRegistry();
@@ -45,9 +51,15 @@ public sealed class InfisicalSettingsPermissionOriginalTests
     {
         await using var provider = new InfisicalSettingsPermissionFixture(fault);
         using var env = provider.Environment(operation, SettingsPermissionAction.Edit);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalSettingsPermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"), InfisicalGovernanceFamilies.Bindings[InfisicalSettingsPermissionGateTests.Execute].Member) :
-            InfisicalSettingsPermissionGateTests.Definition(operation, "permission.Settings.edit", "independent-effect");
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalSettingsPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        }, InfisicalGovernanceFamilies.Bindings[InfisicalSettingsPermissionGateTests.Execute].Member) :
+            InfisicalSettingsPermissionGateTests.Definition(operation, variant: "permission.Settings.edit", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic) InfisicalGovernanceFamilies.Register(registry, env, [definition],
             new GovernanceObservers { SettingsPermissions = provider.Source.CreateClient() });
@@ -66,7 +78,7 @@ public sealed class InfisicalSettingsPermissionOriginalTests
     public async Task OriginalUnconfiguredNativeRouteCannotCertifySettings(string operation, string variant, string boundary)
     {
         await using var provider = new InfisicalSettingsPermissionFixture();
-        using var env = provider.Environment(operation, InfisicalSettingsPermissionGateTests.Action(variant), false);
+        using var env = provider.Environment(operation, InfisicalSettingsPermissionGateTests.Action(variant), configured: false);
         var definition = InfisicalSettingsPermissionGateTests.Definition(operation, variant, boundary); var registry = new NativeCaseRegistry();
         if (InfisicalPermissionFamilies.Owns(operation)) InfisicalPermissionFamilies.Register(registry, env, [definition]);
         else InfisicalProjectFamilies.Register(registry, env, [definition]);
@@ -78,8 +90,15 @@ public sealed class InfisicalSettingsPermissionOriginalTests
     [MethodDataSource(nameof(GenericCases))]
     public async Task OriginalUnconfiguredGenericRoutePreservesFactoryAndFailsClosed(string operation, string boundary, int action)
     {
-        await using var provider = new InfisicalSettingsPermissionFixture(); using var env = provider.Environment(operation, (SettingsPermissionAction)action, false);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalSettingsPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        await using var provider = new InfisicalSettingsPermissionFixture(); using var env = provider.Environment(operation, (SettingsPermissionAction)action, configured: false);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalSettingsPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalSettingsPermissionGateTests.Execute].Member);
         var registry = new NativeCaseRegistry(); InfisicalGovernanceFamilies.Register(registry, env, [definition]);
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();

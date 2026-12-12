@@ -140,10 +140,10 @@ public sealed class InfisicalIdentityPermissionSourceTests
         var trial = await IdentityPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
         try
         {
-            await IdentityPermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await IdentityPermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             await trial.SettleAsync(await IdentityPermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token), deadline.Token);
             Task capture = provider.CaptureEntered.Task, closing = provider.CloseEntered.Task;
-            var witness = IdentityPermissionEffects.WitnessAsync(env, root, trial, true, interruption.Token).AsTask();
+            var witness = IdentityPermissionEffects.WitnessAsync(env, root, trial, after: true, interruption.Token).AsTask();
             await capture.WaitAsync(deadline.Token); interruption.Cancel();
             try { await witness; } catch (OperationCanceledException) { }
             var cleanup = retained!.DisposeAsync().AsTask();
@@ -158,8 +158,8 @@ public sealed class InfisicalIdentityPermissionSourceTests
     {
         await using var provider = new InfisicalIdentityPermissionFixture();
         var source = new ReplayingCapture(provider.Source.CreateClient());
-        var result = await InfisicalIdentityPermissionEffectTests.RunAsync(provider, IdentityPermissionContract.Operations[0],
-            "permission.Identity.create-token", "independent-effect", source);
+        var result = await InfisicalIdentityPermissionEffectTests.RunAsync(provider, operation: IdentityPermissionContract.Operations[0],
+            variant: "permission.Identity.create-token", boundary: "independent-effect", source);
         await Assert.That(source.Reached).IsTrue();
         await Assert.That(result.Passed).IsFalse();
         await InfisicalIdentityPermissionEffectTests.Clean(provider);

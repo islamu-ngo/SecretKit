@@ -11,8 +11,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     [Test]
     public async Task OriginalRoleSelectedDeleteCannotAdoptActiveSetupReceipt()
     {
-        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), "controlled",
-            ManagementOperationEffects.Members[0].Operation, "operation.DeleteRoleAssignment", "selected-contract"));
+        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), Scope: "controlled",
+            ManagementOperationEffects.Members[0].Operation, Variant: "operation.DeleteRoleAssignment", Case: "selected-contract"));
         var plan = f.Plan();
         f.State.SetupAssignmentApplied = new(TaskCreationOptions.RunContinuationsAsynchronously);
         f.State.SetupAssignmentTerminate = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -27,7 +27,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             await Assert.That(receipt.Action).IsEqualTo(RoleFixtureProvisioner.Action.CreateAssignment);
             await Assert.That(receipt.Attempted && !receipt.Terminated).IsTrue();
             await Assert.That(() => f.Source.EndSelectedDispatch("owner", f.Selector, plan.AssignmentId,
-                row.ActiveDispatch, true)).Throws<InvalidOperationException>();
+                row.ActiveDispatch, settled: true)).Throws<InvalidOperationException>();
             await Assert.That(receipt.Terminated || receipt.RemoteSettled).IsFalse();
             await Assert.That(f.Read().Resources.Single(r => r.Id == plan.AssignmentId).ActiveDispatch).IsEqualTo(row.ActiveDispatch);
         }
@@ -114,7 +114,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         using (var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             await Assert.That(() => f.End(true)).Throws<InvalidOperationException>();
         var restarted = f.Native.Reopen();
-        await Assert.That(() => restarted.EndSelectedDispatch("owner", f.Native.Selector, f.Plan.AssignmentId, f.Dispatch, true))
+        await Assert.That(() => restarted.EndSelectedDispatch("owner", f.Native.Selector, f.Plan.AssignmentId, f.Dispatch, settled: true))
             .Throws<InvalidOperationException>();
         int writes = f.Native.WriteCount;
         var release = await restarted.ReleaseAsync("owner", f.Native.Selector, purge: true);
@@ -205,7 +205,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         await Assert.That(original).IsNotNull();
         string id = fault == "scope" ? f.Plan.AssignmentId + "-foreign" : f.Plan.AssignmentId;
         await Assert.That(() => f.Native.Source.EndSelectedDispatch(fault == "owner" ? "foreign" : "owner",
-            f.Native.Selector, id, fault == "dispatch" ? Guid.NewGuid() : f.Dispatch, true))
+            f.Native.Selector, id, fault == "dispatch" ? Guid.NewGuid() : f.Dispatch, settled: true))
             .Throws<InvalidOperationException>();
         await Assert.That(original!.Terminated || original.RemoteSettled).IsFalse();
         await Assert.That(f.Native.Read().Resources.Single(r => r.Id == f.Plan.AssignmentId).ActiveDispatch).IsEqualTo(f.Dispatch);
@@ -300,9 +300,9 @@ public sealed partial class AzureRoleFixtureProvisionerTests
 
         internal static async Task<SelectedRoleDeletion> Create()
         {
-            var selector = new FixtureSelector(Guid.NewGuid(), "controlled", ManagementOperationEffects.Members[0].Operation,
-                "operation.DeleteRoleAssignment", "selected-contract");
-            var native = new Fixture(allowPurge: true, selector: selector);
+            var selector = new FixtureSelector(Guid.NewGuid(), Scope: "controlled", ManagementOperationEffects.Members[0].Operation,
+                Variant: "operation.DeleteRoleAssignment", Case: "selected-contract");
+            var native = new Fixture(allowPurge: true, selector);
             var plan = native.Plan();
             var provisioned = await native.Source.ProvisionAsync(plan, Material);
             if (provisioned.State != RoleFixtureProvisioner.State.Ready)

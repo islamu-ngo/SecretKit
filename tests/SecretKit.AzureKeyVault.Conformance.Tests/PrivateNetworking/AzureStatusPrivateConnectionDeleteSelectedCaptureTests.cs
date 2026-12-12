@@ -64,12 +64,12 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusPrivateDeleteSelectedCaptureRequiresOriginalFullResource200(string fault)
     {
         using var f = new Fixture("DeletePrivateConnection", statusPrivateDeleteSelected: true);
-        if (fault == "pending") f.Backend.StartBody = f.Backend.StartBody.Replace("Disconnected", "Pending", StringComparison.Ordinal);
-        if (fault == "updating") f.Backend.StartBody = f.Backend.StartBody.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        if (fault == "pending") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Disconnected", newValue: "Pending", StringComparison.Ordinal);
+        if (fault == "updating") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         if (fault is "201" or "202" or "204" or "403") f.Backend.StartStatus = int.Parse(fault);
         if (fault == "empty") f.Backend.StartBody = "";
         if (fault == "endpoint") f.Backend.StartBody = f.Backend.StartBody.Replace(
-            "Microsoft.Network/privateEndpoints", "Microsoft.Network/foreignEndpoints", StringComparison.Ordinal);
+            oldValue: "Microsoft.Network/privateEndpoints", newValue: "Microsoft.Network/foreignEndpoints", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStart = true;
         await f.Start();
         if (f.Handle is not null)
@@ -156,9 +156,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             Changes++;
             byte[] bytes = Encoding.UTF8.GetBytes(originalBody());
             if (change == "response")
-                message.Response = new OwnedArmResponse(message.Response.Status, message.Response.ReasonPhrase,
-                    message.Response.ClientRequestId, message.Response.Headers.ToArray(), new MemoryStream(bytes, false));
-            else message.Response.ContentStream = change == "stream" ? new MemoryStream(bytes, false) : null;
+                message.Response = new OwnedArmResponse(message.Response.Status, reason: message.Response.ReasonPhrase,
+                    message.Response.ClientRequestId, message.Response.Headers.ToArray(), new MemoryStream(bytes, writable: false));
+            else message.Response.ContentStream = change == "stream" ? new MemoryStream(bytes, writable: false) : null;
         }
     }
 }

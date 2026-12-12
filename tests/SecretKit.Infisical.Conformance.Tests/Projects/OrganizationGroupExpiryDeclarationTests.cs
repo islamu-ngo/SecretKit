@@ -9,7 +9,7 @@ public sealed partial class InfisicalProjectFamilyTests
 {
     private const string ExpiryDeployment = "organization-expiry-fixture";
     private static readonly InfisicalLifecycleObservers.Settings ExpiryChannel =
-        new(new("https://organization-expiry.invalid/"), "fixture-channel", "fixture-expiry-observer", 60);
+        new(new("https://organization-expiry.invalid/"), Token: "fixture-channel", Identity: "fixture-expiry-observer", 60);
     private static readonly JsonSerializerOptions ExpiryJson = new(InfisicalLifecycleFamilies.Options)
     { IgnoreReadOnlyProperties = false };
 
@@ -24,10 +24,19 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         string release = await ExpiryManagementRelease();
         bool update = method == "UpdateOrganizationGroupRoles";
-        var row = Definition("MembershipOperations." + method, "roles.relative-time");
-        var scope = new NativeProviderScope(declaration == "other-scope" ? "other" : row.Key.Scope, "Infisical",
-            declaration == "other-deployment" ? "other" : ExpiryDeployment,
-            declaration == "stale" ? "v0.166.3" : release, "runtime", "observer", "setup", "denied", "administrative");
+        var row = Definition(operation: "MembershipOperations." + method, variant: "roles.relative-time");
+        var scope = new NativeProviderScope
+        {
+            Label = declaration == "other-scope" ? "other" : row.Key.Scope,
+            Provider = "Infisical",
+            Deployment = declaration == "other-deployment" ? "other" : ExpiryDeployment,
+            ApiVersion = declaration == "stale" ? "v0.166.3" : release,
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         await using var backend = new Backend("ownership-temporal-good", new AuthorizationClock());
         using var observer = new LostOrganizationArm(backend);
         using var environment = Environment(backend.Origin, temporal: true, organizationTemporalPolicy: "RetainedInactive",
@@ -108,7 +117,7 @@ public sealed partial class InfisicalProjectFamilyTests
                     nonce = body.RootElement.GetProperty("nonce").GetString(),
                     observerIdentity = ExpiryChannel.Identity,
                     observedAt = DateTimeOffset.UtcNow,
-                    facts = new OrganizationGroupExpiryCleanup(armed.Attempt, true, true, true, true, 0, 0)
+                    facts = new OrganizationGroupExpiryCleanup(armed.Attempt, Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, RemainingRegistrations: 0, PendingDeliveries: 0)
                 }, options: ExpiryJson)
             };
         }

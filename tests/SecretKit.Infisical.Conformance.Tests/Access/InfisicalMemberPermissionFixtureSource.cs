@@ -90,11 +90,11 @@ internal sealed class InfisicalMemberPermissionWriter : IDisposable
     private long sequence;
     internal MemberPermissionPin Pin { get; }
     internal InfisicalMemberPermissionWriter(MemberPermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "member-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "member-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal MemberPermissionSigned<T> Sign<T>(MemberPermissionRoot root, MemberPermissionStep step, T value)
     {
         var payload = new MemberPermissionPayload<T>(new(MemberPermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, MemberPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: MemberPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = MemberPermissionContract.Bytes(payload);
         try
         {

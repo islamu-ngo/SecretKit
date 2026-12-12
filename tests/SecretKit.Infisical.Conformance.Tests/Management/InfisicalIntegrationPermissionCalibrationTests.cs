@@ -36,25 +36,25 @@ public sealed class InfisicalIntegrationPermissionCalibrationTests
             IntegrationPermissionReceipt original;
             if (template)
             {
-                var config = new ProjectTemplateConfiguration([new(plan.Slug, plan.Slug, [new(ProjectRoleSubject.Integrations, ProjectRoleAction.Read)])],
-                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Development", "dev", 1.5)]),
+                var config = new ProjectTemplateConfiguration([new(name: plan.Slug, plan.Slug, [new(ProjectRoleSubject.Integrations, ProjectRoleAction.Read)])],
+                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Development", slug: "dev", 1.5)]),
                     users: ProjectTemplateCollection<ProjectTemplateUser>.FromValues([new(plan.Username(0), [plan.Slug])]));
-                original = await Send(create ? ProjectTemplateOperations.CreateProjectTemplate(root.Organization, plan.Slug, configuration: config) :
-                    ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.Id(plan.PolicyKey), configuration: config));
+                original = await Send(create ? ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: plan.Slug, configuration: config) :
+                    ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, templateId: issued.Id(plan.PolicyKey), configuration: config));
             }
             else if (privilege)
             {
-                var selector = new LegacyPrivilegeSelection(root.Organization, issued.Id(IntegrationPermissionPlan.Project),
-                    plan.ProjectSlug, issued.Actors[0].Identity.Principal, issued.Id("member-0"));
+                var selector = new LegacyPrivilegeSelection(organizationId: root.Organization, projectId: issued.Id(IntegrationPermissionPlan.Project),
+                    plan.ProjectSlug, identityId: issued.Actors[0].Identity.Principal, membershipId: issued.Id("member-0"));
                 var change = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), plan.Slug);
                 original = await Send(create ? IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selector, change) :
                     IdentityPrivilegeChangeOperations.UpdateProjectPrivilege(selector, issued.Id(plan.PolicyKey), change));
             }
             else
             {
-                var change = new ProjectRoleChange(plan.Slug, plan.Slug, permissions: permissions);
-                original = await Send(create ? RoleChangeOperations.CreateProjectRole(root.Organization, issued.Id(IntegrationPermissionPlan.Project), change) :
-                    RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Id(IntegrationPermissionPlan.Project), issued.Id(plan.PolicyKey), change));
+                var change = new ProjectRoleChange(name: plan.Slug, plan.Slug, permissions: permissions);
+                original = await Send(create ? RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: issued.Id(IntegrationPermissionPlan.Project), change) :
+                    RoleChangeOperations.UpdateProjectRole(organizationId: root.Organization, projectId: issued.Id(IntegrationPermissionPlan.Project), roleId: issued.Id(plan.PolicyKey), change));
             }
             await Step(IntegrationPermissionStep.Settle);
             var originals = verifier.Requests.Where(r => r.Phase == "original").ToArray();
@@ -75,9 +75,14 @@ public sealed class InfisicalIntegrationPermissionCalibrationTests
                 _ => DispatchEvidence.Applied
             };
             await Assert.That(original.Native.Evidence).IsEqualTo(evidence);
-            if (applied && template) _ = await Send(ProjectOperations.CreateProject(root.Organization, plan.CopySlug, plan.CopySlug, template: plan.Slug, createDefaultEnvironments: false), true);
-            else if (applied && create && !privilege) _ = await Send(ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization,
-                issued.Id(IntegrationPermissionPlan.Project), issued.Id("member-0"), [new(plan.Slug)]), true);
+            if (applied && template) _ = await Send(ProjectOperations.CreateProject(organizationId: root.Organization,
+                new ProjectCreation(name: plan.CopySlug, slug: plan.CopySlug)
+                {
+                    Template = plan.Slug,
+                    CreateDefaultEnvironments = false
+                }), setup: true);
+            else if (applied && create && !privilege) _ = await Send(ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: root.Organization,
+                projectId: issued.Id(IntegrationPermissionPlan.Project), membershipId: issued.Id("member-0"), [new(plan.Slug)]), setup: true);
             await Step(IntegrationPermissionStep.After); await Read(true); await Step(IntegrationPermissionStep.ObserveAfter);
             await Assert.That(verifier.Collections.Length).IsEqualTo(10);
             await Assert.That(original.Native.Evidence).IsEqualTo(evidence);
@@ -108,8 +113,8 @@ public sealed class InfisicalIntegrationPermissionCalibrationTests
                 using var tokens = actor.Identity.Owned ? new MemberPermissionTokens(actor.Credential) :
                     new MemberPermissionTokens(env.Tokens(actor.Identity.Principal == root.Authorities.Runtime ? NativeIdentityRole.Runtime : NativeIdentityRole.Denied));
                 var client = env.CreateManagementClient();
-                using var request = ProjectConnectionOperations.ListIntegrations(root.Organization, issued.Id(projectKey));
-                var authority = new ManagementAuthority(client.Authority, tokens, root.Organization, issued.Id(projectKey));
+                using var request = ProjectConnectionOperations.ListIntegrations(organizationId: root.Organization, projectId: issued.Id(projectKey));
+                var authority = new ManagementAuthority(client.Authority, tokens, organizationId: root.Organization, projectId: issued.Id(projectKey));
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), cancellationToken: deadline.Token);
                 bool allowed = after && applied && selected;
                 await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
@@ -146,7 +151,7 @@ public sealed class InfisicalIntegrationPermissionCalibrationTests
                 using var cancel = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 using var loss = !setup && boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancel) : null;
                 using var scope = loss?.Enter(); Task? entered = barrier?.Entered;
-                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), root.Organization, request.Target.ProjectId);
+                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), organizationId: root.Organization, request.Target.ProjectId);
                 var execution = client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, cancel.Token).AsTask();
                 SecretOutcome<T>? result = null; bool cancelled = false;
                 try

@@ -220,7 +220,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
                 }
             }),
             "pending" when name == "UpdatePrivateConnection" =>
-                backend.StartBody.Replace("Succeeded", "Updating", StringComparison.Ordinal),
+                backend.StartBody.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal),
             "pending" => """{"status":"InProgress"}""",
             _ => backend.StartBody
         };
@@ -247,7 +247,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             using var bytes = new MemoryStream();
             await stream.CopyToAsync(bytes, message.CancellationToken);
             await stream.DisposeAsync();
-            message.Response.ContentStream = new MemoryStream(bytes.ToArray(), false);
+            message.Response.ContentStream = new MemoryStream(bytes.ToArray(), writable: false);
         }
     }
 }

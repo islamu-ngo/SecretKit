@@ -29,15 +29,15 @@ internal sealed class InfisicalValidationPermissionEnforcer(Func<ValidationPermi
         if (fault == "fake-enforcement-success") decision = ValidationPermissionConstraintDecision.Allowed;
         if (fault == "rule-revision" && rules.Length > 0) rules[0] = rules[0] with { Version = 99 };
         if (fault == "rule-configuration" && rules.Length > 0) rules[0] = rules[0] with { Value = rules[0].Value! with { RequiredPrefix = "OTHER_" } };
-        var entry = new ValidationPermissionEnforcement(auth.Request, ValidationPermissionContract.Hash(auth),
-            fault == "protected-input" ? "foreign-input" : auth.InputHash, ValidationPermissionContract.Hash(inventory), rules, decision);
+        var entry = new ValidationPermissionEnforcement(auth.Request, AuthorizationHash: ValidationPermissionContract.Hash(auth),
+            InputHash: fault == "protected-input" ? "foreign-input" : auth.InputHash, RuleInventoryHash: ValidationPermissionContract.Hash(inventory), rules, decision);
         decisions.Add(entry); return entry;
     }
     private static bool Matches(string value, ValidationPermissionConstraints? c) => c is null ||
         (c.MinimumLength is null || value.Length >= c.MinimumLength) && (c.MaximumLength is null || value.Length <= c.MaximumLength) &&
         (c.RequiredPrefix is null || value.StartsWith(c.RequiredPrefix, StringComparison.Ordinal)) &&
         (c.RequiredSuffix is null || value.EndsWith(c.RequiredSuffix, StringComparison.Ordinal)) &&
-        (c.RegexPattern is null || Regex.IsMatch(value, c.RegexPattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)));
+        (c.RegexPattern is null || Regex.IsMatch(input: value, pattern: c.RegexPattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)));
     internal void Fence() => fenced = true;
     internal ValidationPermissionSigned<ValidationPermissionEnforcementHistory> Publish(ValidationPermissionRoot root, ValidationPermissionStep step)
     {
@@ -50,7 +50,7 @@ internal sealed class InfisicalValidationPermissionEnforcer(Func<ValidationPermi
         return writer.Sign(root, step, new ValidationPermissionEnforcementHistory(entries, fenced, 0));
     }
     internal ValidationPermissionSigned<MemberPermissionSeal> Seal(ValidationPermissionRoot root, ValidationPermissionStep step, ValidationPermissionPayload<ValidationPermissionEnforcementHistory> payload) =>
-        writer.Sign(root, step, new MemberPermissionSeal(ValidationPermissionContract.Hash(payload), true, 0, 1));
+        writer.Sign(root, step, new MemberPermissionSeal(ValidationPermissionContract.Hash(payload), Terminal: true, Pending: 0, Count: 1));
     public void Dispose() { decisions.Clear(); writer.Dispose(); }
 }
 internal sealed class InfisicalValidationPermissionBackend(string fault, byte[] borrowedMaterial) : IDisposable
@@ -64,11 +64,11 @@ internal sealed class InfisicalValidationPermissionBackend(string fault, byte[] 
     internal ValidationPermissionPin Pin => writer.Pin;
     internal int Remaining => values.Count;
     internal IEnumerable<byte[]> Buffers => owned;
-    internal MemberPermissionBorrowed[] Borrowed => [new("borrowed-secret", "30000000-0000-0000-0000-000000000010", ValidationPermissionContract.RawHash(borrowedMaterial))];
+    internal MemberPermissionBorrowed[] Borrowed => [new(Kind: "borrowed-secret", Id: "30000000-0000-0000-0000-000000000010", Digest: ValidationPermissionContract.RawHash(borrowedMaterial))];
     internal ValidationPermissionSecret Seed(ValidationPermissionProbe probe, string project)
     {
         ValidationPermissionContract.Require(!fenced && !values.ContainsKey(probe.Key));
-        var state = new ValidationPermissionSecret(probe.Key, Guid.NewGuid().ToString(), project, probe.Environment, probe.Path, probe.Name, ValidationPermissionContract.Hash("PASS_BASE_OK"), 1);
+        var state = new ValidationPermissionSecret(probe.Key, Id: Guid.NewGuid().ToString(), project, probe.Environment, probe.Path, probe.Name, ValueHash: ValidationPermissionContract.Hash("PASS_BASE_OK"), 1);
         Store(state, "PASS_BASE_OK"); seeds.Add(state); return state;
     }
     internal ValidationPermissionBackendChange Apply(ValidationPermissionAuthorization auth, ValidationPermissionEnforcement decision, ValidationPermissionProbe probe, byte[] bytes)
@@ -79,11 +79,11 @@ internal sealed class InfisicalValidationPermissionBackend(string fault, byte[] 
         bool apply = auth.Allowed && decision.Decision == ValidationPermissionConstraintDecision.Allowed;
         if (fault == "authorized-uncommitted" && apply) apply = false;
         if (fault == "unauthorized-commit" && !auth.Allowed) apply = true;
-        var after = !apply ? before : new ValidationPermissionSecret(probe.Key, before?.Id ?? Guid.NewGuid().ToString(), auth.Project, auth.Environment, auth.Path,
-            auth.Name, ValidationPermissionContract.Hash(value), (before?.Version ?? 0) + 1);
+        var after = !apply ? before : new ValidationPermissionSecret(probe.Key, Id: before?.Id ?? Guid.NewGuid().ToString(), auth.Project, auth.Environment, auth.Path,
+            auth.Name, ValueHash: ValidationPermissionContract.Hash(value), (before?.Version ?? 0) + 1);
         if (apply) Store(after!, value);
-        var change = new ValidationPermissionBackendChange(auth.Request, ValidationPermissionContract.Hash(decision), ValidationPermissionContract.RawHash(bytes),
-            apply ? Guid.NewGuid().ToString() : "", before, after);
+        var change = new ValidationPermissionBackendChange(auth.Request, EnforcementHash: ValidationPermissionContract.Hash(decision), InputHash: ValidationPermissionContract.RawHash(bytes),
+            Commit: apply ? Guid.NewGuid().ToString() : "", before, after);
         changes.Add(change); return change;
     }
     private void Store(ValidationPermissionSecret state, string value)
@@ -141,7 +141,7 @@ internal sealed class InfisicalValidationPermissionBackend(string fault, byte[] 
         return writer.Sign(root, step, new ValidationPermissionBackendHistory(seeds.ToArray(), entries, inventory, Borrowed, fenced, 0));
     }
     internal ValidationPermissionSigned<MemberPermissionSeal> Seal(ValidationPermissionRoot root, ValidationPermissionStep step, ValidationPermissionPayload<ValidationPermissionBackendHistory> payload) =>
-        writer.Sign(root, step, new MemberPermissionSeal(ValidationPermissionContract.Hash(payload), true, 0, 1));
+        writer.Sign(root, step, new MemberPermissionSeal(ValidationPermissionContract.Hash(payload), Terminal: true, Pending: 0, Count: 1));
     public void Dispose()
     {
         foreach (var bytes in owned) CryptographicOperations.ZeroMemory(bytes);

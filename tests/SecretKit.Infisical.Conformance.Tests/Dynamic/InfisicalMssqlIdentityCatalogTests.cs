@@ -9,7 +9,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 public sealed class InfisicalMssqlIdentityCatalogTests
 {
     private static readonly RotationBackendCoordinate Coordinate =
-        new(InfisicalRotationProfile.MssqlCredentials, "database.invalid", 1433, "owned", "fixture-account");
+        new(InfisicalRotationProfile.MssqlCredentials, "database.invalid", 1433, Database: "owned", Account: "fixture-account");
     private static readonly string[] Names = ["sk_identity_a", "sk_identity_b"];
 
     [Test]
@@ -297,7 +297,7 @@ public sealed class InfisicalMssqlIdentityCatalogTests
         var observer = new InfisicalMssqlIdentityCatalog(Element(Profile()), async (query, arguments, environment, token) =>
         {
             token.ThrowIfCancellationRequested();
-            string[] subjects = Regex.Matches(query, @"0x([0-9A-F]+)")
+            string[] subjects = Regex.Matches(input: query, pattern: @"0x([0-9A-F]+)")
                 .Select(m => Encoding.Unicode.GetString(Convert.FromHexString(m.Groups[1].Value))).ToArray();
             queries.Add(subjects);
             await Assert.That(subjects.Length).IsEqualTo(2);

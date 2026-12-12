@@ -19,8 +19,8 @@ public sealed class AzureManagementFixtureReleaseTests
     {
         var input = new ManagementOperationEffects.Input(
             new(new("https://fixture.invalid/"), "private-capability", TimeSpan.FromSeconds(5)),
-            new(Token("setup-arm"), Token("admin-arm"), Token("denied-arm"), Token("observer-arm")),
-            Guid.NewGuid(), "owned-group", "eastus", Guid.NewGuid(), VaultSku.Standard, 7, operation,
+            new(Setup: Token("setup-arm"), Administrative: Token("admin-arm"), Denied: Token("denied-arm"), Observer: Token("observer-arm")),
+            Guid.NewGuid(), ResourceGroup: "owned-group", Location: "eastus", Guid.NewGuid(), VaultSku.Standard, 7, operation,
             "https://owned.invalid/webhook", Guid.NewGuid());
         using var settings = JsonDocument.Parse(JsonSerializer.Serialize(new
         {
@@ -36,8 +36,14 @@ public sealed class AzureManagementFixtureReleaseTests
         var registry = new NativeCaseRegistry();
         var member = ManagementOperationEffects.Members.Single();
         string variant = statusVariant ? "status.Pending" : "operation." + operation;
-        var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation,
-            variant, "controlled", "denied-authority"), member.Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = member.Operation,
+            Variant = variant,
+            Scope = "controlled",
+            Case = "denied-authority"
+        }, member.Member);
         bool fixtureEntered = false;
         ManagementOperationEffects.Register(registry, env, [definition], _ =>
         {
@@ -83,16 +89,16 @@ public sealed class AzureManagementFixtureReleaseTests
             var subscription = Guid.Parse("11111111-1111-1111-1111-111111111111");
             var tenant = Guid.Parse("22222222-2222-2222-2222-222222222222");
             var configuration = new VaultAdministrationEffects.Configuration(
-                "eastus", tenant, VaultSku.Standard, true, false, 7, true, []);
+                "eastus", tenant, VaultSku.Standard, Rbac: true, PurgeProtection: false, 7, PublicNetworkAccess: true, []);
             var endpoint = new ObserverEndpoint(new("https://fixture.invalid/"),
                 "private-capability", TimeSpan.FromSeconds(5));
-            var arm = new ManagementIdentities(Token("setup-arm"), Token("admin-arm"),
-                Token("denied-arm"), Token("observer-arm"));
+            var arm = new ManagementIdentities(Setup: Token("setup-arm"), Administrative: Token("admin-arm"),
+                Denied: Token("denied-arm"), Observer: Token("observer-arm"));
             object input = family == "vault"
                 ? new VaultAdministrationEffects.Input(endpoint, arm, subscription, "owned-group",
-                    configuration, [], Guid.NewGuid(), 2, 20, TimeSpan.FromSeconds(5))
-                : new ManagementOperationEffects.Input(endpoint, arm, subscription, "owned-group",
-                    "eastus", tenant, VaultSku.Standard, 7, ManagementMutation.CreateOrUpdateVault,
+                    configuration, [], Guid.NewGuid(), MaximumPages: 2, MaximumItems: 20, TimeSpan.FromSeconds(5))
+                : new ManagementOperationEffects.Input(endpoint, arm, subscription, ResourceGroup: "owned-group",
+                    Location: "eastus", tenant, VaultSku.Standard, 7, ManagementMutation.CreateOrUpdateVault,
                     "https://owned.invalid/webhook", Guid.NewGuid());
             using var settings = JsonDocument.Parse(JsonSerializer.Serialize(new
             {
@@ -112,8 +118,14 @@ public sealed class AzureManagementFixtureReleaseTests
                 ? VaultAdministrationEffects.Members.Single(m => m.Operation.EndsWith(".GetVaultAsync", StringComparison.Ordinal))
                 : ManagementOperationEffects.Members.Single();
             var definition = new NativeCaseDefinition(
-                new("AzureKeyVault", member.Operation, family == "vault" ? "selector.exact" : "operation.CreateOrUpdateVault",
-                    "controlled", "selected-contract"), member.Member);
+                new()
+                {
+                    Provider = "AzureKeyVault",
+                    Operation = member.Operation,
+                    Variant = family == "vault" ? "selector.exact" : "operation.CreateOrUpdateVault",
+                    Scope = "controlled",
+                    Case = "selected-contract"
+                }, member.Member);
             var journal = new RoleFixtureJournal(directory);
             const string owned = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/owned-group/providers/Microsoft.KeyVault/vaults/owned-vault";
             FixtureSelector? original = null;
@@ -126,7 +138,7 @@ public sealed class AzureManagementFixtureReleaseTests
                     if (request.RequestUri!.AbsolutePath == "/" + family + "/prepare")
                     {
                         original = body.RootElement.GetProperty("selection").Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
-                        journal.Prepare("owner", original, [new(owned, false)]);
+                        journal.Prepare("owner", original, [new(owned, Borrowed: false)]);
                         if (fault == "lost") throw new HttpRequestException("controlled-response-loss");
                         if (fault == "canceled")
                         {
@@ -134,15 +146,15 @@ public sealed class AzureManagementFixtureReleaseTests
                             throw new OperationCanceledException(caller.Token);
                         }
                         if (fault == "malformed") return Json(new { });
-                        var facts = new LeaseFacts(fault == "foreign-lease" ? Guid.NewGuid() : original.Nonce,
-                            Guid.NewGuid(), "source", "https://management.azure.com",
-                            fault == "invalid-facts" ? "foreign-revision" : "2026-02-01",
+                        var facts = new LeaseFacts(Nonce: fault == "foreign-lease" ? Guid.NewGuid() : original.Nonce,
+                            LeaseId: Guid.NewGuid(), ObserverIdentity: "source", Origin: "https://management.azure.com",
+                            ApiRevision: fault == "invalid-facts" ? "foreign-revision" : "2026-02-01",
                             DateTimeOffset.UtcNow, [owned]);
                         return family == "vault"
-                            ? Json(new VaultAdministrationEffects.Lease(facts, "owned-vault", null,
-                                "canary", new string('A', 64), configuration, PrivateConnectionState.Unknown))
-                            : Json(new ManagementOperationEffects.Lease(facts, "owned-vault", null, null,
-                                null, ManagementMutation.CreateOrUpdateVault, NativeProvisioningState.Succeeded));
+                            ? Json(new VaultAdministrationEffects.Lease(facts, VaultName: "owned-vault", null,
+                                RuntimeSecretName: "canary", RuntimeSecretSha256: new string('A', 64), configuration, PrivateConnectionState.Unknown))
+                            : Json(new ManagementOperationEffects.Lease(facts, VaultName: "owned-vault", PrivateConnectionName: null, NotificationName: null,
+                                RoleAssignmentId: null, ManagementMutation.CreateOrUpdateVault, NativeProvisioningState.Succeeded));
                     }
                     await Assert.That(request.RequestUri!.AbsolutePath).IsEqualTo("/" + family + "/release");
                     await Assert.That(token.IsCancellationRequested).IsFalse();
@@ -151,8 +163,8 @@ public sealed class AzureManagementFixtureReleaseTests
                     journal.Close("owner", selector);
                     if (absent) journal.RecordAbsence("owner", selector, owned);
                     released = true;
-                    return Json(new RoleFixtureRelease.Measurement(selector, true, 0,
-                        [owned], [], absent ? [owned] : [], absent ? [] : [owned]));
+                    return Json(new RoleFixtureRelease.Measurement(selector, Closing: true, 0,
+                        OwnedResourceIds: [owned], BorrowedResourceIds: [], AbsentResourceIds: absent ? [owned] : [], RemainingResourceIds: absent ? [] : [owned]));
                 }));
             var registry = new NativeCaseRegistry();
             if (family == "vault") VaultAdministrationEffects.Register(registry, env, [definition], Observer);
@@ -172,7 +184,7 @@ public sealed class AzureManagementFixtureReleaseTests
 
     private static object Credential(string role) => new { token = role, expiresAt = "2099-01-01T00:00:00Z" };
     private static AudienceToken Token(string role) =>
-        new(role, new(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), "https://management.azure.com/.default");
+        new(role, new(year: 2099, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero), "https://management.azure.com/.default");
     private static HttpResponseMessage Json<T>(T value) => new(HttpStatusCode.OK)
     {
         Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(value, ManagementAdmission.Json))

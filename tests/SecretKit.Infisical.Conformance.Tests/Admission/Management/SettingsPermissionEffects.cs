@@ -51,7 +51,7 @@ internal static class SettingsPermissionEffects
         using var tokens = new MemberPermissionTokens(actor.Credential);
         var client = env.CreateManagementClient(); var plan = new SettingsPermissionPlan(root);
         using var request = ProjectOperations.UpdateProject(root.Organization, issued.Id(row.Project),
-            plan.ChangedName, plan.ChangedSlug, plan.ChangedDescription);
+            new ProjectUpdate { Name = plan.ChangedName, Slug = plan.ChangedSlug, Description = plan.ChangedDescription });
         var receipt = client.CreateReceipt(request);
         var authority = new ManagementAuthority(client.Authority, tokens, root.Organization, issued.Id(row.Project));
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
@@ -123,8 +123,12 @@ internal static class SettingsPermissionEffects
         if (trial.Outcome != SettingsPermissionOutcome.Applied) return;
         var p = trial.Plan; var v = trial.Issued;
         if (SettingsPermissionContract.Template(root.Operation))
-            trial.Activated(await SendAsync(env, root, ProjectOperations.CreateProject(root.Organization, p.CopySlug, p.CopySlug,
-                template: p.Slug, createDefaultEnvironments: false), token, true));
+            trial.Activated(await SendAsync(env, root, ProjectOperations.CreateProject(root.Organization,
+                new ProjectCreation(name: p.CopySlug, slug: p.CopySlug)
+                {
+                    Template = p.Slug,
+                    CreateDefaultEnvironments = false
+                }), token, true));
         else if (root.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal))
             trial.Activated(await SendAsync(env, root, ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization,
                 v.Id(SettingsPermissionPlan.Project), v.Id("member-0"), [new(p.Slug)]), token, true));

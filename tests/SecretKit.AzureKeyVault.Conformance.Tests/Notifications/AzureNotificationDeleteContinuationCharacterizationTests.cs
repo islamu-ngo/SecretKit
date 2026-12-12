@@ -142,25 +142,25 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         string target = variant switch
         {
-            "foreign-host" => EventGridLocation.Replace("management.azure.com", "foreign.example.test"),
-            "foreign-subscription" => EventGridLocation.Replace(Subscription, Tenant),
-            "foreign-group" => EventGridLocation.Replace("capture-group", "foreign-group"),
-            "foreign-provider" => EventGridLocation.Replace("Microsoft.EventGrid", "Microsoft.Resources"),
-            "wrong-version" => EventGridLocation.Replace("2025-02-15", "2024-01-01"),
+            "foreign-host" => EventGridLocation.Replace(oldValue: "management.azure.com", newValue: "foreign.example.test"),
+            "foreign-subscription" => EventGridLocation.Replace(oldValue: Subscription, newValue: Tenant),
+            "foreign-group" => EventGridLocation.Replace(oldValue: "capture-group", newValue: "foreign-group"),
+            "foreign-provider" => EventGridLocation.Replace(oldValue: "Microsoft.EventGrid", newValue: "Microsoft.Resources"),
+            "wrong-version" => EventGridLocation.Replace(oldValue: "2025-02-15", newValue: "2024-01-01"),
             "extra-query" => EventGridLocation + "&unestablished=true",
-            "no-guid" => EventGridLocation.Replace(OperationId, "not-an-operation-id"),
-            "encoded-region" => EventGridLocation.Replace("eastus", "%65astus"),
-            "empty-region" => EventGridLocation.Replace("/eastus/", "//"),
-            "trailing-path" => EventGridLocation.Replace("?api-version", "/extra?api-version"),
-            "wrong-result-suffix" => EventGridAsyncOperation.Replace("/Spring/default", "/Spring/foreign"),
-            "wrong-status-suffix" => EventGridLocation.Replace("/operationId/", "/foreign/"),
+            "no-guid" => EventGridLocation.Replace(oldValue: OperationId, newValue: "not-an-operation-id"),
+            "encoded-region" => EventGridLocation.Replace(oldValue: "eastus", newValue: "%65astus"),
+            "empty-region" => EventGridLocation.Replace(oldValue: "/eastus/", newValue: "//"),
+            "trailing-path" => EventGridLocation.Replace(oldValue: "?api-version", newValue: "/extra?api-version"),
+            "wrong-result-suffix" => EventGridAsyncOperation.Replace(oldValue: "/Spring/default", newValue: "/Spring/foreign"),
+            "wrong-status-suffix" => EventGridLocation.Replace(oldValue: "/operationId/", newValue: "/foreign/"),
             "relative-url" => new Uri(EventGridLocation).PathAndQuery,
-            "explicit-port" => EventGridLocation.Replace("management.azure.com", "management.azure.com:443"),
-            "dot-segment" => EventGridLocation.Replace("/locations/", "/unused/../locations/"),
+            "explicit-port" => EventGridLocation.Replace(oldValue: "management.azure.com", newValue: "management.azure.com:443"),
+            "dot-segment" => EventGridLocation.Replace(oldValue: "/locations/", newValue: "/unused/../locations/"),
             _ => EventGridLocation
         };
-        using var transport = new EventGridContinuationTransport(false, 200, "empty", target,
-            variant == "operation-location" ? "Operation-Location" : "Location");
+        using var transport = new EventGridContinuationTransport(asyncHeader: false, 200, state: "empty", targetOverride: target,
+            overrideHeader: variant == "operation-location" ? "Operation-Location" : "Location");
         var client = new VaultAdministration(new Credential(), transport);
         var scope = new NotificationScope(
             new VaultScope(new(new(Guid.Parse(Subscription)), "capture-group"), "capture-vault"), "capture-notification");
@@ -176,7 +176,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("UpdateNotification")]
     public async Task NotificationDeleteDocumentedContinuationDoesNotBroadenOtherMutations(string name)
     {
-        using var backend = new Backend(name, "2025-02-15");
+        using var backend = new Backend(name, revision: "2025-02-15");
         backend.Targets.Add(("Location", EventGridLocation));
         backend.Targets.Add(("Azure-AsyncOperation", EventGridAsyncOperation));
         var client = new VaultAdministration(new Credential(), backend);
@@ -239,12 +239,12 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             };
-            response.Headers.TryAddWithoutValidation("x-ms-request-id", "controlled-eventgrid-continuation");
+            response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: "controlled-eventgrid-continuation");
             if (start)
             {
-                response.Headers.TryAddWithoutValidation(overrideHeader, targetOverride ?? EventGridLocation);
+                response.Headers.TryAddWithoutValidation(name: overrideHeader, value: targetOverride ?? EventGridLocation);
                 if (asyncHeader)
-                    response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", EventGridAsyncOperation);
+                    response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: EventGridAsyncOperation);
             }
             return response;
         }

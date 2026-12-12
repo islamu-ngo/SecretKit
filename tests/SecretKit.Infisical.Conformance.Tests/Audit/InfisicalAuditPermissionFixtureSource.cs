@@ -94,11 +94,11 @@ internal sealed class InfisicalAuditPermissionWriter : IDisposable
     private long sequence;
     internal AuditPermissionPin Pin { get; }
     internal InfisicalAuditPermissionWriter(AuditPermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "audit-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "audit-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal AuditPermissionSigned<T> Sign<T>(AuditPermissionRoot root, AuditPermissionStep step, T value)
     {
         var payload = new AuditPermissionPayload<T>(new(AuditPermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, AuditPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: AuditPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = AuditPermissionContract.Bytes(payload);
         try
         {

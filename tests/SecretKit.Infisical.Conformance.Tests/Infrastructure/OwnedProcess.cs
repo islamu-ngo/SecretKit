@@ -33,8 +33,8 @@ internal static class OwnedProcess
         var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         process.Exited += (_, _) => exited.TrySetResult();
         process.Start();
-        Task<string> output = CaptureAsync(process.StandardOutput, true, cancellationToken);
-        Task<string> error = CaptureAsync(process.StandardError, false, cancellationToken);
+        Task<string> output = CaptureAsync(process.StandardOutput, retain: true, cancellationToken);
+        Task<string> error = CaptureAsync(process.StandardError, retain: false, cancellationToken);
         Task input = standardInput is null ? Task.CompletedTask : WriteInputAsync(process, standardInput, cancellationToken);
         try
         {
@@ -78,7 +78,7 @@ internal static class OwnedProcess
             {
                 if (!retain) continue;
                 if (result.Length + count > 65536) overflow = true;
-                else if (!overflow) result.Append(buffer, 0, count);
+                else if (!overflow) result.Append(buffer, startIndex: 0, charCount: count);
             }
             if (overflow) throw new InvalidOperationException("Owned process output exceeded its evidence budget.");
             return result.ToString();

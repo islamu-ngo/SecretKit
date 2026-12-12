@@ -23,7 +23,7 @@ public sealed class InfisicalIdentityFamilyTests
         await using var backend = new Backend("identity-substitution");
         using var environment = Environment(backend.Origin);
         var result = await RunAsync(environment,
-            Definition("IdentityOperations." + operation, "metadata.value", "independent-effect"));
+            Definition(operation: "IdentityOperations." + operation, variant: "metadata.value", caseName: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete").Because(result.ReasonCode);
         await Assert.That(backend.ForeignIdentityPresent).IsTrue();
         await Assert.That(backend.ForeignMutations).IsEqualTo(0);
@@ -60,7 +60,7 @@ public sealed class InfisicalIdentityFamilyTests
             "not-dispatched" => "cancellation-boundary",
             _ => "independent-effect"
         };
-        var result = await RunAsync(environment, Definition("IdentityOperations." + operation, "metadata.value", caseName));
+        var result = await RunAsync(environment, Definition(operation: "IdentityOperations." + operation, variant: "metadata.value", caseName));
         bool clean = scenario is "rename" or "rejected" or "not-dispatched";
         string reason = scenario switch
         {
@@ -70,7 +70,7 @@ public sealed class InfisicalIdentityFamilyTests
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
         await Assert.That(backend.IdentityCount).IsEqualTo(scenario switch
         {
             "alias-conflict" => 2,
@@ -96,7 +96,7 @@ public sealed class InfisicalIdentityFamilyTests
         {
             await using var backend = new Backend(mode);
             using var environment = Environment(backend.Origin);
-            var result = await RunAsync(environment, Definition("IdentityOperations." + operation, variant, caseName));
+            var result = await RunAsync(environment, Definition(operation: "IdentityOperations." + operation, variant, caseName));
             await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch").Because(result.ReasonCode);
             await Assert.That(backend.OwnedCount).IsEqualTo(0);
         }
@@ -110,7 +110,7 @@ public sealed class InfisicalIdentityFamilyTests
     {
         await using var backend = new Backend(mode);
         using var environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("IdentityOperations." + operation, variant, "independent-effect"));
+        var result = await RunAsync(environment, Definition(operation: "IdentityOperations." + operation, variant, caseName: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo(reason).Because(result.ReasonCode);
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
@@ -127,7 +127,7 @@ public sealed class InfisicalIdentityFamilyTests
     {
         await using var backend = new Backend(mode);
         using var environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("IdentityOperations." + operation, variant, "independent-effect"));
+        var result = await RunAsync(environment, Definition(operation: "IdentityOperations." + operation, variant, caseName: "independent-effect"));
 
         bool omitted = mode != "post-selection-list-reordered";
         await Assert.That(result.ReasonCode).IsEqualTo(omitted ? "effect-mismatch" : "observed");
@@ -143,20 +143,20 @@ public sealed class InfisicalIdentityFamilyTests
         await using var backend = new Backend("good");
         using var environment = Environment(backend.Origin);
         var c = new ProjectFamilyContext(environment, "Identities",
-            Definition("IdentityOperations.CreateOrganizationIdentity", "metadata.omitted", "selected-contract"), new());
-        var created = await c.ExecuteAsync(() => IdentityOperations.CreateOrganizationIdentity(Org, "fixture", "member"),
+            Definition(operation: "IdentityOperations.CreateOrganizationIdentity", variant: "metadata.omitted", caseName: "selected-contract"), new());
+        var created = await c.ExecuteAsync(() => IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name: "fixture", role: "member"),
             NativeIdentityRole.Setup, CancellationToken.None);
         await Assert.That(created.IsSuccess).IsTrue();
         var listed = await c.ExecuteAsync(() => IdentityOperations.ListOrganizationIdentities(Org),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(listed.IsSuccess).IsTrue();
-        var read = await c.ExecuteAsync(() => IdentityOperations.GetOrganizationIdentity(Org, created.Value.Id),
+        var read = await c.ExecuteAsync(() => IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: created.Value.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(read.IsSuccess).IsTrue();
-        var clear = await c.ExecuteAsync(() => IdentityOperations.UpdateOrganizationIdentity(Org, created.Value.Id,
+        var clear = await c.ExecuteAsync(() => IdentityOperations.UpdateOrganizationIdentity(organizationId: Org, identityId: created.Value.Id,
             deleteProtection: false), NativeIdentityRole.Setup, CancellationToken.None);
         await Assert.That(clear.IsSuccess).IsTrue();
-        var deleted = await c.ExecuteAsync(() => IdentityOperations.DeleteOrganizationIdentity(Org, created.Value.Id),
+        var deleted = await c.ExecuteAsync(() => IdentityOperations.DeleteOrganizationIdentity(organizationId: Org, identityId: created.Value.Id),
             NativeIdentityRole.Setup, CancellationToken.None);
         await Assert.That(deleted.IsSuccess).IsTrue();
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
@@ -168,29 +168,29 @@ public sealed class InfisicalIdentityFamilyTests
         await using var backend = new Backend("good");
         using var environment = Environment(backend.Origin);
         var c = new ProjectFamilyContext(environment, "Identities",
-            Definition("IdentityOperations.CreateProjectIdentity", "roles.omitted", "selected-contract"), new());
+            Definition(operation: "IdentityOperations.CreateProjectIdentity", variant: "roles.omitted", caseName: "selected-contract"), new());
         CancellationToken token = CancellationToken.None;
         await c.EnsureProjectAsync(token);
-        var created = await c.ExecuteAsync(() => IdentityOperations.CreateProjectIdentity(Org, c.ProjectId, "fixture"),
+        var created = await c.ExecuteAsync(() => IdentityOperations.CreateProjectIdentity(organizationId: Org, c.ProjectId, name: "fixture"),
             NativeIdentityRole.Setup, token);
         await Assert.That(created.IsSuccess).IsTrue().Because("create");
         string id = created.Value.Id;
-        var listed = await c.ExecuteAsync(() => IdentityOperations.ListProjectIdentities(Org, c.ProjectId, search: "fixture"),
+        var listed = await c.ExecuteAsync(() => IdentityOperations.ListProjectIdentities(organizationId: Org, c.ProjectId, search: "fixture"),
             NativeIdentityRole.Observer, token);
         await Assert.That(listed.IsSuccess).IsTrue().Because("list after create");
         await Assert.That(listed.Value.IsComplete && listed.Value.Items.Single().Id == id).IsTrue();
-        var clear = await c.ExecuteAsync(() => IdentityOperations.UpdateProjectIdentity(Org, c.ProjectId, id, deleteProtection: false),
+        var clear = await c.ExecuteAsync(() => IdentityOperations.UpdateProjectIdentity(organizationId: Org, c.ProjectId, identityId: id, deleteProtection: false),
             NativeIdentityRole.Setup, token);
         await Assert.That(clear.IsSuccess).IsTrue().Because("clear protection");
-        var deleted = await c.ExecuteAsync(() => IdentityOperations.DeleteProjectIdentity(Org, c.ProjectId, id),
+        var deleted = await c.ExecuteAsync(() => IdentityOperations.DeleteProjectIdentity(organizationId: Org, c.ProjectId, identityId: id),
             NativeIdentityRole.Setup, token);
         await Assert.That(deleted.IsSuccess).IsTrue().Because("delete");
-        var read = await c.ExecuteAsync(() => IdentityOperations.GetProjectIdentity(Org, c.ProjectId, id),
+        var read = await c.ExecuteAsync(() => IdentityOperations.GetProjectIdentity(organizationId: Org, c.ProjectId, identityId: id),
             NativeIdentityRole.Observer, token);
-        var remaining = await c.ExecuteAsync(() => IdentityOperations.ListProjectIdentities(Org, c.ProjectId, search: "fixture"),
+        var remaining = await c.ExecuteAsync(() => IdentityOperations.ListProjectIdentities(organizationId: Org, c.ProjectId, search: "fixture"),
             NativeIdentityRole.Observer, token);
         await Assert.That(AbsenceWitness.Holds(read, remaining,
-            new AbsenceTarget<IdentitySummary>(id, "fixture", x => x.Id, x => x.Name))).IsTrue();
+            new AbsenceTarget<IdentitySummary>(id, name: "fixture", itemId: x => x.Id, itemName: x => x.Name))).IsTrue();
         await c.CleanupAsync();
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
@@ -201,33 +201,33 @@ public sealed class InfisicalIdentityFamilyTests
         await using var backend = new Backend("good");
         using var environment = Environment(backend.Origin);
         var c = new ProjectFamilyContext(environment, "IdentityTemplates",
-            Definition("IdentityTemplateOperations.DeleteIdentityTemplateUsage",
-                "input.organizationId-templateId-identityId", "selected-contract"), new());
+            Definition(operation: "IdentityTemplateOperations.DeleteIdentityTemplateUsage",
+                variant: "input.organizationId-templateId-identityId", caseName: "selected-contract"), new());
         CancellationToken token = CancellationToken.None;
-        var template = await c.NeedAsync(() => IdentityTemplateOperations.CreateIdentityTemplate(Org,
-            "fixture-template", new IdentityTemplateOidcFields("https://issuer.invalid", "fixture-issuer")),
+        var template = await c.NeedAsync(() => IdentityTemplateOperations.CreateIdentityTemplate(organizationId: Org,
+            name: "fixture-template", new IdentityTemplateOidcFields(discoveryUrl: "https://issuer.invalid", boundIssuer: "fixture-issuer")),
             NativeIdentityRole.Setup, token);
-        var identity = await c.NeedAsync(() => IdentityOperations.CreateOrganizationIdentity(Org, "fixture", "member"),
+        var identity = await c.NeedAsync(() => IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name: "fixture", role: "member"),
             NativeIdentityRole.Setup, token);
-        await c.NeedAsync(() => WorkloadIdentityAuthenticationOperations.AttachOidcAuth(Org, identity.Id,
+        await c.NeedAsync(() => WorkloadIdentityAuthenticationOperations.AttachOidcAuth(organizationId: Org, identityId: identity.Id,
             new(boundClaims: new Dictionary<string, string> { ["sub"] = "fixture-subject" },
                 templateId: WorkloadAuthNullableText.FromValue(template.Id))), NativeIdentityRole.Setup, token);
 
-        var before = await c.NeedAsync(() => IdentityOperations.GetOrganizationIdentity(Org, identity.Id),
+        var before = await c.NeedAsync(() => IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: identity.Id),
             NativeIdentityRole.Observer, token);
         await Assert.That(before.AuthMethods.IsPresent && !before.AuthMethods.IsNull &&
             before.AuthMethods.Value.SequenceEqual(["oidc-auth"])).IsTrue();
-        var removed = await c.NeedAsync(() => IdentityTemplateOperations.DeleteIdentityTemplateUsage(Org, template.Id, identity.Id),
+        var removed = await c.NeedAsync(() => IdentityTemplateOperations.DeleteIdentityTemplateUsage(organizationId: Org, templateId: template.Id, identityId: identity.Id),
             NativeIdentityRole.Administrative, token);
         await Assert.That(removed.Items.Single().IdentityId).IsEqualTo(identity.Id);
 
-        var after = await c.ExecuteAsync(() => IdentityOperations.GetOrganizationIdentity(Org, identity.Id),
+        var after = await c.ExecuteAsync(() => IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: identity.Id),
             NativeIdentityRole.Observer, token);
-        var exact = await c.ExecuteAsync(() => WorkloadIdentityAuthenticationOperations.GetOidcAuth(Org, identity.Id),
+        var exact = await c.ExecuteAsync(() => WorkloadIdentityAuthenticationOperations.GetOidcAuth(organizationId: Org, identityId: identity.Id),
             NativeIdentityRole.Observer, token);
         await Assert.That(AbsenceWitness.Unattached(exact, after, "oidc-auth")).IsTrue();
         string missingIdentityId = Guid.NewGuid().ToString();
-        var missing = await c.ExecuteAsync(() => WorkloadIdentityAuthenticationOperations.GetOidcAuth(Org, missingIdentityId),
+        var missing = await c.ExecuteAsync(() => WorkloadIdentityAuthenticationOperations.GetOidcAuth(organizationId: Org, identityId: missingIdentityId),
             NativeIdentityRole.Observer, token);
         await Assert.That(AbsenceWitness.Concealed(missing)).IsTrue();
     }
@@ -235,21 +235,28 @@ public sealed class InfisicalIdentityFamilyTests
     [Test]
     public async Task ExactAdmissionDenominatorBindsWithoutLiveInputs()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         var expected = inventory.RootElement.GetProperty("operations").EnumerateArray()
             .Where(o => InfisicalIdentityFamilies.Owns(o.GetProperty("id").GetString()!))
             .SelectMany(o => o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                    new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
+                    new()
+                    {
+                        Provider = "Infisical",
+                        Operation = o.GetProperty("id").GetString()!,
+                        Variant = v.GetString()!,
+                        Scope = "local",
+                        Case = c.GetString()!
+                    },
                     o.GetProperty("member").GetString()!)))).ToArray();
         await Assert.That(expected.Length).IsEqualTo(832);
         await Assert.That(expected.Select(d => d.Key.Operation).Distinct().Count()).IsEqualTo(25);
         await Assert.That(expected.Select(d => (d.Key.Operation, d.Key.Variant)).Distinct().Count()).IsEqualTo(178);
         await Assert.That(expected.All(InfisicalIdentityFamilies.Valid)).IsTrue();
         await Assert.That(expected.Count(d => InfisicalIdentityFamilies.UnavailableReason(d) is not null)).IsEqualTo(28);
-        using NativeEnvironment environment = Environment(new("http://127.0.0.1:1/"), false);
+        using NativeEnvironment environment = Environment(new("http://127.0.0.1:1/"), inputs: false);
         var registry = new NativeCaseRegistry();
         InfisicalIdentityFamilies.Register(registry, environment, expected);
         var results = await NativeCaseRunner.RunAsync(registry, expected, CancellationToken.None);
@@ -267,7 +274,14 @@ public sealed class InfisicalIdentityFamilyTests
                 {
                     await using var backend = new Backend("good");
                     using NativeEnvironment environment = Environment(backend.Origin, variant: variant);
-                    var definition = new NativeCaseDefinition(new("Infisical", operation, variant, "local", caseName), binding.Member);
+                    var definition = new NativeCaseDefinition(new()
+                    {
+                        Provider = "Infisical",
+                        Operation = operation,
+                        Variant = variant,
+                        Scope = "local",
+                        Case = caseName
+                    }, binding.Member);
                     var result = await RunAsync(environment, definition);
                     bool lostResponse = caseName == "lost-response-no-replay";
                     bool unacknowledgedCreate = lostResponse &&
@@ -302,7 +316,7 @@ public sealed class InfisicalIdentityFamilyTests
                         await Assert.That(backend.TemplateDeletionAttempts).IsEqualTo(0);
                         await Assert.That(backend.AdministrativeMutations).IsEqualTo(1);
                         await Assert.That(environment.PrerequisiteResults([
-                            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+                            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
                     }
                     if (invalidLdapCreate)
                         await Assert.That(backend.TemplateCreateAttempts).IsEqualTo(0);
@@ -318,7 +332,7 @@ public sealed class InfisicalIdentityFamilyTests
     [Arguments("scope")]
     public async Task ExactBindingRejectsTamperingBeforeSetup(string corruption)
     {
-        var definition = Definition("IdentityOperations.CreateOrganizationIdentity", "metadata.value", "independent-effect");
+        var definition = Definition(operation: "IdentityOperations.CreateOrganizationIdentity", variant: "metadata.value", caseName: "independent-effect");
         definition = corruption switch
         {
             "member" => definition with { Member = "wrong" },
@@ -342,7 +356,7 @@ public sealed class InfisicalIdentityFamilyTests
         await using var backend = new Backend(mode);
         using var environment = Environment(backend.Origin);
         var result = await RunAsync(environment,
-            Definition("IdentityOperations.CreateOrganizationIdentity", "metadata.value", "independent-effect"));
+            Definition(operation: "IdentityOperations.CreateOrganizationIdentity", variant: "metadata.value", caseName: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.OwnedCount).IsEqualTo(mode == "drift" ? 0 : 1);
@@ -353,7 +367,7 @@ public sealed class InfisicalIdentityFamilyTests
     private static NativeCaseDefinition Definition(string operation, string variant, string caseName)
     {
         string id = "i.management." + operation;
-        return new(new("Infisical", id, variant, "local", caseName), InfisicalIdentityFamilies.Bindings[id].Member);
+        return new(new() { Provider = "Infisical", Operation = id, Variant = variant, Scope = "local", Case = caseName }, InfisicalIdentityFamilies.Bindings[id].Member);
     }
     private static async Task<NativeCaseResult> RunAsync(NativeEnvironment environment, NativeCaseDefinition definition)
     {
@@ -514,7 +528,7 @@ public sealed class InfisicalIdentityFamilyTests
                 TemplateDeletionAttempts++;
             if (role == "denied") return (403, new JsonObject());
             Dictionary<string, string> query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
-                .Select(q => q.Split('=', 2)).ToDictionary(q => q[0], q => Uri.UnescapeDataString(q[1]));
+                .Select(q => q.Split('=', 2)).ToDictionary(keySelector: q => q[0], elementSelector: q => Uri.UnescapeDataString(q[1]));
             if (role == "administrative" && method != "GET" && !uri.AbsolutePath.Contains("/search", StringComparison.Ordinal))
                 AdministrativeMutations++;
             if (path[1] == "v2") return Search(path[^1] == "count", body);
@@ -568,7 +582,7 @@ public sealed class InfisicalIdentityFamilyTests
                     string identity = path[^1];
                     var key = (projectId, identity);
                     if (method == "POST")
-                        memberships[key] = Membership(projectId, identity, body["roles"]?.AsArray() ?? new JsonArray());
+                        memberships[key] = Membership(project: projectId, identity, body["roles"]?.AsArray() ?? new JsonArray());
                     if (!memberships.TryGetValue(key, out var membership)) return (404, new JsonObject());
                     var returned = method == "GET"
                         ? Only(membership, "id", "createdAt", "updatedAt", "roles")
@@ -608,7 +622,7 @@ public sealed class InfisicalIdentityFamilyTests
                 if (role == "observer" && !query.ContainsKey("search")) UnfilteredIdentityInventories++;
                 var rows = identities.Values.Where(i => i["projectId"]?.GetValue<string>() == project &&
                     (mode == "ignore-list-search" && role == "administrative" ||
-                    !query.TryGetValue("search", out string? search) || Text(i, "name").Contains(search, StringComparison.Ordinal)))
+                    !query.TryGetValue(key: "search", value: out string? search) || Text(i, "name").Contains(search, StringComparison.Ordinal)))
                     .Select(i => project is null ? OrganizationMembership(i, list: true) : (JsonNode)i.DeepClone()).ToArray();
                 if (!inventoryCorrupted && role == "observer" && rows.Length > 1 &&
                     mode is "duplicate-list" or "incomplete-list")
@@ -654,7 +668,7 @@ public sealed class InfisicalIdentityFamilyTests
                     ["orgId"] = Org,
                     ["projectId"] = project,
                     ["name"] = body["name"]!.DeepClone(),
-                    ["hasDeleteProtection"] = body["hasDeleteProtection"]?.DeepClone() ?? JsonValue.Create(false),
+                    ["hasDeleteProtection"] = body["hasDeleteProtection"]?.DeepClone() ?? JsonValue.Create(value: false),
                     ["createdAt"] = Date,
                     ["updatedAt"] = Date,
                     ["authMethods"] = new JsonArray(),
@@ -662,7 +676,7 @@ public sealed class InfisicalIdentityFamilyTests
                     ["metadata"] = Metadata(body["metadata"]?.AsArray())
                 };
                 if (project is null) identities[id]["fixtureRole"] = body["role"]?.DeepClone() ?? JsonValue.Create("member");
-                else memberships[(project, id)] = Membership(project, id, body["roles"]?.AsArray() ?? new JsonArray());
+                else memberships[(project, id)] = Membership(project, identity: id, body["roles"]?.AsArray() ?? new JsonArray());
                 if (mode == "identity-substitution")
                 {
                     identities[ForeignId] = (JsonObject)identities[id].DeepClone();
@@ -767,7 +781,7 @@ public sealed class InfisicalIdentityFamilyTests
             {
                 ["id"] = Guid.NewGuid().ToString(),
                 ["role"] = r!["role"]!.DeepClone(),
-                ["isTemporary"] = r["isTemporary"]?.DeepClone() ?? JsonValue.Create(false),
+                ["isTemporary"] = r["isTemporary"]?.DeepClone() ?? JsonValue.Create(value: false),
                 ["temporaryMode"] = r["temporaryMode"]?.DeepClone(),
                 ["temporaryRange"] = r["temporaryRange"]?.DeepClone(),
                 ["temporaryAccessStartTime"] = r["temporaryAccessStartTime"]?.DeepClone()
@@ -797,8 +811,8 @@ public sealed class InfisicalIdentityFamilyTests
             if (path.Length == 3 || path[^1] == "search")
             {
                 var rows = templates.Values.Where(t =>
-                    (!query.TryGetValue("authMethod", out string? methodFilter) || Text(t, "authMethod") == methodFilter) &&
-                    (!query.TryGetValue("search", out string? search) || Text(t, "name").Contains(search, StringComparison.Ordinal)))
+                    (!query.TryGetValue(key: "authMethod", value: out string? methodFilter) || Text(t, "authMethod") == methodFilter) &&
+                    (!query.TryGetValue(key: "search", value: out string? search) || Text(t, "name").Contains(search, StringComparison.Ordinal)))
                     .Select(t => (JsonNode)TemplateRead(t)).ToArray();
                 return (200, path.Length == 3 ? new JsonArray(rows)
                     : new JsonObject { ["templates"] = new JsonArray(rows), ["totalCount"] = rows.Length });
@@ -854,7 +868,7 @@ public sealed class InfisicalIdentityFamilyTests
         private (int, JsonNode) Authentication(string method, string[] path, JsonObject body)
         {
             string identity = path[^1];
-            string kind = path[3].Replace("-auth", "", StringComparison.Ordinal);
+            string kind = path[3].Replace(oldValue: "-auth", newValue: "", StringComparison.Ordinal);
             string envelope = kind switch { "oidc" => "identityOidcAuth", "ldap" => "identityLdapAuth", _ => "identityKubernetesAuth" };
             if (method == "POST")
             {
@@ -905,12 +919,12 @@ public sealed class InfisicalIdentityFamilyTests
             foreach (var identity in identities.Values.Where(i => i["projectId"] is null))
             {
                 if (scopes.Contains("organization"))
-                    rows.Add(SearchRow(identity, OrganizationMembership(identity), null));
+                    rows.Add(SearchRow(identity, membership: OrganizationMembership(identity), null));
                 if (scopes.Contains("project"))
                     foreach (var member in memberships.Where(m => m.Key.Identity == Text(identity, "id")))
-                        rows.Add(SearchRow(identity, member.Value, member.Key.Project));
+                        rows.Add(SearchRow(identity, membership: member.Value, member.Key.Project));
             }
-            rows = rows.Where(r => MatchesFilter(r, body["search"]?.AsObject())).ToList();
+            rows = rows.Where(r => MatchesFilter(row: r, filter: body["search"]?.AsObject())).ToList();
             if (count) return (200, new JsonObject
             {
                 ["counts"] = new JsonObject

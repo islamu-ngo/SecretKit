@@ -61,40 +61,40 @@ public sealed partial class InfisicalProjectFamilyTests
             await Assert.That(result.IsSuccess).IsTrue();
             return result.Value;
         }
-        GroupMetadata group = await Need(ScopedAccessOperations.CreateGroup(OwnerOrg, "temporal-parent",
-            "temporal-parent", "no-access"), "owner-setup", OwnerOrg);
-        MembershipIdentifier link = await Need(ScopedAccessOperations.AddGroupIdentity(OwnerOrg, group.Id, Runtime),
-            "owner-setup", OwnerOrg);
-        MembershipSummary owner = await Need(MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
-            "owner-observer", OwnerOrg);
+        GroupMetadata group = await Need(ScopedAccessOperations.CreateGroup(organizationId: OwnerOrg, name: "temporal-parent",
+            slug: "temporal-parent", role: "no-access"), credential: "owner-setup", organization: OwnerOrg);
+        MembershipIdentifier link = await Need(ScopedAccessOperations.AddGroupIdentity(organizationId: OwnerOrg, groupId: group.Id, identityId: Runtime),
+            credential: "owner-setup", organization: OwnerOrg);
+        MembershipSummary owner = await Need(MembershipOperations.GetOrganizationGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "owner-observer", organization: OwnerOrg);
         string ownerRoleId = owner.Roles.Value.Single().Id;
         RoleSummary role = await Need(RoleChangeOperations.CreateOrganizationRole(Org,
-            new("temporary-reader", "temporary-reader",
-                permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])), "setup", Org);
+            new(name: "temporary-reader", slug: "temporary-reader",
+                permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])), credential: "setup", organization: Org);
         MembershipSummary? before = method == "UpdateOrganizationGroupRoles" ?
-            await Need(MembershipOperations.AddOrganizationGroup(Org, group.Id, [new("no-access")]), "setup", Org) : null;
+            await Need(MembershipOperations.AddOrganizationGroup(organizationId: Org, groupId: group.Id, [new("no-access")]), credential: "setup", organization: Org) : null;
         // A separate owned project viewer grant verifies the same runtime token
         // without supplying another organization Groups.read permission.
-        string control = (await Need(ProjectOperations.CreateProject(Org, "control", "control",
-            createDefaultEnvironments: false), "setup", Org)).Id;
-        await Need(MembershipOperations.AddProjectIdentityWithRoleSelection(Org, control, Runtime,
-            new MembershipRoleSelection(roles: [new("viewer")])), "setup", Org);
+        string control = (await Need(ProjectOperations.CreateProject(organizationId: Org,
+            new ProjectCreation(name: "control", slug: "control") { CreateDefaultEnvironments = false }), credential: "setup", organization: Org)).Id;
+        await Need(MembershipOperations.AddProjectIdentityWithRoleSelection(organizationId: Org, projectId: control, identityId: Runtime,
+            new MembershipRoleSelection(roles: [new("viewer")])), credential: "setup", organization: Org);
         await using InfisicalConnection setup = environment.CreateClient(NativeIdentityRole.Setup);
         using SecretMaterial material = SecretMaterial.FromText("offline-org-temporal-control");
-        var address = new InfisicalSecretAddress(control, "witness", "/", "org-temporal-control");
+        var address = new InfisicalSecretAddress(projectId: control, environment: "witness", folder: "/", key: "org-temporal-control");
         var reference = new SecretReference(setup.Authority, address);
         await Assert.That((await new InfisicalSecretClient(setup).CreateAsync(reference, material, setup.CreateReceipt(reference), token)).IsSuccess).IsTrue();
-        var attempt = new OrganizationGroupExpiryAttempt(Guid.NewGuid().ToString(), "fixture-" + method, method,
-            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
-            Backend.AuthenticatedOrganizationScopes(), group.Id, owner.Id, link.Id, role.Id, role.Slug,
-            before?.Id, MembershipExpirySource.ControlledFixture, Enum.Parse<OrganizationGroupExpiredMetadata>(policy));
+        var attempt = new OrganizationGroupExpiryAttempt(Id: Guid.NewGuid().ToString(), CaseIdentity: "fixture-" + method, Operation: method,
+            ProviderVersion: NativeEnvironment.AdmittedManagementRelease, DeploymentId: "fixture-deployment",
+            Backend.AuthenticatedOrganizationScopes(), GroupId: group.Id, OwnerMembershipId: owner.Id, RuntimeLinkId: link.Id, RoleId: role.Id, RoleSlug: role.Slug,
+            ExistingTargetMembershipId: before?.Id, MembershipExpirySource.ControlledFixture, Enum.Parse<OrganizationGroupExpiredMetadata>(policy));
         OrganizationGroupExpiryArm arm = await source.ArmAsync(new(attempt, "1m", 5), token);
         Task<OrganizationGroupExpiryFence> terminal = source.CompleteAsync(arm, token).AsTask();
         await Assert.That(terminal.IsCompleted).IsFalse();
         MembershipRole[] roles = [new("no-access"), new(role.Slug, arm.StartsAt, "1m")];
         MembershipSummary accepted = await Need(method == "AddOrganizationGroup" ?
-            MembershipOperations.AddOrganizationGroup(Org, group.Id, roles) :
-            MembershipOperations.UpdateOrganizationGroupRoles(Org, group.Id, roles), "administrative", Org);
+            MembershipOperations.AddOrganizationGroup(organizationId: Org, groupId: group.Id, roles) :
+            MembershipOperations.UpdateOrganizationGroupRoles(organizationId: Org, groupId: group.Id, roles), credential: "administrative", organization: Org);
         OrganizationGroupExpiryFence fence = await terminal;
         await Assert.That(fence.Disposition).IsEqualTo(MembershipExpiryDisposition.Applied);
         await Assert.That(fence.MutationOrganizationId).IsEqualTo(Org);
@@ -117,15 +117,15 @@ public sealed partial class InfisicalProjectFamilyTests
                 bool active = phase == MembershipExpiryPhase.Active && fault != "delayed-activation" ||
                     phase == MembershipExpiryPhase.BeforeActivation && fault == "early-activation" ||
                     phase == MembershipExpiryPhase.Expired && fault == "ignored-expiry";
-                var runtime = await OwnershipExecute(client, ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-                    "runtime", OwnerOrg, ct);
+                var runtime = await OwnershipExecute(client, ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id),
+                    credential: "runtime", organization: OwnerOrg, ct);
                 await Assert.That(runtime.Error?.Category).IsEqualTo(active ? null : SecretErrorCategory.Denied);
                 if (active) await Assert.That(runtime.Value.Id).IsEqualTo(group.Id);
-                await Assert.That((await OwnershipExecute(client, ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-                    "denied", OwnerOrg, ct)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
-                await Need(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id), "owner-observer", OwnerOrg);
-                await Need(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id), "observer", OwnerOrg);
-                MembershipSummary metadata = await Need(MembershipOperations.GetOrganizationGroup(Org, group.Id), "observer", Org);
+                await Assert.That((await OwnershipExecute(client, ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id),
+                    credential: "denied", organization: OwnerOrg, ct)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+                await Need(ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id), credential: "owner-observer", organization: OwnerOrg);
+                await Need(ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id), credential: "observer", organization: OwnerOrg);
+                MembershipSummary metadata = await Need(MembershipOperations.GetOrganizationGroup(organizationId: Org, groupId: group.Id), credential: "observer", organization: Org);
                 await Assert.That(metadata.Id).IsEqualTo(fence.TargetMembershipId);
                 await Assert.That(metadata.Group!.OrganizationId.Value).IsEqualTo(OwnerOrg);
                 await Assert.That(metadata.Roles.Value.Single(r => r.IsTemporary != true).Id).IsEqualTo(baselineId);
@@ -143,12 +143,12 @@ public sealed partial class InfisicalProjectFamilyTests
                     await Assert.That(DateTimeOffset.Parse(temporary.StartsAt.Value)).IsEqualTo(arm.StartsAt);
                     await Assert.That(DateTimeOffset.Parse(temporary.EndsAt.Value)).IsEqualTo(arm.EndsAt);
                 }
-                MembershipSummary unchanged = await Need(MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
-                    "owner-observer", OwnerOrg);
+                MembershipSummary unchanged = await Need(MembershipOperations.GetOrganizationGroup(organizationId: OwnerOrg, groupId: group.Id),
+                    credential: "owner-observer", organization: OwnerOrg);
                 await Assert.That(unchanged.Id).IsEqualTo(owner.Id);
                 await Assert.That(unchanged.Roles.Value.Single().Id).IsEqualTo(ownerRoleId);
                 await Assert.That(unchanged.Roles.Value.Single().Role).IsEqualTo("no-access");
-                var links = await Need(ScopedAccessOperations.ListGroupMembers(OwnerOrg, group.Id), "owner-observer", OwnerOrg);
+                var links = await Need(ScopedAccessOperations.ListGroupMembers(organizationId: OwnerOrg, groupId: group.Id), credential: "owner-observer", organization: OwnerOrg);
                 await Assert.That(links.IsComplete && links.Items.Count == 1 &&
                     links.Items.Single().Id == link.Id && links.Items.Single().PrincipalId == Runtime).IsTrue();
                 await using InfisicalConnection reader = environment.CreateRuntimeClient();
@@ -172,10 +172,10 @@ public sealed partial class InfisicalProjectFamilyTests
         var cleanup = await source.CloseAsync(attempt, token);
         await Assert.That(cleanup.Closed && cleanup.LateCreationFenced && cleanup.MutationSettled &&
             cleanup.InventoryComplete && cleanup.RemainingRegistrations == 0 && cleanup.PendingDeliveries == 0).IsTrue();
-        await Need(MembershipOperations.RemoveOrganizationGroup(Org, group.Id), "setup", Org);
-        await Need(ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id), "owner-setup", OwnerOrg);
-        await Need(ScopedAccessOperations.DeleteOrganizationRole(Org, role.Id), "setup", Org);
-        await Need(ProjectOperations.DeleteProject(Org, control), "setup", Org);
+        await Need(MembershipOperations.RemoveOrganizationGroup(organizationId: Org, groupId: group.Id), credential: "setup", organization: Org);
+        await Need(ScopedAccessOperations.DeleteGroup(organizationId: OwnerOrg, groupId: group.Id), credential: "owner-setup", organization: OwnerOrg);
+        await Need(ScopedAccessOperations.DeleteOrganizationRole(organizationId: Org, roleId: role.Id), credential: "setup", organization: Org);
+        await Need(ProjectOperations.DeleteProject(organizationId: Org, projectId: control), credential: "setup", organization: Org);
         await Assert.That(backend.GroupCount + backend.OwnerAssignmentCount + backend.OwnerRuntimeLinkCount +
             backend.TargetLinkCount + backend.OrganizationRoleCount + backend.ProjectCount).IsEqualTo(0);
         await Assert.That(backend.OwnerUnlinkDispatches).IsEqualTo(0);
@@ -192,20 +192,20 @@ public sealed partial class InfisicalProjectFamilyTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         CancellationToken token = deadline.Token;
         GroupMetadata group = (await OwnershipExecute(management,
-            ScopedAccessOperations.CreateGroup(OwnerOrg, "lost-arm", "lost-arm", "no-access"),
-            "owner-setup", OwnerOrg, token)).Value;
+            ScopedAccessOperations.CreateGroup(organizationId: OwnerOrg, name: "lost-arm", slug: "lost-arm", role: "no-access"),
+            credential: "owner-setup", organization: OwnerOrg, token)).Value;
         MembershipIdentifier link = (await OwnershipExecute(management,
-            ScopedAccessOperations.AddGroupIdentity(OwnerOrg, group.Id, Runtime), "owner-setup", OwnerOrg, token)).Value;
+            ScopedAccessOperations.AddGroupIdentity(organizationId: OwnerOrg, groupId: group.Id, identityId: Runtime), credential: "owner-setup", organization: OwnerOrg, token)).Value;
         MembershipSummary owner = (await OwnershipExecute(management,
-            MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id), "owner-observer", OwnerOrg, token)).Value;
+            MembershipOperations.GetOrganizationGroup(organizationId: OwnerOrg, groupId: group.Id), credential: "owner-observer", organization: OwnerOrg, token)).Value;
         RoleSummary role = (await OwnershipExecute(management, RoleChangeOperations.CreateOrganizationRole(Org,
-            new("lost-arm-reader", "lost-arm-reader",
+            new(name: "lost-arm-reader", slug: "lost-arm-reader",
                 permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])),
-            "setup", Org, token)).Value;
-        var attempt = new OrganizationGroupExpiryAttempt(Guid.NewGuid().ToString(), "lost-arm", "AddOrganizationGroup",
-            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
-            Backend.AuthenticatedOrganizationScopes(), group.Id, owner.Id,
-            link.Id, role.Id, role.Slug, null, MembershipExpirySource.ControlledFixture,
+            credential: "setup", organization: Org, token)).Value;
+        var attempt = new OrganizationGroupExpiryAttempt(Id: Guid.NewGuid().ToString(), CaseIdentity: "lost-arm", Operation: "AddOrganizationGroup",
+            ProviderVersion: NativeEnvironment.AdmittedManagementRelease, DeploymentId: "fixture-deployment",
+            Backend.AuthenticatedOrganizationScopes(), GroupId: group.Id, OwnerMembershipId: owner.Id,
+            RuntimeLinkId: link.Id, RoleId: role.Id, RoleSlug: role.Slug, null, MembershipExpirySource.ControlledFixture,
             OrganizationGroupExpiredMetadata.RetainedInactive);
         bool lost = false;
         try { await source.ArmAsync(new(attempt, "1m", 5), CancellationToken.None); }
@@ -218,7 +218,7 @@ public sealed partial class InfisicalProjectFamilyTests
             closed.InventoryComplete && closed.RemainingRegistrations == 0 && closed.PendingDeliveries == 0).IsTrue();
         using var client = new HttpClient { BaseAddress = backend.Origin };
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/organizations/memberships/groups/" + attempt.GroupId);
-        request.Headers.Authorization = new("Bearer", "administrative");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "administrative");
         request.Content = new StringContent(new JsonObject
         {
             ["roles"] = new JsonArray(new JsonObject
@@ -234,8 +234,8 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
         await Assert.That(source.CompleteCalls + source.AppliedMutations).IsEqualTo(0);
         await Assert.That(backend.TargetLinkCount).IsEqualTo(0);
-        await OwnershipExecute(management, ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id), "owner-setup", OwnerOrg, token);
-        await OwnershipExecute(management, ScopedAccessOperations.DeleteOrganizationRole(Org, role.Id), "setup", Org, token);
+        await OwnershipExecute(management, ScopedAccessOperations.DeleteGroup(organizationId: OwnerOrg, groupId: group.Id), credential: "owner-setup", organization: OwnerOrg, token);
+        await OwnershipExecute(management, ScopedAccessOperations.DeleteOrganizationRole(organizationId: Org, roleId: role.Id), credential: "setup", organization: Org, token);
         await Assert.That(backend.GroupCount + backend.OrganizationRoleCount).IsEqualTo(0);
     }
 
@@ -264,7 +264,7 @@ public sealed partial class InfisicalProjectFamilyTests
             "RemoveOrganizationGroup" => "input.organizationId-groupId",
             _ => "roles.permanent"
         };
-        NativeCaseResult result = await RunAsync(environment, Definition("MembershipOperations." + method, variant, caseName));
+        NativeCaseResult result = await RunAsync(environment, Definition(operation: "MembershipOperations." + method, variant, caseName));
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(backend.OwnerGroupCreates).IsGreaterThan(0);
@@ -332,7 +332,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("ownership-good");
         using NativeEnvironment environment = Environment(backend.Origin, ownerFault: fault);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipOperations.AddOrganizationGroup", "roles.permanent"));
+            operation: "MembershipOperations.AddOrganizationGroup", variant: "roles.permanent"));
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.OwnerGroupCreates).IsEqualTo(0);
@@ -353,7 +353,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("ownership-" + fault);
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipOperations.UpdateOrganizationGroupRoles", "roles.permanent", "independent-effect"));
+            operation: "MembershipOperations.UpdateOrganizationGroupRoles", variant: "roles.permanent", caseName: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         // An unrelated setup failure is not evidence that the observer caught this fault.
         await Assert.That(backend.OwnerGroupCreates).IsGreaterThan(0);
@@ -371,7 +371,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("ownership-good");
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipOperations." + method, "roles.relative-time"));
+            operation: "MembershipOperations." + method, variant: "roles.relative-time"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(backend.OrganizationDispatches.Count).IsEqualTo(0);
@@ -388,42 +388,42 @@ public sealed partial class InfisicalProjectFamilyTests
         async ValueTask<SecretOutcome<T>> Call<T>(ManagementRequest<T> request, string credential,
             string organization) where T : notnull =>
             await OwnershipExecute(client, request, credential, organization, token);
-        GroupMetadata group = (await Call(ScopedAccessOperations.CreateGroup(OwnerOrg, "parent", "parent", "no-access"),
-            "owner-setup", OwnerOrg)).Value;
+        GroupMetadata group = (await Call(ScopedAccessOperations.CreateGroup(organizationId: OwnerOrg, name: "parent", slug: "parent", role: "no-access"),
+            credential: "owner-setup", organization: OwnerOrg)).Value;
         await Assert.That(group.OrganizationId).IsEqualTo(OwnerOrg);
-        MembershipIdentifier runtimeLink = (await Call(ScopedAccessOperations.AddGroupIdentity(OwnerOrg, group.Id, Runtime),
-            "owner-setup", OwnerOrg)).Value;
-        var ownerMembership = (await Call(MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
-            "owner-observer", OwnerOrg)).Value;
+        MembershipIdentifier runtimeLink = (await Call(ScopedAccessOperations.AddGroupIdentity(organizationId: OwnerOrg, groupId: group.Id, identityId: Runtime),
+            credential: "owner-setup", organization: OwnerOrg)).Value;
+        var ownerMembership = (await Call(MembershipOperations.GetOrganizationGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "owner-observer", organization: OwnerOrg)).Value;
         await Assert.That(ownerMembership.Group!.OrganizationId.Value).IsEqualTo(OwnerOrg);
-        var targetAbsent = await Call(MembershipOperations.GetOrganizationGroup(Org, group.Id), "observer", Org);
-        var targetInventory = await Call(MembershipOperations.ListOrganizationGroups(Org), "observer", Org);
+        var targetAbsent = await Call(MembershipOperations.GetOrganizationGroup(organizationId: Org, groupId: group.Id), credential: "observer", organization: Org);
+        var targetInventory = await Call(MembershipOperations.ListOrganizationGroups(Org), credential: "observer", organization: Org);
         await Assert.That(AbsenceWitness.Holds(targetAbsent, targetInventory,
-            new AbsenceTarget<MembershipSummary>(null, group.Id, m => m.Id, m => m.PrincipalId))).IsTrue();
-        await Assert.That((await Call(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-            "runtime", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+            new AbsenceTarget<MembershipSummary>(null, name: group.Id, itemId: m => m.Id, itemName: m => m.PrincipalId))).IsTrue();
+        await Assert.That((await Call(ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "runtime", organization: OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         RoleSummary custom = (await Call(RoleChangeOperations.CreateOrganizationRole(Org,
-            new("target-reader", "target-reader", permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])),
-            "setup", Org)).Value;
-        var added = (await Call(MembershipOperations.AddOrganizationGroup(Org, group.Id, [new("no-access")]),
-            "administrative", Org)).Value;
+            new(name: "target-reader", slug: "target-reader", permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])),
+            credential: "setup", organization: Org)).Value;
+        var added = (await Call(MembershipOperations.AddOrganizationGroup(organizationId: Org, groupId: group.Id, [new("no-access")]),
+            credential: "administrative", organization: Org)).Value;
         await Assert.That(added.Id == ownerMembership.Id).IsFalse();
         await Assert.That(added.Group!.OrganizationId.Value).IsEqualTo(OwnerOrg);
-        await Assert.That((await Call(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-            "runtime", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
-        var updated = (await Call(MembershipOperations.UpdateOrganizationGroupRoles(Org, group.Id, [new(custom.Slug)]),
-            "administrative", Org)).Value;
+        await Assert.That((await Call(ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "runtime", organization: OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        var updated = (await Call(MembershipOperations.UpdateOrganizationGroupRoles(organizationId: Org, groupId: group.Id, [new(custom.Slug)]),
+            credential: "administrative", organization: Org)).Value;
         await Assert.That(updated.Id).IsEqualTo(added.Id);
         await Assert.That(updated.Roles.Value.Single().Role).IsEqualTo("custom");
         await Assert.That(updated.Roles.Value.Single().CustomRoleId).IsEqualTo(custom.Id);
         await Assert.That(updated.Roles.Value.Single().CustomRoleSlug).IsEqualTo(custom.Slug);
-        await Assert.That((await Call(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-            "runtime", OwnerOrg)).Value.Id).IsEqualTo(group.Id);
-        var target = (await Call(MembershipOperations.GetOrganizationGroup(Org, group.Id), "observer", Org)).Value;
+        await Assert.That((await Call(ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "runtime", organization: OwnerOrg)).Value.Id).IsEqualTo(group.Id);
+        var target = (await Call(MembershipOperations.GetOrganizationGroup(organizationId: Org, groupId: group.Id), credential: "observer", organization: Org)).Value;
         await Assert.That(target.Id).IsEqualTo(added.Id);
-        var inventory = (await Call(MembershipOperations.ListOrganizationGroups(Org), "observer", Org)).Value;
+        var inventory = (await Call(MembershipOperations.ListOrganizationGroups(Org), credential: "observer", organization: Org)).Value;
         await Assert.That(inventory.IsComplete && inventory.Items.Single().Id == added.Id).IsTrue();
-        var links = (await Call(ScopedAccessOperations.ListGroupMembers(OwnerOrg, group.Id), "owner-observer", OwnerOrg)).Value;
+        var links = (await Call(ScopedAccessOperations.ListGroupMembers(organizationId: OwnerOrg, groupId: group.Id), credential: "owner-observer", organization: OwnerOrg)).Value;
         await Assert.That(links.IsComplete && links.Items.Count == 1 &&
             links.Items.Single().Kind == GroupMemberKind.MachineIdentity &&
             links.Items.Single().PrincipalId == Runtime && links.Items.Single().Id == runtimeLink.Id).IsTrue();
@@ -431,33 +431,33 @@ public sealed partial class InfisicalProjectFamilyTests
 
         // These grants are valid host intent. The provider still sees only the
         // bearer context, so a target token cannot acquire root write authority.
-        await Assert.That((await Call(ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id),
-            "administrative", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That((await Call(ScopedAccessOperations.DeleteGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "administrative", organization: OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((await Call(RoleChangeOperations.CreateOrganizationRole(Org,
-            new("wrong", "wrong", permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])),
-            "owner-setup", Org)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
-        await Assert.That((await Call(MembershipOperations.AddOrganizationGroup(Org, group.Id, [new("viewer")]),
-            "owner-setup", Org)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
-        await Assert.That((await Call(ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id),
-            "owner-observer", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+            new(name: "wrong", slug: "wrong", permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])),
+            credential: "owner-setup", organization: Org)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That((await Call(MembershipOperations.AddOrganizationGroup(organizationId: Org, groupId: group.Id, [new("viewer")]),
+            credential: "owner-setup", organization: Org)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That((await Call(ScopedAccessOperations.DeleteGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "owner-observer", organization: OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         // A different host OrganizationId cannot alter the authenticated context.
-        var hostOwnerIntent = (await Call(MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
-            "observer", OwnerOrg)).Value;
+        var hostOwnerIntent = (await Call(MembershipOperations.GetOrganizationGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "observer", organization: OwnerOrg)).Value;
         await Assert.That(hostOwnerIntent.Id).IsEqualTo(added.Id);
-        await Assert.That((await Call(MembershipOperations.RemoveOrganizationGroup(Org, group.Id),
-            "setup", Org)).Value.Id).IsEqualTo(added.Id);
-        await Assert.That((await Call(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-            "runtime", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
-        await Assert.That((await Call(MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
-            "owner-observer", OwnerOrg)).Value.Id).IsEqualTo(ownerMembership.Id);
-        await Assert.That((await Call(ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id),
-            "owner-setup", OwnerOrg)).IsSuccess).IsTrue();
-        var ownerAbsent = await Call(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id), "owner-observer", OwnerOrg);
-        var ownerInventory = await Call(ScopedAccessOperations.ListGroups(OwnerOrg), "owner-observer", OwnerOrg);
+        await Assert.That((await Call(MembershipOperations.RemoveOrganizationGroup(organizationId: Org, groupId: group.Id),
+            credential: "setup", organization: Org)).Value.Id).IsEqualTo(added.Id);
+        await Assert.That((await Call(ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "runtime", organization: OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That((await Call(MembershipOperations.GetOrganizationGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "owner-observer", organization: OwnerOrg)).Value.Id).IsEqualTo(ownerMembership.Id);
+        await Assert.That((await Call(ScopedAccessOperations.DeleteGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "owner-setup", organization: OwnerOrg)).IsSuccess).IsTrue();
+        var ownerAbsent = await Call(ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id), credential: "owner-observer", organization: OwnerOrg);
+        var ownerInventory = await Call(ScopedAccessOperations.ListGroups(OwnerOrg), credential: "owner-observer", organization: OwnerOrg);
         await Assert.That(AbsenceWitness.Holds(ownerAbsent, ownerInventory,
-            new AbsenceTarget<GroupMetadata>(group.Id, group.Slug, g => g.Id, g => g.Slug))).IsTrue();
-        await Assert.That((await Call(ScopedAccessOperations.DeleteOrganizationRole(Org, custom.Id),
-            "setup", Org)).IsSuccess).IsTrue();
+            new AbsenceTarget<GroupMetadata>(group.Id, name: group.Slug, itemId: g => g.Id, itemName: g => g.Slug))).IsTrue();
+        await Assert.That((await Call(ScopedAccessOperations.DeleteOrganizationRole(organizationId: Org, roleId: custom.Id),
+            credential: "setup", organization: Org)).IsSuccess).IsTrue();
         await Assert.That(backend.OwnerUnlinkDispatches).IsEqualTo(0);
         await Assert.That(backend.GroupCount + backend.OrganizationRoleCount + backend.TargetLinkCount).IsEqualTo(0);
         await Assert.That(backend.OwnerAssignmentCount + backend.OwnerRuntimeLinkCount).IsEqualTo(0);
@@ -471,16 +471,16 @@ public sealed partial class InfisicalProjectFamilyTests
         ManagementClient client = environment.CreateManagementClient();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         GroupMetadata group = (await OwnershipExecute(client,
-            ScopedAccessOperations.CreateGroup(OwnerOrg, "root-owned", "root-owned", "no-access"),
-            "owner-setup", OwnerOrg, deadline.Token)).Value;
-        var remove = await OwnershipExecute(client, MembershipOperations.RemoveOrganizationGroup(OwnerOrg, group.Id),
-            "owner-setup", OwnerOrg, deadline.Token);
+            ScopedAccessOperations.CreateGroup(organizationId: OwnerOrg, name: "root-owned", slug: "root-owned", role: "no-access"),
+            credential: "owner-setup", organization: OwnerOrg, deadline.Token)).Value;
+        var remove = await OwnershipExecute(client, MembershipOperations.RemoveOrganizationGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "owner-setup", organization: OwnerOrg, deadline.Token);
         await Assert.That(remove.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
-        await Assert.That((await OwnershipExecute(client, MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
-            "owner-observer", OwnerOrg, deadline.Token)).IsSuccess).IsTrue();
+        await Assert.That((await OwnershipExecute(client, MembershipOperations.GetOrganizationGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "owner-observer", organization: OwnerOrg, deadline.Token)).IsSuccess).IsTrue();
         await Assert.That(backend.OwnerUnlinkDispatches).IsEqualTo(1);
-        await Assert.That((await OwnershipExecute(client, ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id),
-            "owner-setup", OwnerOrg, deadline.Token)).IsSuccess).IsTrue();
+        await Assert.That((await OwnershipExecute(client, ScopedAccessOperations.DeleteGroup(organizationId: OwnerOrg, groupId: group.Id),
+            credential: "owner-setup", organization: OwnerOrg, deadline.Token)).IsSuccess).IsTrue();
         await Assert.That(backend.GroupCount).IsEqualTo(0);
     }
 
@@ -490,7 +490,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         using (request)
         {
-            var authority = new ManagementAuthority(client.Authority, new OwnershipTokens(credential), organization, projectId);
+            var authority = new ManagementAuthority(client.Authority, new OwnershipTokens(credential), organizationId: organization, projectId);
             return await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                 request.IsMutation ? client.CreateReceipt(request) : null, token);
         }
@@ -510,14 +510,21 @@ public sealed partial class InfisicalProjectFamilyTests
     [Test]
     public async Task EveryCompilerRowBindsExactMemberVariantAndCase()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         NativeCaseDefinition[] expected = inventory.RootElement.GetProperty("operations").EnumerateArray()
             .Where(o => InfisicalProjectFamilies.Owns(o.GetProperty("id").GetString()!))
             .SelectMany(o => o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                    new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
+                    new()
+                    {
+                        Provider = "Infisical",
+                        Operation = o.GetProperty("id").GetString()!,
+                        Variant = v.GetString()!,
+                        Scope = "local",
+                        Case = c.GetString()!
+                    },
                     o.GetProperty("member").GetString()!)))).ToArray();
         await Assert.That(expected.Length).IsEqualTo(3823);
         await Assert.That(expected.All(InfisicalProjectFamilies.Valid)).IsTrue();
@@ -526,7 +533,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That(expected.Count(d => InfisicalProjectFamilies.UnavailableReason(d) is null)).IsEqualTo(1103);
         await Assert.That(expected.Where(d => InfisicalProjectFamilies.UnavailableReason(d) is null)
             .Select(d => (d.Key.Operation, d.Key.Variant)).Distinct().Count()).IsEqualTo(229);
-        using NativeEnvironment environment = Environment(new Uri("http://127.0.0.1:1/"), false);
+        using NativeEnvironment environment = Environment(new Uri("http://127.0.0.1:1/"), inputs: false);
         var registry = new NativeCaseRegistry();
         InfisicalProjectFamilies.Register(registry, environment, expected);
         IReadOnlyList<NativeCaseResult> results = await NativeCaseRunner.RunAsync(registry, expected, CancellationToken.None);
@@ -542,8 +549,8 @@ public sealed partial class InfisicalProjectFamilyTests
     [Arguments("scope")]
     public async Task InvalidBindingCannotReachSetup(string corruption)
     {
-        NativeCaseDefinition definition = Definition("ProjectOperations.CreateTag",
-            "input.organizationId-projectId-slug-color", "selected-contract");
+        NativeCaseDefinition definition = Definition(operation: "ProjectOperations.CreateTag",
+            variant: "input.organizationId-projectId-slug-color", caseName: "selected-contract");
         definition = corruption switch
         {
             "member" => definition with { Member = definition.Member + ".wrong" },
@@ -570,8 +577,8 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("ProjectOperations.CreateTag",
-            "input.organizationId-projectId-slug-color", caseName));
+        NativeCaseResult result = await RunAsync(environment, Definition(operation: "ProjectOperations.CreateTag",
+            variant: "input.organizationId-projectId-slug-color", caseName));
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsEqualTo(reason == "observed");
         await Assert.That(backend.AdministrativeTagCreates).IsEqualTo(caseName is "denied-authority" or "cancellation-boundary" ? 0 : 1);
@@ -597,9 +604,9 @@ public sealed partial class InfisicalProjectFamilyTests
 
         bool setup = caseName == "setup";
         NativeCaseResult result = await RunAsync(environment, setup ?
-            Definition("ProjectOperations.CreateTag", "input.organizationId-projectId-slug-color") :
-            Definition("ProjectOperations.CreateProject",
-                caseName == "lost-response-no-replay" ? "deleteProtection.true" : "createDefaultEnvironments.false", caseName));
+            Definition(operation: "ProjectOperations.CreateTag", variant: "input.organizationId-projectId-slug-color") :
+            Definition(operation: "ProjectOperations.CreateProject",
+                variant: caseName == "lost-response-no-replay" ? "deleteProtection.true" : "createDefaultEnvironments.false", caseName));
 
         bool noCreate = caseName is "denied-authority" or "cancellation-boundary";
         bool lost = caseName == "lost-response-no-replay";
@@ -621,12 +628,12 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That(result.EffectObserved).IsEqualTo(!uncertain);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(uncertain);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!uncertain);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!uncertain);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "selected-administrative-identity"),
-            new("Infisical", "local", "scoped-administrative-rights"),
-            new("Infisical", "local", "separate-observer-identity"),
-            new("Infisical", "local", "selected-runtime-identity")]).All(p => !p.Confirmed)).IsTrue();
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "selected-administrative-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "scoped-administrative-rights"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "separate-observer-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "selected-runtime-identity")]).All(p => !p.Confirmed)).IsTrue();
     }
 
     [Test]
@@ -636,39 +643,40 @@ public sealed partial class InfisicalProjectFamilyTests
         using NativeEnvironment environment = Environment(backend.Origin);
         var probe = new NativeCaseProbe();
         var context = new ProjectFamilyContext(environment, "Projects",
-            Definition("ProjectOperations.CreateProject", "createDefaultEnvironments.false"), probe);
+            Definition(operation: "ProjectOperations.CreateProject", variant: "createDefaultEnvironments.false"), probe);
         string slug = ProjectFamilyContext.FreshName();
         var ownership = context.OwnProjectCreate(slug, NativeIdentityRole.Administrative);
-        ProjectSummary created = await context.NeedAsync(() => ProjectOperations.CreateProject(Org,
-            slug, slug, deleteProtection: true, createDefaultEnvironments: false),
+        ProjectSummary created = await context.NeedAsync(() => ProjectOperations.CreateProject(organizationId: Org,
+            new ProjectCreation(name: slug, slug) { DeleteProtection = true, CreateDefaultEnvironments = false }),
             NativeIdentityRole.Administrative, CancellationToken.None, ownership.Capture);
-        ProjectSummary corroborated = await context.NeedAsync(() => ProjectOperations.GetProjectBySlug(Org, slug),
+        ProjectSummary corroborated = await context.NeedAsync(() => ProjectOperations.GetProjectBySlug(organizationId: Org, projectSlug: slug),
             NativeIdentityRole.Administrative, CancellationToken.None);
         await Assert.That(corroborated.Id).IsEqualTo(created.Id);
         await Assert.That(ownership.Acknowledge(created)).IsTrue();
-        var hidden = await context.ExecuteAsync(() => ProjectOperations.GetProject(Org, created.Id),
+        var hidden = await context.ExecuteAsync(() => ProjectOperations.GetProject(organizationId: Org, projectId: created.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(hidden.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var inventory = await context.NeedAsync(() => ProjectOperations.ListProjects(Org),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(inventory.IsComplete && inventory.Items.All(p => p.Id != created.Id && p.Slug != slug)).IsTrue();
         var forbiddenClear = await context.ExecuteAsync(
-            () => ProjectOperations.UpdateProject(Org, created.Id, deleteProtection: false),
+            () => ProjectOperations.UpdateProject(organizationId: Org, projectId: created.Id,
+                new ProjectUpdate { DeleteProtection = false }),
             NativeIdentityRole.Setup, CancellationToken.None);
-        var forbiddenDelete = await context.ExecuteAsync(() => ProjectOperations.DeleteProject(Org, created.Id),
+        var forbiddenDelete = await context.ExecuteAsync(() => ProjectOperations.DeleteProject(organizationId: Org, projectId: created.Id),
             NativeIdentityRole.Setup, CancellationToken.None);
         await Assert.That(forbiddenClear.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(forbiddenDelete.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
 
         await context.AddObserversAsync(created.Id, CancellationToken.None, NativeIdentityRole.Administrative);
-        ProjectSummary visible = await context.NeedAsync(() => ProjectOperations.GetProject(Org, created.Id),
+        ProjectSummary visible = await context.NeedAsync(() => ProjectOperations.GetProject(organizationId: Org, projectId: created.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(visible.Id == created.Id && visible.Slug == slug).IsTrue();
         await context.CleanupAsync();
 
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
         await Assert.That(backend.ProjectObserverEnrollments).IsEqualTo(1);
-        var absent = await context.ExecuteAsync(() => ProjectOperations.GetProject(Org, created.Id),
+        var absent = await context.ExecuteAsync(() => ProjectOperations.GetProject(organizationId: Org, projectId: created.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(AbsenceWitness.Concealed(absent)).IsTrue();
     }
@@ -683,8 +691,8 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
 
-        NativeCaseResult result = await RunAsync(environment, Definition("ProjectOperations.CreateProject",
-            "createDefaultEnvironments.false"));
+        NativeCaseResult result = await RunAsync(environment, Definition(operation: "ProjectOperations.CreateProject",
+            variant: "createDefaultEnvironments.false"));
 
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         await Assert.That(result.CleanupIncomplete).IsTrue();
@@ -715,7 +723,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("ProjectOperations." + method, variant));
+        NativeCaseResult result = await RunAsync(environment, Definition(operation: "ProjectOperations." + method, variant));
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
     }
@@ -732,7 +740,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("MembershipOperations." + method, variant));
+        NativeCaseResult result = await RunAsync(environment, Definition(operation: "MembershipOperations." + method, variant));
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.RuntimeReads).IsGreaterThan(0);
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
@@ -749,7 +757,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("list-seed-" + mode);
         using var environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("ProjectMembershipOperations." + operation, "identityName.value"));
+        var result = await RunAsync(environment, Definition(operation: "ProjectMembershipOperations." + operation, variant: "identityName.value"));
         bool healthy = mode == "good";
         await Assert.That(backend.ListSeedRole).IsEqualTo("no-access");
         await Assert.That(backend.ListSeedWrites.Count(method => method == "DELETE")).IsEqualTo(healthy ? 1 : 0);
@@ -764,7 +772,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That(result.EffectObserved).IsEqualTo(healthy);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(!healthy);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(healthy);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(healthy);
     }
 
     [Test]
@@ -785,8 +793,8 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend((temporal ? "temporal-" : "") + "group-seed-" + mode, clock);
         var expiry = temporal ? new ControlledExpiryObserver(backend, clock) : null;
         using NativeEnvironment environment = Environment(backend.Origin, temporal: temporal);
-        var result = await RunAsync(environment, Definition("MembershipOperations.AddProjectGroup.Selection",
-            temporal ? "roles.relative-time" : "role-and-roles.supplied"), expiry);
+        var result = await RunAsync(environment, Definition(operation: "MembershipOperations.AddProjectGroup.Selection",
+            variant: temporal ? "roles.relative-time" : "role-and-roles.supplied"), expiry);
 
         bool setupSucceeded = reason != "missing-prerequisite";
         await Assert.That(backend.GroupSeedDeletes.Count).IsEqualTo(deletes);
@@ -800,7 +808,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That(result.EffectObserved).IsEqualTo(setupSucceeded);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
     }
 
     [Test]
@@ -819,7 +827,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("MembershipOperations." + method, variant));
+        NativeCaseResult result = await RunAsync(environment, Definition(operation: "MembershipOperations." + method, variant));
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
     }
@@ -849,7 +857,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin, mixed: true);
-        var result = await RunAsync(environment, Definition("MembershipMutationOperations.InviteProjectMembers", variant));
+        var result = await RunAsync(environment, Definition(operation: "MembershipMutationOperations.InviteProjectMembers", variant));
 
         await Assert.That(backend.AdministrativeMemberMutations).IsEqualTo(1);
         await Assert.That(backend.FaultApplied).IsEqualTo(mode != "mixed-good");
@@ -880,7 +888,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("mixed-good");
         using NativeEnvironment environment = Environment(backend.Origin, mixed: true);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipMutationOperations." + method, "principals.emails-and-usernames", caseName));
+            operation: "MembershipMutationOperations." + method, variant: "principals.emails-and-usernames", caseName));
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(backend.AdministrativeMemberMutations).IsEqualTo(
@@ -917,7 +925,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin, mixed: true);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipMutationOperations." + method, "principals.emails-and-usernames"));
+            operation: "MembershipMutationOperations." + method, variant: "principals.emails-and-usernames"));
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.FaultApplied).IsTrue();
@@ -934,7 +942,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("mixed-aliased-secondary-credential");
         using NativeEnvironment environment = Environment(backend.Origin, mixed: true);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipMutationOperations." + method, "principals.emails-and-usernames"));
+            operation: "MembershipMutationOperations." + method, variant: "principals.emails-and-usernames"));
         await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.AdministrativeMemberMutations).IsEqualTo(0);
@@ -966,7 +974,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("mixed-good");
         using NativeEnvironment environment = Environment(backend.Origin, mixed: true, secondaryFault: fault);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipMutationOperations." + method, "principals.emails-and-usernames"));
+            operation: "MembershipMutationOperations." + method, variant: "principals.emails-and-usernames"));
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.AdministrativeMemberMutations).IsEqualTo(0);
@@ -986,17 +994,17 @@ public sealed partial class InfisicalProjectFamilyTests
             JsonObject? body = null)
         {
             using var request = new HttpRequestMessage(method, path);
-            request.Headers.Authorization = new("Bearer", credential);
+            request.Headers.Authorization = new(scheme: "Bearer", parameter: credential);
             if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
             return await client.SendAsync(request, deadline.Token);
         }
-        using HttpResponseMessage created = await SendAsync(HttpMethod.Post, "/api/v1/projects", "setup",
+        using HttpResponseMessage created = await SendAsync(HttpMethod.Post, path: "/api/v1/projects", credential: "setup",
             new JsonObject { ["projectName"] = "credential-witness", ["slug"] = "credential-witness", ["hasDeleteProtection"] = false });
         JsonObject project = JsonNode.Parse(await created.Content.ReadAsStringAsync(deadline.Token))!["project"]!.AsObject();
         string id = project["id"]!.GetValue<string>();
         string membershipPath = "/api/v1/projects/" + id + "/memberships";
         string canaryPath = "/api/v4/secrets/credential-witness";
-        using HttpResponseMessage canary = await SendAsync(HttpMethod.Post, canaryPath, "setup",
+        using HttpResponseMessage canary = await SendAsync(HttpMethod.Post, path: canaryPath, credential: "setup",
             new JsonObject { ["projectId"] = id, ["environment"] = "witness", ["secretValue"] = "offline-canary" });
         await Assert.That(canary.StatusCode).IsEqualTo(HttpStatusCode.OK);
         string readPath = canaryPath + "?projectId=" + id + "&environment=witness";
@@ -1005,24 +1013,24 @@ public sealed partial class InfisicalProjectFamilyTests
             var selection = firstOnly ?
                 new JsonObject { ["usernames"] = new JsonArray("fixture-user"), ["emails"] = new JsonArray() } :
                 new JsonObject { ["usernames"] = new JsonArray(), ["emails"] = new JsonArray("fixture-second@example.invalid") };
-            using HttpResponseMessage added = await SendAsync(HttpMethod.Post, membershipPath, "setup", selection);
+            using HttpResponseMessage added = await SendAsync(HttpMethod.Post, path: membershipPath, credential: "setup", selection);
             await Assert.That(added.StatusCode).IsEqualTo(HttpStatusCode.OK);
-            using HttpResponseMessage first = await SendAsync(HttpMethod.Get, readPath, "runtime");
-            using HttpResponseMessage second = await SendAsync(HttpMethod.Get, readPath, "second-runtime");
-            using HttpResponseMessage denied = await SendAsync(HttpMethod.Get, readPath, "denied");
+            using HttpResponseMessage first = await SendAsync(HttpMethod.Get, path: readPath, credential: "runtime");
+            using HttpResponseMessage second = await SendAsync(HttpMethod.Get, path: readPath, credential: "second-runtime");
+            using HttpResponseMessage denied = await SendAsync(HttpMethod.Get, path: readPath, credential: "denied");
             await Assert.That(first.StatusCode).IsEqualTo(firstOnly ? HttpStatusCode.OK : HttpStatusCode.Forbidden);
             await Assert.That(second.StatusCode).IsEqualTo(
                 firstOnly == (mode == "mixed-aliased-secondary-credential") ? HttpStatusCode.OK : HttpStatusCode.Forbidden);
             await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-            using HttpResponseMessage removed = await SendAsync(HttpMethod.Delete, membershipPath, "setup", selection);
+            using HttpResponseMessage removed = await SendAsync(HttpMethod.Delete, path: membershipPath, credential: "setup", selection);
             await Assert.That(removed.StatusCode).IsEqualTo(HttpStatusCode.OK);
         }
-        using HttpResponseMessage forbiddenRead = await SendAsync(HttpMethod.Get, "/api/v1/projects/" + id, "second-runtime");
-        using HttpResponseMessage forbiddenWrite = await SendAsync(HttpMethod.Post, membershipPath, "second-runtime",
+        using HttpResponseMessage forbiddenRead = await SendAsync(HttpMethod.Get, path: "/api/v1/projects/" + id, credential: "second-runtime");
+        using HttpResponseMessage forbiddenWrite = await SendAsync(HttpMethod.Post, path: membershipPath, credential: "second-runtime",
             new JsonObject { ["usernames"] = new JsonArray("fixture-second-user"), ["emails"] = new JsonArray() });
         await Assert.That(forbiddenRead.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
         await Assert.That(forbiddenWrite.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-        using HttpResponseMessage deleted = await SendAsync(HttpMethod.Delete, "/api/v1/projects/" + id, "setup");
+        using HttpResponseMessage deleted = await SendAsync(HttpMethod.Delete, path: "/api/v1/projects/" + id, credential: "setup");
         await Assert.That(deleted.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(backend.ProjectCount).IsEqualTo(1);
         await Assert.That(backend.UnrelatedStatePreserved).IsTrue();
@@ -1034,7 +1042,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("access-denied");
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipOperations.AddProjectIdentity.Selection", "roles.permanent"));
+            operation: "MembershipOperations.AddProjectIdentity.Selection", variant: "roles.permanent"));
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
     }
 
@@ -1044,19 +1052,19 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("ProjectTemplateOperations.CreateProjectTemplate", "permissions.literal"));
+            Definition(operation: "ProjectTemplateOperations.CreateProjectTemplate", variant: "permissions.literal"));
         await Assert.That(result.Passed).IsTrue();
         string[] measured = ["permission-policy-entitlement",
             "intended-principal-permission-observer", "approved-sandbox-cleanup"];
         await Assert.That(environment.PrerequisiteResults(measured.Select(p =>
-            new NativePrerequisiteKey("Infisical", "local", p)).ToArray()).All(p => p.Confirmed)).IsTrue();
+            new NativePrerequisiteKey(Provider: "Infisical", Scope: "local", Prerequisite: p)).ToArray()).All(p => p.Confirmed)).IsTrue();
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "selected-runtime-identity"),
-            new("Infisical", "local", "selected-administrative-identity"),
-            new("Infisical", "local", "scoped-administrative-rights"),
-            new("Infisical", "local", "separate-observer-identity"),
-            new("Infisical", "local", "primary-permission-response-shapes"),
-            new("Infisical", "local", "owned-origin-api-revision")]).All(p => !p.Confirmed)).IsTrue();
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "selected-runtime-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "selected-administrative-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "scoped-administrative-rights"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "separate-observer-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "primary-permission-response-shapes"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "owned-origin-api-revision")]).All(p => !p.Confirmed)).IsTrue();
     }
 
     [Test]
@@ -1082,7 +1090,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        NativeCaseResult result = await RunAsync(environment, Definition("ProjectTemplateOperations." + method, variant));
+        NativeCaseResult result = await RunAsync(environment, Definition(operation: "ProjectTemplateOperations." + method, variant));
         await Assert.That(result.ReasonCode).IsEqualTo(
             variant == "permissions.metadata.elemMatch" ? "observer-unavailable" : "observed");
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
@@ -1103,8 +1111,8 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("template-project-" + fault);
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment, remove
-            ? Definition("ProjectTemplateOperations.DeleteProjectTemplate", "response.conditions-unprojected")
-            : Definition("ProjectTemplateOperations.CreateProjectTemplate", "permissions.literal"));
+            ? Definition(operation: "ProjectTemplateOperations.DeleteProjectTemplate", variant: "response.conditions-unprojected")
+            : Definition(operation: "ProjectTemplateOperations.CreateProjectTemplate", variant: "permissions.literal"));
 
         await Assert.That(backend.ProjectCreateDispatches).IsEqualTo(remove ? 2 : 1);
         if (incomplete) await Assert.That(backend.TemplateFaultProjectIdDispatches).IsEqualTo(0);
@@ -1117,7 +1125,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
         await Assert.That(result.CleanupIncomplete).IsEqualTo(incomplete);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!incomplete);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!incomplete);
     }
 
     [Test]
@@ -1126,12 +1134,12 @@ public sealed partial class InfisicalProjectFamilyTests
         using NativeEnvironment environment = Environment(new Uri("http://127.0.0.1:1/"));
         foreach (NativeCaseDefinition definition in new[]
         {
-            Definition("ProjectTemplateOperations.CreateProjectTemplate", "permission.AppConnections.read-app-connections"),
-            Definition("ProjectTemplateOperations.UpdateProjectTemplate", "permission.Insights.read"),
-            Definition("ProjectTemplateOperations.CreateProjectTemplate", "permission.Webhooks.read"),
-            Definition("ProjectTemplateOperations.CreateProjectTemplate", "permission.SecretApproval.read"),
-            Definition("MembershipOperations.UpdateProjectIdentityRoles", "roles.relative-time"),
-            Definition("MembershipMutationOperations.DeleteOrganizationMemberships", "input.organizationId-membershipIds")
+            Definition(operation: "ProjectTemplateOperations.CreateProjectTemplate", variant: "permission.AppConnections.read-app-connections"),
+            Definition(operation: "ProjectTemplateOperations.UpdateProjectTemplate", variant: "permission.Insights.read"),
+            Definition(operation: "ProjectTemplateOperations.CreateProjectTemplate", variant: "permission.Webhooks.read"),
+            Definition(operation: "ProjectTemplateOperations.CreateProjectTemplate", variant: "permission.SecretApproval.read"),
+            Definition(operation: "MembershipOperations.UpdateProjectIdentityRoles", variant: "roles.relative-time"),
+            Definition(operation: "MembershipMutationOperations.DeleteOrganizationMemberships", variant: "input.organizationId-membershipIds")
         })
         {
             NativeCaseResult result = await RunAsync(environment, definition);
@@ -1145,8 +1153,8 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("cleanup-substitution");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("ProjectOperations.CreateTag",
-            "input.organizationId-projectId-slug-color"));
+        var result = await RunAsync(environment, Definition(operation: "ProjectOperations.CreateTag",
+            variant: "input.organizationId-projectId-slug-color"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
         await Assert.That(result.CleanupIncomplete).IsTrue();
@@ -1160,7 +1168,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("duplicate-memberships");
         using NativeEnvironment environment = Environment(backend.Origin);
         var result = await RunAsync(environment, Definition(
-            "ProjectMembershipOperations.ListProjectMemberships", "collection.bounded"));
+            operation: "ProjectMembershipOperations.ListProjectMemberships", variant: "collection.bounded"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
     }
@@ -1175,7 +1183,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("empty-project-list");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("ProjectOperations.ListProjects", "type." + type));
+        var result = await RunAsync(environment, Definition(operation: "ProjectOperations.ListProjects", variant: "type." + type));
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
     }
@@ -1189,7 +1197,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("ignore-template-configuration");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("ProjectTemplateOperations.UpdateProjectTemplate",
+        var result = await RunAsync(environment, Definition(operation: "ProjectTemplateOperations.UpdateProjectTemplate",
             variant));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
@@ -1213,7 +1221,7 @@ public sealed partial class InfisicalProjectFamilyTests
         {
             await using var backend = new Backend("good");
             using NativeEnvironment environment = Environment(backend.Origin);
-            var result = await RunAsync(environment, Definition("ProjectTemplateOperations.UpdateProjectTemplate",
+            var result = await RunAsync(environment, Definition(operation: "ProjectTemplateOperations.UpdateProjectTemplate",
                 variant, caseName));
             await Assert.That(result.ReasonCode).IsEqualTo("observed").Because(variant + "/" + caseName);
             await Assert.That(backend.ProjectCount).IsEqualTo(0);
@@ -1235,7 +1243,7 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("MembershipOperations.ListOrganizationGroups", variant));
+        var result = await RunAsync(environment, Definition(operation: "MembershipOperations.ListOrganizationGroups", variant));
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
     }
 
@@ -1244,8 +1252,8 @@ public sealed partial class InfisicalProjectFamilyTests
     {
         await using var backend = new Backend("ignore-group-order");
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("MembershipOperations.ListOrganizationGroups",
-            "order.Descending"));
+        var result = await RunAsync(environment, Definition(operation: "MembershipOperations.ListOrganizationGroups",
+            variant: "order.Descending"));
         await Assert.That(result.Passed).IsFalse();
     }
 
@@ -1256,7 +1264,8 @@ public sealed partial class InfisicalProjectFamilyTests
         using NativeEnvironment environment = Environment(backend.Origin);
         ManagementClient client = environment.CreateManagementClient();
         ManagementAuthority authority = environment.CreateManagementAuthority(client, NativeIdentityRole.Administrative, Org);
-        using var request = ProjectOperations.CreateProject(Org, "boundary", "boundary", createDefaultEnvironments: false);
+        using var request = ProjectOperations.CreateProject(organizationId: Org,
+            new ProjectCreation(name: "boundary", slug: "boundary") { CreateDefaultEnvironments = false });
         ManagementReceipt receipt = client.CreateReceipt(request);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var boundary = new ProjectResponseBoundary(backend.Origin, cancellation);
@@ -1266,7 +1275,8 @@ public sealed partial class InfisicalProjectFamilyTests
             try
             {
                 await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-                    ProjectOperations.ProjectCreateTarget(Org, "boundary", "boundary", createDefaultEnvironments: false)),
+                    ProjectOperations.ProjectCreateTarget(organizationId: Org,
+                        new ProjectCreation(name: "boundary", slug: "boundary") { CreateDefaultEnvironments = false })),
                     receipt, cancellation.Token);
             }
             catch (OperationCanceledException) { cancelled = true; }
@@ -1321,7 +1331,7 @@ public sealed partial class InfisicalProjectFamilyTests
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true);
         string operation = method.StartsWith("ProjectMembershipOperations.", StringComparison.Ordinal) ?
             method : "MembershipOperations." + method;
-        NativeCaseResult result = await RunAsync(environment, Definition(operation, "roles.relative-time", caseName), expiry);
+        NativeCaseResult result = await RunAsync(environment, Definition(operation, variant: "roles.relative-time", caseName), expiry);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(expiry.Samples.SequenceEqual(new[] { MembershipExpiryPhase.BeforeActivation,
@@ -1378,8 +1388,8 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("temporal-control-" + fault, clock);
         var expiry = new ControlledExpiryObserver(backend, clock);
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true);
-        var result = await RunAsync(environment, Definition("MembershipOperations.AddProjectIdentity.Selection",
-            "roles.relative-time"), expiry);
+        var result = await RunAsync(environment, Definition(operation: "MembershipOperations.AddProjectIdentity.Selection",
+            variant: "roles.relative-time"), expiry);
 
         bool healthy = fault == "good";
         await Assert.That(backend.ProjectCreateDispatches).IsEqualTo(2);
@@ -1423,7 +1433,7 @@ public sealed partial class InfisicalProjectFamilyTests
         var expiry = new ControlledExpiryObserver(backend, clock, fault);
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipOperations.AddProjectIdentity.Selection", "roles.relative-time"), expiry);
+            operation: "MembershipOperations.AddProjectIdentity.Selection", variant: "roles.relative-time"), expiry);
         await Assert.That(result.Passed).IsFalse();
         // An unavailable handler never exercises the counterexample.
         await Assert.That(result.ReasonCode == "observer-unavailable").IsFalse();
@@ -1449,7 +1459,7 @@ public sealed partial class InfisicalProjectFamilyTests
         var expiry = new ControlledExpiryObserver(backend, clock);
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true, temporalFault: fault);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipOperations.AddProjectIdentity.Selection", "roles.relative-time"), expiry);
+            operation: "MembershipOperations.AddProjectIdentity.Selection", variant: "roles.relative-time"), expiry);
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(expiry.LastAttempt is null).IsTrue();
@@ -1463,7 +1473,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("temporal-good");
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "MembershipOperations.AddProjectIdentity.Selection", "roles.relative-time"));
+            operation: "MembershipOperations.AddProjectIdentity.Selection", variant: "roles.relative-time"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(backend.ProjectCount).IsEqualTo(1);
@@ -1495,33 +1505,33 @@ public sealed partial class InfisicalProjectFamilyTests
                 return outcome.Value;
             }
         }
-        string project = (await Execute(ProjectOperations.CreateProject(Org, "temporal", "temporal",
-            createDefaultEnvironments: false))).Id;
-        string control = (await Execute(ProjectOperations.CreateProject(Org, "control", "control",
-            createDefaultEnvironments: false))).Id;
-        await Execute(MembershipOperations.AddProjectIdentityWithRoleSelection(Org, project, Runtime,
+        string project = (await Execute(ProjectOperations.CreateProject(organizationId: Org,
+            new ProjectCreation(name: "temporal", slug: "temporal") { CreateDefaultEnvironments = false }))).Id;
+        string control = (await Execute(ProjectOperations.CreateProject(organizationId: Org,
+            new ProjectCreation(name: "control", slug: "control") { CreateDefaultEnvironments = false }))).Id;
+        await Execute(MembershipOperations.AddProjectIdentityWithRoleSelection(organizationId: Org, projectId: project, identityId: Runtime,
             new MembershipRoleSelection(roles: [new("no-access")])));
-        await Execute(MembershipOperations.AddProjectIdentityWithRoleSelection(Org, control, Runtime,
+        await Execute(MembershipOperations.AddProjectIdentityWithRoleSelection(organizationId: Org, projectId: control, identityId: Runtime,
             new MembershipRoleSelection(roles: [new("viewer")])));
         await using InfisicalConnection setup = environment.CreateClient(NativeIdentityRole.Setup);
         using SecretMaterial material = SecretMaterial.FromText("offline-temporal-canary");
         foreach (string id in new[] { project, control })
         {
-            var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(id, "witness", "/", "temporal-canary"));
+            var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(projectId: id, environment: "witness", folder: "/", key: "temporal-canary"));
             SecretOutcome<InfisicalStaticChange> created = await new InfisicalSecretClient(setup).CreateAsync(reference, material,
                 setup.CreateReceipt(reference), token);
             await Assert.That(created.IsSuccess).IsTrue();
         }
-        var attempt = new MembershipExpiryAttempt(Guid.NewGuid().ToString(), "fixture-characterization",
-            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment", Org,
-            project, MembershipExpiryPrincipal.Identity, Runtime, Runtime,
-            backend.MembershipSnapshot(project, Runtime)!["id"]!.GetValue<string>(), MembershipExpirySource.ControlledFixture);
+        var attempt = new MembershipExpiryAttempt(Id: Guid.NewGuid().ToString(), CaseIdentity: "fixture-characterization",
+            ProviderVersion: NativeEnvironment.AdmittedManagementRelease, DeploymentId: "fixture-deployment", OrganizationId: Org,
+            ProjectId: project, MembershipExpiryPrincipal.Identity, PrincipalId: Runtime, RuntimePrincipalId: Runtime,
+            ExistingMembershipId: backend.MembershipSnapshot(project, principal: Runtime)!["id"]!.GetValue<string>(), MembershipExpirySource.ControlledFixture);
         MembershipExpiryArm arm = await expiry.ArmAsync(new(attempt, "1m", 5), token);
         // Complete waits on the already-armed request capture. Start it before
         // dispatch to characterize synchronous event delivery without polling.
         Task<MembershipExpiryFence> completed = expiry.CompleteAsync(arm, token).AsTask();
         await Assert.That(completed.IsCompleted).IsFalse();
-        await Execute(MembershipOperations.UpdateProjectIdentityRoles(Org, project, Runtime,
+        await Execute(MembershipOperations.UpdateProjectIdentityRoles(organizationId: Org, projectId: project, identityId: Runtime,
             [new("no-access"), new("viewer", arm.StartsAt, "1m")]));
         MembershipExpiryFence fence = await completed;
         await Assert.That(fence.Disposition).IsEqualTo(MembershipExpiryDisposition.Applied);
@@ -1537,7 +1547,7 @@ public sealed partial class InfisicalProjectFamilyTests
                 async ValueTask<SecretErrorCategory?> Read(InfisicalConnection reader, string id)
                 {
                     SecretOutcome<SecretRead> read = await new InfisicalSecretClient(reader).ReadAsync(new(reader.Authority,
-                        new InfisicalSecretAddress(id, "witness", "/", "temporal-canary")), ct);
+                        new InfisicalSecretAddress(projectId: id, environment: "witness", folder: "/", key: "temporal-canary")), ct);
                     if (read.IsSuccess)
                     {
                         using SecretRead value = read.Value;
@@ -1552,7 +1562,7 @@ public sealed partial class InfisicalProjectFamilyTests
                 await Assert.That(unaffected == null).IsEqualTo(!credentialExpired);
                 await Assert.That(target == null).IsEqualTo(phase == MembershipExpiryPhase.Active);
                 ProjectIdentityMembershipSummary metadata = await Execute(
-                    MembershipOperations.GetProjectIdentityMembership(Org, project, Runtime));
+                    MembershipOperations.GetProjectIdentityMembership(organizationId: Org, projectId: project, identityId: Runtime));
                 await Assert.That(metadata.Id).IsEqualTo(fence.MembershipId);
                 await Assert.That(metadata.Roles.Count(r => r.Role == "no-access" && r.IsTemporary != true)).IsEqualTo(1);
                 bool removed = expiryMode == "removed-expired-assignment" && phase == MembershipExpiryPhase.Expired;
@@ -1575,8 +1585,8 @@ public sealed partial class InfisicalProjectFamilyTests
         MembershipExpiryCleanup cleanup = await expiry.CloseAsync(attempt, token);
         await Assert.That(cleanup.Closed && cleanup.LateCreationFenced && cleanup.MutationSettled &&
             cleanup.InventoryComplete && cleanup.RemainingRegistrations == 0 && cleanup.PendingDeliveries == 0).IsTrue();
-        await Execute(ProjectOperations.DeleteProject(Org, project));
-        await Execute(ProjectOperations.DeleteProject(Org, control));
+        await Execute(ProjectOperations.DeleteProject(organizationId: Org, projectId: project));
+        await Execute(ProjectOperations.DeleteProject(organizationId: Org, projectId: control));
         await Assert.That(backend.ProjectCount).IsEqualTo(1);
         await Assert.That(backend.UnrelatedStatePreserved).IsTrue();
     }
@@ -1587,9 +1597,9 @@ public sealed partial class InfisicalProjectFamilyTests
         var clock = new AuthorizationClock();
         await using var backend = new Backend("temporal-good", clock);
         var expiry = new ControlledExpiryObserver(backend, clock, "lost-arm");
-        var attempt = new MembershipExpiryAttempt(Guid.NewGuid().ToString(), "lost-arm-characterization",
-            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
-            Org, Guid.NewGuid().ToString(), MembershipExpiryPrincipal.Identity, Runtime, Runtime, null,
+        var attempt = new MembershipExpiryAttempt(Id: Guid.NewGuid().ToString(), CaseIdentity: "lost-arm-characterization",
+            ProviderVersion: NativeEnvironment.AdmittedManagementRelease, DeploymentId: "fixture-deployment",
+            OrganizationId: Org, ProjectId: Guid.NewGuid().ToString(), MembershipExpiryPrincipal.Identity, PrincipalId: Runtime, RuntimePrincipalId: Runtime, null,
             MembershipExpirySource.ControlledFixture);
         bool lost = false;
         try { await expiry.ArmAsync(new(attempt, "1m", 5), CancellationToken.None); }
@@ -1604,7 +1614,7 @@ public sealed partial class InfisicalProjectFamilyTests
         using var client = new HttpClient { BaseAddress = backend.Origin };
         using var request = new HttpRequestMessage(HttpMethod.Post,
             "/api/v1/projects/" + attempt.ProjectId + "/memberships/identities/" + Runtime);
-        request.Headers.Authorization = new("Bearer", "administrative");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "administrative");
         request.Content = new StringContent(new JsonObject
         {
             ["roles"] = new JsonArray(new JsonObject
@@ -1728,7 +1738,7 @@ public sealed partial class InfisicalProjectFamilyTests
         var source = new ControlledOrganizationExpiryObserver(backend, clock);
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true,
             organizationTemporalPolicy: policy, organizationTemporalFault: fault);
-        var result = await RunAsync(environment, Definition("MembershipOperations." + method, "roles.relative-time"),
+        var result = await RunAsync(environment, Definition(operation: "MembershipOperations." + method, variant: "roles.relative-time"),
             organizationExpiryObserver: source);
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(result.Passed).IsFalse();
@@ -1745,9 +1755,19 @@ public sealed partial class InfisicalProjectFamilyTests
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true,
             organizationTemporalPolicy: "RetainedInactive", organizationTemporalFault: "native-without-source",
             organizationExpiryDeployment: ExpiryDeployment,
-            declarations: [new("local", "Infisical", ExpiryDeployment, NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")]);
-        var result = await RunAsync(environment, Definition("MembershipOperations." + method, "roles.relative-time"));
+            declarations: [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = ExpiryDeployment,
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }]);
+        var result = await RunAsync(environment, Definition(operation: "MembershipOperations." + method, variant: "roles.relative-time"));
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(backend.OrganizationDispatches.Count + backend.ProjectCount).IsEqualTo(0);
@@ -1780,7 +1800,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("ownership-temporal-good", clock);
         var source = new ControlledOrganizationExpiryObserver(backend, clock);
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true, organizationTemporalPolicy: policy);
-        var result = await RunAsync(environment, Definition("MembershipOperations." + method, "roles.relative-time", caseName),
+        var result = await RunAsync(environment, Definition(operation: "MembershipOperations." + method, variant: "roles.relative-time", caseName),
             organizationExpiryObserver: source);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(result.Passed).IsTrue();
@@ -2083,8 +2103,8 @@ public sealed partial class InfisicalProjectFamilyTests
         await using var backend = new Backend("ownership-temporal-" + fault, clock);
         var source = new ControlledOrganizationExpiryObserver(backend, clock, fault);
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true, organizationTemporalPolicy: policy);
-        var result = await RunAsync(environment, Definition("MembershipOperations." + method, "roles.relative-time",
-            fault == "denied-commit" ? "denied-authority" : "independent-effect"), organizationExpiryObserver: source);
+        var result = await RunAsync(environment, Definition(operation: "MembershipOperations." + method, variant: "roles.relative-time",
+            caseName: fault == "denied-commit" ? "denied-authority" : "independent-effect"), organizationExpiryObserver: source);
         await Assert.That(result.Passed).IsFalse();
         // The old unavailable gate must not make an adversarial test pass.
         await Assert.That(source.ArmCalls).IsEqualTo(1);
@@ -2104,7 +2124,7 @@ public sealed partial class InfisicalProjectFamilyTests
     private static NativeCaseDefinition Definition(string operation, string variant, string caseName = "independent-effect")
     {
         string id = "i.management." + operation;
-        return new(new("Infisical", id, variant, "local", caseName), InfisicalProjectFamilies.Bindings[id].Member);
+        return new(new() { Provider = "Infisical", Operation = id, Variant = variant, Scope = "local", Case = caseName }, InfisicalProjectFamilies.Bindings[id].Member);
     }
 
     private static async Task<NativeCaseResult> RunAsync(NativeEnvironment environment, NativeCaseDefinition definition,
@@ -2278,7 +2298,7 @@ public sealed partial class InfisicalProjectFamilyTests
 
     private sealed class AuthorizationClock : TimeProvider
     {
-        private DateTimeOffset now = new(2026, 10, 13, 0, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset now = new(year: 2026, month: 10, day: 13, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => now;
         internal event Action? Changed;
         internal void AdvanceTo(DateTimeOffset value)
@@ -2323,11 +2343,11 @@ public sealed partial class InfisicalProjectFamilyTests
         {
             token.ThrowIfCancellationRequested();
             ArmCalls++;
-            var arm = new OrganizationGroupExpiryArm(intent, Guid.NewGuid().ToString(), "fixture-org-expiry-source",
-                "fixture-org-authorization-clock", "fixture-org-epoch", clock.GetUtcNow(),
-                clock.GetUtcNow().AddSeconds(intent.ActivationLeadSeconds),
-                clock.GetUtcNow().AddSeconds(intent.ActivationLeadSeconds).AddMinutes(1), ++sequence, true,
-                Backend.AuthenticatedOrganizationScopes(), true);
+            var arm = new OrganizationGroupExpiryArm(intent, RegistrationId: Guid.NewGuid().ToString(), SourceIdentity: "fixture-org-expiry-source",
+                ClockAuthority: "fixture-org-authorization-clock", ClockEpoch: "fixture-org-epoch", ArmedAt: clock.GetUtcNow(),
+                StartsAt: clock.GetUtcNow().AddSeconds(intent.ActivationLeadSeconds),
+                EndsAt: clock.GetUtcNow().AddSeconds(intent.ActivationLeadSeconds).AddMinutes(1), ++sequence, CaptureArmed: true,
+                Backend.AuthenticatedOrganizationScopes(), AuthenticatedScopesObserved: true);
             registrations.Add(intent.Attempt.Id, arm);
             terminals.Add(intent.Attempt.Id, new(TaskCreationOptions.RunContinuationsAsynchronously));
             Arm = arm;
@@ -2394,7 +2414,7 @@ public sealed partial class InfisicalProjectFamilyTests
                     .Single(r => r!["isTemporary"]?.GetValue<bool>() == true)!["id"]!.GetValue<string>() : null;
                 var fence = new OrganizationGroupExpiryFence(arm, Guid.NewGuid().ToString(),
                     applied ? MembershipExpiryDisposition.Applied : MembershipExpiryDisposition.Rejected,
-                    member?["id"]?.GetValue<string>(), assignment, actor.Organization, actor.Principal, ++sequence, true);
+                    TargetMembershipId: member?["id"]?.GetValue<string>(), TemporaryAssignmentId: assignment, MutationOrganizationId: actor.Organization, MutationIdentityId: actor.Principal, ++sequence, ExcludesLateCommit: true);
                 if (!terminals[attempt.Id].TrySetResult(fence)) throw new InvalidOperationException("fixture-org-replayed");
                 pendingDeliveries.Add(attempt.Id);
                 if (applied) AppliedMutations++;
@@ -2429,7 +2449,7 @@ public sealed partial class InfisicalProjectFamilyTests
         public async ValueTask<OrganizationGroupExpiryObservation<T>> ObserveAsync<T>(OrganizationGroupExpiryFence binding,
             MembershipExpiryPhase phase, Func<CancellationToken, ValueTask<T>> sample, CancellationToken token)
         {
-            sequence = Math.Max(sequence, binding.Sequence);
+            sequence = Math.Max(val1: sequence, val2: binding.Sequence);
             DateTimeOffset time = phase switch
             {
                 MembershipExpiryPhase.BeforeActivation => binding.Arm.ArmedAt,
@@ -2446,8 +2466,8 @@ public sealed partial class InfisicalProjectFamilyTests
             }
             finally { clock.Changed -= Changed; }
             FaultApplied |= backend.ApplyOrganizationTemporalPhase(binding.Arm.Intent.Attempt, phase, fault);
-            var window = new OrganizationGroupExpiryWindow(binding, phase, Guid.NewGuid().ToString(),
-                Guid.NewGuid().ToString(), ++sequence, clock.GetUtcNow(), clock.GetUtcNow(), true, true, Org, Runtime);
+            var window = new OrganizationGroupExpiryWindow(binding, phase, WindowId: Guid.NewGuid().ToString(),
+                EventId: Guid.NewGuid().ToString(), ++sequence, OpenedAt: clock.GetUtcNow(), ClosedAt: clock.GetUtcNow(), Authoritative: true, EventObserved: true, RuntimeOrganizationId: Org, RuntimeIdentityId: Runtime);
             Samples.Add(phase);
             T value = await sample(token);
             OrganizationGroupExpiryWindow returned = fault switch
@@ -2484,9 +2504,9 @@ public sealed partial class InfisicalProjectFamilyTests
             terminals.Remove(attempt.Id);
             if (fault != "cleanup-pending") pendingDeliveries.Remove(attempt.Id);
             FaultApplied |= fault.StartsWith("cleanup-", StringComparison.Ordinal);
-            return ValueTask.FromResult(new OrganizationGroupExpiryCleanup(attempt, fault != "cleanup-open",
-                fault != "cleanup-late", settled && fault != "cleanup-unsettled", fault != "cleanup-inventory",
-                registrations.Count, pendingDeliveries.Count));
+            return ValueTask.FromResult(new OrganizationGroupExpiryCleanup(attempt, Closed: fault != "cleanup-open",
+                LateCreationFenced: fault != "cleanup-late", MutationSettled: settled && fault != "cleanup-unsettled", InventoryComplete: fault != "cleanup-inventory",
+                RemainingRegistrations: registrations.Count, PendingDeliveries: pendingDeliveries.Count));
         }
     }
 
@@ -2522,11 +2542,11 @@ public sealed partial class InfisicalProjectFamilyTests
         {
             token.ThrowIfCancellationRequested();
             LastAttempt = intent.Attempt;
-            attemptProjects.Add(intent.Attempt.Id, intent.Attempt.ProjectId);
-            var arm = new MembershipExpiryArm(intent, Guid.NewGuid().ToString(), "fixture-expiry-capture",
-                "fixture-authorization-clock", "fixture-epoch", clock.GetUtcNow(),
-                clock.GetUtcNow().AddSeconds(intent.ActivationLeadSeconds),
-                clock.GetUtcNow().AddSeconds(intent.ActivationLeadSeconds).AddMinutes(1), ++sequence, true);
+            attemptProjects.Add(key: intent.Attempt.Id, value: intent.Attempt.ProjectId);
+            var arm = new MembershipExpiryArm(intent, RegistrationId: Guid.NewGuid().ToString(), SourceIdentity: "fixture-expiry-capture",
+                ClockAuthority: "fixture-authorization-clock", ClockEpoch: "fixture-epoch", ArmedAt: clock.GetUtcNow(),
+                StartsAt: clock.GetUtcNow().AddSeconds(intent.ActivationLeadSeconds),
+                EndsAt: clock.GetUtcNow().AddSeconds(intent.ActivationLeadSeconds).AddMinutes(1), ++sequence, CaptureArmed: true);
             registrations.Add(intent.Attempt.Id, arm);
             Arm = arm;
             terminals.Add(intent.Attempt.Id, new(TaskCreationOptions.RunContinuationsAsynchronously));
@@ -2555,7 +2575,7 @@ public sealed partial class InfisicalProjectFamilyTests
                 MembershipExpiryAttempt attempt = arm.Intent.Attempt;
                 if (!uri.AbsolutePath.Contains("/" + attempt.ProjectId + "/", StringComparison.Ordinal)) continue;
                 if (closed.Contains(attempt.Id)) throw new InvalidOperationException("fixture-late-mutation");
-                var member = backend.MembershipSnapshot(attempt.ProjectId, attempt.PrincipalId);
+                var member = backend.MembershipSnapshot(project: attempt.ProjectId, principal: attempt.PrincipalId);
                 CapturedMembership = member;
                 string? assignment = member?["roles"]?.AsArray()
                     .SingleOrDefault(r => r!["isTemporary"]?.GetValue<bool>() == true)?["id"]?.GetValue<string>();
@@ -2563,7 +2583,7 @@ public sealed partial class InfisicalProjectFamilyTests
                 if (applied) AppliedMutations++;
                 var fence = new MembershipExpiryFence(arm, Guid.NewGuid().ToString(),
                     applied ? MembershipExpiryDisposition.Applied : MembershipExpiryDisposition.Rejected,
-                    member?["id"]?.GetValue<string>(), applied ? assignment : null, ++sequence, true);
+                    MembershipId: member?["id"]?.GetValue<string>(), AssignmentId: applied ? assignment : null, ++sequence, ExcludesLateCommit: true);
                 if (!terminals[attempt.Id].TrySetResult(fence))
                     throw new InvalidOperationException("fixture-mutation-replayed");
             }
@@ -2593,7 +2613,7 @@ public sealed partial class InfisicalProjectFamilyTests
         {
             // A local before-send fence also advances the shared observation
             // cursor; the next captured event must follow that bound marker.
-            sequence = Math.Max(sequence, binding.Sequence);
+            sequence = Math.Max(val1: sequence, val2: binding.Sequence);
             DateTimeOffset time = phase switch
             {
                 MembershipExpiryPhase.BeforeActivation => binding.Arm.ArmedAt,
@@ -2612,8 +2632,8 @@ public sealed partial class InfisicalProjectFamilyTests
             }
             finally { clock.Changed -= Changed; }
             backend.CorruptTemporalState(binding.Arm.Intent.Attempt, phase, fault, time);
-            var window = new MembershipExpiryWindow(binding, phase, Guid.NewGuid().ToString(),
-                Guid.NewGuid().ToString(), ++sequence, clock.GetUtcNow(), clock.GetUtcNow(), true, true);
+            var window = new MembershipExpiryWindow(binding, phase, WindowId: Guid.NewGuid().ToString(),
+                EventId: Guid.NewGuid().ToString(), ++sequence, OpenedAt: clock.GetUtcNow(), ClosedAt: clock.GetUtcNow(), Authoritative: true, EventObserved: true);
             Samples.Add(phase);
             T result = await sample(token);
             window = fault switch
@@ -2648,10 +2668,10 @@ public sealed partial class InfisicalProjectFamilyTests
             bool settled = !terminals.TryGetValue(attempt.Id, out var terminal) || terminal.Task.IsCompleted ||
                 AppliedMutations == 0;
             terminals.Remove(attempt.Id);
-            return ValueTask.FromResult(new MembershipExpiryCleanup(attempt, true,
-                fault != "late-mutation", settled, fault != "cleanup-inventory",
-                fault == "cleanup-leftovers" ? 1 : registrations.Count,
-                fault == "cleanup-pending" ? 1 : 0));
+            return ValueTask.FromResult(new MembershipExpiryCleanup(attempt, Closed: true,
+                LateCreationFenced: fault != "late-mutation", MutationSettled: settled, InventoryComplete: fault != "cleanup-inventory",
+                RemainingRegistrations: fault == "cleanup-leftovers" ? 1 : registrations.Count,
+                PendingDeliveries: fault == "cleanup-pending" ? 1 : 0));
         }
     }
 
@@ -2753,10 +2773,10 @@ public sealed partial class InfisicalProjectFamilyTests
             var ownerSetup = AuthenticatedActor("owner-setup");
             var ownerObserver = AuthenticatedActor("owner-observer");
             var setup = AuthenticatedActor("setup");
-            return new(ownerSetup.Organization, ownerSetup.Principal, ownerObserver.Principal,
-                setup.Organization, setup.Principal, AuthenticatedActor("administrative").Principal,
-                AuthenticatedActor("observer").Principal, AuthenticatedActor("runtime").Principal,
-                AuthenticatedActor("denied").Principal);
+            return new(OwnerOrganizationId: ownerSetup.Organization, OwnerSetupIdentityId: ownerSetup.Principal, OwnerObserverIdentityId: ownerObserver.Principal,
+                TargetOrganizationId: setup.Organization, TargetSetupIdentityId: setup.Principal, TargetAdministrativeIdentityId: AuthenticatedActor("administrative").Principal,
+                TargetObserverIdentityId: AuthenticatedActor("observer").Principal, TargetRuntimeIdentityId: AuthenticatedActor("runtime").Principal,
+                TargetDeniedIdentityId: AuthenticatedActor("denied").Principal);
         }
         internal JsonObject? OrganizationMembershipSnapshot(string group)
         {
@@ -3036,8 +3056,8 @@ public sealed partial class InfisicalProjectFamilyTests
                 foreach (JsonNode? input in body["secrets"]!.AsArray())
                 {
                     string key = input!["secretKey"]!.GetValue<string>();
-                    if (role == "runtime" && !CanSecret(project, environment, key,
-                        method == "DELETE" ? "delete" : method == "POST" ? "create" : "edit"))
+                    if (role == "runtime" && !CanSecret(project, env: environment, key,
+                        action: method == "DELETE" ? "delete" : method == "POST" ? "create" : "edit"))
                         return (403, new JsonObject());
                     if (method == "DELETE") { secrets.Remove((project, environment, key)); attributes.Remove((project, environment, key)); }
                     else
@@ -3062,7 +3082,7 @@ public sealed partial class InfisicalProjectFamilyTests
             if (uri.AbsolutePath.StartsWith("/api/v4/secrets", StringComparison.Ordinal))
             {
                 Dictionary<string, string> query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(q => q.Split('=', 2)).ToDictionary(q => q[0], q => Uri.UnescapeDataString(q[1]));
+                    .Select(q => q.Split('=', 2)).ToDictionary(keySelector: q => q[0], elementSelector: q => Uri.UnescapeDataString(q[1]));
                 string project = method == "GET" ? query["projectId"] : Text(body, "projectId");
                 string env = method == "GET" ? query["environment"] : Text(body, "environment");
                 string key = Uri.UnescapeDataString(path[^1]);
@@ -3075,7 +3095,7 @@ public sealed partial class InfisicalProjectFamilyTests
                     bool second = role == "second-runtime";
                     bool aliased = second && mode == "mixed-aliased-secondary-credential";
                     bool allowed = mode != "access-denied" &&
-                        CanSecret(project, env, key, action, second ? aliased ? User : SecondUser : null);
+                        CanSecret(project, env, key, action, selectedUser: second ? aliased ? User : SecondUser : null);
                     Accesses.Add((project, role, clock.GetUtcNow(), allowed ? 200 : 403));
                     if (second && mode == "mixed-missing-second-access" &&
                         members.ContainsKey((project, User)) && members.ContainsKey((project, SecondUser)))
@@ -3189,7 +3209,7 @@ public sealed partial class InfisicalProjectFamilyTests
                         ["secretDetectionIgnoreValues"] = new JsonArray()
                     };
                     projects.Add(id, project);
-                    projectCreators.Add(id, role);
+                    projectCreators.Add(key: id, value: role);
                     if (ProjectCreateDispatches == 2 && mode is "temporal-control-uncertain" or "temporal-control-conflicting")
                     {
                         disputedControlId = id;
@@ -3266,7 +3286,7 @@ public sealed partial class InfisicalProjectFamilyTests
                     }
                     return (200, Wrap("project", project));
                 }
-                var visible = projects.Values.Where(p => CanProject(Text(p, "id"), role))
+                var visible = projects.Values.Where(p => CanProject(project: Text(p, "id"), credential: role))
                     .Select(p => p.DeepClone()).ToArray();
                 if (role == "observer" && deletedProject is not null &&
                     mode is "project-absence-id" or "project-absence-slug")
@@ -3292,7 +3312,7 @@ public sealed partial class InfisicalProjectFamilyTests
             if (path[3] == "slug")
             {
                 JsonObject? project = projects.Values.SingleOrDefault(p => Text(p, "slug") == path[4]);
-                if (project is not null && !CanProject(Text(project, "id"), role)) return (403, new JsonObject());
+                if (project is not null && !CanProject(project: Text(project, "id"), credential: role)) return (403, new JsonObject());
                 if (project is not null && mode == "cleanup-substitution")
                 {
                     var substituted = projects[ForeignProjectId].DeepClone().AsObject();
@@ -3304,7 +3324,7 @@ public sealed partial class InfisicalProjectFamilyTests
             string projectId = path[3];
             if (!projects.TryGetValue(projectId, out JsonObject? owner))
                 return (mode == "project-absence-denied" && deletedProject is not null && role == "observer" ? 403 : 404, new JsonObject());
-            if (!CanProject(projectId, role) || role == "observer" && method != "GET" &&
+            if (!CanProject(project: projectId, credential: role) || role == "observer" && method != "GET" &&
                 !(method == "POST" && path.Length == 6 && path[4] == "memberships" && path[5] == "details"))
                 return (403, new JsonObject());
             if (path.Length == 4)
@@ -3489,7 +3509,7 @@ public sealed partial class InfisicalProjectFamilyTests
             if (identity && path.Length == 6 && method == "GET")
             {
                 var query = uri.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2))
-                    .ToDictionary(p => Uri.UnescapeDataString(p[0]), p => Uri.UnescapeDataString(p[1]));
+                    .ToDictionary(keySelector: p => Uri.UnescapeDataString(p[0]), elementSelector: p => Uri.UnescapeDataString(p[1]));
                 var rows = members.Where(m => m.Key.Project == project &&
                     (ListSeedTrial ? m.Key.Principal == listSeedId :
                         m.Key.Principal is Setup or Admin or Observer or Runtime)).Select(m => new JsonObject
@@ -3531,7 +3551,7 @@ public sealed partial class InfisicalProjectFamilyTests
                     if (user == SecondUser) SecondMembershipReads++;
                     if (user is null || !members.TryGetValue((project, user), out var selected))
                         return (404, new JsonObject());
-                    JsonObject result = UserMembership(project, selected, false, user);
+                    JsonObject result = UserMembership(project, selected, created: false, user);
                     if (user == SecondUser && mode == "mixed-wrong-second-username" &&
                         (AdministrativeMemberMutations > 0 || members.ContainsKey((project, User))))
                     {
@@ -3618,12 +3638,12 @@ public sealed partial class InfisicalProjectFamilyTests
                 {
                     ["memberships"] = new JsonArray(members.Where(m => m.Key.Project == project && m.Key.Principal == User)
                     .SelectMany(m => mode == "duplicate-memberships" ?
-                        new[] { UserMembership(project, m.Value, true), UserMembership(project, m.Value, true) } :
-                        new[] { UserMembership(project, m.Value, true) }).ToArray())
+                        new[] { UserMembership(project, m.Value, created: true), UserMembership(project, m.Value, created: true) } :
+                        new[] { UserMembership(project, m.Value, created: true) }).ToArray())
                 });
             if (!identity && path.Length > 5 && path[5] == "details")
                 return members.TryGetValue((project, User), out JsonObject? selected) ?
-                    (200, Wrap("membership", UserMembership(project, selected, false))) : (404, new JsonObject());
+                    (200, Wrap("membership", UserMembership(project, selected, created: false))) : (404, new JsonObject());
             if (method == "POST")
             {
                 JsonArray roles = body["roles"] is JsonArray explicitRoles ? (JsonArray)explicitRoles.DeepClone() :
@@ -3765,15 +3785,15 @@ public sealed partial class InfisicalProjectFamilyTests
                 if (mode == "list-seed-empty") return (503, new JsonObject());
                 ListSeedPresent = true;
                 if (mode == "list-seed-persisted") return (200, new JsonObject());
-                var created = Identity(listSeedId, listSeedName);
+                var created = Identity(id: listSeedId, name: listSeedName);
                 created["authMethods"] = new JsonArray();
                 created["metadata"] = new JsonArray();
                 return (200, Wrap("identity", created));
             }
             if (path.Length == 3)
             {
-                var rows = new JsonArray(MembershipRow(ForeignProjectId, "unrelated-fixture", false));
-                if (ListSeedPresent) rows.Add(MembershipRow(listSeedId!, listSeedName!, false));
+                var rows = new JsonArray(MembershipRow(id: ForeignProjectId, name: "unrelated-fixture", exact: false));
+                if (ListSeedPresent) rows.Add(MembershipRow(listSeedId!, listSeedName!, exact: false));
                 return (200, new JsonObject { ["identities"] = rows, ["totalCount"] = rows.Count });
             }
             if (method is "PATCH" or "DELETE")
@@ -3782,7 +3802,7 @@ public sealed partial class InfisicalProjectFamilyTests
                 if (path[3] == ForeignProjectId) ListSeedForeignUntouched = false;
             }
             if (!ListSeedPresent || path[3] != listSeedId) return (404, new JsonObject());
-            if (method == "GET") return (200, Wrap("identity", MembershipRow(listSeedId!, listSeedName!, true)));
+            if (method == "GET") return (200, Wrap("identity", MembershipRow(listSeedId!, listSeedName!, exact: true)));
             if (method == "DELETE") ListSeedPresent = false;
             var result = Identity(listSeedId!, listSeedName!);
             if (method == "PATCH") result["metadata"] = new JsonArray();
@@ -3845,7 +3865,7 @@ public sealed partial class InfisicalProjectFamilyTests
             if (!groups.TryGetValue(groupId, out JsonObject? found)) return (404, new JsonObject());
             if (method == "GET" && path.Length == 5 && path[4] == "members")
             {
-                var linked = groupPrincipals.TryGetValue(groupId, out string? identity) ?
+                var linked = groupPrincipals.TryGetValue(key: groupId, value: out string? identity) ?
                     new JsonArray(new JsonObject
                     {
                         ["id"] = groupId,
@@ -3991,7 +4011,7 @@ public sealed partial class InfisicalProjectFamilyTests
                     {
                         if (linkId is not null) return (409, new JsonObject());
                         linkId = Guid.NewGuid().ToString();
-                        ownerIdentityLinks.Add(group, linkId);
+                        ownerIdentityLinks.Add(key: group, value: linkId);
                         groupPrincipals[group] = Runtime;
                     }
                     else
@@ -4004,7 +4024,7 @@ public sealed partial class InfisicalProjectFamilyTests
                 }
                 if (path.Length == 5 && path[4] == "members" && method == "GET")
                 {
-                    var linked = ownerIdentityLinks.TryGetValue(group, out string? linkId) ?
+                    var linked = ownerIdentityLinks.TryGetValue(key: group, value: out string? linkId) ?
                         new JsonArray(new JsonObject
                         {
                             ["id"] = linkId,
@@ -4116,15 +4136,15 @@ public sealed partial class InfisicalProjectFamilyTests
             if (path.Length == 5)
             {
                 var query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(q => q.Split('=', 2)).ToDictionary(q => q[0], q => Uri.UnescapeDataString(q[1]));
+                    .Select(q => q.Split('=', 2)).ToDictionary(keySelector: q => q[0], elementSelector: q => Uri.UnescapeDataString(q[1]));
                 IEnumerable<KeyValuePair<string, JsonObject>> rows = organizationGroups;
-                if (query.TryGetValue("search", out string? search))
+                if (query.TryGetValue(key: "search", value: out string? search))
                     rows = rows.Where(g => Text(groups[g.Key], "name").Contains(search, StringComparison.Ordinal));
-                if (mode != "ignore-group-order" && query.TryGetValue("orderBy", out string? column))
+                if (mode != "ignore-group-order" && query.TryGetValue(key: "orderBy", value: out string? column))
                 {
                     string Key(KeyValuePair<string, JsonObject> g) => column == "role" ?
                         g.Value["roles"]![0]!["role"]!.GetValue<string>() : Text(groups[g.Key], column);
-                    rows = query.TryGetValue("orderDirection", out string? order) && order == "desc" ?
+                    rows = query.TryGetValue(key: "orderDirection", value: out string? order) && order == "desc" ?
                         rows.OrderByDescending(Key, StringComparer.Ordinal) : rows.OrderBy(Key, StringComparer.Ordinal);
                 }
                 var values = rows.Select(g => GroupMembership(g.Key, g.Value)).ToArray();

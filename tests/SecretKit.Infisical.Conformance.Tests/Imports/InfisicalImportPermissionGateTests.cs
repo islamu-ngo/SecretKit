@@ -15,7 +15,7 @@ public sealed class InfisicalImportPermissionGateTests
         from boundary in Boundaries
         select (pair.Key, variant, boundary);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var p) ?
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var p) ?
             p.Member : InfisicalProjectFamilies.Bindings[operation].Member);
     internal static ImportPermissionAction Action(string operation, string variant) =>
         Enum.GetValues<ImportPermissionAction>().Single(a => ImportPermissionContract.Variant(operation, a) == variant);
@@ -52,7 +52,14 @@ public sealed class InfisicalImportPermissionGateTests
     {
         await using var fixture = new InfisicalImportPermissionFixture();
         using var env = fixture.Environment((ImportPermissionAction)action);
-        var d = new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", boundary),
+        var d = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[Execute].Member);
         var selected = ManagementClientEffects.Resolve(d, env);
         await Assert.That(selected?.Key.Variant).IsEqualTo(ImportPermissionContract.Variant(operation, (ImportPermissionAction)action));
@@ -82,9 +89,16 @@ public sealed class InfisicalImportPermissionGateTests
         using var env = fixture.Environment(ImportPermissionAction.Edit);
         const string operation = "i.management.RoleChangeOperations.UpdateProjectRole";
         var d = generic ?
-            new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", "independent-effect"),
+            new NativeCaseDefinition(new()
+            {
+                Provider = "Infisical",
+                Operation = Execute,
+                Variant = "factory." + operation,
+                Scope = "local",
+                Case = "independent-effect"
+            },
                 InfisicalGovernanceFamilies.Bindings[Execute].Member) :
-            Definition(operation, ImportPermissionContract.Variant(operation, ImportPermissionAction.Edit), "independent-effect");
+            Definition(operation, variant: ImportPermissionContract.Variant(operation, ImportPermissionAction.Edit), boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         var source = fixture.Source.CreateClient();
         if (generic)

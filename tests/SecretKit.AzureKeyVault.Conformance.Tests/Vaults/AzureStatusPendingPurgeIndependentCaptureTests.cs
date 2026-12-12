@@ -10,7 +10,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPendingPurgeIndependentCaptureSeparatesHistoricalPendingFromTerminalCleanup()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
         Task? start = null, selected = null, cleanup = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusPendingPurgeIndependentStart(f.Window, f.Binding, f.Client,
@@ -44,7 +44,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("denied-authority")]
     public async Task StatusPendingPurgeIndependentCaptureRejectsForeignCasesBeforeNativeDispatch(string boundary)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: boundary, statusPendingPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: boundary, statusPendingPurgeIndependent: true);
         await Assert.That(async () => await f.Start()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
@@ -52,8 +52,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPendingPurgeIndependentCaptureForeignHandleCannotConsumeSelectedSlot()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
-        using var other = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
+        using var other = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
         await f.Start();
         await other.Start();
         Task? leaked = null;
@@ -71,7 +71,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(true)]
     public async Task StatusPendingPurgeIndependentCaptureCannotUseFabricatedStartOrCheckTask(bool fabricateStart)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
         Task? start = null, selected = null;
         await f.Start(retained: t => start = t);
         await f.Source.CheckStatusPendingPurgeIndependentAsync(f.Window, f.Binding.Selector, f.Handle!, default, t => selected = t);
@@ -90,7 +90,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusPendingPurgeIndependentCaptureCleanupFailureIsConsumedWithoutTerminalProof(string fault)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
         Task? start = null, cleanup = null;
         await f.Start(retained: t => start = t);
         await f.Source.CheckStatusPendingPurgeIndependentAsync(f.Window, f.Binding.Selector, f.Handle!, default);
@@ -121,10 +121,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("zero-delay")]
     public async Task StatusPendingPurgeIndependentClockRejectsUnqualifiedEnvelopeBeforeNativeWork(string fault)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect");
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect");
         var bounds = new Capture.StatusPendingPurgeClockBounds(
-            fault == "negative-jump" ? TimeSpan.FromTicks(-1) : TimeSpan.FromSeconds(1),
-            fault == "zero-delay" ? TimeSpan.Zero : TimeSpan.FromSeconds(1));
+            MaxForwardUtcDeviation: fault == "negative-jump" ? TimeSpan.FromTicks(-1) : TimeSpan.FromSeconds(1),
+            MaxAuthorizationDelay: fault == "zero-delay" ? TimeSpan.Zero : TimeSpan.FromSeconds(1));
         DateTimeOffset expiry = fault == "margin" ? DateTimeOffset.UtcNow.AddMinutes(5) : DateTimeOffset.MaxValue;
         await Assert.That(() => f.Source.EnrollStatusPendingPurgeIndependent(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, expiry, bounds, TimeSpan.FromSeconds(20), default))
@@ -135,7 +135,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPendingPurgeIndependentCaptureOriginalCallerRemainsVetoAfterSelectedTaskDrains()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
         using var caller = new CancellationTokenSource();
         Task? start = null, selected = null;
         await f.Start(caller.Token, t => start = t);
@@ -157,7 +157,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPendingPurgeIndependentCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true);
         f.Credential.Block = true;
         using var caller = new CancellationTokenSource();
         Task? sealing = null;
@@ -194,7 +194,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusPendingPurgeIndependentCaptureRejectsSameBytesParserSubstitutionInEveryNativePhase(int stage, string change)
     {
         NotificationUpdateSubstitution? substitution = null;
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true,
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect", statusPendingPurgeIndependent: true,
             decorate: inner => substitution = new(inner, stage, change));
         substitution!.Bytes = System.Text.Encoding.UTF8.GetBytes(f.Backend.StartBody);
         Task? start = null, selected = null, cleanup = null;
@@ -232,7 +232,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(true)]
     public async Task StatusPendingPurgeIndependentProofCannotCrossSelectedContractMembership(bool independent)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending",
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending",
             boundary: independent ? "independent-effect" : "selected-contract",
             statusPendingPurge: !independent, statusPendingPurgeIndependent: independent);
         Task? start = null;

@@ -24,7 +24,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task NotificationWebhookAuthenticationNativePairRoundtrips(bool uriAudience)
     {
         string audience = uriAudience ? "api://" + AuthenticationAudience : AuthenticationAudience;
-        using var wire = new AuthenticationFieldWire(tenant: Tenant, audience: audience);
+        using var wire = new AuthenticationFieldWire(tenant: Tenant, audience);
         using var http = new HttpClient(wire);
         var writer = AuthenticationFieldClient(http);
         var data = new EventGridSubscriptionData
@@ -91,7 +91,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         string returnedTenant = differentTenant ? Assignment : Tenant;
         string returnedAudience = differentTenant ? AuthenticationAudience : "api://different-audience";
-        using var wire = new AuthenticationFieldWire(Tenant, AuthenticationAudience)
+        using var wire = new AuthenticationFieldWire(Tenant, audience: AuthenticationAudience)
         {
             ReadTenant = returnedTenant,
             ReadAudience = returnedAudience
@@ -171,7 +171,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             {
                 Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
             };
-            response.Headers.TryAddWithoutValidation("x-ms-request-id", OperationId);
+            response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: OperationId);
             return response;
         }
     }

@@ -14,7 +14,7 @@ public sealed class InfisicalProxyObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
+        new(new("https://observer.invalid/owned/"), Token: "service-token", Identity: "independent-service", 30);
 
     [Test]
     [Arguments(false)]
@@ -91,16 +91,16 @@ public sealed class InfisicalProxyObserverTests
         var setup = new Source("setup");
         var runtime = new Source("runtime");
         var denied = new Source("denied");
-        using ProxyCredentialFixture fixture = await observer.PrepareAsync("org", "project", "env", "owned",
+        using ProxyCredentialFixture fixture = await observer.PrepareAsync(organizationId: "org", projectId: "project", environment: "env", ownedName: "owned",
             setup, CancellationToken.None);
-        using ProxyBackendFacts allowedFacts = await observer.SendThroughAsync("service", "selected-challenge",
+        using ProxyBackendFacts allowedFacts = await observer.SendThroughAsync(serviceId: "service", challenge: "selected-challenge",
             ProxiedServiceCredentialRole.HeaderRewrite, ProxiedServiceSubstitutionSurface.Header, runtime, CancellationToken.None);
-        using ProxyBackendFacts deniedFacts = await observer.SendThroughAsync("service", "selected-challenge",
+        using ProxyBackendFacts deniedFacts = await observer.SendThroughAsync(serviceId: "service", challenge: "selected-challenge",
             ProxiedServiceCredentialRole.HeaderRewrite, ProxiedServiceSubstitutionSurface.Header, denied, CancellationToken.None);
         await Assert.That(allowedFacts.SubstitutedValue!.Reveal()).IsEqualTo(fixture.ExpectedValue.Reveal());
         await Assert.That(deniedFacts.BackendRequests).IsEqualTo(0);
         await Assert.That(deniedFacts.SubstitutedValue).IsNull();
-        await Assert.That(await observer.RemoveFixtureAsync("project", "owned", setup, CancellationToken.None))
+        await Assert.That(await observer.RemoveFixtureAsync(projectId: "project", ownedName: "owned", setup, CancellationToken.None))
             .IsNull();
         await Assert.That(prepared).IsFalse();
         allowedFacts.Dispose();
@@ -153,8 +153,8 @@ public sealed class InfisicalProxyObserverTests
         await Assert.That(async () =>
         {
             if (mode.StartsWith("cleanup", StringComparison.Ordinal))
-                await observer.RemoveFixtureAsync("project", "owned", source, CancellationToken.None);
-            else using (await observer.SendThroughAsync("service", "selected-challenge",
+                await observer.RemoveFixtureAsync(projectId: "project", ownedName: "owned", source, CancellationToken.None);
+            else using (await observer.SendThroughAsync(serviceId: "service", challenge: "selected-challenge",
                 ProxiedServiceCredentialRole.HeaderRewrite, ProxiedServiceSubstitutionSurface.Header, source, CancellationToken.None)) { }
         }).Throws<NativeCaseFailureException>();
         await Assert.That(() => source.Issued.Single().Reveal()).Throws<ObjectDisposedException>();

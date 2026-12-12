@@ -22,7 +22,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     [Test]
     public async Task ExactInventoryHasOneHundredTenRegisteredMissingInputFailures()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         string[] operations = [InfisicalProofAuthenticationEffects.Operation,
@@ -32,7 +32,14 @@ public sealed class InfisicalAuthenticationFamilyTests
             .Where(o => operations.Contains(o.GetProperty("id").GetString(), StringComparer.Ordinal))
             .SelectMany(o => o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                    new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
+                    new()
+                    {
+                        Provider = "Infisical",
+                        Operation = o.GetProperty("id").GetString()!,
+                        Variant = v.GetString()!,
+                        Scope = "local",
+                        Case = c.GetString()!
+                    },
                     o.GetProperty("member").GetString()!)))).ToArray();
         using NativeEnvironment environment = Environment(new("http://127.0.0.1:1"), new { });
         IReadOnlyList<NativeCaseResult> results = await RunAsync(environment, expected);
@@ -47,7 +54,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     [Arguments("case")]
     public async Task ContractTamperingFailsBeforeNetworkOrInput(string field)
     {
-        NativeCaseDefinition good = Definition("proof", "proof.Jwt", "selected-contract");
+        NativeCaseDefinition good = Definition(family: "proof", variant: "proof.Jwt", @case: "selected-contract");
         NativeCaseDefinition bad = new(good.Key with
         {
             Variant = field == "variant" ? "invented" : good.Key.Variant,
@@ -81,7 +88,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task EveryProofFactoryPreservesVariantAndCannotCertifyLifetime(string variant)
     {
         await using var backend = new Backend("good", variant == "maximumTTL.zero" ? 0 : 1200);
-        NativeCaseDefinition definition = Definition("proof", variant, "independent-effect");
+        NativeCaseDefinition definition = Definition(family: "proof", variant, @case: "independent-effect");
         using NativeEnvironment environment = Environment(backend.Origin, Family("proof", definition, ProofInput(variant)));
         NativeCaseResult result = (await RunAsync(environment, [definition])).Single();
         await Assert.That(result.ReasonCode).IsEqualTo(
@@ -123,7 +130,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task HostTlsRequiresProtectedCertificatePairBeforeOwnership(string caseName)
     {
         await using var backend = new Backend("good");
-        var definition = Definition("proof", "proof.TlsCertificate.host-mtls", caseName);
+        var definition = Definition(family: "proof", variant: "proof.TlsCertificate.host-mtls", @case: caseName);
         // No TLS handshake is attempted: missing accepted/denied packets must
         // fail before even acquiring fixture cleanup authority.
         using var environment = Environment(new UriBuilder(backend.Origin) { Scheme = "https" }.Uri,
@@ -140,7 +147,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task HostTlsPacketsCannotAttachToNonTlsProof(bool deniedPacket)
     {
         await using var backend = new Backend("good");
-        var definition = Definition("proof", "proof.Jwt", "independent-effect");
+        var definition = Definition(family: "proof", variant: "proof.Jwt", @case: "independent-effect");
         var input = JsonSerializer.SerializeToNode(ProofInput("proof.Jwt"))!.AsObject();
         input[deniedPacket ? "deniedProof" : "proof"]!["certificate"] =
             new System.Text.Json.Nodes.JsonObject { ["pkcs12Base64"] = "invalid", ["password"] = "private" };
@@ -180,7 +187,7 @@ public sealed class InfisicalAuthenticationFamilyTests
         };
         string variant = family == "proof" ? "proof.Jwt" :
             family == "revoke" ? "input.token" : "organizationSlug.omitted";
-        NativeCaseDefinition definition = Definition(family, variant, caseName);
+        NativeCaseDefinition definition = Definition(family, variant, @case: caseName);
         object input = family == "proof" ? ProofInput(variant) : family == "revoke" ?
             new { fixture = Fixture() } : UniversalInput();
         using NativeEnvironment environment = Environment(backend.Origin, Family(family, definition, input));
@@ -204,7 +211,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task RevocationRequiresExactlyOneIssuedInventoryRow(bool duplicate)
     {
         await using var backend = new Backend(duplicate ? "duplicate-issued-inventory" : "good");
-        var definition = Definition("revoke", "input.token", "independent-effect");
+        var definition = Definition(family: "revoke", variant: "input.token", @case: "independent-effect");
         using var environment = Environment(backend.Origin,
             Family("revoke", definition, new { fixture = Fixture() }));
 
@@ -223,7 +230,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task CanceledRevocationCannotPassFromAnUnfencedSnapshot()
     {
         await using var backend = new Backend("cancel");
-        var definition = Definition("revoke", "input.token", "cancellation-boundary");
+        var definition = Definition(family: "revoke", variant: "input.token", @case: "cancellation-boundary");
         using var environment = Environment(backend.Origin,
             Family("revoke", definition, new { fixture = Fixture() }));
 
@@ -240,8 +247,9 @@ public sealed class InfisicalAuthenticationFamilyTests
     [Arguments("omitted-slug", true)]
     [Arguments("minimum-slug", true)]
     [Arguments("maximum-slug", true)]
-    [Arguments("blank-slug", true)]
     [Arguments("maximum-client-id", true)]
+    [Arguments("blank-slug", false)]
+    [Arguments("unicode-blank-slug", false)]
     [Arguments("empty-slug", false)]
     [Arguments("overlong-slug", false)]
     [Arguments("control-slug", false)]
@@ -265,15 +273,16 @@ public sealed class InfisicalAuthenticationFamilyTests
             "minimum-slug" => "s",
             "maximum-slug" => new('s', 64),
             "blank-slug" => " ",
+            "unicode-blank-slug" => "\u2003",
             "empty-slug" => "",
             "overlong-slug" => new('s', 65),
             "control-slug" => "slug\u0085",
             _ => "slug"
         };
-        var definition = Definition("universal", slug is null ? "organizationSlug.omitted" :
-            "organizationSlug.value", "denied-authority");
+        var definition = Definition(family: "universal", variant: slug is null ? "organizationSlug.omitted" :
+            "organizationSlug.value", @case: "denied-authority");
         using var environment = Environment(backend.Origin, Family("universal", definition,
-            UniversalInput(clientId, slug)));
+            UniversalInput(clientId, organizationSlug: slug)));
 
         NativeCaseResult result = (await RunAsync(environment, [definition])).Single();
 
@@ -291,7 +300,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task StrictSettingsRejectUnknownFieldsWithoutDispatch()
     {
         await using var backend = new Backend("good");
-        NativeCaseDefinition definition = Definition("universal", "organizationSlug.omitted", "selected-contract");
+        NativeCaseDefinition definition = Definition(family: "universal", variant: "organizationSlug.omitted", @case: "selected-contract");
         using NativeEnvironment environment = Environment(backend.Origin, Family("universal", definition,
             new
             {
@@ -313,8 +322,8 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task UniversalVariantsKeepPeriodicReportsSeparateFromConfiguredCeilings(bool slug)
     {
         await using var backend = new Backend("periodic");
-        NativeCaseDefinition definition = Definition("universal",
-            slug ? "organizationSlug.value" : "organizationSlug.omitted", "independent-effect");
+        NativeCaseDefinition definition = Definition(family: "universal",
+            variant: slug ? "organizationSlug.value" : "organizationSlug.omitted", @case: "independent-effect");
         object input = new
         {
             fixture = Fixture() with
@@ -344,7 +353,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task UnownedOrNonfreshIdentityIsNeverUsedOrDeleted(string mode)
     {
         await using var backend = new Backend(mode);
-        NativeCaseDefinition definition = Definition("universal", "organizationSlug.omitted", "selected-contract");
+        NativeCaseDefinition definition = Definition(family: "universal", variant: "organizationSlug.omitted", @case: "selected-contract");
         using NativeEnvironment environment = Environment(backend.Origin, Family("universal", definition, UniversalInput()));
         NativeCaseResult result = (await RunAsync(environment, [definition])).Single();
         await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
@@ -367,13 +376,13 @@ public sealed class InfisicalAuthenticationFamilyTests
     {
         await using var backend = new Backend("good");
         var source = new ExpirySource(backend);
-        var definition = Definition(family, variant, caseName);
+        var definition = Definition(family, variant, @case: caseName);
         using var environment = LifetimeEnvironment(backend, definition);
         var result = (await RunAsync(environment, [definition], source)).Single();
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(source.Attempt!.Source).IsEqualTo(AuthenticationExpirySource.ControlledFixture);
-        await Assert.That(source.Attempt.Policy).IsEqualTo(new AuthenticationExpiryPolicy(600, 1200, 0, 0));
+        await Assert.That(source.Attempt.Policy).IsEqualTo(new AuthenticationExpiryPolicy(Ttl: 600, MaximumTtl: 1200, Period: 0, MaximumUses: 0));
         await Assert.That(source.Attempt.DeploymentId).IsEqualTo("offline-auth-deployment");
         await Assert.That(source.Attempt.IdentityId).IsEqualTo(Identity);
         await Assert.That(source.Attempt.OrganizationId).IsEqualTo(Organization);
@@ -401,7 +410,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     {
         await using var backend = new Backend("good", maximum, issuedSeconds);
         var source = new ExpirySource(backend);
-        var definition = Definition("proof", variant, "independent-effect");
+        var definition = Definition(family: "proof", variant, @case: "independent-effect");
         var input = JsonSerializer.SerializeToNode(ProofInput(variant), LifetimeJson)!.AsObject();
         input["fixture"] = JsonSerializer.SerializeToNode(Fixture(maximum) with
         { ExpectedExpiresIn = issuedSeconds }, LifetimeJson);
@@ -424,7 +433,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     {
         await using var backend = new Backend("good");
         var source = new ExpirySource(backend, "lost-arm-incomplete-close");
-        var definition = Definition(family, variant, "independent-effect");
+        var definition = Definition(family, variant, @case: "independent-effect");
         using var environment = LifetimeEnvironment(backend, definition);
         var result = (await RunAsync(environment, [definition], source)).Single();
         await Assert.That((source.ArmCalls, source.RecoverCalls, source.ReleaseCalls)).IsEqualTo((1, 1, 0));
@@ -446,7 +455,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     {
         await using var backend = new Backend("good");
         var source = new ExpirySource(backend, fault);
-        var definition = Definition("universal", "organizationSlug.omitted", "independent-effect");
+        var definition = Definition(family: "universal", variant: "organizationSlug.omitted", @case: "independent-effect");
         using var environment = LifetimeEnvironment(backend, definition);
         var result = (await RunAsync(environment, [definition], source)).Single();
         await Assert.That(result.Passed).IsFalse();
@@ -465,7 +474,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     {
         await using var backend = new Backend("good");
         var source = new ExpirySource(backend, fault) { SecondaryFault = "recover-pending" };
-        var definition = Definition("universal", "organizationSlug.omitted", "independent-effect");
+        var definition = Definition(family: "universal", variant: "organizationSlug.omitted", @case: "independent-effect");
         using var environment = LifetimeEnvironment(backend, definition);
         var result = (await RunAsync(environment, [definition], source)).Single();
         await Assert.That(result.Passed).IsFalse();
@@ -510,7 +519,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     {
         await using var backend = new Backend("good");
         var source = new ExpirySource(backend, fault);
-        var definition = Definition("universal", "organizationSlug.omitted", "independent-effect");
+        var definition = Definition(family: "universal", variant: "organizationSlug.omitted", @case: "independent-effect");
         using var environment = LifetimeEnvironment(backend, definition);
         var result = (await RunAsync(environment, [definition], source)).Single();
         // Failure alone is insufficient: the old unavailable handler must be Red.
@@ -568,7 +577,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task IssuedAuthenticationExpiryInvalidProfileFailsBeforeFixtureOwnership(string fault)
     {
         await using var backend = new Backend("good");
-        var definition = Definition("universal", "organizationSlug.omitted", "selected-contract");
+        var definition = Definition(family: "universal", variant: "organizationSlug.omitted", @case: "selected-contract");
         var source = new ExpirySource(backend);
         using var environment = LifetimeEnvironment(backend, definition, profileFault: fault);
         var result = (await RunAsync(environment, [definition], source)).Single();
@@ -590,10 +599,19 @@ public sealed class InfisicalAuthenticationFamilyTests
     {
         await using var backend = new Backend("good");
         var source = new ExpirySource(backend, "lost-arm");
-        var definition = Definition(family, family == "proof" ? "proof.Jwt" : "organizationSlug.omitted", "independent-effect");
-        var scope = new NativeProviderScope(mode == "other-scope" ? "other" : "local", "Infisical",
-            mode == "other-deployment" ? "other" : "offline-auth-deployment", mode == "stale" ? "v0.166.3" : "v0.167.14",
-            "runtime", "observer", "setup", "denied", "administrative");
+        var definition = Definition(family, variant: family == "proof" ? "proof.Jwt" : "organizationSlug.omitted", @case: "independent-effect");
+        var scope = new NativeProviderScope
+        {
+            Label = mode == "other-scope" ? "other" : "local",
+            Provider = "Infisical",
+            Deployment = mode == "other-deployment" ? "other" : "offline-auth-deployment",
+            ApiVersion = mode == "stale" ? "v0.166.3" : "v0.167.14",
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         using var environment = LifetimeEnvironment(backend, definition, sourceProfile: "NativeProvider",
             declaredScopes: mode == "undeclared" ? [] : [scope]);
         var result = (await RunAsync(environment, [definition], source)).Single();
@@ -610,7 +628,7 @@ public sealed class InfisicalAuthenticationFamilyTests
         string family, string variant)
     {
         await using var backend = new Backend("good");
-        var definition = Definition(family, variant, "independent-effect");
+        var definition = Definition(family, variant, @case: "independent-effect");
         using var environment = LifetimeEnvironment(backend, definition, sourceProfile: "NativeProvider");
         var result = (await RunAsync(environment, [definition])).Single();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
@@ -626,7 +644,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     public async Task IssuedAuthenticationExpiryFamilyRootObserverCannotDeclareControlledAuthority(string source)
     {
         await using var backend = new Backend("good");
-        var definition = Definition("universal", "organizationSlug.omitted", "independent-effect");
+        var definition = Definition(family: "universal", variant: "organizationSlug.omitted", @case: "independent-effect");
         var families = JsonSerializer.SerializeToNode(Family("universal", definition, UniversalInput()), LifetimeJson)!;
         var family = families["C08-IR-InfisicalUniversalAuthentication"]!.AsObject();
         family["scopes"]!["local"]!["authLifetime"] = new JsonObject
@@ -663,8 +681,8 @@ public sealed class InfisicalAuthenticationFamilyTests
     {
         await using var backend = new Backend(mode);
         var source = new ExpirySource(backend);
-        var definition = Definition(family, family == "proof" ? "proof.Jwt" : "organizationSlug.omitted",
-            mode == "denied" ? "denied-authority" : mode == "lost" ?
+        var definition = Definition(family, variant: family == "proof" ? "proof.Jwt" : "organizationSlug.omitted",
+            @case: mode == "denied" ? "denied-authority" : mode == "lost" ?
                 "lost-response-no-replay" : "cancellation-boundary");
         using var environment = LifetimeEnvironment(backend, definition);
         var result = (await RunAsync(environment, [definition], source)).Single();
@@ -687,12 +705,12 @@ public sealed class InfisicalAuthenticationFamilyTests
     {
         await using var backend = new Backend("good");
         var source = new ExpirySource(backend);
-        var definition = Definition(method == "universal" ? "universal" : "proof",
-            method == "universal" ? "organizationSlug.omitted" : method == "ldap" ? "proof.Ldap" : "proof.Jwt",
-            "independent-effect");
-        var attempt = new AuthenticationExpiryAttempt(Guid.NewGuid().ToString("N"), "offline-case",
-            definition.Key.Operation, definition.Member, NativeEnvironment.AdmittedRuntimeRelease, "offline-auth-deployment",
-            Organization, Identity, method + "-auth", new(600, 1200, 0, 0), 600, 1200,
+        var definition = Definition(family: method == "universal" ? "universal" : "proof",
+            variant: method == "universal" ? "organizationSlug.omitted" : method == "ldap" ? "proof.Ldap" : "proof.Jwt",
+            @case: "independent-effect");
+        var attempt = new AuthenticationExpiryAttempt(Id: Guid.NewGuid().ToString("N"), CaseIdentity: "offline-case",
+            definition.Key.Operation, definition.Member, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, DeploymentId: "offline-auth-deployment",
+            OrganizationId: Organization, IdentityId: Identity, AuthenticationMethod: method + "-auth", new(Ttl: 600, MaximumTtl: 1200, Period: 0, MaximumUses: 0), ExpectedExpiresIn: 600, ExpectedReportedMaximumTtl: 1200,
             AuthenticationExpirySource.ControlledFixture);
         byte[] key = RandomNumberGenerator.GetBytes(32);
         DispatchEvidence? recordedReceipt = null;
@@ -716,7 +734,7 @@ public sealed class InfisicalAuthenticationFamilyTests
             }
             else
             {
-                using var proof = method == "ldap" ? InfisicalLoginProof.Ldap(Identity, "user", credential) :
+                using var proof = method == "ldap" ? InfisicalLoginProof.Ldap(identityId: Identity, username: "user", credential) :
                     InfisicalLoginProof.Jwt(Identity, credential);
                 var dispatch = proofAuthentication.CreateReceipt();
                 var result = await proofAuthentication.LoginAsync(proof, dispatch);
@@ -733,14 +751,14 @@ public sealed class InfisicalAuthenticationFamilyTests
                 byte[] actual = Convert.FromBase64String(binding.CredentialWitness);
                 try
                 {
-                    await Assert.That(CryptographicOperations.FixedTimeEquals(actual, expected)).IsTrue();
+                    await Assert.That(CryptographicOperations.FixedTimeEquals(left: actual, right: expected)).IsTrue();
                     using var otherCredential = SecretMaterial.FromText("other-issued");
                     byte[] wrong = Witness(key, attempt, otherCredential);
                     byte[] otherDomain = Witness(key, attempt with { Id = "another-attempt" }, issued.Material);
                     try
                     {
-                        await Assert.That(CryptographicOperations.FixedTimeEquals(actual, wrong)).IsFalse();
-                        await Assert.That(CryptographicOperations.FixedTimeEquals(actual, otherDomain)).IsFalse();
+                        await Assert.That(CryptographicOperations.FixedTimeEquals(left: actual, right: wrong)).IsFalse();
+                        await Assert.That(CryptographicOperations.FixedTimeEquals(left: actual, right: otherDomain)).IsFalse();
                     }
                     finally
                     {
@@ -755,10 +773,10 @@ public sealed class InfisicalAuthenticationFamilyTests
                 }
                 using var environment = Environment(backend.Origin, new { });
                 var management = environment.CreateManagementClient();
-                using var list = IdentityAuthenticationOperations.ListTokens(Organization, Identity);
+                using var list = IdentityAuthenticationOperations.ListTokens(organizationId: Organization, identityId: Identity);
                 var authority = environment.CreateManagementAuthority(management, NativeIdentityRole.Observer, Organization);
                 var rows = await management.ExecuteAsync(list, authority,
-                    authority.IssueGrant(list.OperationId, new(Organization, resourceId: Identity)));
+                    authority.IssueGrant(list.OperationId, new(organizationId: Organization, resourceId: Identity)));
                 await Assert.That(rows.IsSuccess).IsTrue();
                 var row = rows.Value.Items.Single(r => r.Id == binding.TokenMetadataId);
                 await Assert.That(row.AuthMethod).IsEqualTo(method + "-auth");
@@ -862,7 +880,7 @@ public sealed class InfisicalAuthenticationFamilyTests
         CancellationToken token)
     {
         var result = await new InfisicalSecretClient(client).ReadAsync(new SecretReference(client.Authority,
-            new InfisicalSecretAddress("project", "dev", "/", key)), token);
+            new InfisicalSecretAddress(projectId: "project", environment: "dev", folder: "/", key)), token);
         if (result.IsSuccess)
         {
             using var value = result.Value;
@@ -895,7 +913,7 @@ public sealed class InfisicalAuthenticationFamilyTests
     }
 
     private static bool IdentityCleanupConfirmed(NativeEnvironment environment, NativeCaseDefinition definition) =>
-        environment.PrerequisiteResults([new("Infisical", definition.Key.Scope, "approved-sandbox-cleanup")]).Single().Confirmed;
+        environment.PrerequisiteResults([new(Provider: "Infisical", definition.Key.Scope, Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed;
 
     private static async Task AssertKeysClosedAsync(ExpirySource source)
     {
@@ -939,9 +957,15 @@ public sealed class InfisicalAuthenticationFamilyTests
             "lost" or "lost-rejected" => "lost-response-no-replay",
             _ => "independent-effect"
         };
-        var definition = new NativeCaseDefinition(new("Infisical", deferred
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = deferred
             ? "i.runtime.InfisicalRuntimeSession.EnsureAuthenticatedAsync" : "i.runtime.InfisicalRuntimeSession.OpenUniversalAsync",
-            variant, "local", caseName), deferred
+            Variant = variant,
+            Scope = "local",
+            Case = caseName
+        }, deferred
             ? "SecretKit.Infisical.InfisicalRuntimeSession.EnsureAuthenticatedAsync(System.Threading.CancellationToken)"
             : "SecretKit.Infisical.InfisicalRuntimeSession.OpenUniversalAsync(SecretKit.Infisical.InfisicalRuntimeOptions,SecretKit.Core.SecretMaterial,SecretKit.Infisical.InfisicalRuntimeOpenAttempt,System.Threading.CancellationToken)");
         var input = new
@@ -985,8 +1009,8 @@ public sealed class InfisicalAuthenticationFamilyTests
     }
 
     private static AuthenticationFixtureInput Fixture(double maximum = 1200) =>
-        new(Organization, Identity, OwnedName, "project", "dev", "/", "ALLOWED", "DENIED",
-            "owned-material", 600, maximum, 0, 600, maximum,
+        new(OrganizationId: Organization, IdentityId: Identity, OwnedName, ProjectId: "project", Environment: "dev", Folder: "/", AllowedKey: "ALLOWED", DeniedKey: "DENIED",
+            ExpectedValue: "owned-material", ExpectedTtl: 600, ExpectedMaximumTtl: maximum, ExpectedPeriod: 0, ExpectedExpiresIn: 600, ExpectedReportedMaximumTtl: maximum,
             AuthenticationApiRevision.AuthV1IdentitiesV1SecretsV4);
 
     private static object UniversalInput(string clientId = "client", string? organizationSlug = null) => new
@@ -1044,12 +1068,19 @@ public sealed class InfisicalAuthenticationFamilyTests
     }
 
     private static NativeCaseDefinition Definition(string family, string variant, string @case) =>
-        new(new("Infisical", family switch
+        new(new()
         {
-            "proof" => InfisicalProofAuthenticationEffects.Operation,
-            "revoke" => InfisicalTokenRevocationEffects.Operation,
-            _ => InfisicalUniversalAuthenticationEffects.Operation
-        }, variant, "local", @case), family switch
+            Provider = "Infisical",
+            Operation = family switch
+            {
+                "proof" => InfisicalProofAuthenticationEffects.Operation,
+                "revoke" => InfisicalTokenRevocationEffects.Operation,
+                _ => InfisicalUniversalAuthenticationEffects.Operation
+            },
+            Variant = variant,
+            Scope = "local",
+            Case = @case
+        }, family switch
         {
             "proof" => InfisicalProofAuthenticationEffects.Member,
             "revoke" => InfisicalTokenRevocationEffects.Member,
@@ -1118,8 +1149,8 @@ public sealed class InfisicalAuthenticationFamilyTests
             cancellationToken.ThrowIfCancellationRequested();
             if (backend.IssuedExpiresAt == default || !token.Use(static material => material.SequenceEqual("issued")))
                 throw new NativeCaseFailureException("observer-unavailable");
-            return ValueTask.FromResult(new SessionLifetimeFacts(backend.SourceClock,
-                mode == "lifetime-mismatch" ? backend.IssuedExpiresAt.AddSeconds(1) : backend.IssuedExpiresAt,
+            return ValueTask.FromResult(new SessionLifetimeFacts(OriginalIssuedAt: backend.SourceClock,
+                ExpiresAt: mode == "lifetime-mismatch" ? backend.IssuedExpiresAt.AddSeconds(1) : backend.IssuedExpiresAt,
                 periodic ? InfisicalTokenLifetime.Periodic : InfisicalTokenLifetime.Finite,
                 TimeSpan.FromSeconds(periodic ? 0 : 1200), periodic ? TimeSpan.FromSeconds(60) : null, null));
         }
@@ -1172,9 +1203,9 @@ public sealed class InfisicalAuthenticationFamilyTests
                 FaultReached = true;
                 throw new NativeCaseFailureException("observer-unavailable");
             }
-            return ValueTask.FromResult(new AuthenticationExpiryArm(attempt, "registration-" + attempt.Id,
-                "independent-response-capture", "offline-provider-clock", "offline-epoch",
-                backend.SourceClock, sequence, "actual-policy-snapshot", true));
+            return ValueTask.FromResult(new AuthenticationExpiryArm(attempt, RegistrationId: "registration-" + attempt.Id,
+                SourceIdentity: "independent-response-capture", ClockAuthority: "offline-provider-clock", ClockEpoch: "offline-epoch",
+                backend.SourceClock, sequence, "actual-policy-snapshot", CaptureArmed: true));
         }
 
         // Called on the provider's serialized successful response, before HTTP
@@ -1236,10 +1267,10 @@ public sealed class InfisicalAuthenticationFamilyTests
                     DeploymentId = "offline-auth-deployment"
                 }
             };
-            var binding = new AuthenticationExpiryFence(observedArm, receipt, "actual-provider-request",
-                TokenId, "actual-issued-handle", capturedWitness, backend.Policy,
-                capturedExpiresIn, capturedMaximum, capturedAt, backend.IssuedExpiresAt,
-                ++sequence, 1, true, true, true);
+            var binding = new AuthenticationExpiryFence(observedArm, receipt, ProviderRequestId: "actual-provider-request",
+                TokenMetadataId: TokenId, CredentialHandle: "actual-issued-handle", CredentialWitness: capturedWitness, backend.Policy,
+                ResponseExpiresIn: capturedExpiresIn, ResponseMaximumTtl: capturedMaximum, IssuedAt: capturedAt, ExpiresAt: backend.IssuedExpiresAt,
+                ++sequence, 1, IssueEventObserved: true, NativeScheduleObserved: true, ExcludesLateCommit: true);
             binding = fault switch
             {
                 "wrong-mac" => binding with { CredentialWitness = Convert.ToBase64String(new byte[32]) },
@@ -1314,10 +1345,10 @@ public sealed class InfisicalAuthenticationFamilyTests
             Windows++;
             var window = new AuthenticationExpiryWindow(
                 binding with { CredentialHandle = "actual-issued-handle" }, phase,
-                "window-" + phase, fault == "duplicate-events" ? "same-event" : "event-" + phase,
-                ++sequence, opened, backend.SourceClock, true, true, expired,
-                !expired || fault != "permission-mutation", !expired || fault != "ip-mutation", !expired || fault != "renewal",
-                !expired || fault != "revocation", !expired || fault != "use-exhaustion");
+                WindowId: "window-" + phase, EventId: fault == "duplicate-events" ? "same-event" : "event-" + phase,
+                ++sequence, OpenedAt: opened, ClosedAt: backend.SourceClock, Authoritative: true, EventObserved: true, NaturalExpiryObserved: expired,
+                PolicyUnchanged: !expired || fault != "permission-mutation", IpPathUnchanged: !expired || fault != "ip-mutation", NoRenewal: !expired || fault != "renewal",
+                NoRevocation: !expired || fault != "revocation", UseLimitNotExhausted: !expired || fault != "use-exhaustion");
             return new(window, sampled);
         }
 
@@ -1332,11 +1363,11 @@ public sealed class InfisicalAuthenticationFamilyTests
             string recoveryId = "recovery-" + recoverSeq;
             var recovery = new AuthenticationExpiryRecovery(
                 attempt, recoveryId, recoverSeq, recoverAt,
-                true, true,
-                fault is not ("lost-arm-incomplete-close" or "cleanup-incomplete-inventory"),
-                true, capturedWitness is not null ? 1 : 0,
-                fault == "cleanup-delivery" || SecondaryFault == "recover-pending" ? 1 : 0,
-                Registered ? 1 : 0);
+                LateCreationFenced: true, MutationSettled: true,
+                InventoryComplete: fault is not ("lost-arm-incomplete-close" or "cleanup-incomplete-inventory"),
+                WindowClosed: true, MatchedIssuances: capturedWitness is not null ? 1 : 0,
+                PendingDeliveries: fault == "cleanup-delivery" || SecondaryFault == "recover-pending" ? 1 : 0,
+                ActiveRegistrations: Registered ? 1 : 0);
             grant = recovery.Releasable
                 ? (recoveryId, AuthenticationExpiryRelease.Fingerprint(recovery))
                 : null;
@@ -1360,8 +1391,8 @@ public sealed class InfisicalAuthenticationFamilyTests
             Registered = fault == "cleanup-registration";
             Closed = true;
             if (fault is "cleanup-key" or "cleanup-registration") FaultReached = true;
-            return ValueTask.FromResult(new AuthenticationExpiryCleanup(attempt, true, true, true, true,
-                fault != "cleanup-key", Registered ? 1 : 0, 0));
+            return ValueTask.FromResult(new AuthenticationExpiryCleanup(attempt, Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true,
+                CorrelationKeyDestroyed: fault != "cleanup-key", RemainingRegistrations: Registered ? 1 : 0, PendingDeliveries: 0));
         }
     }
 
@@ -1401,8 +1432,8 @@ public sealed class InfisicalAuthenticationFamilyTests
         internal BootstrapRequest? Bootstrap { get; init; }
         internal bool AcceptedBootstrap => acceptedBootstrap.Task.IsCompletedSuccessfully;
         internal void ReleaseBootstrap() => releaseBootstrap.TrySetResult();
-        internal AuthenticationExpiryPolicy Policy => new(mode == "periodic" ? 10 : 600,
-            mode == "periodic" ? 20 : maximum, mode == "periodic" ? 60 : 0, 0);
+        internal AuthenticationExpiryPolicy Policy => new(Ttl: mode == "periodic" ? 10 : 600,
+            MaximumTtl: mode == "periodic" ? 20 : maximum, Period: mode == "periodic" ? 60 : 0, MaximumUses: 0);
         internal Action<ReadOnlyMemory<byte>>? Capture { get; set; }
         internal string? ExpiryFault { get; set; }
 
@@ -1455,7 +1486,7 @@ public sealed class InfisicalAuthenticationFamilyTests
                     byte[] body = new byte[length];
                     await stream.ReadExactlyAsync(body, shutdown.Token);
                     using JsonDocument json = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
-                    (int Status, object Body) response = Handle(first[0], path, role, json.RootElement);
+                    (int Status, object Body) response = Handle(verb: first[0], path, role, json.RootElement);
                     byte[] payload = JsonSerializer.SerializeToUtf8Bytes(response.Body);
                     byte[] headers = Encoding.ASCII.GetBytes($"HTTP/1.1 {response.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n");
                     try
@@ -1565,10 +1596,10 @@ public sealed class InfisicalAuthenticationFamilyTests
                     if (path != "/api/v1/auth/universal-auth/login" || verb != "POST" ||
                         body.ValueKind != JsonValueKind.Object ||
                         body.EnumerateObject().Count() != (expected.Slug is null ? 2 : 3) ||
-                        !Matches("clientId", "client") ||
-                        !Matches("clientSecret", expected.Denied ? "denied-proof" : "allowed") ||
+                        !Matches(name: "clientId", value: "client") ||
+                        !Matches(name: "clientSecret", value: expected.Denied ? "denied-proof" : "allowed") ||
                         (expected.Slug is null ? body.TryGetProperty("organizationSlug", out _) :
-                            !Matches("organizationSlug", expected.Slug))) return (400, new { });
+                            !Matches(name: "organizationSlug", value: expected.Slug))) return (400, new { });
                     Proof = body.Clone();
                     if (expected.Denied) return (403, new { });
                 }

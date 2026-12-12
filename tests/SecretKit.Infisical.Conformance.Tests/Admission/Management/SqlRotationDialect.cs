@@ -15,7 +15,7 @@ internal sealed class SqlRotationDialect
     internal required Func<string, InfisicalRotationAddress, ManagementRequest<SqlSecretRotationSummary>> Get { get; init; }
     internal required Func<string, string, string, string, string, ManagementRequest<SqlSecretRotationSummary>> GetByName { get; init; }
     internal required Func<string, InfisicalRotationAddress, SqlSecretRotationUpdate, ManagementRequest<SqlSecretRotationSummary>> Update { get; init; }
-    internal required Func<string, InfisicalRotationAddress, bool?, bool?, ManagementRequest<SqlSecretRotationSummary>> Delete { get; init; }
+    internal required Func<string, InfisicalRotationAddress, SqlRotationDeletion, ManagementRequest<SqlSecretRotationSummary>> Delete { get; init; }
     internal required Func<string, InfisicalRotationAddress, SqlSecretRotationMove, ManagementRequest<SqlSecretRotationSummary>> Move { get; init; }
     internal required Func<string, string, ManagementRequest<SqlSecretRotationList>> List { get; init; }
     internal required Func<string, string, ManagementRequest<SqlSecretRotationList>> ListSubset { get; init; }

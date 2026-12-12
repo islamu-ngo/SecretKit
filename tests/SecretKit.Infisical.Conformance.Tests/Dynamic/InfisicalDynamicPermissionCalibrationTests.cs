@@ -42,14 +42,14 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
             if (operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal))
             {
                 var configuration = new ProjectTemplateConfiguration(
-                    [new(issued.PolicySlug, issued.PolicySlug, [new(ProjectRoleSubject.DynamicSecrets, sdkAction,
+                    [new(name: issued.PolicySlug, slug: issued.PolicySlug, [new(ProjectRoleSubject.DynamicSecrets, sdkAction,
                         conditions: [new(RoleConditionField.Environment, ProjectTemplateStringClause.Literal("witness")),
                             new(RoleConditionField.SecretPath, ProjectTemplateStringClause.Literal("/"))])])],
-                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Witness", "witness", 1)]),
+                    ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Witness", slug: "witness", 1)]),
                     identities: ProjectTemplateCollection<ProjectTemplateIdentity>.FromValues([new(root.Authorities.Runtime, [issued.PolicySlug])]));
                 original = await Original(() => create ?
-                    ProjectTemplateOperations.CreateProjectTemplate(root.Organization, issued.PolicySlug, configuration: configuration) :
-                    ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.TemplateId, configuration: configuration));
+                    ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: issued.PolicySlug, configuration: configuration) :
+                    ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, issued.TemplateId, configuration: configuration));
             }
             else
             {
@@ -58,15 +58,15 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                         new(RoleConditionField.SecretPath, RoleStringClause.Literal("/"))])];
                 if (operation.Contains(".RoleChangeOperations.", StringComparison.Ordinal))
                 {
-                    var change = new ProjectRoleChange(issued.PolicySlug, issued.PolicySlug, permissions: permissions);
+                    var change = new ProjectRoleChange(name: issued.PolicySlug, slug: issued.PolicySlug, permissions: permissions);
                     original = await Original(() => create ?
-                        RoleChangeOperations.CreateProjectRole(root.Organization, issued.Project, change) :
-                        RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Project, issued.PolicyId, change));
+                        RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: issued.Project, change) :
+                        RoleChangeOperations.UpdateProjectRole(organizationId: root.Organization, projectId: issued.Project, roleId: issued.PolicyId, change));
                 }
                 else
                 {
-                    var selection = new LegacyPrivilegeSelection(root.Organization, issued.Project, issued.Slug,
-                        root.Authorities.Runtime, issued.Membership);
+                    var selection = new LegacyPrivilegeSelection(organizationId: root.Organization, projectId: issued.Project, projectSlug: issued.Slug,
+                        identityId: root.Authorities.Runtime, membershipId: issued.Membership);
                     var change = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), issued.PolicySlug);
                     original = await Original(() => create ?
                         IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, change) :
@@ -79,26 +79,30 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
             if (applied && operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal))
             {
                 var client = env.CreateManagementClient();
-                using var request = MembershipOperations.UpdateProjectIdentityRoles(root.Organization, issued.Project,
-                    root.Authorities.Runtime, [new(issued.PolicySlug)]);
-                var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization, issued.Project);
+                using var request = MembershipOperations.UpdateProjectIdentityRoles(organizationId: root.Organization, projectId: issued.Project,
+                    identityId: root.Authorities.Runtime, [new(issued.PolicySlug)]);
+                var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, organizationId: root.Organization, projectId: issued.Project);
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess).IsTrue();
-                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, Cancelled: false, request.Target.SecondaryId ?? ""));
             }
             if (applied && operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal))
             {
                 var client = env.CreateManagementClient();
-                using var request = ProjectOperations.CreateProject(root.Organization, issued.CopySlug, issued.CopySlug,
-                    template: issued.PolicySlug, createDefaultEnvironments: false);
+                using var request = ProjectOperations.CreateProject(organizationId: root.Organization,
+                    new ProjectCreation(name: issued.CopySlug, slug: issued.CopySlug)
+                    {
+                        Template = issued.PolicySlug,
+                        CreateDefaultEnvironments = false
+                    });
                 var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization);
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess && result.Value.Id == issued.CopyProject).IsTrue();
-                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, Cancelled: false, request.Target.SecondaryId ?? ""));
             }
             await Witness(true);
 
@@ -110,7 +114,7 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                 var role = boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
                 var barrier = boundary == "cancellation-boundary" ? new ProjectTokenBarrier(env.Tokens(role)) : null;
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), root.Organization,
+                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(role), organizationId: root.Organization,
                     request.Target.ProjectId);
                 using var loss = boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancellation) : null;
                 using var scope = loss?.Enter();
@@ -143,9 +147,9 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                     var role = row.Principal == root.Authorities.Runtime ? NativeIdentityRole.Runtime :
                         row.Principal == root.Authorities.Denied ? NativeIdentityRole.Denied : NativeIdentityRole.Observer;
                     bool bootstrap = row.Action is DynamicPermissionAction.Edit or DynamicPermissionAction.Delete or DynamicPermissionAction.Lease;
-                    using var tokens = new DynamicPermissionTokens(bootstrap ? env.Tokens(NativeIdentityRole.Setup) : null, env.Tokens(role));
+                    using var tokens = new DynamicPermissionTokens(setup: bootstrap ? env.Tokens(NativeIdentityRole.Setup) : null, measured: env.Tokens(role));
                     await using var clientConnection = new InfisicalConnection(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-                    await using var client = new InfisicalDynamicClient(clientConnection, new(row.Slug, row.Environment, row.Path, row.Folder));
+                    await using var client = new InfisicalDynamicClient(clientConnection, new(projectSlug: row.Slug, environmentSlug: row.Environment, row.Path, row.Folder));
                     var target = client.Definition(row.Name);
                     InfisicalDynamicDefinition? definition = null;
                     if (bootstrap)
@@ -164,11 +168,11 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                         case DynamicPermissionAction.Create:
                             var sql = trial.Issued.Sql;
                             using (var profile = new NativeSqlDefinitionProfile(sql.Engine, sql.Host, sql.Port, sql.Username,
-                                sql.Password, sql.Database, sql.Creation, sql.Revocation))
+                                sql.Password, sql.Database, creationStatement: sql.Creation, revocationStatement: sql.Revocation))
                             {
                                 receipt = new(target, InfisicalDynamicOperation.CreateDefinition);
-                                status = (await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(300)),
-                                    new(TimeSpan.FromSeconds(600)), receipt, cancellationToken: timeout.Token)).Error?.Category;
+                                status = (await client.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromSeconds(300)),
+                                    maximumTtl: new(TimeSpan.FromSeconds(600)), receipt, cancellationToken: timeout.Token)).Error?.Category;
                             }
                             break;
                         case DynamicPermissionAction.Edit:
@@ -195,7 +199,7 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                             }
                             break;
                     }
-                    attempts.Add(new(row, tokens.MeasuredHash, tokens.SetupHash, status, receipt?.Evidence, leaseId, hash));
+                    attempts.Add(new(row, TokenHash: tokens.MeasuredHash, tokens.SetupHash, status, receipt?.Evidence, leaseId, hash));
                 }
                 await trial.ObserveAsync(after, attempts.ToArray(), timeout.Token);
             }

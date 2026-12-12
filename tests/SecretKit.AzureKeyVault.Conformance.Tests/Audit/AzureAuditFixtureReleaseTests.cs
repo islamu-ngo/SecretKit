@@ -36,16 +36,23 @@ public sealed class AzureAuditFixtureReleaseTests
                 {
                     ["AuditDiagnostics"] = new AuditDiagnosticsEffects.Input(
                         new(new("https://fixture.invalid/"), "private-capability", TimeSpan.FromSeconds(5)),
-                        Monitoring("monitor"), Monitoring("denied-monitor"),
-                        Guid.Parse("11111111-1111-1111-1111-111111111111"), "audit-group", "eastus",
-                        Guid.NewGuid(), Guid.NewGuid(), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), 10,
+                        Monitoring: Monitoring("monitor"), DeniedMonitoring: Monitoring("denied-monitor"),
+                        Guid.Parse("11111111-1111-1111-1111-111111111111"), ResourceGroup: "audit-group", Location: "eastus",
+                        TenantId: Guid.NewGuid(), WorkspaceId: Guid.NewGuid(), QueryTimeout: TimeSpan.FromSeconds(5), BatchTimeout: TimeSpan.FromSeconds(5), 10,
                         "controlled-trigger-value")
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var env = OwnedAzureEnvironment.Create(settings.RootElement);
             var member = AuditDiagnosticsEffects.Members[0];
             var definition = new NativeCaseDefinition(
-                new("AzureKeyVault", member.Operation, "query.resource", "controlled", "selected-contract"), member.Member);
+                new()
+                {
+                    Provider = "AzureKeyVault",
+                    Operation = member.Operation,
+                    Variant = "query.resource",
+                    Scope = "controlled",
+                    Case = "selected-contract"
+                }, member.Member);
             var registry = new NativeCaseRegistry();
             AuditDiagnosticsEffects.Register(registry, env, [definition], endpoint =>
                 new(endpoint, new Backend(async (request, token) =>
@@ -54,11 +61,11 @@ public sealed class AzureAuditFixtureReleaseTests
                     if (request.RequestUri!.AbsolutePath == "/audit/prepare")
                     {
                         original = body.RootElement.GetProperty("selection").Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
-                        journal.Prepare("owner", original, [new(owned, false)]);
+                        journal.Prepare("owner", original, [new(owned, Borrowed: false)]);
                         if (fault == "lost") throw new HttpRequestException("controlled-response-loss");
                         if (fault == "malformed") return Json(new { });
                         return Json(new AuditDiagnosticsEffects.Lease(new(
-                            Guid.NewGuid(), Guid.NewGuid(), "source", "https://management.azure.com", "2026-02-01",
+                            Nonce: Guid.NewGuid(), LeaseId: Guid.NewGuid(), ObserverIdentity: "source", Origin: "https://management.azure.com", ApiRevision: "2026-02-01",
                             DateTimeOffset.UtcNow, [owned]), [], "untrusted-trigger"));
                     }
                     await Assert.That(request.RequestUri!.AbsolutePath).IsEqualTo("/audit/release");
@@ -67,8 +74,8 @@ public sealed class AzureAuditFixtureReleaseTests
                     journal.Close("owner", selector);
                     if (absent) journal.RecordAbsence("owner", selector, owned);
                     releaseCalled = true;
-                    return Json(new RoleFixtureRelease.Measurement(selector, true, 0,
-                        [owned], [], absent ? [owned] : [], absent ? [] : [owned]));
+                    return Json(new RoleFixtureRelease.Measurement(selector, Closing: true, 0,
+                        OwnedResourceIds: [owned], BorrowedResourceIds: [], AbsentResourceIds: absent ? [owned] : [], RemainingResourceIds: absent ? [] : [owned]));
                 })));
             var results = await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None);
             await Assert.That(results.Single().Passed).IsFalse();
@@ -80,7 +87,7 @@ public sealed class AzureAuditFixtureReleaseTests
 
     private static object Credential(string role) => new { token = role, expiresAt = "2099-01-01T00:00:00Z" };
     private static AudienceToken Monitoring(string role) =>
-        new(role, new(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), AuditDiagnosticsEffects.PublicMonitoringScope);
+        new(role, new(year: 2099, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero), AuditDiagnosticsEffects.PublicMonitoringScope);
     private static HttpResponseMessage Json<T>(T value) => new(HttpStatusCode.OK)
     {
         Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(value, ManagementAdmission.Json))

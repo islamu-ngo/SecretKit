@@ -84,7 +84,7 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
         ["observerIdentityId"] = "00000000-0000-0000-0000-000000000003",
         ["runtimeIdentityId"] = "00000000-0000-0000-0000-000000000004",
         ["proxyPatchWitness"] = JsonSerializer.SerializeToNode(new ProxyPatchWitnessInput(
-            "controlled-proxy", "controlled-fixture", Guid.NewGuid().ToString("N"), 15),
+            DeploymentId: "controlled-proxy", SourceProfile: "controlled-fixture", RootNonce: Guid.NewGuid().ToString("N"), 15),
             InfisicalProxyPatchEffectTests.Options)
     };
 
@@ -113,12 +113,26 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
         {
             string key = ownedName + "-static", dynamic = ownedName + "-dynamic";
             string value = "private-" + Guid.NewGuid().ToString("N");
-            references.Add(key, new(value, false, true, true, "password"));
-            references.Add(dynamic, new(value, true, true, true, "password"));
+            references.Add(key, new()
+            {
+                Value = value,
+                Dynamic = false,
+                Allowed = true,
+                Brokerable = true,
+                Field = "password"
+            });
+            references.Add(dynamic, new()
+            {
+                Value = value,
+                Dynamic = true,
+                Allowed = true,
+                Brokerable = true,
+                Field = "password"
+            });
             ownedReferences.Add(ownedName, [key, dynamic]);
             SecretMaterial material = SecretMaterial.FromText(value);
             copies.Add(material);
-            return new(key, dynamic, "password", ownedName.EndsWith("-selected", StringComparison.Ordinal) ?
+            return new(secretKey: key, dynamicSecretName: dynamic, dynamicSecretField: "password", hostPattern: ownedName.EndsWith("-selected", StringComparison.Ordinal) ?
                 "selected.invalid" : "baseline.invalid", material);
         }
     }
@@ -164,12 +178,23 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
             string actualSurface = row?["substitutionSurfaces"]?[0]?.GetValue<string>() ?? "header";
             SecretMaterial? material = actual is null ? null : SecretMaterial.FromText(actual);
             if (material is not null) copies.Add(material);
-            Deliveries.Add(new(Tick(), serviceId, challenge, selected, count, actual, actualRole, actualSurface,
-                requestedRole, requestedSurface));
+            Deliveries.Add(new()
+            {
+                Sequence = Tick(),
+                ServiceId = serviceId,
+                Challenge = challenge,
+                Actor = selected,
+                Requests = count,
+                Value = actual,
+                Role = actualRole,
+                Surface = actualSurface,
+                RequestedRole = requestedRole,
+                RequestedSurface = requestedSurface
+            });
             return new(serviceId, challenge, status, count, material,
                 actualRole == "header-rewrite" ? ProxiedServiceCredentialRole.HeaderRewrite :
                     ProxiedServiceCredentialRole.CredentialSubstitution,
-                Enum.Parse<ProxiedServiceSubstitutionSurface>(actualSurface, true), Text(row, "headerName"));
+                Enum.Parse<ProxiedServiceSubstitutionSurface>(actualSurface, ignoreCase: true), Text(row, "headerName"));
         }
     }
 
@@ -201,9 +226,18 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
                     (!reference.Dynamic || reference.Brokerable && reference.Entitled &&
                         (Text(row, "dynamicSecretField") is null || Text(row, "dynamicSecretField") == reference.Field));
                 if (Mode == "new-refs-not-validated" && action == "Edit") continue;
-                Validations.Add(new(Tick(), serviceId, key, actor, action,
-                    key is null ? "None" : reference?.Dynamic == true ? "Lease" : "ReadValue", accepted,
-                    reference?.Brokerable ?? false, reference?.Entitled ?? false));
+                Validations.Add(new()
+                {
+                    Sequence = Tick(),
+                    ServiceId = serviceId,
+                    Reference = key,
+                    Actor = actor,
+                    Action = action,
+                    Privilege = key is null ? "None" : reference?.Dynamic == true ? "Lease" : "ReadValue",
+                    Accepted = accepted,
+                    Brokerable = reference?.Brokerable ?? false,
+                    Entitled = reference?.Entitled ?? false
+                });
                 valid &= accepted;
             }
         }
@@ -221,23 +255,36 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
             if (actor == "denied-token") return (403, new());
             id = Guid.NewGuid().ToString();
             var rows = Rows(body["credentials"]!.AsArray(), id);
-            if (!Validate(rows, id, actor, "Create")) return (403, new());
+            if (!Validate(rows, serviceId: id, actor, action: "Create")) return (403, new());
             services.Add(id, new()
             {
                 ["id"] = id,
                 ["folderId"] = Guid.NewGuid().ToString(),
                 ["name"] = body["name"]!.DeepClone(),
                 ["hostPattern"] = body["hostPattern"]!.DeepClone(),
-                ["isEnabled"] = body["isEnabled"]?.DeepClone() ?? JsonValue.Create(true),
+                ["isEnabled"] = body["isEnabled"]?.DeepClone() ?? JsonValue.Create(value: true),
                 ["createdAt"] = Date,
                 ["updatedAt"] = Date,
                 ["canProxy"] = true,
                 ["credentials"] = rows
             });
             string createEvent = Guid.NewGuid().ToString("N");
-            Commits.Add(new(Tick(), createEvent, id));
-            Patches.Add(new(Tick(), createEvent, id, actor, new(),
-                services[id].DeepClone().AsObject(), true, true, true, true, true, 1));
+            Commits.Add(new(Tick(), RequestEventId: createEvent, ServiceId: id));
+            Patches.Add(new()
+            {
+                Sequence = Tick(),
+                EventId = createEvent,
+                ServiceId = id,
+                Actor = actor,
+                Before = new(),
+                Candidate = services[id].DeepClone().AsObject(),
+                SuppliedArray = true,
+                Applied = true,
+                Validated = true,
+                Settled = true,
+                NoReplay = true,
+                Requests = 1
+            });
             return (200, ServiceReply(services[id]));
         }
         if (method == "PATCH")
@@ -258,23 +305,35 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
                 candidate["credentials"] = rows;
             }
             bool authority = actor != "denied-token";
-            bool validated = Validate(candidate["credentials"]!.AsArray(), id, actor, "Edit");
+            bool validated = Validate(candidate["credentials"]!.AsArray(), serviceId: id, actor, action: "Edit");
             bool applied = authority && validated && Mode != "noncommitted";
             string eventId = Guid.NewGuid().ToString("N");
             if (applied)
             {
                 services[id] = candidate;
-                Commits.Add(new(Tick(), eventId, id));
+                Commits.Add(new(Tick(), RequestEventId: eventId, ServiceId: id));
                 if (Mode == "replay")
                 {
                     services[id] = candidate.DeepClone().AsObject();
-                    Commits.Add(new(Tick(), eventId, id));
+                    Commits.Add(new(Tick(), RequestEventId: eventId, ServiceId: id));
                 }
             }
             if (Mode == "late") pendingActions.Add(eventId);
-            Patches.Add(new(Tick(), eventId, id, actor, before,
-                candidate.DeepClone().AsObject(), body.ContainsKey("credentials"), applied, validated,
-                !pendingActions.Contains(eventId), Commits.Count(c => c.RequestEventId == eventId) <= 1, 1));
+            Patches.Add(new()
+            {
+                Sequence = Tick(),
+                EventId = eventId,
+                ServiceId = id,
+                Actor = actor,
+                Before = before,
+                Candidate = candidate.DeepClone().AsObject(),
+                SuppliedArray = body.ContainsKey("credentials"),
+                Applied = applied,
+                Validated = validated,
+                Settled = !pendingActions.Contains(eventId),
+                NoReplay = Commits.Count(c => c.RequestEventId == eventId) <= 1,
+                Requests = 1
+            });
             return (!authority || !validated ? 403 : 200, ServiceReply(candidate));
         }
         if (actor == "denied-token") return (403, new());
@@ -404,7 +463,7 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
     private static JsonObject ServiceReply(JsonObject service) => new() { ["service"] = service.DeepClone() };
     internal static string? Text(JsonObject? body, string key) => body?[key]?.GetValue<string>();
     private static Dictionary<string, string> Query(Uri uri) => uri.Query.TrimStart('?').Split('&')
-        .Select(q => q.Split('=', 2)).ToDictionary(q => Uri.UnescapeDataString(q[0]), q => Uri.UnescapeDataString(q[1]));
+        .Select(q => q.Split('=', 2)).ToDictionary(keySelector: q => Uri.UnescapeDataString(q[0]), elementSelector: q => Uri.UnescapeDataString(q[1]));
 
     private async Task AcceptAsync()
     {
@@ -437,15 +496,15 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
                 if (first[0] is not ("GET" or "HEAD" or "OPTIONS"))
                     lock (Gate) IngressWrites.Add((first[0], uri.AbsolutePath));
                 var headers = lines.Skip(1).Select(line => line.Split(':', 2))
-                    .ToDictionary(parts => parts[0], parts => parts[1].Trim(), StringComparer.OrdinalIgnoreCase);
-                int length = headers.TryGetValue("Content-Length", out var size) ? int.Parse(size, CultureInfo.InvariantCulture) : 0;
+                    .ToDictionary(keySelector: parts => parts[0], elementSelector: parts => parts[1].Trim(), StringComparer.OrdinalIgnoreCase);
+                int length = headers.TryGetValue(key: "Content-Length", value: out var size) ? int.Parse(size, CultureInfo.InvariantCulture) : 0;
                 byte[] bytes = new byte[length];
                 await stream.ReadExactlyAsync(bytes, stop.Token);
                 var body = length == 0 ? new JsonObject() : JsonNode.Parse(bytes)!.AsObject();
                 Array.Clear(bytes);
                 (int Status, JsonObject Body) reply;
                 lock (Gate) reply = Respond(first[0], uri,
-                    headers["Authorization"].Replace("Bearer ", "", StringComparison.Ordinal), body);
+                    headers["Authorization"].Replace(oldValue: "Bearer ", newValue: "", StringComparison.Ordinal), body);
                 byte[] response = Encoding.UTF8.GetBytes(reply.Body.ToJsonString());
                 byte[] responseHeader = Encoding.ASCII.GetBytes($"HTTP/1.1 {reply.Status} Response\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n");
                 await stream.WriteAsync(responseHeader, stop.Token);
@@ -465,14 +524,54 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
         stop.Dispose();
     }
 
-    internal sealed record PatchEvent(long Sequence, string EventId, string ServiceId, string Actor,
-        JsonObject Before, JsonObject Candidate, bool SuppliedArray, bool Applied, bool Validated,
-        bool Settled, bool NoReplay, int Requests);
+    internal sealed record PatchEvent
+    {
+        public required long Sequence { get; init; }
+        public required string EventId { get; init; }
+        public required string ServiceId { get; init; }
+        public required string Actor { get; init; }
+        public required JsonObject Before { get; init; }
+        public required JsonObject Candidate { get; init; }
+        public required bool SuppliedArray { get; init; }
+        public required bool Applied { get; init; }
+        public required bool Validated { get; init; }
+        public required bool Settled { get; init; }
+        public required bool NoReplay { get; init; }
+        public required int Requests { get; init; }
+    }
     internal sealed record CommitEvent(long Sequence, string RequestEventId, string ServiceId);
-    internal sealed record ReferenceEvent(long Sequence, string ServiceId, string? Reference, string Actor,
-        string Action, string Privilege, bool Accepted, bool Brokerable, bool Entitled);
-    internal sealed record DeliveryEvent(long Sequence, string ServiceId, string Challenge, string Actor,
-        int Requests, string? Value, string Role, string Surface, string RequestedRole, string RequestedSurface);
-    private sealed record Reference(string Value, bool Dynamic, bool Allowed, bool Brokerable, string Field,
-        bool Entitled = true);
+    internal sealed record ReferenceEvent
+    {
+        public required long Sequence { get; init; }
+        public required string ServiceId { get; init; }
+        public required string? Reference { get; init; }
+        public required string Actor { get; init; }
+        public required string Action { get; init; }
+        public required string Privilege { get; init; }
+        public required bool Accepted { get; init; }
+        public required bool Brokerable { get; init; }
+        public required bool Entitled { get; init; }
+    }
+    internal sealed record DeliveryEvent
+    {
+        public required long Sequence { get; init; }
+        public required string ServiceId { get; init; }
+        public required string Challenge { get; init; }
+        public required string Actor { get; init; }
+        public required int Requests { get; init; }
+        public required string? Value { get; init; }
+        public required string Role { get; init; }
+        public required string Surface { get; init; }
+        public required string RequestedRole { get; init; }
+        public required string RequestedSurface { get; init; }
+    }
+    private sealed record Reference
+    {
+        public required string Value { get; init; }
+        public required bool Dynamic { get; init; }
+        public required bool Allowed { get; init; }
+        public required bool Brokerable { get; init; }
+        public required string Field { get; init; }
+        public bool Entitled { get; init; } = true;
+    }
 }

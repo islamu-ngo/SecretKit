@@ -9,8 +9,8 @@ public sealed class InfisicalSettingsPermissionSourceTests
     public async Task MissingSdkFieldsAreCoveredByCompleteIndependentConfiguration()
     {
         await using var provider = new InfisicalSettingsPermissionFixture("omitted-sdk-fields");
-        var result = await InfisicalSettingsPermissionEffectTests.RunAsync(provider, SettingsPermissionContract.SupportedOperations[0],
-            "permission.Settings.edit", "independent-effect");
+        var result = await InfisicalSettingsPermissionEffectTests.RunAsync(provider, operation: SettingsPermissionContract.SupportedOperations[0],
+            variant: "permission.Settings.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         var changed = provider.ClosedPacket!.Values<SettingsPermissionChange>(SettingsPermissionJournal.Storage, "change")
             .Single(c => c.DecisionHash.Length > 0 && c.Commit.Length > 0);
@@ -27,10 +27,10 @@ public sealed class InfisicalSettingsPermissionSourceTests
         using var cap = SecretMaterial.FromText("settings-capability"); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         SettingsPermissionTrial? retained = null;
         var trial = await SettingsPermissionTrial.OpenAsync(source, root, cap, t => retained = t, deadline.Token);
-        await SettingsPermissionEffects.WitnessAsync(env, trial, false, deadline.Token);
+        await SettingsPermissionEffects.WitnessAsync(env, trial, after: false, deadline.Token);
         await trial.ArmAsync(deadline.Token);
         await trial.SettleAsync(await SettingsPermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token), deadline.Token);
-        await trial.BeginAsync(true, deadline.Token);
+        await trial.BeginAsync(after: true, deadline.Token);
         Task entered = provider.StorageEntered.Task, closing = provider.CloseEntered.Task;
         var patch = SettingsPermissionEffects.PatchAsync(env, root, trial.Issued, trial.Rows(true)[0], deadline.Token).AsTask();
         Task? cleanup = null;
@@ -60,7 +60,7 @@ public sealed class InfisicalSettingsPermissionSourceTests
     public async Task RoleAndTemplateAssignmentsHaveCanonicalCreationAndRetirementBindings(string operation)
     {
         await using var provider = new InfisicalSettingsPermissionFixture();
-        var result = await InfisicalSettingsPermissionEffectTests.RunAsync(provider, operation, "permission.Settings.edit", "independent-effect");
+        var result = await InfisicalSettingsPermissionEffectTests.RunAsync(provider, operation, variant: "permission.Settings.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         var packet = provider.ClosedPacket!;
         var assignments = packet.Values<SettingsPermissionBinding>(SettingsPermissionJournal.Storage, "bind").Where(b => b.Kind == "role-assignment").ToArray();
@@ -80,7 +80,7 @@ public sealed class InfisicalSettingsPermissionSourceTests
         using var cap = SecretMaterial.FromText("settings-capability"); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         SettingsPermissionTrial? retained = null;
         var trial = await SettingsPermissionTrial.OpenAsync(source, root, cap, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
+        await trial.BeginAsync(after: false, deadline.Token);
         Task entered = provider.DispatchEntered.Task;
         var read = SettingsPermissionEffects.PatchAsync(env, root, trial.Issued, trial.Rows(false)[0], deadline.Token).AsTask();
         try
@@ -157,7 +157,7 @@ public sealed class InfisicalSettingsPermissionSourceTests
         using var cap = SecretMaterial.FromText("settings-capability"); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         SettingsPermissionTrial? retained = null;
         var trial = await SettingsPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
+        await trial.BeginAsync(after: false, deadline.Token);
         Task entered = provider.DispatchEntered.Task, closing = provider.CloseEntered.Task;
         var read = SettingsPermissionEffects.PatchAsync(env, root, trial.Issued, trial.Rows(false)[0], deadline.Token).AsTask();
         Task? cleanup = null;
@@ -226,7 +226,7 @@ public sealed class InfisicalSettingsPermissionSourceTests
     public async Task PatchWitnessUsesPooledTransportAndFreshOneUseTokens()
     {
         await using var provider = new InfisicalSettingsPermissionFixture();
-        var result = await InfisicalSettingsPermissionEffectTests.RunAsync(provider, SettingsPermissionContract.Operations[0], "permission.Settings.edit", "independent-effect");
+        var result = await InfisicalSettingsPermissionEffectTests.RunAsync(provider, operation: SettingsPermissionContract.Operations[0], variant: "permission.Settings.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(provider.ConnectionCount <= 2).IsTrue(); // Ten patches, eight observer reads and the original mutation.
         await InfisicalSettingsPermissionEffectTests.Clean(provider);

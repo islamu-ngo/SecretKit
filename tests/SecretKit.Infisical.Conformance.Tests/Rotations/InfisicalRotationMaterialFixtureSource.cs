@@ -60,7 +60,7 @@ internal sealed class InfisicalRotationMaterialFixtureSource : HttpMessageHandle
 
     internal InfisicalRotationMaterialFixtureSource(InfisicalRotationMaterialFixture fixture) => this.fixture = fixture;
     internal InfisicalRotationMaterialSource Client() => new(new(
-        new(new("https://source.invalid/private/"), "source-channel-token", "rotation-material-source", 15),
+        new(new("https://source.invalid/private/"), Token: "source-channel-token", Identity: "rotation-material-source", 15),
         this, length => { byte[] bytes = new byte[length]; Buffers.Add(bytes); return bytes; }),
         "rotation-material-source", RotationMaterialSource.ControlledFixture);
 
@@ -68,8 +68,8 @@ internal sealed class InfisicalRotationMaterialFixtureSource : HttpMessageHandle
     internal void RecordPendingDelivery() { lock (gate) extraPendingDelivery = true; }
     internal void RecordBorrowedDamage() => fixture.MarkBorrowedDamaged();
 
-    private RotationMaterialStamp StampLocked() => new(root!, registration, "provider-application-clock",
-        "event-" + ++sequence, sequence, InfisicalRotationMaterialFixture.Clock.AddTicks(sequence));
+    private RotationMaterialStamp StampLocked() => new(root!, RegistrationId: registration, ClockAuthority: "provider-application-clock",
+        EventId: "event-" + ++sequence, sequence, InfisicalRotationMaterialFixture.Clock.AddTicks(sequence));
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
@@ -124,8 +124,8 @@ internal sealed class InfisicalRotationMaterialFixtureSource : HttpMessageHandle
         fixture.Provision(root, body.GetProperty("material"), body.GetProperty("setupCapability").GetString()!);
         registration = "root-registration";
         registrations++;
-        return binding = new(StampLocked(), true, true, true, true, true, true,
-            fixture.Mode != "echo-source", true, true, true);
+        return binding = new(StampLocked(), OwnedSetup: true, NeverEnabled: true, SetupSettled: true, ConfigurationAndMappingMatch: true, ExactMaterialKnown: true, CompleteBackendInventory: true,
+            IndependentJournals: fixture.Mode != "echo-source", AdminAccepted: true, WrongAdminRejected: true, ValidAdminRechecked: true);
     }
 
     private RotationMaterialArm ArmLocked(JsonElement body)
@@ -140,7 +140,7 @@ internal sealed class InfisicalRotationMaterialFixtureSource : HttpMessageHandle
         baselineMappings = fixture.MappedCount;
         baselineConfiguration = fixture.ConfigurationRevision;
         baselineMappingRevision = fixture.MappingRevision;
-        return arm = new(StampLocked(), selected, true);
+        return arm = new(StampLocked(), selected, CaptureArmed: true);
     }
 
     private RotationMaterialAuthentication AuthenticateLocked(JsonElement body)
@@ -150,14 +150,14 @@ internal sealed class InfisicalRotationMaterialFixtureSource : HttpMessageHandle
         RotationMaterialTrial.Require(selected == arm);
         var actual = body.GetProperty("actual");
         var wrong = body.GetProperty("wrong");
-        bool valid = fixture.BackendAuthenticate(actual, false);
-        bool rejected = !fixture.BackendAuthenticate(wrong, true);
-        bool recheck = fixture.BackendAuthenticate(actual, false);
-        bool allowed = fixture.BackendAuthenticate(actual, false, "read");
-        bool denied = !fixture.BackendAuthenticate(actual, false, "write");
-        return new(StampLocked(), selected, fixture.Exact(actual),
-            fixture.Generation == baselineGeneration, Auth(valid), Auth(!rejected), Auth(recheck),
-            allowed ? ["read"] : [], denied ? ["write"] : [], true, true);
+        bool valid = fixture.BackendAuthenticate(actual, wrong: false);
+        bool rejected = !fixture.BackendAuthenticate(wrong, wrong: true);
+        bool recheck = fixture.BackendAuthenticate(actual, wrong: false);
+        bool allowed = fixture.BackendAuthenticate(actual, wrong: false, "read");
+        bool denied = !fixture.BackendAuthenticate(actual, wrong: false, "write");
+        return new(StampLocked(), selected, ExactSuppliedMaterial: fixture.Exact(actual),
+            CoherentGeneration: fixture.Generation == baselineGeneration, Valid: Auth(valid), Wrong: Auth(!rejected), Recheck: Auth(recheck),
+            AllowedActions: allowed ? ["read"] : [], DeniedActions: denied ? ["write"] : [], FreshSessions: true, IndependentBackend: true);
     }
 
     private RotationMaterialWindow CompleteLocked(JsonElement body)
@@ -166,11 +166,11 @@ internal sealed class InfisicalRotationMaterialFixtureSource : HttpMessageHandle
         var status = body.GetProperty("status").Deserialize<SecretErrorCategory?>(InfisicalRotationMaterialFixture.Json);
         RotationMaterialTrial.Require(selected == arm);
         fenced = fixture.Mode != "late-work";
-        return new(StampLocked(), selected, status, fixture.MetadataReads - baselineReads, true, fenced,
-            fixture.ConfigurationRevision == baselineConfiguration,
-            fixture.MappingRevision == baselineMappingRevision && fixture.MappedCount == baselineMappings,
-            fixture.Generation == baselineGeneration, fixture.Residual == baselineMappings + 2,
-            true, fixture.MetadataReads - baselineReads <= 1, 0, fixture.Mode == "pending-work" ? 1 : 0);
+        return new(StampLocked(), selected, status, fixture.MetadataReads - baselineReads, OriginalSettled: true, ExcludesLateWork: fenced,
+            ConfigurationUnchanged: fixture.ConfigurationRevision == baselineConfiguration,
+            MappingUnchanged: fixture.MappingRevision == baselineMappingRevision && fixture.MappedCount == baselineMappings,
+            MaterialUnchanged: fixture.Generation == baselineGeneration, BackendInventoryUnchanged: fixture.Residual == baselineMappings + 2,
+            IndependentReadWindow: true, NoReplay: fixture.MetadataReads - baselineReads <= 1, PendingDeliveries: 0, PendingWork: fixture.Mode == "pending-work" ? 1 : 0);
     }
 
     private RotationMaterialRecovery? RecoverLocked(JsonElement body, out Action? callback)
@@ -220,17 +220,17 @@ internal sealed class InfisicalRotationMaterialFixtureSource : HttpMessageHandle
             releases++;
         }
         privateDestroyed = fixture.PrivateDestroyed;
-        return new(original, true, fenced, cleanup.Setup, cleanup.Secrets,
-            cleanup.Backend, cleanup.Retired, fixture.BorrowedPreserved, privateDestroyed, true, registrations, 0, 0);
+        return new(original, OriginalSettled: true, ExcludesLateWork: fenced, OwnedSetupAbsent: cleanup.Setup, MappedSecretsAbsent: cleanup.Secrets,
+            BackendResourcesAbsent: cleanup.Backend, CapturedMaterialRetired: cleanup.Retired, fixture.BorrowedPreserved, privateDestroyed, CompleteInventory: true, registrations, PendingDeliveries: 0, PendingWork: 0);
     }
 
     private RotationMaterialRecovery SnapshotLocked(RotationMaterialStamp stamp) =>
-        new(stamp, true, fenced, fixture.BorrowedPreserved, true,
-            fixture.MetadataReads - baselineReads,
-            fixture.OwnedSetupCount, fixture.MappedCount, fixture.BackendResourceCount,
-            registrations,
-            fixture.Mode == "pending-delivery" || extraPendingDelivery ? 1 : 0,
-            fixture.Mode == "pending-work" || SecondaryFault == "recover-pending" || extraPendingWork ? 1 : 0);
+        new(stamp, OriginalSettled: true, ExcludesLateWork: fenced, fixture.BorrowedPreserved, CompleteInventory: true,
+            OriginalReads: fixture.MetadataReads - baselineReads,
+            fixture.OwnedSetupCount, MappedSecretCount: fixture.MappedCount, fixture.BackendResourceCount,
+            ActiveRegistrations: registrations,
+            PendingDeliveries: fixture.Mode == "pending-delivery" || extraPendingDelivery ? 1 : 0,
+            PendingWork: fixture.Mode == "pending-work" || SecondaryFault == "recover-pending" || extraPendingWork ? 1 : 0);
 
     private static BackendAuthentication Auth(bool value) => value ? BackendAuthentication.Accepted : BackendAuthentication.Rejected;
 

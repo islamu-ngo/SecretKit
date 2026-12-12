@@ -21,8 +21,8 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
     private const string Subnet = Group + "/providers/Microsoft.Network/virtualNetworks/borrowed-network/subnets/borrowed-subnet";
     private const string Nic = Group + "/providers/Microsoft.Network/networkInterfaces/owned-nic";
     private const string Origin = "https://management.azure.com";
-    private static readonly DateTimeOffset Now = new(2026, 10, 16, 0, 0, 0, TimeSpan.Zero);
-    private static readonly R.Limits Bounds = new(65536, 32768, 4096, 64, 16, TimeSpan.FromSeconds(20));
+    private static readonly DateTimeOffset Now = new(year: 2026, month: 10, day: 16, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
+    private static readonly R.Limits Bounds = new(MaximumResponseBytes: 65536, MaximumRowBytes: 32768, MaximumNodes: 4096, MaximumRows: 64, MaximumDepth: 16, TimeSpan.FromSeconds(20));
     private static string NicBody => JsonSerializer.Serialize(new
     {
         id = Nic,
@@ -38,7 +38,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
     public async Task StructuralEndpointMatchDoesNotWidenPendingOnlySetupAdmission(string state)
     {
         using var f = new Fixture();
-        f.Body = f.Body.Replace("\"Pending\"", "\"" + state + "\"", StringComparison.Ordinal);
+        f.Body = f.Body.Replace(oldValue: "\"Pending\"", newValue: "\"" + state + "\"", StringComparison.Ordinal);
         var result = await f.Read();
         await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.ManualConnectionState).IsEqualTo(state);
@@ -56,10 +56,10 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
     public async Task StructuralEndpointMatchStillRequiresAllNativeConfiguration(string fault)
     {
         using var f = new Fixture();
-        f.Body = f.Body.Replace("\"Pending\"", "\"Approved\"", StringComparison.Ordinal);
-        if (fault == "subnet") f.Body = f.Body.Replace(Subnet, Subnet + "-foreign", StringComparison.Ordinal);
-        if (fault == "owner") f.Body = f.Body.Replace("controlled-owner", "foreign-owner", StringComparison.Ordinal);
-        if (fault == "nic") f.Body = f.Body.Replace(Nic, Nic + "-foreign", StringComparison.Ordinal);
+        f.Body = f.Body.Replace(oldValue: "\"Pending\"", newValue: "\"Approved\"", StringComparison.Ordinal);
+        if (fault == "subnet") f.Body = f.Body.Replace(oldValue: Subnet, newValue: Subnet + "-foreign", StringComparison.Ordinal);
+        if (fault == "owner") f.Body = f.Body.Replace(oldValue: "controlled-owner", newValue: "foreign-owner", StringComparison.Ordinal);
+        if (fault == "nic") f.Body = f.Body.Replace(oldValue: Nic, newValue: Nic + "-foreign", StringComparison.Ordinal);
         if (fault == "denied") { f.Status = 403; f.Body = """{"error":{"code":"Forbidden"}}"""; }
         var result = await f.Read();
         await Assert.That(result.MatchesDeclarationConfiguration || result.MatchesDeclaration).IsFalse();
@@ -148,7 +148,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
     [Test]
     public async Task UnknownNicStateIsObservedWithoutInventingAbsenceOrSettlement()
     {
-        using var f = new Fixture() { Body = NicBody.Replace("Succeeded", "future-state", StringComparison.Ordinal) };
+        using var f = new Fixture() { Body = NicBody.Replace(oldValue: "Succeeded", newValue: "future-state", StringComparison.Ordinal) };
         var result = await f.ReadNic();
         await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.NativeState).IsEqualTo("future-state");
@@ -222,7 +222,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
     public async Task TagDictionaryExceptionDoesNotAdmitDuplicateKeys(string second)
     {
         using var f = new Fixture();
-        f.Body = f.Body.Replace("\"tags\":{", "\"tags\":{\"value\":\"first\",\"" + second + "\":\"second\",", StringComparison.Ordinal);
+        f.Body = f.Body.Replace(oldValue: "\"tags\":{", newValue: "\"tags\":{\"value\":\"first\",\"" + second + "\":\"second\",", StringComparison.Ordinal);
         var result = await f.Read();
         await Assert.That(result.ResponseComplete || result.MatchesDeclaration).IsFalse();
         await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
@@ -317,11 +317,11 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
     {
         using var f = new Fixture();
         if (fault == "duplicate") f.Body = f.Body.Insert(1, "\"id\":\"" + Endpoint + "\",");
-        if (fault == "case") f.Body = f.Body.Replace("\"properties\"", "\"Properties\"", StringComparison.Ordinal);
+        if (fault == "case") f.Body = f.Body.Replace(oldValue: "\"properties\"", newValue: "\"Properties\"", StringComparison.Ordinal);
         if (fault == "redirect") { f.Status = 302; f.Header = "Location"; }
         if (fault == "nextLink") f.Body = f.Body.Insert(1, "\"nextLink\":\"https://foreign.invalid/next\",");
         if (fault == "encoding") f.Header = "Content-Encoding";
-        if (fault == "foreign-id") f.Body = f.Body.Replace(Endpoint, Endpoint + "-foreign", StringComparison.Ordinal);
+        if (fault == "foreign-id") f.Body = f.Body.Replace(oldValue: Endpoint, newValue: Endpoint + "-foreign", StringComparison.Ordinal);
         var result = await f.Read();
         await Assert.That(result.ResponseComplete || result.MatchesDeclaration).IsFalse();
         await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
@@ -441,8 +441,8 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         var binding = fault switch
         {
             "endpoint-url" => f.Binding with { EndpointId = Origin + Endpoint },
-            "subnet-subscription" => f.Binding with { SubnetId = Subnet.Replace(Subscription, "22222222-2222-2222-2222-222222222222", StringComparison.Ordinal) },
-            "nic-group" => f.Binding with { NicId = Nic.Replace("endpoint-group", "foreign-group", StringComparison.Ordinal) },
+            "subnet-subscription" => f.Binding with { SubnetId = Subnet.Replace(oldValue: Subscription, newValue: "22222222-2222-2222-2222-222222222222", StringComparison.Ordinal) },
+            "nic-group" => f.Binding with { NicId = Nic.Replace(oldValue: "endpoint-group", newValue: "foreign-group", StringComparison.Ordinal) },
             "connection" => f.Binding with { ConnectionName = "unsafe/name" },
             "lease" => f.Binding with { LeaseId = Guid.Empty },
             _ => f.Binding with { OwnerTagValue = "\nunsafe" }
@@ -456,9 +456,9 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
     private sealed class Fixture : IDisposable
     {
         internal readonly C Source;
-        internal readonly C.Binding Binding = new(new(Guid.NewGuid(), "controlled-endpoint",
-            ManagementOperationEffects.Members[0].Operation, "operation.UpdatePrivateConnection", "selected-contract"),
-            Guid.NewGuid(), Endpoint, Vault, Subnet, Nic, "network-side-name", "eastus", "fixture-owner", "controlled-owner");
+        internal readonly C.Binding Binding = new(new(Guid.NewGuid(), Scope: "controlled-endpoint",
+            ManagementOperationEffects.Members[0].Operation, Variant: "operation.UpdatePrivateConnection", Case: "selected-contract"),
+            Guid.NewGuid(), EndpointId: Endpoint, VaultId: Vault, SubnetId: Subnet, NicId: Nic, ConnectionName: "network-side-name", Location: "eastus", OwnerTagName: "fixture-owner", OwnerTagValue: "controlled-owner");
         internal readonly Credential Credential;
         internal readonly HttpPipelineTransport Transport;
         internal readonly Clock Clock = new();
@@ -512,11 +512,11 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
                     Content = new StreamContent(new BodyStream(Encoding.UTF8.GetBytes(Body), this))
                 };
                 response.Content.Headers.ContentType = new("application/json");
-                response.Headers.Add("x-ms-request-id", "endpoint-native-read");
+                response.Headers.Add(name: "x-ms-request-id", value: "endpoint-native-read");
                 if (ManyHeaders)
-                    for (int i = 0; i < 33; i++) response.Headers.Add("x-extra-" + i, "controlled");
+                    for (int i = 0; i < 33; i++) response.Headers.Add(name: "x-extra-" + i, value: "controlled");
                 if (Header == "Content-Encoding") response.Content.Headers.ContentEncoding.Add("gzip");
-                else if (Header is not null) response.Headers.Add(Header, "https://foreign.invalid/next");
+                else if (Header is not null) response.Headers.Add(name: Header, value: "https://foreign.invalid/next");
                 return response;
             }));
             Transport = new HttpClientTransport(http);

@@ -16,11 +16,11 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
         await using var fixture = new InfisicalPeriodicRenewalFixture();
         var source = fixture.Source.Client();
         var input = fixture.Input();
-        var row = InfisicalPeriodicRenewalTests.Row("RenewAsync", "lifetime.Finite", "independent-effect");
-        var root = new PeriodicRenewalRoot(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, row.Key.Operation, row.Key.Variant, row.Key.Case, NativeEnvironment.AdmittedRuntimeRelease,
+        var row = InfisicalPeriodicRenewalTests.Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect");
+        var root = new PeriodicRenewalRoot(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"),
+            CaseIdentity: row.Key.Identity, row.Key.Operation, row.Key.Variant, row.Key.Case, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease,
             input.Deployment, input.SourceIdentity, input.Epoch, input.Source, input.IdentityId,
-            input.TokenRow, true, PeriodicRenewalBoundary.None);
+            input.TokenRow, ExpectsRequest: true, PeriodicRenewalBoundary.None);
         using var borrowed = SecretMaterial.FromText("runtime");
         using var capability = SecretMaterial.FromText(input.Capability);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -62,7 +62,7 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
         }
 
         InfisicalPeriodicTokenSession Session() => new(fixture.Origin, borrowed, fixture.SessionInput().Evidence,
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(15), new() { AllowLoopbackDevelopmentHttp = true }, fixture.Clock);
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(15), new() { AllowLoopbackDevelopmentHttp = true }, fixture.Clock);
     }
 
     [Test]
@@ -80,8 +80,8 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
         bool dispatch = renew && !recovery && !expired;
         bool interrupted = dispatch && boundary is "cancellation-boundary" or "lost-response-no-replay";
         var source = fixture.Source.Client();
-        var root = new PeriodicRenewalRoot(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, row.Key.Operation, variant, boundary, NativeEnvironment.AdmittedRuntimeRelease, input.Deployment,
+        var root = new PeriodicRenewalRoot(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"),
+            CaseIdentity: row.Key.Identity, row.Key.Operation, variant, Case: boundary, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, input.Deployment,
             input.SourceIdentity, input.Epoch, input.Source, input.IdentityId, input.TokenRow, dispatch,
             !interrupted ? PeriodicRenewalBoundary.None : boundary == "cancellation-boundary" ?
                 PeriodicRenewalBoundary.RequestCaptured : PeriodicRenewalBoundary.ResponseWithheld);
@@ -102,8 +102,8 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
             await Assert.That(binding.Lifetime).IsEqualTo(fixture.Baseline);
             await Assert.That(binding.ExactCredentialRowJoin && binding.IndependentJournal).IsTrue();
             await using var session = new InfisicalPeriodicTokenSession(fixture.Origin,
-                sessionInput.TokenLost ? null : borrowed, sessionInput.Evidence, TimeSpan.FromSeconds(10),
-                TimeSpan.FromSeconds(15), new() { AllowLoopbackDevelopmentHttp = true }, fixture.Clock);
+                sessionInput.TokenLost ? null : borrowed, sessionInput.Evidence, renewBefore: TimeSpan.FromSeconds(10),
+                requestTimeout: TimeSpan.FromSeconds(15), new() { AllowLoopbackDevelopmentHttp = true }, fixture.Clock);
             if (expired)
             {
                 var expiry = await source.ExpireAsync(binding, deadline.Token);
@@ -237,7 +237,7 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
             await using var client = new InfisicalConnection(fixture.Origin, tokens,
                 new() { AllowLoopbackDevelopmentHttp = true });
             var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
-                new InfisicalSecretAddress("project", "env", "/borrowed", key)), deadline.Token);
+                new InfisicalSecretAddress(projectId: "project", environment: "env", folder: "/borrowed", key)), deadline.Token);
             if (result.IsSuccess)
             {
                 using var value = result.Value;

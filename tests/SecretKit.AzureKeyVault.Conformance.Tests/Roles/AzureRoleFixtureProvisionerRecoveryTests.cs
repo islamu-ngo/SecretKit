@@ -167,7 +167,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     {
         using var fixture = new Fixture();
         var plan = fixture.Plan();
-        Guid active = fixture.Journal.BeginDispatch("owner", fixture.Selector, plan.VaultId, false);
+        Guid active = fixture.Journal.BeginDispatch("owner", fixture.Selector, plan.VaultId, delete: false);
         var result = await fixture.Reopen().ReleaseAsync("owner", fixture.Selector);
         await Assert.That(result.State).IsEqualTo(RoleFixtureProvisioner.State.Pending);
         await Assert.That(fixture.Read().Resources.Single(r => r.Id == plan.VaultId).ActiveDispatch).IsEqualTo(active);
@@ -223,7 +223,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         var result = await fixture.Source.ProvisionAsync(plan, Material);
         string output = string.Join("|", fixture.Source, plan, result, plan.Receipts[0],
             JsonSerializer.Serialize(plan), JsonSerializer.Serialize(result), JsonSerializer.Serialize(plan.Receipts),
-            JsonSerializer.Serialize(new RoleFixtureProvisioner.BorrowedSelectors(GroupAssignment, SubscriptionAssignment, [OtherDefinition])));
+            JsonSerializer.Serialize(new RoleFixtureProvisioner.BorrowedSelectors(GroupAssignmentId: GroupAssignment, SubscriptionAssignmentId: SubscriptionAssignment, [OtherDefinition])));
         await Assert.That(output.Contains(Material, StringComparison.Ordinal)).IsFalse();
         await Assert.That(output.Contains(Subscription.ToString(), StringComparison.Ordinal)).IsFalse();
         await Assert.That(output.Contains(plan.VaultName, StringComparison.Ordinal)).IsFalse();

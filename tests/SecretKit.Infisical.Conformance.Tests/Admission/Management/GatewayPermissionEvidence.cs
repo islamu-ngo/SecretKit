@@ -174,7 +174,14 @@ internal static class GatewayPermissionContract
         if (!Operations.Contains(operation) || !env.TryGetFamilyInput("C08-IM-" + Family(operation), out var family) ||
             !family.TryGetProperty("scopes", out var scopes) || !scopes.TryGetProperty(definition.Key.Scope, out var scope)) return null;
         var input = GatewayPermissionInput.FromScope(scope);
-        return input is null ? null : new(new(definition.Key.Provider, operation, Variant(input.Action), definition.Key.Scope, definition.Key.Case),
+        return input is null ? null : new(new()
+        {
+            Provider = definition.Key.Provider,
+            Operation = operation,
+            Variant = Variant(input.Action),
+            Scope = definition.Key.Scope,
+            Case = definition.Key.Case
+        },
             InfisicalPermissionFamilies.Bindings[operation].Member);
     }
     internal static string[] Controls(GatewayPermissionAction action) => ["selected", "scope", "actor", "kind", "credential"];

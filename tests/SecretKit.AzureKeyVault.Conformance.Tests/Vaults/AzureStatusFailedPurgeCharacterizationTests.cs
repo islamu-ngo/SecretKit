@@ -10,7 +10,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(true)]
     public async Task StatusFailedPurgeNonemptyPendingStartRetainsActualTerminalFailure(bool includeError)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Failed", statusFailedPurge: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Failed", statusFailedPurge: true);
         f.Backend.StartBody = "{\"status\":\"InProgress\"}";
         f.Backend.StatusBody = includeError
             ? "{\"status\":\"Failed\",\"error\":{\"code\":\"OperationFailed\",\"message\":\"controlled failure\"}}"

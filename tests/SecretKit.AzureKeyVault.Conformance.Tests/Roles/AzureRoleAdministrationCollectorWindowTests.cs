@@ -154,7 +154,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             {
                 clock.Advance(TimeSpan.FromSeconds(secondsDuringCollection));
                 if (boundary == "delayed-continuation")
-                    return Task.FromResult(Json(200, Page(Assignment(AssignmentId), Next(false))));
+                    return Task.FromResult(Json(200, Page(rows: Assignment(AssignmentId), next: Next(false))));
             }
             if (boundary == "delayed-challenge" && fixture.Arm.Requests.Count == 1)
                 return Task.FromResult(Json(200, Page(Assignment(AssignmentId, binding.Vault.ExportResourceId()))));
@@ -216,9 +216,9 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             };
         }
         var collector = new RoleAdministrationCollector(
-            new("arm", fixture.ArmCredential, fixture.Transports[0]), new("intended", fixture.IntendedCredential, spy),
-            new("denied", fixture.DeniedCredential, fixture.Transports[2]),
-            new("observer", fixture.ObserverCredential, fixture.Transports[3]), new(4, 100, 65536, TimeSpan.FromSeconds(10)));
+            arm: new("arm", fixture.ArmCredential, fixture.Transports[0]), intended: new("intended", fixture.IntendedCredential, spy),
+            denied: new("denied", fixture.DeniedCredential, fixture.Transports[2]),
+            observer: new("observer", fixture.ObserverCredential, fixture.Transports[3]), new(MaximumPages: 4, MaximumItems: 100, MaximumResponseBytes: 65536, TimeSpan.FromSeconds(10)));
         var window = collector.Arm(binding);
         binding.BorrowedAncestors[0] = new(parent, PrincipalId);
         await Assert.That(async () => await collector.CollectAsync(window, binding, RoleAdministrationCollector.Phase.After))
@@ -280,7 +280,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         private readonly List<ManualTimer> timers = [];
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => ticks;
-        public override DateTimeOffset GetUtcNow() => new DateTimeOffset(2026, 10, 14, 0, 0, 0, TimeSpan.Zero).AddTicks(ticks);
+        public override DateTimeOffset GetUtcNow() => new DateTimeOffset(year: 2026, month: 10, day: 14, hour: 0, minute: 0, second: 0, TimeSpan.Zero).AddTicks(ticks);
         internal void Advance(TimeSpan duration)
         {
             ticks += duration.Ticks;

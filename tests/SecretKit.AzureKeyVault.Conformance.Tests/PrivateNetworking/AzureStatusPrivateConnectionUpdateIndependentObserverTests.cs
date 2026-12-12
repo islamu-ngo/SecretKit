@@ -118,7 +118,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var started = after ? await f.Start(lease) : default;
         using var caller = new CancellationTokenSource();
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://purge-observer.example/operation/observe");
-        request.Headers.Authorization = new("Bearer", "private-purge-service-capability");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "private-purge-service-capability");
         request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(
             new ObserveLease(lease.Facts.LeaseId, lease.Facts.Nonce, after ? "selected-state" : "baseline-before-dispatch",
                 f.Armed!.SubscriptionId),
@@ -348,9 +348,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var child = f.Native.Read().PrivateEndpoint!.Connection!;
         var forged = new Service.StatusPrivateConnectionUpdateIndependentSettlement(f.Source);
         await Assert.That(() => f.Native.Journal.CompleteStatusPrivateConnectionUpdateIndependentRead(Owner,
-            f.Native.Selector, lease.Facts.LeaseId, child.ActiveDispatch, forged)).Throws<InvalidOperationException>();
+            f.Native.Selector, lease.Facts.LeaseId, dispatch: child.ActiveDispatch, forged)).Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.EndDispatch(Owner, f.Native.Selector, child.Id,
-            child.ActiveDispatch, true)).Throws<InvalidOperationException>();
+            child.ActiveDispatch, nativeSettled: true)).Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().PrivateEndpoint!.Connection!.ActiveDispatch).IsEqualTo(child.ActiveDispatch);
         await FinishPrivateUpdateIndependent(f, started.Value!);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);

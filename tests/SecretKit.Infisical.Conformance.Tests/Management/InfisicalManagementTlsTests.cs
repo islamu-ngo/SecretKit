@@ -40,7 +40,7 @@ public sealed class InfisicalManagementTlsTests
         };
         using NativeEnvironment environment = InfisicalIdentityAuthenticationFamilyTests.Environment(backend.Origin, scope);
         var definition = InfisicalIdentityAuthenticationFamilyTests.Definition(
-            "ExternalIdentityAuthenticationOperations.GetTlsCertAuth", "response.known-fields", "independent-effect");
+            operation: "ExternalIdentityAuthenticationOperations.GetTlsCertAuth", variant: "response.known-fields", caseName: "independent-effect");
         var registry = new NativeCaseRegistry();
         bool presented = false;
         InfisicalIdentityAuthenticationFamilies.Register(registry, environment, [definition], (_, handler) =>
@@ -71,7 +71,14 @@ public sealed class InfisicalManagementTlsTests
         await Assert.That(Cases().Count()).IsEqualTo(273);
         foreach (var label in labels)
         {
-            var definition = new NativeCaseDefinition(new("Infisical", label.Key, label.Variant, "local", "selected-contract"),
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "Infisical",
+                Operation = label.Key,
+                Variant = label.Variant,
+                Scope = "local",
+                Case = "selected-contract"
+            },
                 InfisicalIdentityAuthenticationFamilies.Bindings[label.Key].Member);
             string? expected = label.Variant.Contains("unestablished", StringComparison.Ordinal) ? "primary-auth-response-shapes" :
                 label.Variant.Contains("TrustedIps.value", StringComparison.Ordinal) ? "trusted-ip-enforcement-observer-unavailable" : null;
@@ -100,7 +107,7 @@ public sealed class InfisicalManagementTlsTests
         backend.TlsControl = control;
         using NativeEnvironment environment = InfisicalIdentityAuthenticationFamilyTests.Environment(backend.Origin, Scope(control, variant));
         var definition = InfisicalIdentityAuthenticationFamilyTests.Definition(
-            "ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth", variant, "lost-response-no-replay");
+            operation: "ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth", variant, caseName: "lost-response-no-replay");
         var registry = new NativeCaseRegistry();
         InfisicalIdentityAuthenticationFamilies.Register(registry, environment, [definition], (_, handler) =>
         {
@@ -141,7 +148,7 @@ public sealed class InfisicalManagementTlsTests
         }
         using NativeEnvironment environment = InfisicalIdentityAuthenticationFamilyTests.Environment(backend.Origin, scope);
         var definition = InfisicalIdentityAuthenticationFamilyTests.Definition(
-            "ExternalIdentityAuthenticationOperations.AttachTlsCertAuth", "response.known-fields", "independent-effect");
+            operation: "ExternalIdentityAuthenticationOperations.AttachTlsCertAuth", variant: "response.known-fields", caseName: "independent-effect");
         var registry = new NativeCaseRegistry();
         InfisicalIdentityAuthenticationFamilies.Register(registry, environment, [definition],
             fault == "insecure-origin" ? null : (_, handler) =>
@@ -165,15 +172,15 @@ public sealed class InfisicalManagementTlsTests
             InfisicalIdentityAuthenticationFamilyTests.Scope());
         using SecretMaterial ca = SecretMaterial.FromText(control.Ca.ExportCertificatePem());
         using var input = new TlsCertAuthConfigurationInput(ca, WorkloadAuthNullableText.FromValue("selected"),
-            TlsAuthSubjectAltNames.FromValues(["DNS:selected.invalid"]), false, new(600, 1800, 2000));
+            TlsAuthSubjectAltNames.FromValues(["DNS:selected.invalid"]), verifyClientCertificateChain: false, new(accessTokenTTL: 600, accessTokenMaxTTL: 1800, 2000));
         using TlsCertAuthConfiguration attached = await Need(environment,
-            () => ExternalIdentityAuthenticationOperations.AttachTlsCertAuth(Org, Identity, input));
+            () => ExternalIdentityAuthenticationOperations.AttachTlsCertAuth(organizationId: Org, identityId: Identity, input));
         await Assert.That(attached.CaCertificate is null).IsTrue();
         await Assert.That(attached.EncryptedCaCertificate.IsPresent).IsTrue();
         using TlsCertAuthConfiguration read = await Need(environment,
-            () => ExternalIdentityAuthenticationOperations.GetTlsCertAuth(Org, Identity));
+            () => ExternalIdentityAuthenticationOperations.GetTlsCertAuth(organizationId: Org, identityId: Identity));
         await Assert.That(read.CaCertificate!.Reveal()).IsEqualTo(ca.Reveal());
-        using var pair = ProofCertificatePair.Load(Packet(control.Accepted), Packet(control.Denied));
+        using var pair = ProofCertificatePair.Load(accepted: Packet(control.Accepted), denied: Packet(control.Denied));
         foreach (bool denied in new[] { false, true })
         {
             using SocketsHttpHandler handler = pair.CreateHandler(denied);
@@ -189,18 +196,18 @@ public sealed class InfisicalManagementTlsTests
         }
         using var patch = new TlsCertAuthConfigurationInput(allowedCommonNames: WorkloadAuthNullableText.Null(),
             allowedSubjectAltNames: TlsAuthSubjectAltNames.FromValues([]), verifyClientCertificateChain: true,
-            policy: new(300, 1200, 1000));
+            policy: new(accessTokenTTL: 300, accessTokenMaxTTL: 1200, 1000));
         using TlsCertAuthConfiguration updated = await Need(environment,
-            () => ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(Org, Identity, patch));
+            () => ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(organizationId: Org, identityId: Identity, patch));
         using TlsCertAuthConfiguration after = await Need(environment,
-            () => ExternalIdentityAuthenticationOperations.GetTlsCertAuth(Org, Identity));
+            () => ExternalIdentityAuthenticationOperations.GetTlsCertAuth(organizationId: Org, identityId: Identity));
         await Assert.That(updated.CaCertificate is null && after.AllowedCommonNames.IsNull &&
             after.AllowedSubjectAltNames.Value.Count == 0 && after.VerifyClientCertificateChain == true).IsTrue();
         await Assert.That(after.CaCertificate!.Reveal()).IsEqualTo(ca.Reveal());
         await Assert.That(control.Writes.Count).IsEqualTo(2);
         await Assert.That(control.Writes[1].Input.ContainsKey("caCertificate")).IsFalse();
         using TlsCertAuthConfiguration removed = await Need(environment,
-            () => ExternalIdentityAuthenticationOperations.DeleteTlsCertAuth(Org, Identity));
+            () => ExternalIdentityAuthenticationOperations.DeleteTlsCertAuth(organizationId: Org, identityId: Identity));
         await Assert.That(removed.CaCertificate is null).IsTrue();
         await Assert.That(control.Count).IsEqualTo(0);
         await Assert.That(control.Logins.Select(l => l.Allowed).SequenceEqual([true, false])).IsTrue();
@@ -215,7 +222,14 @@ public sealed class InfisicalManagementTlsTests
         await using var control = new InfisicalManagementTlsControl(backend.IssueTls);
         backend.TlsControl = control;
         using NativeEnvironment environment = InfisicalIdentityAuthenticationFamilyTests.Environment(backend.Origin, Scope(control, variant));
-        var definition = new NativeCaseDefinition(new("Infisical", operation, variant, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = variant,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalIdentityAuthenticationFamilies.Bindings[operation].Member);
         var registry = new NativeCaseRegistry();
         var imported = new List<X509Certificate2>();
@@ -286,7 +300,7 @@ public sealed class InfisicalManagementTlsTests
     private static ProofCertificatePacket Packet(X509Certificate2 certificate)
     {
         JsonObject value = InfisicalManagementTlsControl.Packet(certificate);
-        return new(value["pkcs12Base64"]!.GetValue<string>(), value["password"]!.GetValue<string>());
+        return new(Pkcs12Base64: value["pkcs12Base64"]!.GetValue<string>(), Password: value["password"]!.GetValue<string>());
     }
 
     private static async ValueTask<TlsCertAuthConfiguration> Need(NativeEnvironment environment,

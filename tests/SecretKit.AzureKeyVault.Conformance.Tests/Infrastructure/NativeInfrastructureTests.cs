@@ -16,13 +16,20 @@ public sealed class NativeInfrastructureTests
     [Test]
     public async Task ExactInventoryRegistersEveryAzureCase()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         byte[] bytes = await File.ReadAllBytesAsync(Path.Combine(root,
             "docs/internal/releases/admission/azure-key-vault.json"));
         AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(bytes);
         NativeCaseDefinition[] expected = inventory.Operations.SelectMany(operation =>
             operation.Variants.SelectMany(variant => operation.RequiredCases.Select(requiredCase =>
-                new NativeCaseDefinition(new("AzureKeyVault", operation.Id, variant, "offline", requiredCase),
+                new NativeCaseDefinition(new()
+                {
+                    Provider = "AzureKeyVault",
+                    Operation = operation.Id,
+                    Variant = variant,
+                    Scope = "offline",
+                    Case = requiredCase
+                },
                     operation.Member)))).ToArray();
         using JsonDocument settings = JsonDocument.Parse("""
             {
@@ -51,8 +58,8 @@ public sealed class NativeInfrastructureTests
     [Test]
     public async Task InstalledNativeCasesRequireOwnedGateInputs()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
-        var report = await NativeConsumerLauncher.RunFromEnvironmentAsync(root, "AzureKeyVault", CancellationToken.None);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
+        var report = await NativeConsumerLauncher.RunFromEnvironmentAsync(root, provider: "AzureKeyVault", CancellationToken.None);
         await Assert.That(report.Discovered).IsGreaterThan(0);
         await Assert.That(report.ExitCode).IsEqualTo(0).Because("Native gate failed; protected diagnostics withheld.");
         await Assert.That(report.Failed).IsEqualTo(0);

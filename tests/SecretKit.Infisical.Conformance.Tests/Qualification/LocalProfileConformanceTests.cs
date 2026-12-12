@@ -19,9 +19,9 @@ public sealed class LocalProfileConformanceTests
 
 public sealed class LocalProfileAdmissionTests
 {
-    internal static LocalNativeBinding Binding => new("0.1.0-local.20261024.1",
-        new string('a', 64), new string('b', 64), new string('c', 64),
-        LocalQualification.PackageIds.Select(id => new LocalNativePackage(id, new string('d', 64))).ToArray());
+    internal static LocalNativeBinding Binding => new(Version: "0.1.0-local.20261024.1",
+        ProfileSha256: new string('a', 64), SourceSha256: new string('b', 64), RecordSha256: new string('c', 64),
+        LocalQualification.PackageIds.Select(id => new LocalNativePackage(id, Sha256: new string('d', 64))).ToArray());
 
     [Test]
     [Arguments(65536, 0, true)]
@@ -323,7 +323,7 @@ public sealed class LocalProfileAdmissionTests
             }).ToArray(),
             SupplementalCases = initial.SupplementalCases.Select(row =>
                 row with { Status = "passed", Reason = "observed" }).ToArray(),
-            ProducerCleanup = new("complete", 0, 0),
+            ProducerCleanup = new("complete", OutstandingKnown: 0, Uncertain: 0),
             CreateEffect = DispatchEvidence.Applied,
             UpdateEffect = DispatchEvidence.Applied,
             ExecutionCompleted = true
@@ -362,7 +362,7 @@ public sealed class LocalProfileAdmissionTests
         var report = NativeWorkflow.EmptyReport(input);
         int cleanup = Array.IndexOf(NativeWorkflow.CaseIds, "cleanup");
         LocalProfileConformance.ValidateChildReport(report, Binding, input.Settings, approvalSelected: false);
-        report.Cases[cleanup] = new("cleanup", "passed", "owned-resource-cleanup");
+        report.Cases[cleanup] = new(Id: "cleanup", Status: "passed", Reason: "owned-resource-cleanup");
 
         await Assert.That(() => LocalProfileConformance.ValidateChildReport(report, Binding, input.Settings, approvalSelected: false))
             .Throws<InvalidOperationException>();
@@ -390,7 +390,7 @@ public sealed class LocalProfileAdmissionTests
         if (fault == "forged-cleanup")
         {
             child.CreateEffect = DispatchEvidence.Applied;
-            child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "cleanup")] = new("cleanup", "passed", "owned-resource-cleanup");
+            child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "cleanup")] = new(Id: "cleanup", Status: "passed", Reason: "owned-resource-cleanup");
         }
         if (fault == "update-without-create")
         {
@@ -404,16 +404,16 @@ public sealed class LocalProfileAdmissionTests
             if (update)
             {
                 child.CreateEffect = DispatchEvidence.Applied;
-                child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "create")] = new("create", "passed", "observed");
+                child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "create")] = new(Id: "create", Status: "passed", Reason: "observed");
             }
             string id = update ? "update-value" : "create";
-            child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, id)] = new(id, "passed", "observed");
+            child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, id)] = new(id, Status: "passed", Reason: "observed");
         }
         if (fault == "unselected-approval-receipt")
             child.ApprovalEffect = DispatchEvidence.Pending;
         if (fault == "unselected-approval-observation")
             child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "pending-approval")] =
-                new("pending-approval", "passed", "observed");
+                new(Id: "pending-approval", Status: "passed", Reason: "observed");
         if (fault == "server-version-substitution")
             child = child with { DeclaredServerVersion = "1.0.0" };
         if (fault == "edition-substitution")
@@ -461,7 +461,7 @@ public sealed class LocalProfileAdmissionTests
                     input.Settings.Folder, input.Settings.WriteKey, input.Settings.Origin
                 })).IsTrue();
             }
-            await Assert.That(initial.ProducerCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", 0, 0));
+            await Assert.That(initial.ProducerCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", OutstandingKnown: 0, Uncertain: 0));
         }
         finally { File.Delete(ledgerPath); }
     }
@@ -534,7 +534,7 @@ public sealed class LocalProfileAdmissionTests
             await Assert.That(ApprovalAttempt()).IsEqualTo(interrupted
                 ? (DispatchEvidence.PossiblyDispatched, false) : (DispatchEvidence.Pending, true));
             await Assert.That(removals).IsEqualTo(0);
-            await Assert.That(report.ProducerCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", 0, 0));
+            await Assert.That(report.ProducerCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", OutstandingKnown: 0, Uncertain: 0));
         }
         finally { File.Delete(ledgerPath); }
 
@@ -575,7 +575,7 @@ public sealed class LocalProfileAdmissionTests
             if (cannotPersistReport)
                 await Assert.That(async () => await Run()).Throws<IOException>();
             else
-                await Assert.That((await Run()).ProducerCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", 0, 0));
+                await Assert.That((await Run()).ProducerCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", OutstandingKnown: 0, Uncertain: 0));
 
             using var last = JsonDocument.Parse((await File.ReadAllLinesAsync(ledgerPath))[^1]);
             var root = last.RootElement;
@@ -661,7 +661,7 @@ public sealed class LocalProfileAdmissionTests
         Exception? observed = null;
         try { await FinalizeAsync(); }
         catch (Exception error) { observed = error; }
-        await Assert.That(persistedCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", 0, 0));
+        await Assert.That(persistedCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", OutstandingKnown: 0, Uncertain: 0));
         if (persistenceFails)
             await Assert.That(observed is AggregateException aggregate &&
                 aggregate.InnerExceptions.SequenceEqual([journalFailure, reportFailure])).IsTrue();
@@ -676,15 +676,15 @@ public sealed class LocalProfileAdmissionTests
         var execution = new InvalidOperationException("offline-causal-execution");
         var reconciliation = new IOException("offline-reconciliation-write");
         var persistence = new IOException("offline-final-write");
-        var cleanup = new LocalProducerCleanup("incomplete", 1, 2);
+        var cleanup = new LocalProducerCleanup("incomplete", OutstandingKnown: 1, Uncertain: 2);
         Exception? observed = null;
 
         try
         {
             await LocalProfileConformance.RunCausalPhasesAsync(
                 () => Task.FromException(execution),
-                _ => Task.FromException(reconciliation),
-                _ => LocalProfileConformance.FinalizeCausalReportAsync(report, () => Task.FromResult(cleanup),
+                reconcile: _ => Task.FromException(reconciliation),
+                finalize: _ => LocalProfileConformance.FinalizeCausalReportAsync(report, () => Task.FromResult(cleanup),
                     () => Task.FromException(persistence)));
         }
         catch (Exception error) { observed = error; }
@@ -708,8 +708,8 @@ public sealed class LocalProfileAdmissionTests
         {
             await LocalProfileConformance.RunWithReleaseAsync(
                 () => LocalProfileConformance.RunCausalPhasesAsync(
-                    () => phaseFails ? Task.FromException(execution) : Task.CompletedTask, _ => Task.CompletedTask,
-                    _ => phaseFails ? Task.FromException(persistence) : Task.CompletedTask),
+                    () => phaseFails ? Task.FromException(execution) : Task.CompletedTask, reconcile: _ => Task.CompletedTask,
+                    finalize: _ => phaseFails ? Task.FromException(persistence) : Task.CompletedTask),
                 () => ValueTask.FromException(release));
         }
         catch (Exception error) { observed = error; }
@@ -766,7 +766,7 @@ public sealed class LocalProfileAdmissionTests
         var interruption = new OperationCanceledException("offline-recreation-interrupted");
         try
         {
-            using var ledger = new LocalProducerLedger("fixture-owner", "fixture-run", path);
+            using var ledger = new LocalProducerLedger(owner: "fixture-owner", run: "fixture-run", path);
             Exception? observed = null;
             try
             {
@@ -840,7 +840,7 @@ public sealed class LocalProfileAdmissionTests
     {
         LocalNativeReport report = NativeWorkflow.EmptyReport(LocalProfileConformance.Admit(Bytes(Request()), Binding));
         var reference = new SecretReference(new SecretAuthority(), new InfisicalSecretAddress(
-            "project", "environment", "/", "key"));
+            projectId: "project", environment: "environment", folder: "/", key: "key"));
         var issuer = new MutationReceiptIssuer();
         var receipt = issuer.Create(reference);
         string? durable = null;
@@ -862,8 +862,8 @@ public sealed class LocalProfileAdmissionTests
             await Assert.That(JsonSerializer.Deserialize<LocalNativeReport>(durable!,
                 NativeWorkflow.JsonOptions)!.CreateEffect).IsEqualTo(DispatchEvidence.Applied);
             int create = Array.IndexOf(NativeWorkflow.CaseIds, "create");
-            report.Cases[create] = new("create", interrupted ? "unavailable" : "failed",
-                interrupted ? "deadline-or-cancellation" : "observed");
+            report.Cases[create] = new(Id: "create", Status: interrupted ? "unavailable" : "failed",
+                Reason: interrupted ? "deadline-or-cancellation" : "observed");
             if (interrupted) throw new OperationCanceledException();
         }
         catch (OperationCanceledException) when (interrupted) { }
@@ -893,7 +893,7 @@ public sealed class LocalProfileAdmissionTests
     {
         var report = NativeWorkflow.EmptyReport(LocalProfileConformance.Admit(Bytes(Request()), Binding));
         var reference = new SecretReference(new SecretAuthority(), new InfisicalSecretAddress(
-            "project", "environment", "/", "key"));
+            projectId: "project", environment: "environment", folder: "/", key: "key"));
         var issuer = new MutationReceiptIssuer();
         var receipt = issuer.Create(reference);
         Exception dispatch = canceled ? new OperationCanceledException() : new InvalidOperationException();
@@ -1015,7 +1015,7 @@ public sealed class LocalProfileAdmissionTests
         await Assert.That(input.Settings.Runtime.Id).IsEqualTo("10000000-0000-0000-0000-000000000002");
         await Assert.That(input.Settings.Denied.Id).IsEqualTo("10000000-0000-0000-0000-000000000003");
         await Assert.That(input.Settings.Folder).IsEqualTo("/secretkit-sdk-12345678");
-        await Assert.That(LocalProfileConformance.SameBinding(input.Binding, Binding)).IsTrue();
+        await Assert.That(LocalProfileConformance.SameBinding(left: input.Binding, right: Binding)).IsTrue();
     }
 
     [Test]
@@ -1134,8 +1134,8 @@ public sealed class LocalProfileAdmissionTests
     public async Task DuplicatePropertiesAndOversizedInputsAreRejectedWithoutProtectedDiagnostics()
     {
         string json = Encoding.UTF8.GetString(Bytes(Request()));
-        byte[] duplicate = Encoding.UTF8.GetBytes(json.Replace("\"schemaVersion\":1",
-            "\"schemaVersion\":1,\"schemaVersion\":1", StringComparison.Ordinal));
+        byte[] duplicate = Encoding.UTF8.GetBytes(json.Replace(oldValue: "\"schemaVersion\":1",
+            newValue: "\"schemaVersion\":1,\"schemaVersion\":1", StringComparison.Ordinal));
         await Assert.That(() => NativeWorkflow.Parse(duplicate)).Throws<InvalidOperationException>();
         await Assert.That(() => NativeWorkflow.Parse(new byte[131073])).Throws<InvalidOperationException>();
         await using var stream = new MemoryStream(new byte[131073]);
@@ -1160,7 +1160,7 @@ public sealed class LocalProfileAdmissionTests
                 await Assert.That(() => LocalProfileConformance.ReadProtectedInput(input)).Throws<InvalidOperationException>();
                 File.SetUnixFileMode(input, UnixFileMode.UserRead | UnixFileMode.UserWrite);
                 string link = Path.Combine(directory, "link.json");
-                File.CreateSymbolicLink(link, input);
+                File.CreateSymbolicLink(path: link, pathToTarget: input);
                 await Assert.That(() => LocalProfileConformance.ReadProtectedInput(link)).Throws<Exception>();
             }
             await Assert.That(() => LocalProfileConformance.ReadProtectedInput("relative.json"))
@@ -1216,7 +1216,7 @@ public sealed class LocalProfileAdmissionTests
     public async Task CurrentFrozenProfileVersionIsAdmittedWithoutAcceptingAStaleBinding()
     {
         using var fixture = new FrozenFixture(useCurrentVersion: true);
-        LocalNativeBinding frozen = LocalProfileConformance.Freeze(fixture.Source, fixture.Originals, fixture.Record);
+        LocalNativeBinding frozen = LocalProfileConformance.Freeze(root: fixture.Source, fixture.Originals, recordDirectory: fixture.Record);
         JsonObject request = Request();
         request["binding"] = JsonSerializer.SerializeToNode(frozen, NativeWorkflow.JsonOptions);
 
@@ -1236,7 +1236,7 @@ public sealed class LocalProfileAdmissionTests
     public async Task FrozenLaunchReopensActualSourceProfileOriginalAndRecordBytes(string fault)
     {
         using var fixture = new FrozenFixture();
-        LocalNativeBinding before = LocalProfileConformance.Freeze(fixture.Source, fixture.Originals, fixture.Record);
+        LocalNativeBinding before = LocalProfileConformance.Freeze(root: fixture.Source, fixture.Originals, recordDirectory: fixture.Record);
         string path = fault switch
         {
             "source" => Path.Combine(fixture.Source, "input.cs"),
@@ -1245,23 +1245,23 @@ public sealed class LocalProfileAdmissionTests
             "record" => Path.Combine(fixture.Record, LocalQualification.RecordFile),
             _ => throw new InvalidOperationException()
         };
-        File.AppendAllText(path, "changed-bytes");
-        await Assert.That(() => LocalProfileConformance.Freeze(fixture.Source, fixture.Originals, fixture.Record))
+        File.AppendAllText(path, contents: "changed-bytes");
+        await Assert.That(() => LocalProfileConformance.Freeze(root: fixture.Source, fixture.Originals, recordDirectory: fixture.Record))
             .Throws<Exception>();
     }
 
     private static byte[] Bytes(JsonObject request) => JsonSerializer.SerializeToUtf8Bytes(request, NativeWorkflow.JsonOptions);
     internal static JsonObject Request()
     {
-        LocalNativeActor Actor(int id, string role) => new($"10000000-0000-0000-0000-{id:D12}", role + "-token-canary");
-        var settings = new LocalNativeSettings("http://127.0.0.1:12345", true, "secretkit-sdk-12345678",
-            "20000000-0000-0000-0000-000000000001", "30000000-0000-0000-0000-000000000001",
-            "sensitive-environment", "/secretkit-sdk-12345678", "SDK_12345678_READ", "SDK_12345678_WRITE",
-            null, 1, "0.166.3", "oss", false, Actor(1, "setup"), Actor(2, "runtime"), Actor(3, "denied"),
-            Actor(4, "writer"), Actor(5, "observer"), new("10000000-0000-0000-0000-000000000002",
-                "client-canary", "bootstrap-canary", new string('f', 64), "finite", null, null, false));
-        return JsonSerializer.SerializeToNode(new LocalNativeWire(1, "local-native-run", "infisical-runtime",
-            "owned-local-native-execution", Binding, JsonSerializer.SerializeToElement(settings, NativeWorkflow.JsonOptions)),
+        LocalNativeActor Actor(int id, string role) => new(Id: $"10000000-0000-0000-0000-{id:D12}", Token: role + "-token-canary");
+        var settings = new LocalNativeSettings("http://127.0.0.1:12345", AllowLoopbackDevelopmentHttp: true, Owner: "secretkit-sdk-12345678",
+            OrganizationId: "20000000-0000-0000-0000-000000000001", ProjectId: "30000000-0000-0000-0000-000000000001",
+            Environment: "sensitive-environment", Folder: "/secretkit-sdk-12345678", ReadKey: "SDK_12345678_READ", WriteKey: "SDK_12345678_WRITE",
+            null, 1, ServerVersion: "0.166.3", Edition: "oss", Recreate: false, Setup: Actor(1, "setup"), Runtime: Actor(2, "runtime"), Denied: Actor(3, "denied"),
+            Writer: Actor(4, "writer"), Observer: Actor(5, "observer"), new(ActorId: "10000000-0000-0000-0000-000000000002",
+                ClientId: "client-canary", ClientSecret: "bootstrap-canary", PolicyEvidenceSha256: new string('f', 64), Lifetime: "finite", PeriodSeconds: null, RecoveryClientSecret: null, ObserveExpiry: false));
+        return JsonSerializer.SerializeToNode(new LocalNativeWire(1, Kind: "local-native-run", ProfileId: "infisical-runtime",
+            Authority: "owned-local-native-execution", Binding, JsonSerializer.SerializeToElement(settings, NativeWorkflow.JsonOptions)),
             NativeWorkflow.JsonOptions)!.AsObject();
     }
 
@@ -1281,10 +1281,10 @@ public sealed class LocalProfileAdmissionTests
                 checkout = checkout.Parent;
             LocalProfile template = LocalQualification.ReadProfile(checkout!.FullName);
             string version = useCurrentVersion ? template.Version : Binding.Version;
-            File.WriteAllText(profile, JsonSerializer.Serialize(template with { Version = version },
+            File.WriteAllText(path: profile, contents: JsonSerializer.Serialize(template with { Version = version },
                 Manifest.JsonOptions));
-            File.WriteAllText(Path.Combine(Source, "input.cs"), "controlled source");
-            File.WriteAllText(Path.Combine(Source, "THIRD-PARTY-NOTICES.md"), "controlled notices");
+            File.WriteAllText(path: Path.Combine(Source, "input.cs"), contents: "controlled source");
+            File.WriteAllText(path: Path.Combine(Source, "THIRD-PARTY-NOTICES.md"), contents: "controlled notices");
             foreach (string id in LocalQualification.PackageIds)
             {
                 string[] dependencies = id switch
@@ -1327,7 +1327,7 @@ public sealed class LocalProfileAdmissionTests
                 WriteBytes(zip, SbomManifest.ManifestPath, spdx);
                 WriteBytes(zip, SbomManifest.DigestPath, Encoding.ASCII.GetBytes(Manifest.Hash(spdx)));
             }
-            _ = LocalQualification.Prepare(Source, Originals, Record);
+            _ = LocalQualification.Prepare(Source, Originals, output: Record);
         }
 
         private static void WriteBytes(ZipArchive zip, string name, byte[] content)

@@ -19,7 +19,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await using var backend = new Backend("user-list-" + fault);
         using var environment = Environment(backend.Origin, Scope());
         var result = await RunAsync(environment, Definition(
-            "OrganizationMembershipOperations.ListOrganizationMemberships", "collection.bounded", "independent-effect"));
+            operation: "OrganizationMembershipOperations.ListOrganizationMemberships", variant: "collection.bounded", caseName: "independent-effect"));
 
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
@@ -49,7 +49,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         using var environment = Environment(backend.Origin, Scope());
         bool controlled = mode != "membership-no-comparator";
         var result = await RunAsync(environment, Definition(
-            "OrganizationIdentityMembershipOperations.ListOrganizationIdentityMemberships", variant, "independent-effect"),
+            operation: "OrganizationIdentityMembershipOperations.ListOrganizationIdentityMemberships", variant, caseName: "independent-effect"),
             controlledMembershipOrdering: controlled);
 
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
@@ -91,8 +91,8 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin, Scope(issuers: true));
-        var result = await RunAsync(environment, Definition("CloudIdentityAuthenticationOperations.GetAwsAuth",
-            "selector.exact", "independent-effect"));
+        var result = await RunAsync(environment, Definition(operation: "CloudIdentityAuthenticationOperations.GetAwsAuth",
+            variant: "selector.exact", caseName: "independent-effect"));
 
         await Assert.That(backend.CanaryRoleCreateAttempts).IsEqualTo(1);
         await Assert.That(backend.SelectedAwsConfigurationReads).IsEqualTo(selectedReads);
@@ -106,7 +106,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await Assert.That(result.EffectObserved).IsEqualTo(assignments != 0);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(!cleanupCredit);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(cleanupCredit);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(cleanupCredit);
         if (mode == "canary-delete-still-exact")
             await Assert.That(backend.CanaryExactReadsAfterDelete).IsEqualTo(1);
         if (mode == "canary-delete-still-listed")
@@ -124,7 +124,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     {
         await using var backend = new Backend("substituted-role");
         using NativeEnvironment environment = Environment(backend.Origin, Scope(issuers: true));
-        var result = await RunAsync(environment, Definition("CloudIdentityAuthenticationOperations.GetAwsAuth", "selector.exact", "independent-effect"));
+        var result = await RunAsync(environment, Definition(operation: "CloudIdentityAuthenticationOperations.GetAwsAuth", variant: "selector.exact", caseName: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete").Because(result.ReasonCode);
         await Assert.That(backend.ForeignRolePresent).IsTrue();
     }
@@ -138,8 +138,8 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin, Scope(issuers: true));
-        var result = await RunAsync(environment, Definition("CloudIdentityAuthenticationOperations.UpdateAwsAuth",
-            "WorkloadAuthTokenPolicy.accessTokenTTL.value", "independent-effect"));
+        var result = await RunAsync(environment, Definition(operation: "CloudIdentityAuthenticationOperations.UpdateAwsAuth",
+            variant: "WorkloadAuthTokenPolicy.accessTokenTTL.value", caseName: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch").Because(result.ReasonCode);
         await Assert.That(backend.IdentityCount + backend.ProjectCount).IsEqualTo(0);
     }
@@ -152,7 +152,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin, Scope(issuers: true));
-        var result = await RunAsync(environment, Definition("CloudIdentityAuthenticationOperations.GetAwsAuth", "selector.exact", "independent-effect"));
+        var result = await RunAsync(environment, Definition(operation: "CloudIdentityAuthenticationOperations.GetAwsAuth", variant: "selector.exact", caseName: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo(mode == "allowed-revocation" ?
             "effect-mismatch" : "missing-prerequisite").Because(result.ReasonCode);
         await Assert.That(backend.ExistingTokenStateWasChanged).IsTrue();
@@ -171,38 +171,45 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await using var backend = new Backend("good");
         using NativeEnvironment environment = Environment(backend.Origin, Scope());
         ManagementClient client = environment.CreateManagementClient();
-        using var request = IdentityOperations.CreateOrganizationIdentity(Org, "sk-auth-" + Guid.NewGuid().ToString("N"), "member");
+        using var request = IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name: "sk-auth-" + Guid.NewGuid().ToString("N"), role: "member");
         ManagementAuthority authority = environment.CreateManagementAuthority(client, NativeIdentityRole.Setup, Org);
         SecretOutcome<IdentitySummary> result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target), client.CreateReceipt(request));
         await Assert.That(result.IsSuccess).IsTrue();
-        using var remove = IdentityOperations.DeleteOrganizationIdentity(Org, result.Value.Id);
+        using var remove = IdentityOperations.DeleteOrganizationIdentity(organizationId: Org, identityId: result.Value.Id);
         SecretOutcome<IdentitySummary> deleted = await client.ExecuteAsync(remove, authority,
             authority.IssueGrant(remove.OperationId, remove.Target), client.CreateReceipt(remove));
         await Assert.That(deleted.IsSuccess).IsTrue();
         ManagementClient observer = environment.CreateManagementClient();
         ManagementAuthority observerAuthority = environment.CreateManagementAuthority(observer, NativeIdentityRole.Observer, Org);
-        using var read = IdentityOperations.GetOrganizationIdentity(Org, result.Value.Id);
+        using var read = IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: result.Value.Id);
         SecretOutcome<IdentitySummary> remaining = await observer.ExecuteAsync(read, observerAuthority,
             observerAuthority.IssueGrant(read.OperationId, read.Target));
         using var list = IdentityOperations.ListOrganizationIdentities(Org);
         SecretOutcome<ManagementPage<IdentitySummary>> inventory = await observer.ExecuteAsync(list, observerAuthority,
             observerAuthority.IssueGrant(list.OperationId, list.Target));
-        var target = new AbsenceTarget<IdentitySummary>(result.Value.Id, result.Value.Name, i => i.Id, i => i.Name);
+        var target = new AbsenceTarget<IdentitySummary>(result.Value.Id, result.Value.Name, itemId: i => i.Id, itemName: i => i.Name);
         await Assert.That(AbsenceWitness.Holds(remaining, inventory, target)).IsTrue();
     }
 
     [Test]
     public async Task ExactAdmissionBindingsCannotPassWithoutInputsOrPrimaryContracts()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         NativeCaseDefinition[] expected = inventory.RootElement.GetProperty("operations").EnumerateArray()
             .Where(o => InfisicalIdentityAuthenticationFamilies.Owns(o.GetProperty("id").GetString()!))
             .SelectMany(o => o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                    new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
+                    new()
+                    {
+                        Provider = "Infisical",
+                        Operation = o.GetProperty("id").GetString()!,
+                        Variant = v.GetString()!,
+                        Scope = "local",
+                        Case = c.GetString()!
+                    },
                     o.GetProperty("member").GetString()!)))).ToArray();
         await Assert.That(expected.Length).IsEqualTo(4184);
         await Assert.That(expected.Select(d => d.Key.Operation).Distinct().Count()).IsEqualTo(68);
@@ -236,7 +243,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     [Arguments("scope")]
     public async Task BindingTamperingFailsBeforeSetup(string field)
     {
-        NativeCaseDefinition good = Definition("IdentityAuthenticationOperations.CreateToken", "name.value", "selected-contract");
+        NativeCaseDefinition good = Definition(operation: "IdentityAuthenticationOperations.CreateToken", variant: "name.value", caseName: "selected-contract");
         NativeCaseDefinition bad = good with
         {
             Member = field == "member" ? good.Member + ".wrong" : good.Member,
@@ -263,7 +270,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     public async Task MissingIssuerCannotReachSetup(string operation)
     {
         await using var backend = new Backend("good");
-        NativeCaseDefinition definition = Definition(operation, "response.known-fields", "independent-effect");
+        NativeCaseDefinition definition = Definition(operation, variant: "response.known-fields", caseName: "independent-effect");
         using NativeEnvironment environment = Environment(backend.Origin, Scope());
         NativeCaseResult result = await RunAsync(environment, definition);
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
@@ -279,7 +286,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     public async Task ConfigurationBoundariesObserveFreshResourcesAndNeverReplay(string caseName)
     {
         await using var backend = new Backend("good");
-        NativeCaseDefinition definition = Definition("IdentityAuthenticationOperations.AttachTokenAuth", "response.known-fields", caseName);
+        NativeCaseDefinition definition = Definition(operation: "IdentityAuthenticationOperations.AttachTokenAuth", variant: "response.known-fields", caseName);
         using NativeEnvironment environment = Environment(backend.Origin, Scope());
         NativeCaseResult result = await RunAsync(environment, definition);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
@@ -289,8 +296,8 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
         await Assert.That(backend.SetupNames.Distinct().Count()).IsEqualTo(backend.SetupNames.Count);
         var administratorEvidence = environment.PrerequisiteResults([
-            new("Infisical", "local", "selected-administrative-identity"),
-            new("Infisical", "local", "scoped-administrative-rights")]);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "selected-administrative-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "scoped-administrative-rights")]);
         await Assert.That(administratorEvidence.Where(p => p.Confirmed).Select(p => p.Prerequisite).ToArray()).IsEmpty();
     }
 
@@ -307,8 +314,8 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin, Scope(issuers: true));
-        var result = await RunAsync(environment, Definition("WorkloadIdentityAuthenticationOperations.AttachJwtAuth",
-            "response.known-fields", "independent-effect"));
+        var result = await RunAsync(environment, Definition(operation: "WorkloadIdentityAuthenticationOperations.AttachJwtAuth",
+            variant: "response.known-fields", caseName: "independent-effect"));
         await Assert.That(backend.IdentityCreateAttempts).IsEqualTo(1);
         await Assert.That(backend.ExplicitMemberSetupCreates).IsEqualTo(1);
         await Assert.That(backend.IdentityPatchAttempts).IsEqualTo(0);
@@ -320,7 +327,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await Assert.That(result.EffectObserved).IsEqualTo(observed);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(incomplete);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed)
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed)
             .IsEqualTo(mode is "good" or "seed-rejected" or "seed-setup-exact-drift");
     }
 
@@ -332,8 +339,8 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     {
         await using var backend = new Backend("contrast-" + fault);
         using NativeEnvironment environment = Environment(backend.Origin, Scope());
-        var result = await RunAsync(environment, Definition("IdentityAuthenticationOperations.AttachTokenAuth",
-            "response.known-fields", "independent-effect"));
+        var result = await RunAsync(environment, Definition(operation: "IdentityAuthenticationOperations.AttachTokenAuth",
+            variant: "response.known-fields", caseName: "independent-effect"));
         bool healthy = fault == "good";
         await Assert.That(backend.ProjectCreates).IsEqualTo(2);
         await Assert.That(backend.DisputedProjectWrites).IsEqualTo(0);
@@ -354,7 +361,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     public async Task AcknowledgementCannotHideWrongStateAccessOrCleanup(string mode, string reason)
     {
         await using var backend = new Backend(mode);
-        NativeCaseDefinition definition = Definition("IdentityAuthenticationOperations.AttachTokenAuth", "response.known-fields", "independent-effect");
+        NativeCaseDefinition definition = Definition(operation: "IdentityAuthenticationOperations.AttachTokenAuth", variant: "response.known-fields", caseName: "independent-effect");
         using NativeEnvironment environment = Environment(backend.Origin, Scope());
         NativeCaseResult result = await RunAsync(environment, definition);
         await Assert.That(result.Passed).IsFalse();
@@ -373,7 +380,14 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                 "response.known-fields" : binding.Variants[0];
             foreach (string caseName in binding.Mutation ? cases : cases[..^1])
             {
-                var definition = new NativeCaseDefinition(new("Infisical", operation, variant, "local", caseName), binding.Member);
+                var definition = new NativeCaseDefinition(new()
+                {
+                    Provider = "Infisical",
+                    Operation = operation,
+                    Variant = variant,
+                    Scope = "local",
+                    Case = caseName
+                }, binding.Member);
                 if (InfisicalIdentityAuthenticationFamilies.UnavailableReason(definition) is not null) continue;
                 bool ordering = operation == "i.management.OrganizationIdentityMembershipOperations.ListOrganizationIdentityMemberships";
                 await using var backend = new Backend(ordering ? "membership-good" : "good");
@@ -409,8 +423,8 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         {
             await using var backend = new Backend("good");
             using NativeEnvironment environment = Environment(backend.Origin, Scope());
-            NativeCaseResult result = await RunAsync(environment, Definition("IdentityAuthenticationOperations." + method,
-                variant, "independent-effect"));
+            NativeCaseResult result = await RunAsync(environment, Definition(operation: "IdentityAuthenticationOperations." + method,
+                variant, caseName: "independent-effect"));
             await Assert.That(result.Passed).IsTrue();
         }
     }
@@ -431,7 +445,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         string operation, string variant, string caseName, bool observed, int attaches)
     {
         await using var backend = new Backend("good");
-        NativeCaseDefinition definition = Definition("CloudIdentityAuthenticationOperations." + operation, variant, caseName);
+        NativeCaseDefinition definition = Definition(operation: "CloudIdentityAuthenticationOperations." + operation, variant, caseName);
         using NativeEnvironment environment = Environment(backend.Origin, Scope(issuers: true));
 
         NativeCaseResult result = await RunAsync(environment, definition);
@@ -444,7 +458,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await Assert.That(backend.SetupNames.Count).IsEqualTo(observed ? 1 : 0);
         await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(attaches);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(observed);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(observed);
         await Assert.That(result.CleanupIncomplete).IsFalse();
         await Assert.That(backend.IdentityCount).IsEqualTo(0);
     }
@@ -470,8 +484,8 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await using var backend = new Backend("good");
         string registeredVariant = variant.EndsWith(".rejected", StringComparison.Ordinal) ?
             "SpiffeAuthConfigurationInput." + variant : variant;
-        NativeCaseDefinition definition = Definition("ExternalIdentityAuthenticationOperations.AttachSpiffeAuth",
-            registeredVariant, caseName);
+        NativeCaseDefinition definition = Definition(operation: "ExternalIdentityAuthenticationOperations.AttachSpiffeAuth",
+            variant: registeredVariant, caseName);
         using NativeEnvironment environment = Environment(backend.Origin, Scope(issuers: true));
 
         NativeCaseResult result = await RunAsync(environment, definition);
@@ -484,7 +498,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await Assert.That(backend.SetupNames.Count).IsEqualTo(observed ? 1 : 0);
         await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(attaches);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(observed);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(observed);
         await Assert.That(result.CleanupIncomplete).IsFalse();
         await Assert.That(backend.IdentityCount).IsEqualTo(0);
     }
@@ -502,7 +516,14 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                     await using var backend = new Backend("good");
                     using NativeEnvironment environment = Environment(backend.Origin, Scope());
                     NativeCaseResult result = await RunAsync(environment,
-                        new(new("Infisical", operation, variant, "local", caseName), binding.Member));
+                        new(new()
+                        {
+                            Provider = "Infisical",
+                            Operation = operation,
+                            Variant = variant,
+                            Scope = "local",
+                            Case = caseName
+                        }, binding.Member));
                     bool requiresHttpInterruption = caseName is ("cancellation-boundary" or "lost-response-no-replay") &&
                         operation is ("i.management.CloudIdentityAuthenticationOperations.AttachAzureAuth" or
                             "i.management.CloudIdentityAuthenticationOperations.AttachGcpAuth" or
@@ -525,7 +546,14 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     }
 
     internal static NativeCaseDefinition Definition(string operation, string variant, string caseName) =>
-        new(new("Infisical", "i.management." + operation, variant, "local", caseName),
+        new(new()
+        {
+            Provider = "Infisical",
+            Operation = "i.management." + operation,
+            Variant = variant,
+            Scope = "local",
+            Case = caseName
+        },
             InfisicalIdentityAuthenticationFamilies.Bindings["i.management." + operation].Member);
 
     private static async Task<NativeCaseResult> RunAsync(NativeEnvironment environment, NativeCaseDefinition definition,
@@ -718,7 +746,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         internal InfisicalManagementTlsControl? TlsControl { get; set; }
 
         internal JsonObject IssueTls(string identity, JsonObject configuration)
-            => IssueProofToken(identity, "tls-cert", configuration);
+            => IssueProofToken(identity, strategy: "tls-cert", configuration);
 
         internal JsonObject IssueProofToken(string identity, string strategy, JsonObject configuration)
         {
@@ -739,7 +767,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         {
             lock (identities)
                 foreach (string material in captured)
-                    if (materials.Remove(material, out string? id)) tokens.Remove(id);
+                    if (materials.Remove(key: material, value: out string? id)) tokens.Remove(id);
         }
 
         internal Backend(string mode)
@@ -886,7 +914,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                 }
                 if (mode == "seed-exact-drift" && SelectedJwtConfigurationAttempts != 0 && bearer == "observer")
                     exact["name"] = "different-fixture-identity";
-                if (membershipRoles.TryGetValue(selected, out string? persistedRole))
+                if (membershipRoles.TryGetValue(key: selected, value: out string? persistedRole))
                 {
                     if (mode == "membership-exact-role-disagreement" && persistedRole == "fixture-z")
                     {
@@ -908,7 +936,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                     {
                         JsonObject row = Base(Guid.NewGuid().ToString());
                         row["orgId"] = Org; row["identityId"] = Text(i, "id");
-                        row["role"] = membershipRoles.GetValueOrDefault(Text(i, "id"), "member");
+                        row["role"] = membershipRoles.GetValueOrDefault(key: Text(i, "id"), defaultValue: "member");
                         row["identity"] = new JsonObject
                         {
                             ["orgId"] = Org,
@@ -942,13 +970,13 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                         ["isActive"] = true,
                         ["user"] = new JsonObject { ["id"] = user, ["username"] = name }
                     };
-                    var a = Row(Observer, Observer, "observer");
-                    var b = Row(Runtime, Runtime, "other-user");
+                    var a = Row(id: Observer, user: Observer, name: "observer");
+                    var b = Row(id: Runtime, user: Runtime, name: "other-user");
                     bool baseline = bearer == "observer" && UserListObserverReads == 1;
                     JsonArray users = (mode, baseline, bearer) switch
                     {
                         // Duplicate the ID alone so exactly one row still matches the selected user.
-                        ("user-list-baseline", true, _) => new(a, Row(Observer, Runtime, "other-user")),
+                        ("user-list-baseline", true, _) => new(a, Row(id: Observer, user: Runtime, name: "other-user")),
                         ("user-list-selected", _, "administrative") or ("user-list-observer", false, "observer") =>
                             new(a, a.DeepClone()),
                         ("user-list-reordered", false, _) => new(b, a),
@@ -1128,7 +1156,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
             {
                 string project = method == "POST" ? Text(body, "projectId") : query("projectId");
                 string secretKey = path[^1];
-                string principal = materials.TryGetValue(bearer, out string? tokenId) ? Text(tokens[tokenId], "identityId") : "";
+                string principal = materials.TryGetValue(key: bearer, value: out string? tokenId) ? Text(tokens[tokenId], "identityId") : "";
                 bool issued = principal.Length != 0;
                 bool AllowedByRole()
                 {
@@ -1248,7 +1276,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                 if (method == "GET") return (200, new JsonObject
                 { ["tokens"] = new JsonArray(tokens.Values.Where(t => Text(t, "identityId") == selected).Select(t => t.DeepClone()).ToArray()) });
                 if (!configurations.TryGetValue((selected, strategy), out JsonObject? config)) return (403, new JsonObject());
-                (JsonObject row, string material) = Issue(selected, strategy, config);
+                (JsonObject row, string material) = Issue(identity: selected, strategy, config);
                 row["name"] = body["name"]?.DeepClone();
                 return (200, new JsonObject
                 {
@@ -1344,7 +1372,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
             copy.Remove("identity"); copy.Remove("material");
             return copy;
         }
-        private static JsonNode IdentityMembership(JsonObject identity) => IdentityMembership(identity, false);
+        private static JsonNode IdentityMembership(JsonObject identity) => IdentityMembership(identity, detailed: false);
         private static JsonNode IdentityMembership(JsonObject identity, bool detailed)
         {
             JsonObject row = Base(Text(identity, "id"));

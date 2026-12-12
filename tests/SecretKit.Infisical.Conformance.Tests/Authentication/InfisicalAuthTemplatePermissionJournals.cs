@@ -25,19 +25,19 @@ internal abstract class InfisicalAuthTemplatePermissionJournal : IDisposable
     internal int EventCount => events.Count;
     internal string CurrentHead => head;
     internal InfisicalAuthTemplatePermissionJournal(AuthTemplatePermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-capture", "auth-template-history-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-capture", Schema: "auth-template-history-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal void Enroll(AuthTemplatePermissionRoot root)
     {
         AuthTemplatePermissionContract.Require(rootHash.Length == 0);
         byte[] bytes = AuthTemplatePermissionContract.Bytes(root);
         try { Root = JsonSerializer.Deserialize<AuthTemplatePermissionRoot>(bytes, AuthTemplatePermissionContract.Options)!; }
         finally { CryptographicOperations.ZeroMemory(bytes); }
-        Plan = new(Root); rootHash = AuthTemplatePermissionContract.Hash(Root); Append("enroll", rootHash);
+        Plan = new(Root); rootHash = AuthTemplatePermissionContract.Hash(Root); Append(kind: "enroll", value: rootHash);
     }
     protected void Append<T>(string kind, T value)
     {
         AuthTemplatePermissionContract.Require(rootHash.Length != 0);
-        var entry = new AuthTemplatePermissionEvent(events.Count + 1, head, kind, JsonSerializer.SerializeToElement(value, AuthTemplatePermissionContract.Options));
+        var entry = new AuthTemplatePermissionEvent(events.Count + 1, Previous: head, kind, JsonSerializer.SerializeToElement(value, AuthTemplatePermissionContract.Options));
         head = AuthTemplatePermissionContract.Hash(entry); events.Add(AuthTemplatePermissionContract.Bytes(entry));
     }
     internal void Fence()
@@ -63,8 +63,8 @@ internal abstract class InfisicalAuthTemplatePermissionJournal : IDisposable
         AuthTemplatePermissionContract.Require(rootHash == AuthTemplatePermissionContract.Hash(root));
         var history = events.Select(b => JsonSerializer.Deserialize<AuthTemplatePermissionEvent>(b, AuthTemplatePermissionContract.Options)!).ToArray();
         var content = new AuthTemplatePermissionPublication(rootHash, Pin.Journal, Pin.Writer, Pin.Channel, Pin.Schema,
-            AuthTemplatePermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), step, ++publications, history.Length, head,
-            Pending == 0, Fenced, Pending, history);
+            KeyHash: AuthTemplatePermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), step, ++publications, history.Length, head,
+            Terminal: Pending == 0, Fenced, Pending, history);
         byte[] bytes = AuthTemplatePermissionContract.Bytes(content);
         try { return new(content, Convert.ToBase64String(key.SignData(bytes, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -101,9 +101,9 @@ internal sealed class InfisicalAuthTemplatePermissionStorage(string fault) : Inf
         Accept(); var intent = Plan.Intents.Single(i => i.Key == name);
         AuthTemplatePermissionContract.Require(intent.Kind != "credential" && Id(name).Length == 0 && Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         string input = AuthTemplatePermissionPlan.InputHash(intent, Id);
-        var binding = new AuthTemplatePermissionBinding(name, AuthTemplatePermissionContract.Hash(intent), intent.Kind, Id(intent.Scope), input,
-            Guid.NewGuid().ToString(), request ?? "setup:" + Guid.NewGuid().ToString("N"), raw ?? input, Guid.NewGuid().ToString("N"),
-            intent.Scope.StartsWith('@') ? Root.Id : bindings.Single(b => b.Intent == intent.Scope).Commit);
+        var binding = new AuthTemplatePermissionBinding(Intent: name, IntentHash: AuthTemplatePermissionContract.Hash(intent), intent.Kind, Scope: Id(intent.Scope), InputHash: input,
+            CanonicalId: Guid.NewGuid().ToString(), Request: request ?? "setup:" + Guid.NewGuid().ToString("N"), RequestInputHash: raw ?? input, Commit: Guid.NewGuid().ToString("N"),
+            ParentCommit: intent.Scope.StartsWith('@') ? Root.Id : bindings.Single(b => b.Intent == intent.Scope).Commit);
         Add(binding); return binding;
     }
     internal void ObserveIssuer(InfisicalAuthTemplatePermissionIssuer issuer)
@@ -118,9 +118,9 @@ internal sealed class InfisicalAuthTemplatePermissionStorage(string fault) : Inf
     internal void Seed(string name)
     {
         Accept(); var b = Create(name);
-        var state = new AuthTemplatePermissionState(b.CanonicalId, b.Scope, Plan.Name(name), "kubernetes", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", 1,
-            new("api", "https://kubernetes.example.invalid", "", false, "baseline", false, "", null, null));
-        states.Add(state.Id, state); Append("change", new AuthTemplatePermissionChange("bootstrap", "", "", b.Commit, state.Id, null, state));
+        var state = new AuthTemplatePermissionState(Id: b.CanonicalId, Organization: b.Scope, Name: Plan.Name(name), Method: "kubernetes", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z", 1,
+            new(Mode: "api", Host: "https://kubernetes.example.invalid", Ca: "", VerifyTls: false, "baseline", HasCredential: false, CredentialHash: "", Gateway: null, GatewayPool: null));
+        states.Add(state.Id, state); Append("change", new AuthTemplatePermissionChange(Request: "bootstrap", DecisionHash: "", InputHash: "", b.Commit, Target: state.Id, null, After: state));
     }
     internal AuthTemplatePermissionState? Apply(AuthTemplatePermissionRequest r, AuthTemplatePermissionDecision d,
         InfisicalAuthTemplatePermissionIngress ingress, InfisicalAuthTemplatePermissionAccess access, byte[] bytes)
@@ -133,11 +133,11 @@ internal sealed class InfisicalAuthTemplatePermissionStorage(string fault) : Inf
         if (create && (d.Allowed || apply))
         {
             using var document = JsonDocument.Parse(bytes); var body = document.RootElement; var fields = body.GetProperty("templateFields");
-            if (target.Length == 0) target = Create(AuthTemplatePermissionPlan.Created, r.Id, r.BodyHash).CanonicalId;
-            intended = new(target, r.Organization, body.GetProperty("name").GetString()!, body.GetProperty("authMethod").GetString()!,
-                "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", 1, new(fields.GetProperty("tokenReviewMode").GetString()!,
+            if (target.Length == 0) target = Create(name: AuthTemplatePermissionPlan.Created, request: r.Id, raw: r.BodyHash).CanonicalId;
+            intended = new(Id: target, r.Organization, body.GetProperty("name").GetString()!, body.GetProperty("authMethod").GetString()!,
+                CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z", 1, new(fields.GetProperty("tokenReviewMode").GetString()!,
                     fields.GetProperty("kubernetesHost").GetString()!, fields.GetProperty("caCert").GetString()!, fields.GetProperty("verifyTlsCertificate").GetBoolean(),
-                    fields.GetProperty("allowedAudience").GetString()!, false, "", null, null));
+                    fields.GetProperty("allowedAudience").GetString()!, HasCredential: false, CredentialHash: "", Gateway: null, GatewayPool: null));
         }
         else if (edit && before is not null)
         {
@@ -154,12 +154,12 @@ internal sealed class InfisicalAuthTemplatePermissionStorage(string fault) : Inf
         var after = apply ? intended : before;
         if (apply && fault == "wrong-state") after = intended is null ? before : intended with { Name = "substituted" };
         if (after is null) states.Remove(target); else states[target] = after;
-        Append("change", new AuthTemplatePermissionChange(r.Id, AuthTemplatePermissionContract.Hash(d), r.BodyHash,
-            apply ? create ? Find(target)!.Commit : Guid.NewGuid().ToString() : "", target, before, after));
+        Append("change", new AuthTemplatePermissionChange(Request: r.Id, DecisionHash: AuthTemplatePermissionContract.Hash(d), InputHash: r.BodyHash,
+            Commit: apply ? create ? Find(target)!.Commit : Guid.NewGuid().ToString() : "", target, before, after));
         if (d.Allowed && fault == "peer-change")
         {
             var peer = states[Id(AuthTemplatePermissionPlan.Peer)]; var changed = peer with { Name = "collateral" }; states[peer.Id] = changed;
-            Append("change", new AuthTemplatePermissionChange(r.Id, AuthTemplatePermissionContract.Hash(d), r.BodyHash, Guid.NewGuid().ToString(), peer.Id, peer, changed));
+            Append("change", new AuthTemplatePermissionChange(Request: r.Id, DecisionHash: AuthTemplatePermissionContract.Hash(d), InputHash: r.BodyHash, Commit: Guid.NewGuid().ToString(), Target: peer.Id, Before: peer, After: changed));
         }
         return fault == "authorized-uncommitted" ? intended : after;
     }
@@ -169,10 +169,10 @@ internal sealed class InfisicalAuthTemplatePermissionStorage(string fault) : Inf
         foreach (var b in bindings.AsEnumerable().Reverse())
         {
             if (fault == "cleanup" && b.Intent == AuthTemplatePermissionPlan.OtherOrganization) continue;
-            live.Remove(b.CanonicalId); var retired = new AuthTemplatePermissionRetirement(b.CanonicalId, AuthTemplatePermissionContract.Hash(b));
+            live.Remove(b.CanonicalId); var retired = new AuthTemplatePermissionRetirement(Id: b.CanonicalId, BindingHash: AuthTemplatePermissionContract.Hash(b));
             Append("retire", retired); Retired?.Invoke(retired);
         }
-        foreach (var state in states.Values) Append("change", new AuthTemplatePermissionChange("cleanup", "", "", "", state.Id, state, null));
+        foreach (var state in states.Values) Append("change", new AuthTemplatePermissionChange(Request: "cleanup", DecisionHash: "", InputHash: "", Commit: "", Target: state.Id, Before: state, null));
         states.Clear();
     }
     public override void Dispose() { states.Clear(); live.Clear(); bindings.Clear(); base.Dispose(); }
@@ -212,7 +212,7 @@ internal sealed class InfisicalAuthTemplatePermissionIssuer : InfisicalAuthTempl
         try
         {
             var c = new AuthTemplatePermissionCredential(id, principal, MemberPermissionActorKind.Machine, Root.Organization,
-                AuthTemplatePermissionContract.RawHash(bytes), false);
+                Hash: AuthTemplatePermissionContract.RawHash(bytes), Owned: false);
             credentials.Add(id, c); Append("credential", c); return c;
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -222,13 +222,13 @@ internal sealed class InfisicalAuthTemplatePermissionIssuer : InfisicalAuthTempl
         Accept(); string principal = storage.Id(Plan.ActorKey(actor));
         var intent = Plan.Intents.Single(i => i.Key == "credential-" + actor);
         string input = AuthTemplatePermissionPlan.InputHash(intent, storage.Id);
-        var binding = new AuthTemplatePermissionBinding(intent.Key, AuthTemplatePermissionContract.Hash(intent), "credential",
-            storage.Id(Plan.OrganizationKey(actor)), input, Guid.NewGuid().ToString(), "setup:" + Guid.NewGuid().ToString("N"), input, Guid.NewGuid().ToString("N"), intent.Scope.StartsWith('@') ? Root.Id : storage.Find(storage.Id(intent.Scope))!.Commit);
+        var binding = new AuthTemplatePermissionBinding(Intent: intent.Key, IntentHash: AuthTemplatePermissionContract.Hash(intent), Kind: "credential",
+            Scope: storage.Id(Plan.OrganizationKey(actor)), InputHash: input, CanonicalId: Guid.NewGuid().ToString(), Request: "setup:" + Guid.NewGuid().ToString("N"), RequestInputHash: input, Commit: Guid.NewGuid().ToString("N"), ParentCommit: intent.Scope.StartsWith('@') ? Root.Id : storage.Find(storage.Id(intent.Scope))!.Commit);
         bindings.Add(binding.CanonicalId, binding); Append("bind", binding); Created?.Invoke(binding);
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
-        var c = new AuthTemplatePermissionCredential(binding.CanonicalId, principal, Plan.ActorKind(actor), storage.Id(Plan.OrganizationKey(actor)),
-            AuthTemplatePermissionContract.RawHash(bytes), true);
+        var c = new AuthTemplatePermissionCredential(Id: binding.CanonicalId, principal, Plan.ActorKind(actor), Organization: storage.Id(Plan.OrganizationKey(actor)),
+            Hash: AuthTemplatePermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(c.Id, c); material.Add(c.Id, bytes); Append("credential", c);
         return new(c, bytes);
     }
@@ -255,7 +255,7 @@ internal sealed class InfisicalAuthTemplatePermissionOwnership : InfisicalAuthTe
     internal void Reserve(MemberPermissionBorrowed[] borrowed)
     {
         AuthTemplatePermissionContract.Require(baseline is null);
-        baseline = new(Plan.Intents, borrowed, true); Append("reserve", baseline);
+        baseline = new(Plan.Intents, borrowed, Exclusive: true); Append("reserve", baseline);
     }
     internal void Recover(MemberPermissionBorrowed[] borrowed)
     {
@@ -277,8 +277,8 @@ internal sealed class InfisicalAuthTemplatePermissionIngress(InfisicalAuthTempla
     internal AuthTemplatePermissionRequest Capture(byte[] credential, string method, string path, byte[] body, string intent, string phase)
     {
         Accept(); var actor = issuer.Authenticate(credential);
-        var request = new AuthTemplatePermissionRequest(Guid.NewGuid().ToString("N"), actor.Principal, actor.Kind, actor.Id, actor.Hash,
-            actor.Organization, method, path, AuthTemplatePermissionContract.RawHash(body), intent, phase);
+        var request = new AuthTemplatePermissionRequest(Id: Guid.NewGuid().ToString("N"), Actor: actor.Principal, actor.Kind, CredentialId: actor.Id, CredentialHash: actor.Hash,
+            actor.Organization, method, path, BodyHash: AuthTemplatePermissionContract.RawHash(body), IntentHash: intent, phase);
         requests.Add(request.Id, request); Append("request", request); return request;
     }
     internal bool Contains(AuthTemplatePermissionRequest r) => requests.GetValueOrDefault(r.Id) == r;
@@ -293,7 +293,7 @@ internal sealed class InfisicalAuthTemplatePermissionMembership : InfisicalAuthT
     internal void Assign(string request, AuthTemplatePermissionMember member)
     {
         Accept(); var before = members.GetValueOrDefault(member.Id); members[member.Id] = member;
-        Append("change", new AuthTemplatePermissionMemberChange(request, before, member));
+        Append("change", new AuthTemplatePermissionMemberChange(request, before, After: member));
     }
     internal void Clear()
     {

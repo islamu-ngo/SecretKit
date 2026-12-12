@@ -20,7 +20,7 @@ public sealed class AzureVaultAdministrationCollectorTests
     private static readonly Guid Tenant = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid Principal = Guid.Parse("33333333-3333-3333-3333-333333333333");
     private static readonly Guid Application = Guid.Parse("44444444-4444-4444-4444-444444444444");
-    private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Now = new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private static string SubscriptionId => $"/subscriptions/{Subscription:D}";
     private static string GroupId => SubscriptionId + "/resourceGroups/collector-group";
     private static string VaultId => GroupId + "/providers/Microsoft.KeyVault/vaults/collector-vault";
@@ -63,7 +63,7 @@ public sealed class AzureVaultAdministrationCollectorTests
     public async Task InventoryPreservesDifferentEndpointAsMetadataWithoutReplacingItWithRequestedCoordinates()
     {
         using var f = new Fixture();
-        string foreign = EndpointId.Replace(Subscription.ToString("D"), Tenant.ToString("D"), StringComparison.Ordinal);
+        string foreign = EndpointId.Replace(oldValue: Subscription.ToString("D"), newValue: Tenant.ToString("D"), StringComparison.Ordinal);
         f.Backend.ConnectionEndpointId = foreign;
         var result = await f.Collect(Binding(C.ReadKind.ListPrivateConnections));
         await Assert.That(result.ResponseComplete).IsTrue();
@@ -109,10 +109,10 @@ public sealed class AzureVaultAdministrationCollectorTests
     }
 
     private static C.Binding Binding(C.ReadKind read = C.ReadKind.GetVault) => new(
-        new(Guid.NewGuid(), "controlled", "a.management.VaultAdministration." + Operation(read),
-            read >= C.ReadKind.ListVaultsGroup && read <= C.ReadKind.ListPrivateLinkResources ? "collection.bounded" : "selector.exact",
-            "selected-contract"), Guid.NewGuid(), Query(read), read, Subscription,
-        "collector-group", "eastus", "collector-vault", "connection");
+        new(Guid.NewGuid(), Scope: "controlled", Operation: "a.management.VaultAdministration." + Operation(read),
+            Variant: read >= C.ReadKind.ListVaultsGroup && read <= C.ReadKind.ListPrivateLinkResources ? "collection.bounded" : "selector.exact",
+            Case: "selected-contract"), Guid.NewGuid(), Query(read), read, Subscription,
+        ResourceGroup: "collector-group", Location: "eastus", VaultName: "collector-vault", ConnectionName: "connection");
 
     private static C.QueryKind Query(C.ReadKind read) => read switch
     {
@@ -228,7 +228,7 @@ public sealed class AzureVaultAdministrationCollectorTests
         using var f = new Fixture();
         var properties = f.Backend.Vault["properties"]!.AsObject();
         if (state == "omitted") properties.Remove("enableSoftDelete");
-        else properties["enableSoftDelete"] = state == "false" ? JsonValue.Create(false) : null;
+        else properties["enableSoftDelete"] = state == "false" ? JsonValue.Create(value: false) : null;
         var result = await f.Collect(Binding());
         await Assert.That(result.ResponseComplete).IsTrue();
         await Assert.That(result.Vaults.Single().Configuration).IsNull();
@@ -385,8 +385,8 @@ public sealed class AzureVaultAdministrationCollectorTests
         var original = Binding() with
         {
             Query = C.QueryKind.ChangeAccessPolicies,
-            Selector = new(Guid.NewGuid(), "original-policy", C.Operation(C.QueryKind.ChangeAccessPolicies),
-                "change.Add", "independent-effect")
+            Selector = new(Guid.NewGuid(), Scope: "original-policy", Operation: C.Operation(C.QueryKind.ChangeAccessPolicies),
+                Variant: "change.Add", Case: "independent-effect")
         };
         var paired = original with { Read = C.ReadKind.GetDeletedVault };
         var window = f.Source.Arm(paired);
@@ -413,7 +413,7 @@ public sealed class AzureVaultAdministrationCollectorTests
         var invalid = Binding(C.ReadKind.GetDeletedVault) with
         {
             Query = query,
-            Selector = new(Guid.NewGuid(), "controlled", member.Operation, member.Variants[0], "selected-contract")
+            Selector = new(Guid.NewGuid(), Scope: "controlled", member.Operation, Variant: member.Variants[0], Case: "selected-contract")
         };
         await Assert.That(() => f.Source.Arm(invalid)).Throws<ArgumentException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
@@ -430,7 +430,7 @@ public sealed class AzureVaultAdministrationCollectorTests
             var b = Binding(read) with
             {
                 Query = query,
-                Selector = new(Guid.NewGuid(), "controlled", member.Operation, member.Variants[0], "selected-contract")
+                Selector = new(Guid.NewGuid(), Scope: "controlled", member.Operation, Variant: member.Variants[0], Case: "selected-contract")
             };
             await Assert.That((await f.Collect(b)).ResponseComplete).IsTrue();
         }
@@ -520,10 +520,10 @@ public sealed class AzureVaultAdministrationCollectorTests
         f.Backend.Next = fault switch
         {
             "foreign-origin" => "https://foreign.invalid" + PathFor(C.ReadKind.ListVaultsGroup) + "?api-version=2026-02-01&$skiptoken=2",
-            "foreign-scope" => Next().Replace("collector-group", "other", StringComparison.Ordinal),
-            "wrong-revision" => Next().Replace("2026-02-01", "2025-01-01", StringComparison.Ordinal),
+            "foreign-scope" => Next().Replace(oldValue: "collector-group", newValue: "other", StringComparison.Ordinal),
+            "wrong-revision" => Next().Replace(oldValue: "2026-02-01", newValue: "2025-01-01", StringComparison.Ordinal),
             "duplicate-query" => Next() + "&api-version=2026-02-01",
-            "credentials" => Next().Replace("https://", "https://user@", StringComparison.Ordinal),
+            "credentials" => Next().Replace(oldValue: "https://", newValue: "https://user@", StringComparison.Ordinal),
             "fragment" => Next() + "#fragment",
             _ => "https://management.azure.com" + PathFor(C.ReadKind.ListVaultsGroup) + "?api-version=2026-02-01"
         };
@@ -548,7 +548,7 @@ public sealed class AzureVaultAdministrationCollectorTests
         await Assert.That(result.Vaults.Count).IsEqualTo(outcome == "complete" ? 2 : 1);
         await Assert.That(result.Vaults[0].Row.ResourceId).IsEqualTo(VaultId);
         if (outcome == "complete")
-            await Assert.That(result.Vaults[1].Row.ResourceId).IsEqualTo(VaultId.Replace("collector-vault", "extra-vault", StringComparison.Ordinal));
+            await Assert.That(result.Vaults[1].Row.ResourceId).IsEqualTo(VaultId.Replace(oldValue: "collector-vault", newValue: "extra-vault", StringComparison.Ordinal));
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(outcome is "page-budget" or "item-budget" ? 1 : 2);
         await Assert.That(result.ResourceAbsent).IsNull();
     }
@@ -568,13 +568,13 @@ public sealed class AzureVaultAdministrationCollectorTests
     public async Task SubscriptionInventoryKeepsOtherGroupsAndLocationsWithoutFiltering()
     {
         using var f = new Fixture();
-        f.Backend.Vault["id"] = VaultId.Replace("collector-group", "other-group", StringComparison.Ordinal);
+        f.Backend.Vault["id"] = VaultId.Replace(oldValue: "collector-group", newValue: "other-group", StringComparison.Ordinal);
         f.Backend.Vault["location"] = "westus";
         var result = await f.Collect(Binding(C.ReadKind.ListVaultsSubscription));
         await Assert.That(result.InventoryComplete).IsTrue();
         await Assert.That(result.Vaults.Single().Location).IsEqualTo("westus");
         await Assert.That(result.Vaults.Single().Row.ResourceId).IsEqualTo(
-            VaultId.Replace("collector-group", "other-group", StringComparison.Ordinal));
+            VaultId.Replace(oldValue: "collector-group", newValue: "other-group", StringComparison.Ordinal));
     }
 
     [Test]
@@ -757,7 +757,7 @@ public sealed class AzureVaultAdministrationCollectorTests
         {
             client = new(Backend);
             Transport = new(client);
-            Limits = new(pages, items, maximumBytes, 8192, TimeSpan.FromSeconds(10));
+            Limits = new(MaximumPages: pages, MaximumItems: items, MaximumResponseBytes: maximumBytes, MaximumRowBytes: 8192, TimeSpan.FromSeconds(10));
             Source = new(new("host-reader", Credential, Transport), Limits, Clock);
         }
         internal ValueTask<C.Measurement> Collect(C.Binding b) => Source.CollectAsync(Source.Arm(b), b);
@@ -779,7 +779,15 @@ public sealed class AzureVaultAdministrationCollectorTests
         public void Dispose() => Disposed = true;
     }
 
-    private sealed record RequestRow(HttpMethod Method, string Origin, string Path, string Query, string? Body, string? Authorization);
+    private sealed record RequestRow
+    {
+        public required HttpMethod Method { get; init; }
+        public required string Origin { get; init; }
+        public required string Path { get; init; }
+        public required string Query { get; init; }
+        public required string? Body { get; init; }
+        public required string? Authorization { get; init; }
+    }
 
     // This resource state exists independently of selected SecretKit outcomes.
     private sealed class Backend : HttpMessageHandler
@@ -823,8 +831,15 @@ public sealed class AzureVaultAdministrationCollectorTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var uri = request.RequestUri!;
-            Requests.Add(new(request.Method, uri.GetLeftPart(UriPartial.Authority), uri.AbsolutePath, uri.Query,
-                request.Content is null ? null : await request.Content.ReadAsStringAsync(token), request.Headers.Authorization?.ToString()));
+            Requests.Add(new()
+            {
+                Method = request.Method,
+                Origin = uri.GetLeftPart(UriPartial.Authority),
+                Path = uri.AbsolutePath,
+                Query = uri.Query,
+                Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(token),
+                Authorization = request.Headers.Authorization?.ToString()
+            });
             if (Requests.Count == 1) OnFirstSend?.Invoke();
             if (Throw) throw new HttpRequestException("protected-native-payload");
             int status = Status;
@@ -856,12 +871,12 @@ public sealed class AzureVaultAdministrationCollectorTests
                 row["properties"]!["privateEndpoint"] = new JsonObject { ["id"] = ConnectionEndpointId };
             if (second && SecondFault != "second-duplicate")
             {
-                row["id"] = VaultId.Replace("collector-vault", "extra-vault", StringComparison.Ordinal);
+                row["id"] = VaultId.Replace(oldValue: "collector-vault", newValue: "extra-vault", StringComparison.Ordinal);
                 row["name"] = "extra-vault";
             }
             if (second && SecondFault == "second-error") status = 500;
-            if (Fault == "wrong-subscription") row["id"] = VaultId.Replace(Subscription.ToString("D"), Tenant.ToString("D"), StringComparison.Ordinal);
-            if (Fault == "wrong-group") row["id"] = VaultId.Replace("collector-group", "other", StringComparison.Ordinal);
+            if (Fault == "wrong-subscription") row["id"] = VaultId.Replace(oldValue: Subscription.ToString("D"), newValue: Tenant.ToString("D"), StringComparison.Ordinal);
+            if (Fault == "wrong-group") row["id"] = VaultId.Replace(oldValue: "collector-group", newValue: "other", StringComparison.Ordinal);
             if (Fault == "wrong-name") row["name"] = "other";
             if (Fault == "missing-properties") row.Remove("properties");
             if (Fault == "wrong-type") row["type"] = "Microsoft.KeyVault/deletedVaults";
@@ -888,11 +903,11 @@ public sealed class AzureVaultAdministrationCollectorTests
             if (Fault == "error-in-200") payload["error"] = new JsonObject { ["code"] = "Partial" };
             if (Fault == "missing-value") payload.Remove("value");
             string body = status >= 400 ? """{"error":{"code":"Failure","message":"protected-native-error"}}""" : payload.ToJsonString();
-            if (Fault == "duplicate-json") body = body.Replace("\"properties\":", "\"properties\":{},\"properties\":", StringComparison.Ordinal);
+            if (Fault == "duplicate-json") body = body.Replace(oldValue: "\"properties\":", newValue: "\"properties\":{},\"properties\":", StringComparison.Ordinal);
             if (Fault is "declared-bytes" or "stream-bytes") body = new string('x', 70000);
             var response = new HttpResponseMessage((HttpStatusCode)status);
-            response.Headers.TryAddWithoutValidation("x-ms-request-id", "native-read-" + Requests.Count);
-            if (Fault == "request-id") response.Headers.TryAddWithoutValidation("x-ms-request-id", "duplicate-id");
+            response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: "native-read-" + Requests.Count);
+            if (Fault == "request-id") response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: "duplicate-id");
             if (Fault == "redirect")
             {
                 response.StatusCode = HttpStatusCode.TemporaryRedirect;
@@ -900,8 +915,8 @@ public sealed class AzureVaultAdministrationCollectorTests
             }
             bool pause = PauseRead;
             PauseRead = false;
-            LastStream = new(Encoding.UTF8.GetBytes(body), pause, ReadEntered,
-                IgnoreCancellationUntilReleased ? ReleaseRead : null);
+            LastStream = new(Encoding.UTF8.GetBytes(body), pause, entered: ReadEntered,
+                release: IgnoreCancellationUntilReleased ? ReleaseRead : null);
             response.Content = new StreamContent(LastStream);
             if (Fault != "stream-bytes") response.Content.Headers.ContentLength = Encoding.UTF8.GetByteCount(body);
             return response;

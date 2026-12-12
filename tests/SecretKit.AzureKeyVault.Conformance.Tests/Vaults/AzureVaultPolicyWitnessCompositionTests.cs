@@ -18,7 +18,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
 {
     private const string Version = "0123456789abcdef0123456789abcdef";
     private const string Material = "owned-policy-canary";
-    private static readonly DateTimeOffset Now = new(2026, 10, 16, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Now = new(year: 2026, month: 10, day: 16, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private static string Digest => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Material)));
 
     [Test]
@@ -45,16 +45,16 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
         var requested = new VaultAdministrationEffects.Policy(f.Claim.TenantId, f.Claim.PrincipalId,
             f.Grants.ToArray(), null);
         var baseline = new VaultAdministrationEffects.Configuration("eastus", f.Claim.TenantId,
-            VaultSku.Standard, false, false, 7, true, policy == "remove" ? [requested] : []);
+            VaultSku.Standard, Rbac: false, PurgeProtection: false, 7, PublicNetworkAccess: true, policy == "remove" ? [requested] : []);
         var lease = new VaultAdministrationEffects.Lease(
-            new(f.Binding.Selector.Nonce, f.Binding.LeaseId, "source", "https://management.azure.com",
-                "2026-02-01", Now, [f.VaultId]), f.Binding.VaultName, null, "canary", Digest, baseline,
+            new(f.Binding.Selector.Nonce, f.Binding.LeaseId, ObserverIdentity: "source", Origin: "https://management.azure.com",
+                ApiRevision: "2026-02-01", Now, [f.VaultId]), f.Binding.VaultName, null, RuntimeSecretName: "canary", RuntimeSecretSha256: Digest, baseline,
             PrivateConnectionState.Unknown);
         var measured = new VaultAdministrationEffects.Measurement(f.Binding.LeaseId, f.Binding.Selector.Nonce,
-            "source", Now, f.VaultId, ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), baseline,
+            "source", Now, f.VaultId, VaultStatus: ObservedCall.Accepted, DeletedVaultStatus: ObservedCall.Rejected(SecretErrorCategory.Absent), baseline,
             policy == "remove" ? [] : [requested], PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Absent),
             effects, null, [], [], [], [], null);
-        VaultAdministrationEffects.ValidateEffect("ChangeAccessPoliciesAsync", f.Binding.Selector.Variant,
+        VaultAdministrationEffects.ValidateEffect(operation: "ChangeAccessPoliciesAsync", f.Binding.Selector.Variant,
             baseline, lease, measured, [requested],
             policy == "remove" ? AccessPolicyChange.Remove : AccessPolicyChange.Add, unchanged: false);
         await Assert.That(f.Credentials.Where(c => c.Calls > 0).All(c => c.Scope == C.Audience && c.Tenant is null)).IsTrue();
@@ -92,7 +92,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
         var native = new SecretClient(new Uri(f.Origin), new Credential("warm", f),
             new SecretClientOptions(SecretClientOptions.ServiceVersion.V2025_07_01)
             { Transport = new HttpClientTransport(warm) });
-        await native.GetSecretAsync("shared-read", Version);
+        await native.GetSecretAsync(name: "shared-read", Version);
         var result = await f.Source.CollectAsync(f.Source.Arm(f.Manifest), f.Binding);
         await Assert.That(result.Observations.All(o => o.RemoteSettled)).IsTrue();
         await Assert.That(f.Requests.Count(r => r.Channel == "observer")).IsEqualTo(2);
@@ -177,12 +177,12 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
     [Test]
     public async Task TwentyTwoDeclaredNamesAcceptAnotherSourcesNativeActivatedInventory()
     {
-        await using var f = new Fixture("all", inventory: "owned");
+        await using var f = new Fixture(policy: "all", inventory: "owned");
         await using var first = f.Reopen();
         using var material = SecretMaterial.FromText(Material);
         var firstManifest = f.Manifest with
         {
-            Fixtures = [new(SecretPermission.Set, false, "other-0", null, C.PreparedState.Absent, Digest, material, null)],
+            Fixtures = [new(SecretPermission.Set, DeniedAuthority: false, Name: "other-0", null, C.PreparedState.Absent, Digest, material, null)],
             InventoryOnly = []
         };
         var firstWindow = first.Arm(firstManifest);
@@ -216,7 +216,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
     [Arguments("borrowed")]
     public async Task ExpandedInventoryCannotAdoptForeignUnownedOrBorrowedCoordinates(string inventory)
     {
-        await using var f = new Fixture("all", inventory);
+        await using var f = new Fixture(policy: "all", inventory);
         var result = await f.Source.CollectAsync(f.Source.Arm(f.Manifest), f.Binding);
         await Assert.That(result.Observations.Count).IsEqualTo(16);
         await Assert.That(result.Observations.All(o => !o.Attempted && o.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable))).IsTrue();
@@ -227,7 +227,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
     [Test]
     public async Task TwentyThreeDistinctFixtureAndInventoryNamesAreRejectedBeforeDispatch()
     {
-        await using var f = new Fixture("all", inventory: "owned");
+        await using var f = new Fixture(policy: "all", inventory: "owned");
         var oversized = f.Manifest with { InventoryOnly = [.. f.Manifest.InventoryOnly!, "other-10"] };
         await Assert.That(() => f.Source.Arm(oversized)).Throws<ArgumentException>();
         await Assert.That(f.Requests.Count).IsEqualTo(0);
@@ -296,7 +296,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
     {
         private readonly string directory = Path.Combine(Path.GetTempPath(), "policy-composition-" + Guid.NewGuid().ToString("N"));
         internal readonly string Owner = "composition-owner";
-        internal readonly C.PrincipalClaim Claim = new(Guid.NewGuid(), Guid.NewGuid(), null);
+        internal readonly C.PrincipalClaim Claim = new(TenantId: Guid.NewGuid(), PrincipalId: Guid.NewGuid(), null);
         internal readonly RoleFixtureJournal Journal;
         internal readonly C Source;
         internal readonly M.Binding Binding;
@@ -324,17 +324,17 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
             Journal = new(directory);
             Grants = policy == "all" ? Enum.GetValues<SecretPermission>().ToHashSet() :
                 policy == "read-only" ? [SecretPermission.Get, SecretPermission.List, SecretPermission.Backup] : [];
-            var selector = new FixtureSelector(Guid.NewGuid(), "original-policy-scope",
-                M.Operation(M.QueryKind.ChangeAccessPolicies), policy == "remove" ? "change.Remove" : "change.Add", "independent-effect");
+            var selector = new FixtureSelector(Guid.NewGuid(), Scope: "original-policy-scope",
+                Operation: M.Operation(M.QueryKind.ChangeAccessPolicies), Variant: policy == "remove" ? "change.Remove" : "change.Add", Case: "independent-effect");
             var original = new M.Binding(selector, Guid.Empty, M.QueryKind.ChangeAccessPolicies, M.ReadKind.GetVault,
-                Guid.NewGuid(), "owned", "eastus", "p" + Guid.NewGuid().ToString("N")[..20], null);
+                Guid.NewGuid(), ResourceGroup: "owned", Location: "eastus", VaultName: "p" + Guid.NewGuid().ToString("N")[..20], null);
             var entries = new List<C.PreparedFixture>();
             foreach (var permission in Enum.GetValues<SecretPermission>())
                 foreach (bool denied in new[] { true, false })
                 {
                     bool read = permission is SecretPermission.Get or SecretPermission.List or SecretPermission.Backup;
                     string name = read ? "shared-read" : permission.ToString().ToLowerInvariant() + (denied ? "-denied" : "-intended");
-                    entries.Add(new(permission, denied, name, permission == SecretPermission.Set ? null : Version,
+                    entries.Add(new(permission, denied, name, Version: permission == SecretPermission.Set ? null : Version,
                         read || permission == SecretPermission.Delete ? C.PreparedState.Active :
                         permission is SecretPermission.Recover or SecretPermission.Purge ? C.PreparedState.Deleted : C.PreparedState.Absent,
                         Digest, permission == SecretPermission.Set ? SecretMaterial.FromText(Material) : null,
@@ -343,14 +343,14 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
             string vaultId = $"/subscriptions/{original.SubscriptionId:D}/resourceGroups/owned/providers/Microsoft.KeyVault/vaults/{original.VaultName}";
             var resources = new List<RoleFixtureJournal.Resource>
             {
-                new(vaultId, false),
-                new($"/subscriptions/{original.SubscriptionId:D}/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/{original.VaultName}", false, CleanupOnly: true),
-                new(vaultId + "/secrets/canary", false)
+                new(vaultId, Borrowed: false),
+                new($"/subscriptions/{original.SubscriptionId:D}/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/{original.VaultName}", Borrowed: false, CleanupOnly: true),
+                new(vaultId + "/secrets/canary", Borrowed: false)
             };
             resources.AddRange(entries.Select(e => e.Name).Distinct(StringComparer.Ordinal).Select(name =>
-                new RoleFixtureJournal.Resource(vaultId + "/secrets/" + name, false)));
+                new RoleFixtureJournal.Resource(vaultId + "/secrets/" + name, Borrowed: false)));
             string[] inventoryOnly = inventory is null ? ["canary"] :
-                ["canary", .. Enumerable.Range(0, 10).Select(i => "other-" + i)];
+                ["canary", .. Enumerable.Range(start: 0, count: 10).Select(i => "other-" + i)];
             if (inventory is not null)
             {
                 foreach (string name in inventoryOnly.Skip(1))
@@ -373,8 +373,8 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
             Source = Reopen();
         }
 
-        internal C Reopen() => new(Journal, Claim, Authority("intended"), Authority("denied"),
-            new(16384, 4096, 4096, 2048, 64, 12, TimeSpan.FromSeconds(20)), new Clock(), Authority("observer"));
+        internal C Reopen() => new(Journal, Claim, intended: Authority("intended"), denied: Authority("denied"),
+            new(MaximumResponseBytes: 16384, MaximumMaterialBytes: 4096, MaximumBackupBytes: 4096, MaximumNodes: 2048, MaximumRows: 64, MaximumDepth: 12, TimeSpan.FromSeconds(20)), new Clock(), Authority("observer"));
 
         private C.Authority Authority(string channel)
         {
@@ -387,7 +387,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
 
         internal async Task<HttpResponseMessage> Send(string channel, HttpRequestMessage request, CancellationToken token)
         {
-            Requests.Add(new(channel, request.RequestUri!.AbsoluteUri, request.Method.Method));
+            Requests.Add(new(channel, Uri: request.RequestUri!.AbsoluteUri, request.Method.Method));
             if (request.Headers.Authorization?.ToString() != "Bearer " + channel)
                 throw new InvalidOperationException("test-wrong-authority");
             string[] path = request.RequestUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -424,7 +424,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
                 string value = document.RootElement.GetProperty("value").GetString()!;
                 if (permission == SecretPermission.Restore)
                 {
-                    byte[] backup = Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/') + new string('=', (4 - value.Length % 4) % 4));
+                    byte[] backup = Convert.FromBase64String(value.Replace(oldChar: '-', newChar: '+').Replace(oldChar: '_', newChar: '/') + new string('=', (4 - value.Length % 4) % 4));
                     name = backup[0] == 1 ? "restore-denied" : "restore-intended";
                 }
                 else if (value != Material) throw new InvalidOperationException("test-wrong-write-material");
@@ -459,9 +459,9 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
                     attributes = new { enabled = true }
                 });
             if (status && ObserverFault == "foreign-id")
-                body = body.Replace("/secrets/" + name + "/", "/secrets/foreign/", StringComparison.Ordinal);
+                body = body.Replace(oldValue: "/secrets/" + name + "/", newValue: "/secrets/foreign/", StringComparison.Ordinal);
             if (status && ObserverFault == "foreign-version")
-                body = body.Replace(Version, new string('f', 32), StringComparison.Ordinal);
+                body = body.Replace(oldValue: Version, newValue: new string('f', 32), StringComparison.Ordinal);
             var response = Reply(200, body);
             if (status && BlockObserverBody)
             {
@@ -480,7 +480,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
         {
             var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body) };
             response.Content.Headers.ContentType = new("application/json");
-            response.Headers.TryAddWithoutValidation("x-ms-request-id", Guid.NewGuid().ToString("N"));
+            response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: Guid.NewGuid().ToString("N"));
             return response;
         }
 
@@ -525,8 +525,8 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
             if (Interlocked.Increment(ref sends) == 1)
             {
                 var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    "Bearer authorization=\"https://login.windows.net/11111111-1111-1111-1111-111111111111\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: "Bearer authorization=\"https://login.windows.net/11111111-1111-1111-1111-111111111111\", resource=\"https://vault.azure.net\"");
                 return Task.FromResult(challenge);
             }
             var response = new HttpResponseMessage(HttpStatusCode.OK)
@@ -545,7 +545,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
 
     private sealed class BlockedBody(byte[] bytes, Fixture fixture) : Stream
     {
-        private readonly MemoryStream inner = new(bytes, false);
+        private readonly MemoryStream inner = new(bytes, writable: false);
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
@@ -553,7 +553,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count) => throw new InvalidOperationException("test-async-only");
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer, out var array)) fixture.StatusStorage = array.Array;

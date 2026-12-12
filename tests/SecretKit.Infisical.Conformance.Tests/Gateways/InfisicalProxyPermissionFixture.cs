@@ -92,12 +92,12 @@ internal sealed partial class InfisicalProxyPermissionFixture : IAsyncDisposable
     {
         Fault = fault; this.retainIds = retainIds;
         foreach (var journal in Enum.GetValues<ProxyPermissionJournal>()) writers.Add(journal, new(journal));
-        Profile = new("controlled-proxy-configuration", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
+        Profile = new(Deployment: "controlled-proxy-configuration", Epoch: "controlled-epoch", Revision: "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
         borrowed = Borrowed(); listener.Start();
         Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"); Source = new(this); accept = AcceptAsync();
     }
     internal ProxyPermissionInput Input(string operation, ProxyPermissionAction action) =>
-        new(new(new("https://proxy-source.invalid/"), "coordinator-token", "proxy-coordinator", 30), "proxy-capability", Profile,
+        new(new(new("https://proxy-source.invalid/"), Token: "coordinator-token", Identity: "proxy-coordinator", 30), "proxy-capability", Profile,
             ProxyPermissionContract.Scope(operation), ProxyPermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, ProxyPermissionAction action, bool configured = true)
     {
@@ -137,12 +137,12 @@ internal sealed partial class InfisicalProxyPermissionFixture : IAsyncDisposable
         }, ProxyPermissionContract.Options));
     }
     internal ProxyPermissionRoot Root(string operation, ProxyPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            ProxyPermissionContract.Variant(action), boundary, "local", "proxy-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: ProxyPermissionContract.Variant(action), boundary, Scope: "local", Source: "proxy-coordinator", MemberPermissionSourceKind.ControlledFixture,
             ProxyPermissionContract.Scope(operation), ProxyPermissionContract.ActorKind(operation), action, Authorities, Profile);
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key, ProxyPermissionContract.Hash(p.Value)))
-        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed("host-key", w.Pin.Writer, ProxyPermissionContract.Hash(w.Pin.Spki))))
-        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(p.Value, p.Key, ProxyPermissionContract.Hash(p.Value)))).ToArray();
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: ProxyPermissionContract.Hash(p.Value)))
+        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed(Kind: "host-key", Id: w.Pin.Writer, Digest: ProxyPermissionContract.Hash(w.Pin.Spki))))
+        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(Kind: p.Value, Id: p.Key, Digest: ProxyPermissionContract.Hash(p.Value)))).ToArray();
     private ProxyPermissionIssued Issued => new(actors, storageBindings.ToArray());
     private string Id(string key) => Issued.Id(key);
     private string CommitCreation(string key, string? request = null, bool admitted = false)
@@ -153,9 +153,9 @@ internal sealed partial class InfisicalProxyPermissionFixture : IAsyncDisposable
         ProxyPermissionContract.Require(Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         // There is deliberately no ID-generation path in Reserve or plan construction.
         string canonical = Guid.NewGuid().ToString();
-        var binding = new ProxyPermissionBinding(key, ProxyPermissionContract.Hash(intent), intent.Work, intent.Kind, Id(intent.Scope),
-            ProxyPermissionPlan.InputHash(intent, Id), canonical, request ?? Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
-        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(key, canonical));
+        var binding = new ProxyPermissionBinding(Intent: key, IntentHash: ProxyPermissionContract.Hash(intent), intent.Work, intent.Kind, Scope: Id(intent.Scope),
+            InputHash: ProxyPermissionPlan.InputHash(intent, Id), CanonicalId: canonical, Request: request ?? Guid.NewGuid().ToString("N"), Commit: Guid.NewGuid().ToString("N"));
+        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(Intent: key, CanonicalId: canonical));
         return canonical;
     }
     private ProxyPermissionActor IssueActor(int i)
@@ -166,17 +166,17 @@ internal sealed partial class InfisicalProxyPermissionFixture : IAsyncDisposable
         string principal = Id(key); ProxyPermissionCredential credential; byte[] bytes;
         if (owned)
         {
-            (credential, bytes) = IssueCredential("actor-credential-" + i, principal, kind, scope);
+            (credential, bytes) = IssueCredential(key: "actor-credential-" + i, principal, kind, scope);
         }
         else
         {
             bytes = Encoding.UTF8.GetBytes(hostTokens[principal]);
-            credential = new("host-" + principal, principal, kind, scope, ProxyPermissionContract.RawHash(bytes), false);
+            credential = new(Id: "host-" + principal, principal, kind, Organization: scope, Hash: ProxyPermissionContract.RawHash(bytes), Owned: false);
             CryptographicOperations.ZeroMemory(bytes); bytes = [];
             if (!credentials.Any(c => c.Id == credential.Id)) credentials.Add(credential);
         }
         CommitCreation(plan.ActorMembership(i));
-        return new(principal, kind, scope, credential.Id, credential.Hash, bytes, owned);
+        return new(principal, kind, Organization: scope, CredentialId: credential.Id, CredentialHash: credential.Hash, bytes, owned);
     }
     private (ProxyPermissionCredential Credential, byte[] Bytes) IssueCredential(string key, string principal, MemberPermissionActorKind kind, string scope)
     {
@@ -184,7 +184,7 @@ internal sealed partial class InfisicalProxyPermissionFixture : IAsyncDisposable
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes);
-        var credential = new ProxyPermissionCredential(id, principal, kind, scope, ProxyPermissionContract.RawHash(bytes), true);
+        var credential = new ProxyPermissionCredential(id, principal, kind, Organization: scope, Hash: ProxyPermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(credential); tokens.Add(Encoding.ASCII.GetString(bytes), credential); return (credential, bytes);
     }
     internal async Task SealAndDrainAsync()

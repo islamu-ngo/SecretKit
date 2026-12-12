@@ -14,7 +14,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusDeniedNotificationDeleteIndependentStatusUsesOriginalIssuedOperation(
         string state, NativeProvisioningState expected, NativeProvisioningState status)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
         await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out var issued)).IsTrue();
@@ -22,7 +22,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StatusBody = "{\"status\":\"" + state + "\"}";
         var collector = new ManagementOperationStatusCollector(f.Source,
             new("independent-status", new NotificationDeleteStatusCredential(), f.Backend),
-            new(65536, 8192, 16, TimeSpan.FromSeconds(20)));
+            new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 16, TimeSpan.FromSeconds(20)));
         var window = collector.Arm(target, f.Binding);
         var task = collector.CollectAsync(window, f.Binding).AsTask();
         var measured = await task;
@@ -59,7 +59,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(403, """{"error":{"code":"AuthorizationFailed","message":"controlled"}}""")]
     public async Task StatusDeniedNotificationDeleteIndependentNonterminalOrMalformedCannotSupplyQ(int code, string body)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
         await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out var issued)).IsTrue();
@@ -68,7 +68,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StatusBody = body;
         var collector = new ManagementOperationStatusCollector(f.Source,
             new("independent-status", new NotificationDeleteStatusCredential(), f.Backend),
-            new(65536, 8192, 16, TimeSpan.FromSeconds(20)));
+            new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 16, TimeSpan.FromSeconds(20)));
         var measured = await collector.CollectAsync(collector.Arm(target, f.Binding), f.Binding);
         await Assert.That(measured.Status == ObservedCall.Accepted &&
             measured.OperationState == NativeProvisioningState.Succeeded && measured.Terminal).IsFalse();
@@ -80,13 +80,13 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusDeniedNotificationDeleteIndependentWindowRejectsCopiedBinding()
     {
-        using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
         await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out var issued)).IsTrue();
         var collector = new ManagementOperationStatusCollector(f.Source,
             new("independent-status", new NotificationDeleteStatusCredential(), f.Backend),
-            new(65536, 8192, 16, TimeSpan.FromSeconds(20)));
+            new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 16, TimeSpan.FromSeconds(20)));
         await Assert.That(() => collector.Arm(issued!, f.Binding with { })).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);

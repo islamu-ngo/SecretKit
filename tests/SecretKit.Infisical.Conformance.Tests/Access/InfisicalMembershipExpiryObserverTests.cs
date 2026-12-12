@@ -14,12 +14,12 @@ public sealed class InfisicalMembershipExpiryObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
+        new(new("https://observer.invalid/owned/"), Token: "service-token", Identity: "independent-service", 30);
     private static readonly DateTimeOffset Clock = DateTimeOffset.UnixEpoch.AddDays(1);
     private static MembershipExpiryIntent Intent(string? existing = "membership") =>
-        new(new("attempt", "case", NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
-            "organization", "project", MembershipExpiryPrincipal.Identity,
-            "principal", "runtime", existing, MembershipExpirySource.ControlledFixture), "1m", 10);
+        new(new(Id: "attempt", CaseIdentity: "case", ProviderVersion: NativeEnvironment.AdmittedManagementRelease, DeploymentId: "fixture-deployment",
+            OrganizationId: "organization", ProjectId: "project", MembershipExpiryPrincipal.Identity,
+            PrincipalId: "principal", RuntimePrincipalId: "runtime", ExistingMembershipId: existing, MembershipExpirySource.ControlledFixture), "1m", 10);
 
     [Test]
     [Arguments("Applied", "membership")]
@@ -334,7 +334,7 @@ public sealed class InfisicalMembershipExpiryObserverTests
         // This is a local infrastructure seam only. The parent must supply the
         // actual pre-dispatch receipt before constructing this evidence.
         var binding = new MembershipExpiryFence(arm, null, MembershipExpiryDisposition.NotDispatched,
-            arm.Intent.Attempt.ExistingMembershipId, null, arm.Cursor + 1, true);
+            MembershipId: arm.Intent.Attempt.ExistingMembershipId, null, arm.Cursor + 1, ExcludesLateCommit: true);
         await observer.ObserveAsync(binding, MembershipExpiryPhase.BeforeActivation, Sample, CancellationToken.None);
         await observer.CloseAsync(arm.Intent.Attempt, CancellationToken.None);
         await Assert.That(service.Registered).IsFalse();
@@ -386,17 +386,17 @@ public sealed class InfisicalMembershipExpiryObserverTests
     [Arguments("close")]
     public async Task EveryEvidenceFieldIncludingNestedFieldsIsRequired(string route)
     {
-        MembershipExpiryArm arm = new(Intent(), "registration", Settings.Identity, "fixture-clock", "epoch",
-            Clock, Clock.AddSeconds(10), Clock.AddSeconds(70), 1, true);
+        MembershipExpiryArm arm = new(Intent(), RegistrationId: "registration", SourceIdentity: Settings.Identity, ClockAuthority: "fixture-clock", ClockEpoch: "epoch",
+            ArmedAt: Clock, StartsAt: Clock.AddSeconds(10), EndsAt: Clock.AddSeconds(70), 1, CaptureArmed: true);
         MembershipExpiryFence fence = new(arm, "provider-request", MembershipExpiryDisposition.Applied,
-            "membership", "assignment", 2, true);
+            MembershipId: "membership", AssignmentId: "assignment", 2, ExcludesLateCommit: true);
         object evidence = route switch
         {
             "arm" => arm,
             "complete" => fence,
             "open" or "close-window" => new MembershipExpiryWindow(fence, MembershipExpiryPhase.BeforeActivation,
-                "window", "event", 3, Clock, Clock, true, true),
-            _ => new MembershipExpiryCleanup(Intent().Attempt, true, true, true, true, 0, 0)
+                WindowId: "window", EventId: "event", 3, OpenedAt: Clock, ClosedAt: Clock, Authoritative: true, EventObserved: true),
+            _ => new MembershipExpiryCleanup(Intent().Attempt, Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, RemainingRegistrations: 0, PendingDeliveries: 0)
         };
         foreach (string[] path in FieldPaths(JsonSerializer.SerializeToNode(evidence, Json)!.AsObject(), []))
         {
@@ -527,16 +527,16 @@ public sealed class InfisicalMembershipExpiryObserverTests
                 case "arm":
                     var intent = body["intent"]!.Deserialize<MembershipExpiryIntent>(Json)!;
                     Registered = true;
-                    arm = new(intent, "registration", Settings.Identity, "fixture-clock", "epoch",
-                        Clock, Clock.AddSeconds(intent.ActivationLeadSeconds),
-                        Clock.AddSeconds(intent.ActivationLeadSeconds + 60), 1, true);
+                    arm = new(intent, RegistrationId: "registration", SourceIdentity: Settings.Identity, ClockAuthority: "fixture-clock", ClockEpoch: "epoch",
+                        ArmedAt: Clock, StartsAt: Clock.AddSeconds(intent.ActivationLeadSeconds),
+                        EndsAt: Clock.AddSeconds(intent.ActivationLeadSeconds + 60), 1, CaptureArmed: true);
                     evidence = arm;
                     break;
                 case "complete":
                     await Assert.That(body["arm"]!.Deserialize<MembershipExpiryArm>(Json)).IsEqualTo(arm);
                     evidence = new MembershipExpiryFence(arm!, "provider-request", Disposition,
-                        arm!.Intent.Attempt.ExistingMembershipId ?? (Disposition == MembershipExpiryDisposition.Applied ? "created" : null),
-                        Disposition == MembershipExpiryDisposition.Applied ? "assignment" : null, sequence, true);
+                        MembershipId: arm!.Intent.Attempt.ExistingMembershipId ?? (Disposition == MembershipExpiryDisposition.Applied ? "created" : null),
+                        AssignmentId: Disposition == MembershipExpiryDisposition.Applied ? "assignment" : null, sequence, ExcludesLateCommit: true);
                     break;
                 case "open":
                     var binding = body["binding"]!.Deserialize<MembershipExpiryFence>(Json)!;
@@ -549,7 +549,7 @@ public sealed class InfisicalMembershipExpiryObserverTests
                         _ => arm!.ArmedAt
                     };
                     WindowOpen = true;
-                    window = new(binding, phase, "window-" + phase, "event-" + phase, ++sequence, Time, Time, true, true);
+                    window = new(binding, phase, WindowId: "window-" + phase, EventId: "event-" + phase, ++sequence, OpenedAt: Time, ClosedAt: Time, Authoritative: true, EventObserved: true);
                     evidence = window;
                     break;
                 case "close-window":
@@ -562,7 +562,7 @@ public sealed class InfisicalMembershipExpiryObserverTests
                     Registered = false;
                     WindowOpen = false;
                     evidence = new MembershipExpiryCleanup(body["attempt"]!.Deserialize<MembershipExpiryAttempt>(Json)!,
-                        true, true, true, true, 0, 0);
+                        Closed: true, LateCreationFenced: true, MutationSettled: true, InventoryComplete: true, RemainingRegistrations: 0, PendingDeliveries: 0);
                     break;
                 default: throw new InvalidOperationException("unexpected-route");
             }

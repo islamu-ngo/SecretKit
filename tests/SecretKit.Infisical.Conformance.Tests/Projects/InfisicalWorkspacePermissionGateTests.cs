@@ -12,7 +12,7 @@ public sealed class InfisicalWorkspacePermissionGateTests
     {
         await using var provider = new InfisicalWorkspacePermissionFixture();
         var result = await InfisicalWorkspacePermissionEffectTests.RunAsync(provider, operation,
-            "permission.Workspace.edit", "independent-effect");
+            variant: "permission.Workspace.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(provider.Opens).IsEqualTo(0);
         await InfisicalWorkspacePermissionEffectTests.Clean(provider);
@@ -26,7 +26,7 @@ public sealed class InfisicalWorkspacePermissionGateTests
         from boundary in WorkspacePermissionContract.Boundaries
         select (pair.Key, variant, boundary);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
             binding.Member : InfisicalProjectFamilies.Bindings[operation].Member);
     internal static WorkspacePermissionAction Action(string variant) => Enum.GetValues<WorkspacePermissionAction>().Single(a => WorkspacePermissionContract.Variant(a) == variant);
     [Test]
@@ -47,7 +47,7 @@ public sealed class InfisicalWorkspacePermissionGateTests
     [MethodDataSource(nameof(Cases))]
     public async Task SourceAbsentGateRemainsFailClosed(string operation, string variant, string boundary)
     {
-        await using var provider = new InfisicalWorkspacePermissionFixture(); using var env = provider.Environment(operation, Action(variant), false);
+        await using var provider = new InfisicalWorkspacePermissionFixture(); using var env = provider.Environment(operation, Action(variant), configured: false);
         var definition = Definition(operation, variant, boundary); var registry = new NativeCaseRegistry();
         if (InfisicalPermissionFamilies.Owns(operation)) InfisicalPermissionFamilies.Register(registry, env, [definition]);
         else InfisicalProjectFamilies.Register(registry, env, [definition]);
@@ -61,8 +61,15 @@ public sealed class InfisicalWorkspacePermissionGateTests
     [MethodDataSource(nameof(GenericCases))]
     public async Task SourceAbsentGenericNeverSelectsOrCertifiesRoleCrud(string operation, string boundary, int action)
     {
-        await using var provider = new InfisicalWorkspacePermissionFixture(); using var env = provider.Environment(operation, (WorkspacePermissionAction)action, false);
-        var definition = new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", boundary),
+        await using var provider = new InfisicalWorkspacePermissionFixture(); using var env = provider.Environment(operation, (WorkspacePermissionAction)action, configured: false);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[Execute].Member);
         await Assert.That(ManagementClientEffects.Resolve(definition, env)?.Key.Variant == WorkspacePermissionContract.Variant((WorkspacePermissionAction)action)).IsFalse();
         var registry = new NativeCaseRegistry(); InfisicalGovernanceFamilies.Register(registry, env, [definition]);

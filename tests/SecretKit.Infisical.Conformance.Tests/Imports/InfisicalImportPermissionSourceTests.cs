@@ -72,14 +72,14 @@ public sealed class InfisicalImportPermissionSourceTests
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
         await using var second = new InfisicalConnection(fixture.Origin, selected,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-        var target = new SecretReference(first.Authority, new InfisicalImportAddress(row.Project,
-            row.Environment, row.Path, row.FolderId.ToString()));
+        var target = new SecretReference(first.Authority, new InfisicalImportAddress(projectId: row.Project,
+            row.Environment, folder: row.Path, folderId: row.FolderId.ToString()));
         var foreign = await new InfisicalImportClient(second).ListImportsAsync(target);
         await Assert.That(foreign.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(selected.Calls).IsEqualTo(0);
         var receipt = first.CreateReceipt(target);
-        var result = await new InfisicalImportClient(first).CreateImportAsync(target, new("source-b", ImportPermissionContract.SourcePath(row, true), row.Project),
-            false, new(first.Authority, selected, row.Project, row.Environment, row.Path), receipt);
+        var result = await new InfisicalImportClient(first).CreateImportAsync(target, new(environment: "source-b", path: ImportPermissionContract.SourcePath(row, changed: true), sourceProjectId: row.Project),
+            replication: false, new(first.Authority, selected, projectId: row.Project, row.Environment, folder: row.Path), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
         await Assert.That(selected.Calls).IsEqualTo(1);

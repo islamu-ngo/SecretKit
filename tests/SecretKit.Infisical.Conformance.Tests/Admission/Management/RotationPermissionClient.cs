@@ -120,7 +120,7 @@ internal static class RotationPermissionClient
                     rotationInterval: edited.Interval, parameters: editedParameters,
                     secretsMapping: new(edited.UsernameKey, edited.PasswordKey), rotateAtUtc: new(edited.Hours, edited.Minutes))),
             RotationPermissionAction.Delete => PostgresSecretRotationOperations.Delete(root.Organization, row.Address,
-                deleteSecrets: true, revokeGeneratedCredentials: true),
+                new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         var (selected, original) = await Send(operation);
@@ -177,7 +177,7 @@ internal static class RotationPermissionClient
                     rotationInterval: edited.Interval, parameters: editedParameters,
                     secretsMapping: new(edited.UsernameKey, edited.PasswordKey), rotateAtUtc: new(edited.Hours, edited.Minutes))),
             RotationPermissionAction.Delete => MySqlSecretRotationOperations.Delete(root.Organization, row.Address,
-                deleteSecrets: true, revokeGeneratedCredentials: true),
+                new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         var (selected, original) = await Send(operation);
@@ -234,7 +234,7 @@ internal static class RotationPermissionClient
                     rotationInterval: edited.Interval, parameters: editedParameters,
                     secretsMapping: new(edited.UsernameKey, edited.PasswordKey), rotateAtUtc: new(edited.Hours, edited.Minutes))),
             RotationPermissionAction.Delete => MsSqlSecretRotationOperations.Delete(root.Organization, row.Address,
-                deleteSecrets: true, revokeGeneratedCredentials: true),
+                new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true }),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         var (selected, original) = await Send(operation);

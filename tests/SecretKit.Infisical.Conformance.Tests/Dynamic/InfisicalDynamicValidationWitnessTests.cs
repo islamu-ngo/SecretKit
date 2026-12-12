@@ -12,7 +12,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 public sealed class InfisicalDynamicValidationWitnessTests
 {
-    private static readonly DateTimeOffset Epoch = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Epoch = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     private const string Password32 = "aaaaaaaaAAAAAAAA11111111!!!!!!!!";
     // Active validation rules impose length, not the definition's category counts.
@@ -35,7 +35,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
     {
         await using var wire = new ValidationWire(mode);
         var result = await RunAsync(wire, "CreateValidationRuleAsync",
-            input: Input("CreateValidationRuleAsync", true, "active"));
+            input: Input("CreateValidationRuleAsync", applied: true, "active"));
 
         bool clean = retainedRecords == 0;
         await Assert.That(result.EffectObserved).IsTrue();
@@ -71,7 +71,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
     {
         await using var wire = new ValidationWire(mode);
         var result = await RunAsync(wire, "CreateValidationRuleAsync",
-            input: Input("CreateValidationRuleAsync", true, "active"));
+            input: Input("CreateValidationRuleAsync", applied: true, "active"));
 
         await Assert.That(wire.DefinitionCreates).IsEqualTo(1);
         await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
@@ -418,7 +418,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
     {
         await using var wire = new ValidationWire(mode);
         var result = await RunAsync(wire, "UpdateValidationRuleAsync",
-            input: ShapeInput("UpdateValidationRuleAsync", "regex"));
+            input: ShapeInput(method: "UpdateValidationRuleAsync", shape: "regex"));
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(wire.Issued.Count).IsEqualTo(2);
@@ -448,7 +448,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
         var change = input["change"]!.AsObject();
         if (field.StartsWith("clear", StringComparison.Ordinal)) change[field] = true;
         else change["passwordConstraints"]![field] = field == "uniqueAcrossLastVersions" ? JsonValue.Create(1) :
-            field == "uniqueWithinScope" ? JsonValue.Create(true) : JsonValue.Create(value);
+            field == "uniqueWithinScope" ? JsonValue.Create(value: true) : JsonValue.Create(value);
         var result = await RunAsync(wire, "CreateValidationRuleAsync", input: input);
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
@@ -491,20 +491,20 @@ public sealed class InfisicalDynamicValidationWitnessTests
 
     private static JsonObject Input(string method, bool applied = true, string transition = "active")
     {
-        ValidationPoliciesEffects.RuleInput Rule(int length, bool active) => new(null, null, active,
-            null, null, new(length, length, null, null, null, null, null),
-            [InfisicalValidationProvider.SqlDatabase], true, true, false, false, false, false);
+        ValidationPoliciesEffects.RuleInput Rule(int length, bool active) => new(Name: null, Description: null, active,
+            KeyConstraints: null, ValueConstraints: null, PasswordConstraints: new(MinimumLength: length, MaximumLength: length, RegexPattern: null, RequiredPrefix: null, RequiredSuffix: null, UniqueAcrossLastVersions: null, UniqueWithinScope: null),
+            [InfisicalValidationProvider.SqlDatabase], SupplyEnvironment: true, SupplySecretPath: true, ClearDescription: false, ClearEnvironment: false, ClearKeyConstraints: false, ClearValueConstraints: false);
         var seed = Rule(24, transition != "activate");
-        var change = method == "UpdateValidationRuleAsync" && transition == "active" ? Rule(32, true) :
+        var change = method == "UpdateValidationRuleAsync" && transition == "active" ? Rule(32, active: true) :
             Rule(24, transition is not "inactive" and not "deactivate");
         return JsonSerializer.SerializeToNode(new ValidationPoliciesEffects.PolicyInput(
-            new("project", "env", EnvironmentId, "/owned", [], StaticApiRevision.SecretsV4FoldersV2),
+            new(ProjectId: "project", Environment: "env", EnvironmentId, OwnedNamespace: "/owned", [], StaticApiRevision.SecretsV4FoldersV2),
             InfisicalValidationKind.DynamicSecrets, seed, change,
-            [], [],
-            1000, false, applied, true,
-            new(new(NativeSqlEngine.Postgres, "backend.invalid", 5432, "database", "admin", "private-password",
-                "create-role", "revoke-role", "renew-role", null, false, null, null,
-                new(32, 8, 8, 8, 8, "!")), 60, 300, ["select"], ["write"], "project-slug")), Options)!.AsObject();
+            Before: [], After: [],
+            1000, AllKinds: false, ExpectedApplied: applied, Entitled: true,
+            new(new(NativeSqlEngine.Postgres, "backend.invalid", 5432, Database: "database", Username: "admin", Password: "private-password",
+                CreationStatement: "create-role", RevocationStatement: "revoke-role", RenewalStatement: "renew-role", null, SslEnabled: false, GatewayId: null, GatewayPoolId: null,
+                new(Length: 32, Lowercase: 8, Uppercase: 8, Digits: 8, Symbols: 8, "!")), DefaultSeconds: 60, MaximumSeconds: 300, AllowedActions: ["select"], DeniedActions: ["write"], "project-slug")), Options)!.AsObject();
     }
 
     private static async Task<NativeCaseResult> RunAsync(ValidationWire wire, string method,
@@ -525,7 +525,14 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Threading.CancellationToken)",
             _ => throw new ArgumentOutOfRangeException(nameof(method))
         };
-        var row = new NativeCaseDefinition(new("Infisical", operation, variant, "offline", boundary), member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = variant,
+            Scope = "offline",
+            Case = boundary
+        }, member);
         var families = new JsonObject
         {
             ["C08-IR-ValidationPolicies"] = new JsonObject
@@ -614,7 +621,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
         {
             this.mode = mode;
             if (mode.StartsWith("other-", StringComparison.Ordinal))
-                rules[UnrelatedId] = ExternalRule(UnrelatedId, "project", mode == "other-active");
+                rules[UnrelatedId] = ExternalRule(id: UnrelatedId, project: "project", mode == "other-active");
             listener.Start();
             Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
             accept = AcceptAsync();
@@ -694,13 +701,13 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 {
                     string id = Guid.NewGuid().ToString("D");
                     folders[id] = (Text(body, "name"), Text(body, "path").TrimEnd('/') + "/" + Text(body, "name"));
-                    return (200, new { folder = Folder(id, "change") });
+                    return (200, new { folder = Folder(id, shape: "change") });
                 }
-                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(id => Folder(id, "list")).ToArray() });
+                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(id => Folder(id, shape: "list")).ToArray() });
                 string selector = Uri.UnescapeDataString(path.Split('/').Last());
                 string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
-                object folder = Folder(found, method == "DELETE" ? "metadata" : "get");
+                object folder = Folder(id: found, shape: method == "DELETE" ? "metadata" : "get");
                 if (method == "DELETE")
                 {
                     FolderDeletes++;
@@ -715,9 +722,15 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 DefinitionCreates++;
                 if (mode is "cleanup-hidden-seed" or "cleanup-cancel-seed") return (200, new { });
                 if (mode == "cleanup-rejected-seed") return (403, new { });
-                var definition = new Definition(Guid.NewGuid(), Text(body, "name"),
-                    folders.Single(f => f.Value.Path == Text(body, "path")).Key,
-                    Text(body, "defaultTTL"), Text(body, "maxTTL"), Text(body, "path"));
+                var definition = new Definition
+                {
+                    Id = Guid.NewGuid(),
+                    Name = Text(body, "name"),
+                    FolderId = folders.Single(f => f.Value.Path == Text(body, "path")).Key,
+                    DefaultTtl = Text(body, "defaultTTL"),
+                    MaximumTtl = Text(body, "maxTTL"),
+                    Path = Text(body, "path")
+                };
                 definitions.Add(definition.Name, definition);
                 return (200, new { dynamicSecret = DefinitionJson(definition) });
             }
@@ -768,7 +781,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
                     if (mode == "wrong-alphabet") password = password[..^1] + "?";
                     if (mode == "safe-star") password = password[..^1] + "*";
                 }
-                var issuance = new Issuance(Guid.NewGuid(), definition.Id,
+                var issuance = new Issuance(Id: Guid.NewGuid(), DefinitionId: definition.Id,
                     "sk_generated_" + Guid.NewGuid().ToString("N"), SecretMaterial.FromText(password));
                 if (!roles.TryAdd(issuance.User, issuance)) throw new InvalidOperationException("duplicate-role");
                 leases.Add(issuance.Id, issuance);
@@ -848,12 +861,12 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 if (ProviderMutations == 0 && bound) ProjectInventoryBeforeOwnership = true;
                 if (mode == "unbound-project") return (200, new
                 {
-                    secretValidationRules = new[] { ExternalRule(UnrelatedId, "other", false) }
+                    secretValidationRules = new[] { ExternalRule(id: UnrelatedId, project: "other", active: false) }
                 });
                 if (mode == "incomplete-project") return (200, new
                 {
-                    secretValidationRules = Enumerable.Range(1, 1001).Select(n =>
-                        ExternalRule(new Guid(n, 0, 0, new byte[8]).ToString("D"), "project", false)).ToArray()
+                    secretValidationRules = Enumerable.Range(start: 1, count: 1001).Select(n =>
+                        ExternalRule(id: new Guid(n, b: 0, c: 0, new byte[8]).ToString("D"), project: "project", active: false)).ToArray()
                 });
                 return (200, new JsonObject
                 {
@@ -889,7 +902,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
             if (method == "DELETE") RuleDeleteRequests++;
             string selector = uri.AbsolutePath.Split('/').Last();
             if (!rules.TryGetValue(selector, out var found)) return (404, new { });
-            if (method == "PATCH") ReplaceRule(found, body);
+            if (method == "PATCH") ReplaceRule(rule: found, body);
             var result = Response("secretValidationRule", found);
             if (method == "DELETE" && !(mode == "retain-rule" && principal == "administrative")) rules.Remove(selector);
             return (200, result);
@@ -992,8 +1005,8 @@ public sealed class InfisicalDynamicValidationWitnessTests
                     mode == "wrong-coordinate" && present ? coordinate with { Database = "other" } : coordinate,
                     mode == "unavailable" && present ? BackendAuthentication.Unavailable :
                         accepted ? BackendAuthentication.Accepted : BackendAuthentication.Rejected,
-                    accepted ? mode == "wrong-actions" ? ["insert"] : ["select"] : [],
-                    accepted ? ["write"] : [], accepted ? Epoch.AddSeconds(mode == "wrong-expiry" ? 122 : 121) : null));
+                    AllowedActions: accepted ? mode == "wrong-actions" ? ["insert"] : ["select"] : [],
+                    DeniedActions: accepted ? ["write"] : [], accepted ? Epoch.AddSeconds(mode == "wrong-expiry" ? 122 : 121) : null));
             }
         }
 
@@ -1009,14 +1022,22 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 if (bound && issuedOnly && Issued.Count > 0 && existing.Length == 0 &&
                     Issued.All(i => usernames.Contains(i.User)))
                     FinalInventoryCoversEveryIssuedName = true;
-                return ValueTask.FromResult(new DynamicUsernameFacts(coordinate, usernames.ToArray(), existing, bound && issuedOnly));
+                return ValueTask.FromResult(new DynamicUsernameFacts(coordinate, RequestedUsernames: usernames.ToArray(), ExistingUsernames: existing, bound && issuedOnly));
             }
         }
 
         internal async Task VerifyStorageAsync()
         {
             folders["folder"] = ("fixture", "/owned/fixture");
-            var definition = new Definition(Guid.NewGuid(), "fixture", "folder", "60s", "300s", "/owned/fixture");
+            var definition = new Definition
+            {
+                Id = Guid.NewGuid(),
+                Name = "fixture",
+                FolderId = "folder",
+                DefaultTtl = "60s",
+                MaximumTtl = "300s",
+                Path = "/owned/fixture"
+            };
             definitions.Add(definition.Name, definition);
             var uri = new Uri(Origin, "/api/v1/dynamic-secrets/leases");
             var body = new JsonObject { ["dynamicSecretName"] = "fixture" };
@@ -1030,7 +1051,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 ["passwordConstraints"] = new JsonObject { ["minLength"] = 24, ["maxLength"] = 24, ["regexPattern"] = "obsolete" }
             };
             rules["fixture"] = rule;
-            ReplaceRule(rule, new() { ["passwordConstraints"] = new JsonObject { ["minLength"] = 24, ["maxLength"] = 24 } });
+            ReplaceRule(rule, body: new() { ["passwordConstraints"] = new JsonObject { ["minLength"] = 24, ["maxLength"] = 24 } });
             await Assert.That(rule["passwordConstraints"]!["regexPattern"] is null).IsTrue();
             Handle("POST", uri, "administrative", body);
             await Assert.That(Issued[0].Password.Reveal() == Password32 && Issued[1].Password.Reveal() == Policy24).IsTrue();
@@ -1045,7 +1066,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 (24, "^[A-Z]{24}$", null, null, new string('A', 24))
             })
             {
-                ReplaceRule(rule, new()
+                ReplaceRule(rule, body: new()
                 {
                     ["passwordConstraints"] = new JsonObject
                     {
@@ -1064,17 +1085,17 @@ public sealed class InfisicalDynamicValidationWitnessTests
             foreach (var issuance in Issued)
             {
                 var coordinate = new DynamicBackendCoordinate(NativeSqlEngine.Postgres, "backend.invalid", 5432,
-                    "database", definition.Id, issuance.Id);
+                    "database", DefinitionId: definition.Id, LeaseId: issuance.Id);
                 using var user = SecretMaterial.FromText(issuance.User);
                 using var wrong = SecretMaterial.FromText("deliberately-wrong");
-                await Assert.That((await MeasureAsync(coordinate, user, issuance.Password, CancellationToken.None)).Authentication)
+                await Assert.That((await MeasureAsync(coordinate, username: user, issuance.Password, CancellationToken.None)).Authentication)
                     .IsEqualTo(BackendAuthentication.Accepted);
-                await Assert.That((await MeasureAsync(coordinate, user, wrong, CancellationToken.None)).Authentication)
+                await Assert.That((await MeasureAsync(coordinate, username: user, password: wrong, CancellationToken.None)).Authentication)
                     .IsEqualTo(BackendAuthentication.Rejected);
-                await Assert.That((await MeasureAsync(coordinate, user, issuance.Password, CancellationToken.None)).Authentication)
+                await Assert.That((await MeasureAsync(coordinate, username: user, issuance.Password, CancellationToken.None)).Authentication)
                     .IsEqualTo(BackendAuthentication.Accepted);
                 Handle("DELETE", new(Origin, "/api/v1/dynamic-secrets/leases/" + issuance.Id), "administrative", new());
-                await Assert.That((await MeasureAsync(coordinate, user, issuance.Password, CancellationToken.None)).Authentication)
+                await Assert.That((await MeasureAsync(coordinate, username: user, issuance.Password, CancellationToken.None)).Authentication)
                     .IsEqualTo(BackendAuthentication.Rejected);
             }
             var inventory = await InspectUsernamesAsync(new(NativeSqlEngine.Postgres, "backend.invalid", 5432, "database"),
@@ -1097,8 +1118,15 @@ public sealed class InfisicalDynamicValidationWitnessTests
             shutdown.Dispose();
         }
 
-        private sealed record Definition(Guid Id, string Name, string FolderId, string DefaultTtl,
-            string MaximumTtl, string Path);
+        private sealed record Definition
+        {
+            public required Guid Id { get; init; }
+            public required string Name { get; init; }
+            public required string FolderId { get; init; }
+            public required string DefaultTtl { get; init; }
+            public required string MaximumTtl { get; init; }
+            public required string Path { get; init; }
+        }
         internal sealed record Issuance(Guid Id, Guid DefinitionId, string User, SecretMaterial Password)
         {
             public override string ToString() => "[Issuance]";

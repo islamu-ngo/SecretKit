@@ -18,7 +18,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("FinalDeletedAbsent")]
     public async Task StatusPendingPurgeIndependentResourceProofRequiresExactPhaseAndActualNativeTask(string phaseName)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect");
         var phase = Enum.Parse<R.StatusPendingPurgeIndependentReadPhase>(phaseName);
         var binding = ConfigurePendingPurgeIndependentResource(f, phaseName);
         var window = f.Collector.ArmStatusPendingPurgeIndependent(binding, PendingPurgeIndependentResourceBaseline(), phase);
@@ -46,7 +46,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("FinalDeletedAbsent", "DeletedVaultNotFound")]
     public async Task StatusPendingPurgeIndependentResourceAbsenceRequiresStrictNativeResourceNotFound(string phaseName, string code)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect");
         var phase = Enum.Parse<R.StatusPendingPurgeIndependentReadPhase>(phaseName);
         var binding = ConfigurePendingPurgeIndependentResource(f, phaseName);
         f.Body = code.Length == 0 || code.StartsWith('{') ? code : new JsonObject
@@ -67,7 +67,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("deletionDate")]
     public async Task StatusPendingPurgeIndependentDeletedReadRequiresCompleteOwnedNativeMetadata(string field)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "independent-effect");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Pending", boundary: "independent-effect");
         var binding = ConfigurePendingPurgeIndependentResource(f, "SelectedDeletedPresent");
         var body = JsonNode.Parse(f.Body)!;
         if (field == "id") body["id"] = f.Path + "-foreign";
@@ -82,14 +82,14 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     }
 
     private static VaultAdministrationEffects.Configuration PendingPurgeIndependentResourceBaseline() =>
-        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, true, false, 7, true, []);
+        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, Rbac: true, PurgeProtection: false, 7, PublicNetworkAccess: true, []);
 
     private static ManagementOperationNativeCapture.Binding ConfigurePendingPurgeIndependentResource(Fixture f, string phase)
     {
         string name = "skv" + f.Binding.Selector.Nonce.ToString("N")[..21];
         var vault = new VaultScope(new(new(Guid.Parse(Subscription)), "resource-group"), name);
         ManagementScope scope = phase.Contains("Active", StringComparison.Ordinal)
-            ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, "eastus", name);
+            ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, location: "eastus", vaultName: name);
         var binding = f.Binding with { Resource = scope };
         f.Path = scope is VaultScope ? vault.ExportResourceId() :
             "/subscriptions/" + Subscription + "/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/" + name;
@@ -114,7 +114,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments(true)]
     public async Task StatusPendingPurgeIndependentResourceProofCannotCrossSelectedContractMembership(bool independent)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending",
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Pending",
             boundary: independent ? "independent-effect" : "selected-contract");
         var binding = ConfigurePendingPurgeIndependentResource(f, "SelectedDeletedPresent");
         var window = independent
@@ -136,7 +136,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments(true)]
     public async Task StatusPendingPurgeIndependentGenericPurgeReadCannotAcquireProfileAuthority(bool independent)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending",
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Pending",
             boundary: independent ? "independent-effect" : "selected-contract");
         var binding = ConfigurePendingPurgeIndependentResource(f, "SelectedDeletedPresent");
         await Assert.That(() => f.Collector.Arm(binding)).Throws<ArgumentException>();

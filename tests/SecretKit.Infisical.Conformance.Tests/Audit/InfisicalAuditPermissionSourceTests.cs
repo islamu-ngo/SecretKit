@@ -11,8 +11,8 @@ public sealed class InfisicalAuditPermissionSourceTests
     public async Task SealedCensusDoesNotInventNativeAuditSortOrder()
     {
         await using var provider = new InfisicalAuditPermissionFixture("reverse-page-order");
-        var result = await InfisicalAuditPermissionEffectTests.RunAsync(provider, AuditPermissionContract.Operations[0],
-            "permission.AuditLogs.read", "independent-effect");
+        var result = await InfisicalAuditPermissionEffectTests.RunAsync(provider, operation: AuditPermissionContract.Operations[0],
+            variant: "permission.AuditLogs.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await InfisicalAuditPermissionEffectTests.Clean(provider);
     }
@@ -31,14 +31,14 @@ public sealed class InfisicalAuditPermissionSourceTests
         try
         {
             var trial = await AuditPermissionTrial.OpenAsync(source, root, capability, t => retained = t, deadline.Token);
-            await AuditPermissionEffects.WitnessAsync(environment, root, trial, false, deadline.Token);
+            await AuditPermissionEffects.WitnessAsync(environment, root, trial, after: false, deadline.Token);
             int generated = provider.Generated, historical = provider.HistoricalRows;
             var client = environment.CreateManagementClient();
-            var future = trial.Plan.WindowSeeds(true, AuditPermissionOutcome.NonApplied)[0];
-            using var request = RoleChangeOperations.CreateProjectRole(root.Organization, trial.Issued.Id(future.Project),
+            var future = trial.Plan.WindowSeeds(after: true, AuditPermissionOutcome.NonApplied)[0];
+            using var request = RoleChangeOperations.CreateProjectRole(organizationId: root.Organization, projectId: trial.Issued.Id(future.Project),
                 new(future.Name, future.Slug, new("closed-seed"), []));
             var receipt = client.CreateReceipt(request);
-            var authority = environment.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization, request.Target.ProjectId);
+            var authority = environment.CreateManagementAuthority(client, NativeIdentityRole.Setup, organizationId: root.Organization, request.Target.ProjectId);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
@@ -64,13 +64,13 @@ public sealed class InfisicalAuditPermissionSourceTests
         try
         {
             var trial = await AuditPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await trial.BeginSeedsAsync(false, deadline.Token);
+            await trial.BeginSeedsAsync(after: false, deadline.Token);
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
             using var boundary = loseAcknowledgement ? new ProjectResponseBoundary(environment.Origin, cancel) : null;
             using var scope = boundary?.Enter();
             if (!loseAcknowledgement) cancel.Cancel();
             bool cancelled = false;
-            try { await trial.SeedAsync(environment, trial.Plan.WindowSeeds(false, trial.Outcome)[0], cancel.Token); }
+            try { await trial.SeedAsync(environment, trial.Plan.WindowSeeds(after: false, trial.Outcome)[0], cancel.Token); }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
             await Assert.That(cancelled).IsTrue();
             await Assert.That(boundary?.Reached == true).IsEqualTo(loseAcknowledgement);
@@ -91,15 +91,15 @@ public sealed class InfisicalAuditPermissionSourceTests
     {
         string phase = activation ? "activation" : "original";
         string operation = "i.management.RoleChangeOperations." + (activation ? "CreateOrganizationRole" : "UpdateProjectRole");
-        await AssertLostPolicyWriteAsync(operation, unrelatedMembership ?
+        await AssertLostPolicyWriteAsync(operation, fault: unrelatedMembership ?
             "lost-activation-restored-membership" : $"lost-{phase}-{(omitted ? "omitted" : "restored")}",
-            activation, omitted || unrelatedMembership);
+            activation, retain: omitted || unrelatedMembership);
     }
 
     [Test]
     public Task LostTemplateActivationUsesRecoveredMembershipBindings() =>
-        AssertLostPolicyWriteAsync("i.management.ProjectTemplateOperations.CreateProjectTemplate",
-            "lost-activation-restored", true, false);
+        AssertLostPolicyWriteAsync(operation: "i.management.ProjectTemplateOperations.CreateProjectTemplate",
+            fault: "lost-activation-restored", activation: true, retain: false);
 
     private static async Task AssertLostPolicyWriteAsync(string operation, string fault, bool activation, bool retain)
     {
@@ -109,7 +109,7 @@ public sealed class InfisicalAuditPermissionSourceTests
         using var capability = SecretMaterial.FromText("audit-capability");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var trial = await AuditPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, _ => { }, deadline.Token);
-        await AuditPermissionEffects.WitnessAsync(environment, root, trial, false, deadline.Token);
+        await AuditPermissionEffects.WitnessAsync(environment, root, trial, after: false, deadline.Token);
         await trial.ArmAsync(deadline.Token);
         if (activation)
             await trial.SettleAsync(await AuditPermissionEffects.DispatchAsync(environment, root, trial, deadline.Token), deadline.Token);
@@ -197,9 +197,9 @@ public sealed class InfisicalAuditPermissionSourceTests
         try
         {
             var trial = await AuditPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await trial.BeginSeedsAsync(false, deadline.Token);
+            await trial.BeginSeedsAsync(after: false, deadline.Token);
             Task entered = provider.PublisherEntered.Task, closing = provider.CloseEntered.Task;
-            await trial.SeedAsync(environment, trial.Plan.WindowSeeds(false, trial.Outcome)[0], deadline.Token);
+            await trial.SeedAsync(environment, trial.Plan.WindowSeeds(after: false, trial.Outcome)[0], deadline.Token);
             await entered.WaitAsync(deadline.Token);
             var close = trial.DisposeAsync().AsTask();
             await closing.WaitAsync(deadline.Token);
@@ -226,19 +226,19 @@ public sealed class InfisicalAuditPermissionSourceTests
         try
         {
             var trial = await AuditPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await AuditPermissionEffects.WitnessAsync(environment, root, trial, false, deadline.Token);
+            await AuditPermissionEffects.WitnessAsync(environment, root, trial, after: false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
             await trial.SettleAsync(await AuditPermissionEffects.DispatchAsync(environment, root, trial, deadline.Token), deadline.Token);
-            await trial.BeginSeedsAsync(true, deadline.Token);
-            foreach (var seed in trial.Plan.WindowSeeds(true, trial.Outcome))
+            await trial.BeginSeedsAsync(after: true, deadline.Token);
+            foreach (var seed in trial.Plan.WindowSeeds(after: true, trial.Outcome))
                 await trial.SeedAsync(environment, seed, deadline.Token);
-            await trial.PublishedAsync(true, deadline.Token);
-            await trial.BeginAsync(true, deadline.Token);
+            await trial.PublishedAsync(after: true, deadline.Token);
+            await trial.BeginAsync(after: true, deadline.Token);
             var client = environment.CreateManagementClient();
             using var request = GovernanceOperations.ReadAudit(root.Organization, root.From, root.Until,
-                trial.Issued.Id(AuditPermissionPlan.Project), 0, 2, new(actor: root.Authorities.Setup, actorType: "identity",
+                trial.Issued.Id(AuditPermissionPlan.Project), offset: 0, limit: 2, new(actor: root.Authorities.Setup, actorType: new AuditActorType("identity"),
                     eventClass: AuditEventFilter.Classes([AuditEventClass.Management]), eventType: AuditEventFilter.Types(["create-project-role"])));
-            var authority = environment.CreateManagementAuthority(client, NativeIdentityRole.Runtime, root.Organization, request.Target.ProjectId);
+            var authority = environment.CreateManagementAuthority(client, NativeIdentityRole.Runtime, organizationId: root.Organization, request.Target.ProjectId);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), cancellationToken: deadline.Token);
             await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(2);

@@ -21,7 +21,7 @@ internal sealed partial class OwnedSandbox : IDisposable
             owner.Length != "secretkit-sdk-".Length + 8 ||
             owner["secretkit-sdk-".Length..].Any(character => !char.IsAsciiHexDigit(character)))
             throw new InvalidOperationException("An exact owned sandbox identifier is required.");
-        if (!Guid.TryParseExact(organizationId, "D", out _))
+        if (!Guid.TryParseExact(input: organizationId, format: "D", out _))
             throw new InvalidOperationException("An explicit generated organization is required.");
         Origin = origin;
         Owner = owner;
@@ -55,8 +55,8 @@ internal sealed partial class OwnedSandbox : IDisposable
         if (pod.ExitCode != 0 || image.ExitCode != 0 || ports.ExitCode != 0 ||
             mounts.ExitCode != 0 || volumes.ExitCode != 0)
             throw new InvalidOperationException("The pinned sandbox image or loopback ingress did not match.");
-        ObserveInspection(pod.Output, image.Output, ports.Output, mounts.Output, volumes.Output);
-        RecordNativeInspection(pod.Output, image.Output, ports.Output, mounts.Output, volumes.Output);
+        ObserveInspection(podLabels: pod.Output, digest: image.Output, ingress: ports.Output, mounts: mounts.Output, volumes: volumes.Output);
+        RecordNativeInspection(labels: pod.Output, image: image.Output, ingress: ports.Output, mounts: mounts.Output, volumes: volumes.Output);
     }
 
     internal void ObserveInspection(string podLabels, string digest, string ingress, string mounts, string volumes)
@@ -90,16 +90,16 @@ internal sealed partial class OwnedSandbox : IDisposable
                 if (mountedDocument.RootElement.ValueKind != JsonValueKind.Array ||
                     mountedDocument.RootElement.GetArrayLength() != 1) return false;
                 JsonElement mount = mountedDocument.RootElement[0];
-                if (!StringProperty(mount, "Type", "volume") || !StringProperty(mount, "Name", name) ||
-                    !StringProperty(mount, "Driver", "local") ||
-                    !StringProperty(mount, "Destination", destinations[index]) ||
+                if (!StringProperty(mount, name: "Type", expected: "volume") || !StringProperty(mount, name: "Name", expected: name) ||
+                    !StringProperty(mount, name: "Driver", expected: "local") ||
+                    !StringProperty(mount, name: "Destination", expected: destinations[index]) ||
                     !mount.TryGetProperty("RW", out JsonElement writable) || writable.ValueKind != JsonValueKind.True)
                     return false;
                 using var volumeDocument = ParseInspection(stored[index]);
                 JsonElement volume = volumeDocument.RootElement;
-                if (!StringProperty(volume, "Name", name) || !StringProperty(volume, "Driver", "local") ||
+                if (!StringProperty(volume, name: "Name", expected: name) || !StringProperty(volume, name: "Driver", expected: "local") ||
                     !volume.TryGetProperty("Labels", out JsonElement labels) ||
-                    !StringProperty(labels, "secretkit-sdk-owner", Owner) ||
+                    !StringProperty(labels, name: "secretkit-sdk-owner", expected: Owner) ||
                     !volume.TryGetProperty("Options", out JsonElement options) ||
                     (options.ValueKind != JsonValueKind.Null &&
                         (options.ValueKind != JsonValueKind.Object || options.EnumerateObject().Any())))

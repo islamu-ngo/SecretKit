@@ -86,12 +86,12 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
     {
         Fault = fault; RetainConfigId = retainConfigId;
         foreach (var journal in Enum.GetValues<GatewayPermissionJournal>()) writers.Add(journal, new(journal));
-        Profile = new("controlled-gateways", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
+        Profile = new(Deployment: "controlled-gateways", Epoch: "controlled-epoch", Revision: "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
         borrowed = Borrowed(); listener.Start();
         Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"); Source = new(this); accept = AcceptAsync();
     }
     internal GatewayPermissionInput Input(string operation, GatewayPermissionAction action) =>
-        new(new(new("https://gateway-source.invalid/"), "coordinator-token", "gateway-coordinator", 30), "gateway-capability", Profile,
+        new(new(new("https://gateway-source.invalid/"), Token: "coordinator-token", Identity: "gateway-coordinator", 30), "gateway-capability", Profile,
             GatewayPermissionContract.Scope(operation), GatewayPermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, GatewayPermissionAction action, bool configured = true)
     {
@@ -131,12 +131,12 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         }, GatewayPermissionContract.Options));
     }
     internal GatewayPermissionRoot Root(string operation, GatewayPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            GatewayPermissionContract.Variant(action), boundary, "local", "gateway-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: GatewayPermissionContract.Variant(action), boundary, Scope: "local", Source: "gateway-coordinator", MemberPermissionSourceKind.ControlledFixture,
             GatewayPermissionContract.Scope(operation), GatewayPermissionContract.ActorKind(operation), action, Authorities, Profile);
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key, GatewayPermissionContract.Hash(p.Value)))
-        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed("host-key", w.Pin.Writer, GatewayPermissionContract.Hash(w.Pin.Spki))))
-        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(p.Value, p.Key, GatewayPermissionContract.Hash(p.Value)))).ToArray();
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: GatewayPermissionContract.Hash(p.Value)))
+        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed(Kind: "host-key", Id: w.Pin.Writer, Digest: GatewayPermissionContract.Hash(w.Pin.Spki))))
+        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(Kind: p.Value, Id: p.Key, Digest: GatewayPermissionContract.Hash(p.Value)))).ToArray();
     private GatewayPermissionIssued Issued => new(actors, storageBindings.ToArray());
     private string Id(string key) => Issued.Id(key);
     private string CommitCreation(string key, string? request = null, bool admitted = false)
@@ -147,9 +147,9 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         GatewayPermissionContract.Require(Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         // There is deliberately no ID-generation path in Reserve or plan construction.
         string canonical = Guid.NewGuid().ToString();
-        var binding = new GatewayPermissionBinding(key, GatewayPermissionContract.Hash(intent), intent.Work, intent.Kind, Id(intent.Scope),
-            GatewayPermissionPlan.InputHash(intent, Id), canonical, request ?? Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
-        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(key, canonical));
+        var binding = new GatewayPermissionBinding(Intent: key, IntentHash: GatewayPermissionContract.Hash(intent), intent.Work, intent.Kind, Scope: Id(intent.Scope),
+            InputHash: GatewayPermissionPlan.InputHash(intent, Id), CanonicalId: canonical, Request: request ?? Guid.NewGuid().ToString("N"), Commit: Guid.NewGuid().ToString("N"));
+        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(Intent: key, CanonicalId: canonical));
         return canonical;
     }
     private GatewayPermissionActor IssueActor(int i)
@@ -160,17 +160,17 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         string principal = Id(key); GatewayPermissionCredential credential; byte[] bytes;
         if (owned)
         {
-            (credential, bytes) = IssueCredential("actor-credential-" + i, principal, kind, scope);
+            (credential, bytes) = IssueCredential(key: "actor-credential-" + i, principal, kind, scope);
         }
         else
         {
             bytes = Encoding.UTF8.GetBytes(hostTokens[principal]);
-            credential = new("host-" + principal, principal, kind, scope, GatewayPermissionContract.RawHash(bytes), false);
+            credential = new(Id: "host-" + principal, principal, kind, Organization: scope, Hash: GatewayPermissionContract.RawHash(bytes), Owned: false);
             CryptographicOperations.ZeroMemory(bytes); bytes = [];
             if (!credentials.Any(c => c.Id == credential.Id)) credentials.Add(credential);
         }
         CommitCreation(plan.ActorMembership(i));
-        return new(principal, kind, scope, credential.Id, credential.Hash, bytes, owned);
+        return new(principal, kind, Organization: scope, CredentialId: credential.Id, CredentialHash: credential.Hash, bytes, owned);
     }
     private (GatewayPermissionCredential Credential, byte[] Bytes) IssueCredential(string key, string principal, MemberPermissionActorKind kind, string scope)
     {
@@ -178,7 +178,7 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes);
-        var credential = new GatewayPermissionCredential(id, principal, kind, scope, GatewayPermissionContract.RawHash(bytes), true);
+        var credential = new GatewayPermissionCredential(id, principal, kind, Organization: scope, Hash: GatewayPermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(credential); tokens.Add(Encoding.ASCII.GetString(bytes), credential); return (credential, bytes);
     }
     private void Open()
@@ -187,7 +187,7 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         if (Fault == "partial-open") throw new NativeCaseFailureException("observer-unavailable");
         foreach (string key in new[] { "issuer-work", "dispatch-work", "registration", "canary", "owned-key" }) CommitCreation(key);
         ownedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        actors = Enumerable.Range(0, root!.ScopeProfile == GatewayPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
+        actors = Enumerable.Range(start: 0, count: root!.ScopeProfile == GatewayPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
         foreach (var row in plan!.Rows.Where(r => r.Window != "copy")) Bootstrap(row);
         assigned = !root.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal);
         if (assigned)
@@ -195,8 +195,8 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
             CommitCreation(plan.PolicyKey);
             string[] actions = ["create-gateways", "edit-gateways"];
             string baseline = actions[(Array.IndexOf(actions, GatewayPermissionContract.Wire(root.Action)) + 1) % actions.Length];
-            policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, actors[0].Kind, Organization,
-                "", "gateway", [baseline], [], plan.Slug);
+            policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, actors[0].Kind, Organization,
+                Project: "", Subject: "gateway", Actions: [baseline], Names: [], plan.Slug);
         }
         if (Fault == "delayed-issuer")
         {
@@ -213,9 +213,9 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
     {
         if (row.Action == GatewayPermissionAction.Create) return;
         CommitCreation(row.Target);
-        var state = NewState(row, row.Name, GatewayPermissionPlan.Accounts(1), GatewayPermissionPlan.Principals(1), 1);
+        var state = NewState(row, row.Name, accounts: GatewayPermissionPlan.Accounts(1), principals: GatewayPermissionPlan.Principals(1), 1);
         states.Add(row.Key, state);
-        RecordConfiguration(storageBindings.Single(b => b.Intent == row.Target).Request, null, state);
+        RecordConfiguration(storageBindings.Single(b => b.Intent == row.Target).Request, null, after: state);
     }
     internal GatewayPermissionPacket Step(GatewayPermissionRoot selected, GatewayPermissionStep step, string? capability)
     {
@@ -257,11 +257,11 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
                         GatewayPermissionContract.Require(native.Value.Intent == binding.Intent);
                         resources.Remove(native.Key);
                     }
-                    foreach (var state in configurations.Values.ToArray()) RecordConfiguration(root!.Id + ":close:" + state.Target, state, null);
+                    foreach (var state in configurations.Values.ToArray()) RecordConfiguration(root!.Id + ":close:" + state.Target, before: state, null);
                     states.Clear(); credentials.Clear(); tokens.Clear(); policy = null;
                     foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
                     ownedKey?.Dispose(); ownedKey = null; closed = settled = true; armed = false; window = "";
-                    if (Fault == "cleanup") resources.Add("residual", new("canary", Id("canary")));
+                    if (Fault == "cleanup") resources.Add("residual", new(Intent: "canary", CanonicalId: Id("canary")));
                     if (Fault == "borrowed-change") borrowedObjects[borrowedObjects.Keys.First()] = "modified";
                     if (Fault == "borrowed-config-change") borrowedObjects[borrowedObjects.Keys.Last()] = "modified";
                     break;
@@ -272,9 +272,9 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
     private void Clear() { ingress.Clear(); commits.Clear(); decisions.Clear(); changes.Clear(); }
     private GatewayPermissionSigned<T> Sign<T>(GatewayPermissionStep step, GatewayPermissionJournal journal, T content) => writers[journal].Sign(root!, step, content);
     private GatewayPermissionJoin[] Joins() => closed ? [] : actors.Select((actor, i) => new GatewayPermissionJoin(actor.Principal,
-        actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization, "", Id(plan!.ActorMembership(i)),
-        i == 0 && assigned, i == 0 && assigned ? Id(plan.PolicyKey) : "",
-        i == 0 && assigned ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", true, "accepted")).ToArray();
+        Kind: actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization, Project: "", Membership: Id(plan!.ActorMembership(i)),
+        i == 0 && assigned, RoleId: i == 0 && assigned ? Id(plan.PolicyKey) : "",
+        RoleSlug: i == 0 && assigned ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", Active: true, "accepted")).ToArray();
     private GatewayPermissionPacket Packet(GatewayPermissionStep step)
     {
         bool open = step == GatewayPermissionStep.Open, observe = step is GatewayPermissionStep.ObserveBefore or GatewayPermissionStep.ObserveAfter;
@@ -304,8 +304,8 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         var intents = plan!.Intents.ToArray();
         if (open && Fault == "intent-mutation") intents[0] = intents[0] with { Input = "changed" };
         var packet = new GatewayPermissionPacket(
-            Sign(step, GatewayPermissionJournal.Ownership, new GatewayPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), true, true,
-                settled || closed, settled || closed, open && Fault == "pending-issuer" ? 1 : 0, closed ? 0 : 1, open ? actors : [])),
+            Sign(step, GatewayPermissionJournal.Ownership, new GatewayPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), CollisionChecked: true, Exclusive: true,
+                IssuerFence: settled || closed, IngressFence: settled || closed, Pending: open && Fault == "pending-issuer" ? 1 : 0, Registrations: closed ? 0 : 1, open ? actors : [])),
             Sign(step, GatewayPermissionJournal.Ingress, observe || step == GatewayPermissionStep.Settle ? ingress.ToArray() : []),
             Sign(step, GatewayPermissionJournal.Policy, new GatewayPermissionPolicies(allPolicies, committed)),
             Sign(step, GatewayPermissionJournal.Storage, new GatewayPermissionStorage(storage, inventory, observe ? changes.ToArray() : [], storageHistory.ToArray())),
@@ -318,7 +318,7 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         Add(GatewayPermissionJournal.Issuer, packet.Issuer.Payload); Add(GatewayPermissionJournal.Membership, packet.Membership.Payload); Add(GatewayPermissionJournal.Access, packet.Access.Payload); Add(GatewayPermissionJournal.Configuration, packet.Configuration.Payload);
         return packet with { Seals = open && Fault == "missing-seal" ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(GatewayPermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
-            new MemberPermissionSeal(GatewayPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), 0, 1)));
+            new MemberPermissionSeal(GatewayPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), Pending: 0, Count: 1)));
     }
     private async Task AcceptAsync()
     {
@@ -340,11 +340,11 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
                 var stream = socket.GetStream(); int count = 0;
                 while (count < header.Length)
                 {
-                    if (await stream.ReadAsync(header.AsMemory(count, 1), shutdown.Token) == 0) return;
+                    if (await stream.ReadAsync(header.AsMemory(start: count, length: 1), shutdown.Token) == 0) return;
                     count++;
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
+                    if (count >= 4 && header.AsSpan(start: count - 4, length: 4).SequenceEqual("\r\n\r\n"u8)) break;
                 }
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
+                string[] lines = Encoding.ASCII.GetString(header, index: 0, count).Split("\r\n");
                 string[] request = lines[0].Split(' ');
                 int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
                     .Split(':')[1].Trim() ?? "0");
@@ -376,11 +376,11 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         if (tokens.TryGetValue(bearer, out var credential)) return credential;
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, GatewayPermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, Hash: GatewayPermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, GatewayPermissionCredential actor, string method, string path, byte[] bytes, string intent, bool allowed, string phase) =>
-        ingress.Add(new(request, actor.Principal, actor.Kind, actor.Hash, actor.Organization, method, path, GatewayPermissionContract.RawHash(bytes), intent, allowed, phase));
+        ingress.Add(new(request, Actor: actor.Principal, actor.Kind, CredentialHash: actor.Hash, actor.Organization, method, path, BodyHash: GatewayPermissionContract.RawHash(bytes), IntentHash: intent, allowed, phase));
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || actors.Length == 0 || closed || closing) return (403, new { });
@@ -400,12 +400,12 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
             string[] names = permission.TryGetProperty("conditions", out _) ? ["unprojected-condition"] : [];
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
-                if (create) CommitCreation(plan.PolicyKey, request);
+                if (create) CommitCreation(key: plan.PolicyKey, request);
                 string old = revision; revision = "policy-2";
-                policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, actors[0].Kind, Organization, "",
-                    permission.GetProperty("subject").GetString()!, Fault == "partial" ? [] : selected,
-                    Fault == "wrong-condition" ? ["forged-condition"] : names, Fault == "incomplete-policy" ? "" : plan.Slug);
-                commits.Add(new(request, old, policy));
+                policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, actors[0].Kind, Organization, Project: "",
+                    permission.GetProperty("subject").GetString()!, Actions: Fault == "partial" ? [] : selected,
+                    Names: Fault == "wrong-condition" ? ["forged-condition"] : names, Fault == "incomplete-policy" ? "" : plan.Slug);
+                commits.Add(new(request, PreviousRevision: old, policy));
             }
             return (200, new
             {
@@ -426,8 +426,8 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         {
             if (assigned || method != "PATCH" || body.GetProperty("role").GetString() != plan!.Slug) return (403, new { });
             string request = Guid.NewGuid().ToString("N"); assigned = Fault != "assignment-echo";
-            Record(request, actor, method, path, bytes, GatewayPermissionContract.RawHash(bytes), true, "activation");
-            commits.Add(new(request, revision, policy));
+            Record(request, actor, method, path, bytes, GatewayPermissionContract.RawHash(bytes), allowed: true, "activation");
+            commits.Add(new(request, PreviousRevision: revision, policy));
             return (200, new
             {
                 membership = new
@@ -472,31 +472,31 @@ internal sealed class InfisicalGatewayPermissionFixture : IAsyncDisposable
         var previous = states.GetValueOrDefault(row.Key); object response = new { };
         if (allowed)
         {
-            if (action == GatewayPermissionAction.Create) CommitCreation(row.Target, request);
+            if (action == GatewayPermissionAction.Create) CommitCreation(key: row.Target, request);
             var auth = body.GetProperty("authMethod");
             if (auth.GetProperty("method").GetString() != "aws") return (400, new { });
             int version = action == GatewayPermissionAction.Edit ? 2 : 1;
             var next = NewState(row, body.GetProperty("name").GetString()!, auth.GetProperty("allowedAccountIds").GetString()!,
                 auth.GetProperty("allowedPrincipalArns").GetString()!, version, previous);
-            states[row.Key] = next; RecordConfiguration(request, previous, next); response = TargetRow(next);
+            states[row.Key] = next; RecordConfiguration(request, before: previous, after: next); response = TargetRow(next);
             if (Fault == "wrong-gateway") states[row.Key] = next with { Target = Guid.NewGuid().ToString() };
             if (Fault == "persistence-echo") states[row.Key] = previous ?? next with { Accounts = "333333333333" };
             if (Fault == "self-policy-overwrite" && policy is not null) policy = policy with { Actions = ["delete-gateways"] };
         }
-        decisions.Add(new(request, recorded.Principal, recorded.Kind, recorded.Id, recorded.Hash, org, "", Id(row.Target), revision, action, allowed));
-        changes.Add(new(request, row.Key, previous, states.GetValueOrDefault(row.Key)));
+        decisions.Add(new(request, Actor: recorded.Principal, recorded.Kind, CredentialId: recorded.Id, CredentialHash: recorded.Hash, Organization: org, Project: "", Target: Id(row.Target), revision, action, allowed));
+        changes.Add(new(request, Row: row.Key, Before: previous, After: states.GetValueOrDefault(row.Key)));
         return (allowed ? 200 : 403, response);
     }
     private GatewayPermissionState NewState(GatewayPermissionRow row, string name, string accounts, string principals, int version, GatewayPermissionState? before = null) =>
-        new(row.Key, Id(row.Target), Id(row.Organization), "", Fault == "wrong-name" && version == 2 ? "wrong" : name,
-            before is not null && RetainConfigId ? before.ConfigId : Guid.NewGuid().ToString(), Guid.NewGuid().ToString(),
-            Fault == "wrong-auth" && version == 2 ? "333333333333" : accounts, principals, version,
-            "2026-01-01T00:00:00Z", version == 1 ? "2026-01-01T00:00:00Z" : "2026-01-01T00:00:01Z");
+        new(Row: row.Key, Target: Id(row.Target), Organization: Id(row.Organization), Project: "", Name: Fault == "wrong-name" && version == 2 ? "wrong" : name,
+            ConfigId: before is not null && RetainConfigId ? before.ConfigId : Guid.NewGuid().ToString(), ConfigRevision: Guid.NewGuid().ToString(),
+            Accounts: Fault == "wrong-auth" && version == 2 ? "333333333333" : accounts, principals, version,
+            ConfigCreatedAt: "2026-01-01T00:00:00Z", ConfigUpdatedAt: version == 1 ? "2026-01-01T00:00:00Z" : "2026-01-01T00:00:01Z");
     private void RecordConfiguration(string request, GatewayPermissionState? before, GatewayPermissionState? after)
     {
-        var retirement = before is null ? null : new GatewayPermissionRetirement(before.Target, before.ConfigId, before.ConfigRevision, request,
-            after is null ? "root-close" : before.ConfigId == after.ConfigId ? "retained-id" : "replaced-id");
-        var change = new GatewayPermissionConfigurationChange(root!.Id, root.Nonce, request, before, after, retirement);
+        var retirement = before is null ? null : new GatewayPermissionRetirement(Gateway: before.Target, before.ConfigId, Revision: before.ConfigRevision, request,
+            Reason: after is null ? "root-close" : before.ConfigId == after.ConfigId ? "retained-id" : "replaced-id");
+        var change = new GatewayPermissionConfigurationChange(Root: root!.Id, root.Nonce, request, before, after, retirement);
         storageHistory.Add(change); configurationHistory.Add(change);
         if (retirement is not null) retiredConfigurations.Add(retirement);
         if (before is not null && !(Fault == "orphan-replaced-config" && after is not null && before.ConfigId != after.ConfigId))

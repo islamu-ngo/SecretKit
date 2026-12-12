@@ -69,7 +69,7 @@ internal sealed class OwnedAzureEnvironment : IDisposable
     public AzureKeyVaultClient CreateObserverClient(HttpPipelineTransport? transport = null) =>
         CreateClient(NativeIdentityRole.Observer, transport);
     public void ConfirmPrerequisite(string scope, string prerequisite, NativeObservation observation) =>
-        prerequisites.Confirm("AzureKeyVault", scope, prerequisite, observation);
+        prerequisites.Confirm(provider: "AzureKeyVault", scope, prerequisite, observation);
     public NativePrerequisiteResult[] PrerequisiteResults(IReadOnlyList<NativePrerequisiteKey> expected) =>
         prerequisites.Results(expected);
     public void Dispose()

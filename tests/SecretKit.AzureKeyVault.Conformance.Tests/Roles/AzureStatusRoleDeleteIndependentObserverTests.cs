@@ -387,8 +387,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     [Test]
     public async Task StatusRoleDeleteIndependentReadProofCannotBeCopiedOrBorrowed()
     {
-        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), "controlled",
-            Op.Members[0].Operation, "operation.DeleteRoleAssignment", "independent-effect"));
+        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), Scope: "controlled",
+            Op.Members[0].Operation, Variant: "operation.DeleteRoleAssignment", Case: "independent-effect"));
         var plan = f.Source.PlanStatusRoleDeleteIndependentFixture("owner", f.Selector);
         await Assert.That((await f.Source.ProvisionAsync(plan, Material)).State).IsEqualTo(RoleFixtureProvisioner.State.Ready);
         Guid subscription = Guid.NewGuid();
@@ -396,19 +396,19 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             subscription, DateTimeOffset.UtcNow);
         var proof = await f.Source.ObserveStatusRoleDeleteIndependentAsync(plan, Guid.Empty, default);
         await Assert.That(proof.NativeTask.IsCompletedSuccessfully && proof.Metadata is not null).IsTrue();
-        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(proof, plan, subscription, Guid.Empty)).IsTrue();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(proof, plan, subscription, selectedDispatch: Guid.Empty)).IsTrue();
         var copy = new RoleFixtureProvisioner.StatusRoleDeleteIndependentReadProof(proof.Plan, proof.Slot, proof.Subscription,
             proof.SelectedDispatch, proof.Reader, proof.ArmedAt, proof.NativeTask, proof.NativeError, proof.HttpStatus,
             proof.Metadata! with { }, proof.RequestSha256, proof.ResponseSha256, proof.NativeRequestId,
             proof.StartedAt, proof.FinishedAt);
-        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(copy, plan, subscription, Guid.Empty)).IsFalse();
-        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(proof, plan, Guid.NewGuid(), Guid.Empty)).IsFalse();
-        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(proof, plan, subscription, Guid.NewGuid())).IsFalse();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(copy, plan, subscription, selectedDispatch: Guid.Empty)).IsFalse();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(proof, plan, subscription: Guid.NewGuid(), selectedDispatch: Guid.Empty)).IsFalse();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(proof, plan, subscription, selectedDispatch: Guid.NewGuid())).IsFalse();
         var clone = new RoleFixtureProvisioner.Plan(plan.Source, plan.Owner, plan.Selector, plan.LeaseId,
             plan.VaultId, plan.AssignmentId, plan.CreateAssignment)
         { Consumed = 1 };
-        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(proof, clone, subscription, Guid.Empty)).IsFalse();
-        await Assert.That(f.Reopen().OwnsStatusRoleDeleteIndependentRead(proof, plan, subscription, Guid.Empty)).IsFalse();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteIndependentRead(proof, clone, subscription, selectedDispatch: Guid.Empty)).IsFalse();
+        await Assert.That(f.Reopen().OwnsStatusRoleDeleteIndependentRead(proof, plan, subscription, selectedDispatch: Guid.Empty)).IsFalse();
         await Assert.That(async () => await f.Source.ObserveStatusRoleDeleteIndependentAsync(plan, Guid.Empty, default))
             .Throws<InvalidOperationException>();
     }
@@ -418,8 +418,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     [Arguments(true)]
     public async Task StatusRoleDeleteIndependentInvalidFirstReadConsumesItsSourceSlot(bool absent)
     {
-        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), "controlled",
-            Op.Members[0].Operation, "operation.DeleteRoleAssignment", "independent-effect"));
+        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), Scope: "controlled",
+            Op.Members[0].Operation, Variant: "operation.DeleteRoleAssignment", Case: "independent-effect"));
         var plan = f.Source.PlanStatusRoleDeleteIndependentFixture("owner", f.Selector);
         await Assert.That((await f.Source.ProvisionAsync(plan, Material)).State).IsEqualTo(RoleFixtureProvisioner.State.Ready);
         f.Source.ArmStatusRoleDeleteIndependentReads(plan, new("observe-arm", f.Credentials[2], f.ArmObserverTransport),
@@ -439,8 +439,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     [Test]
     public async Task StatusRoleDeleteIndependentDeniedSetupStatusCannotSettleOriginalMutation()
     {
-        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), "controlled", Op.Members[0].Operation,
-            "operation.DeleteRoleAssignment", "independent-effect"));
+        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), Scope: "controlled", Op.Members[0].Operation,
+            Variant: "operation.DeleteRoleAssignment", Case: "independent-effect"));
         f.State.CreateFault = "status-denied";
         var plan = f.Source.PlanStatusRoleDeleteIndependentFixture("owner", f.Selector);
         var result = await f.Source.ProvisionAsync(plan, "controlled-transient-canary");
@@ -495,7 +495,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         var started = await f.Start(lease);
         using var observation = new CancellationTokenSource();
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://role-operation.fixture.invalid/operation/observe");
-        request.Headers.Authorization = new("Bearer", "controlled-role-operation-capability");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "controlled-role-operation-capability");
         request.Content = new ByteArrayContent(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
             new ObserveLease(lease.Facts.LeaseId, lease.Facts.Nonce, "selected-state", f.Armed!.SubscriptionId),
             new System.Text.Json.JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));

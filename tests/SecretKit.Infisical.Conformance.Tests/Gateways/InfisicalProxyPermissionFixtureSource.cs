@@ -91,11 +91,11 @@ internal sealed class InfisicalProxyPermissionWriter : IDisposable
     private long sequence;
     internal ProxyPermissionPin Pin { get; }
     internal InfisicalProxyPermissionWriter(ProxyPermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "proxy-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "proxy-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal ProxyPermissionSigned<T> Sign<T>(ProxyPermissionRoot root, ProxyPermissionStep step, T value)
     {
         var payload = new ProxyPermissionPayload<T>(new(ProxyPermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, ProxyPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: ProxyPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = ProxyPermissionContract.Bytes(payload);
         try
         {

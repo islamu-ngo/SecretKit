@@ -16,7 +16,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(403, "denied")]
     public async Task NotificationDeleteTerminalNativeResponseIsNotIndependentSettlement(int status, string shape)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "denied-authority");
+        using var f = new Fixture(name: "DeleteNotification", boundary: "denied-authority");
         f.AsyncStart();
         f.Backend.StatusStatus = status;
         f.Backend.StatusBody = shape switch

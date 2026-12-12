@@ -31,7 +31,7 @@ public sealed class InfisicalMemberPermissionEffectTests
     public async Task IndependentCounterexamplesFailWithoutCertifyingAnEffect(string operation, string fault)
     {
         await using var provider = new InfisicalMemberPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.Member.read", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.Member.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(provider.Closes).IsEqualTo(1);
         await Assert.That(provider.Registrations).IsEqualTo(0);
@@ -45,8 +45,8 @@ public sealed class InfisicalMemberPermissionEffectTests
     public async Task EachOrganizationReadNeedsItsOwnIngressRequest(string fault, int originals)
     {
         await using var provider = new InfisicalMemberPermissionFixture(fault);
-        var result = await RunAsync(provider, "i.management.RoleChangeOperations.UpdateOrganizationRole",
-            "permission.Member.read", "independent-effect");
+        var result = await RunAsync(provider, operation: "i.management.RoleChangeOperations.UpdateOrganizationRole",
+            variant: "permission.Member.read", boundary: "independent-effect");
 
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(provider.Originals).IsEqualTo(originals);
@@ -64,8 +64,8 @@ public sealed class InfisicalMemberPermissionEffectTests
     {
         await using var provider = new InfisicalMemberPermissionFixture(fault);
         string operation = fault == "terminal-policy-commit" ? "CreateOrganizationRole" : "UpdateOrganizationRole";
-        var result = await RunAsync(provider, "i.management.RoleChangeOperations." + operation,
-            "permission.Member.read", "independent-effect");
+        var result = await RunAsync(provider, operation: "i.management.RoleChangeOperations." + operation,
+            variant: "permission.Member.read", boundary: "independent-effect");
 
         bool clean = fault.Length == 0;
         await Assert.That(result.ReasonCode).IsEqualTo(clean ? "observed" : "cleanup-incomplete");
@@ -86,7 +86,7 @@ public sealed class InfisicalMemberPermissionEffectTests
     public async Task PolicyAcknowledgementCannotSubstituteForActorMembershipActivation(string operation, string fault)
     {
         await using var provider = new InfisicalMemberPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.Member.read", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.Member.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await InfisicalMemberPermissionEffectTests.Clean(provider);
     }
@@ -105,14 +105,14 @@ public sealed class InfisicalMemberPermissionEffectTests
         try
         {
             var trial = await MemberPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, timeout.Token);
-            await MemberPermissionEffects.WitnessAsync(env, root, trial, false, timeout.Token);
+            await MemberPermissionEffects.WitnessAsync(env, root, trial, after: false, timeout.Token);
             await trial.ArmAsync(timeout.Token);
             var original = await MemberPermissionEffects.DispatchAsync(env, root, trial.Issued, timeout.Token);
             await trial.SettleAsync(original, timeout.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome);
             await Assert.That(ReferenceEquals(original, trial.Original)).IsTrue();
             await Assert.That(original.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await MemberPermissionEffects.WitnessAsync(env, root, trial, true, timeout.Token);
+            if (outcome == 0) await MemberPermissionEffects.WitnessAsync(env, root, trial, after: true, timeout.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1);

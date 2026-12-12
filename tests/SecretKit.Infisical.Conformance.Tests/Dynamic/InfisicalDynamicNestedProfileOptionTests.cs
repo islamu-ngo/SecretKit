@@ -88,7 +88,7 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
         using var first = InfisicalDynamicProfileInputs.Create(provider, selected);
         using var second = InfisicalDynamicProfileInputs.Create(provider, selected);
         first.Dispose();
-        await Assert.That(JsonElement.DeepEquals(await Capture(second), JsonSerializer.SerializeToElement(expected))).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: await Capture(second), element2: JsonSerializer.SerializeToElement(expected))).IsTrue();
         await Assert.That(JsonSerializer.Serialize(input)).IsEqualTo(original);
         await Assert.That(selected.ToString()).IsEqualTo("[InfisicalDynamicProfileInput]");
         await Assert.That(second.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
@@ -112,8 +112,8 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
             ChangeExpected(expected["inputs"]!, variant, field, effect);
             using var profile = InfisicalDynamicProfileInputs.Create(provider,
                 InfisicalDynamicNestedProfileOptions.Select(variant, provider, input));
-            await Assert.That(JsonElement.DeepEquals(await Capture(profile), JsonSerializer.SerializeToElement(expected))).IsTrue();
-            await VerifyAlternative(variant, "Kubernetes.static-account", field, effect);
+            await Assert.That(JsonElement.DeepEquals(element1: await Capture(profile), element2: JsonSerializer.SerializeToElement(expected))).IsTrue();
+            await VerifyAlternative(variant, alternative: "Kubernetes.static-account", field, effect);
         }
     }
 
@@ -140,7 +140,7 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
             {
                 var sample = InfisicalDynamicAlternativeProfileInputTests.Sample(alternative, 1);
                 using var baseline = sample.Profile;
-                await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative(variant, alternative, sample.Input))
+                await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative(variant, alternativeVariant: alternative, sample.Input))
                     .Throws<ArgumentException>();
             }
         }
@@ -179,7 +179,7 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
             if (variant.EndsWith(".value", StringComparison.Ordinal) || variant.EndsWith(".values", StringComparison.Ordinal) ||
                 variant.StartsWith("AwsIam.assume-role.", StringComparison.Ordinal))
             {
-                var absent = InfisicalDynamicProfileInputTests.Sample(provider, false);
+                var absent = InfisicalDynamicProfileInputTests.Sample(provider, selected: false);
                 using var absentProfile = absent.Profile;
                 var missing = absent.Input;
                 if (provider == InfisicalDynamicProvider.MongoDbAtlas)
@@ -228,14 +228,14 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
         using var baseline = sample.Profile;
         foreach (string alternative in new[] { "Tailscale.auth_keys.api_key", "Tailscale.auth_keys.oauth ", "Kubernetes.static-account",
             "Tailscale.federated_keys.oauth", "unknown" })
-            await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative("NativeTailscaleOptions.tailnet.value",
-                alternative, sample.Input)).Throws<ArgumentException>();
-        await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative("NativeTailscaleOptions.tailnet.value",
-            "Tailscale.auth_keys.oauth", sample.Input with { TotpManualSecret = new("secret") })).Throws<ArgumentException>();
-        await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative("NativeTailscaleOptions.tailnet.value",
-            "Tailscale.auth_keys.oauth", new())).Throws<ArgumentException>();
-        await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative("NativeTailscaleOptions.tailnet.value",
-            "Tailscale.auth_keys.oauth", null!)).Throws<ArgumentNullException>();
+            await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative(variant: "NativeTailscaleOptions.tailnet.value",
+                alternativeVariant: alternative, sample.Input)).Throws<ArgumentException>();
+        await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative(variant: "NativeTailscaleOptions.tailnet.value",
+            alternativeVariant: "Tailscale.auth_keys.oauth", sample.Input with { TotpManualSecret = new("secret") })).Throws<ArgumentException>();
+        await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative(variant: "NativeTailscaleOptions.tailnet.value",
+            alternativeVariant: "Tailscale.auth_keys.oauth", new())).Throws<ArgumentException>();
+        await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative(variant: "NativeTailscaleOptions.tailnet.value",
+            alternativeVariant: "Tailscale.auth_keys.oauth", null!)).Throws<ArgumentNullException>();
         foreach (string variant in Admitted().Where(v => v.StartsWith("NativeTailscaleOptions.", StringComparison.Ordinal)))
             await Assert.That(() => InfisicalDynamicNestedProfileOptions.Select(variant, InfisicalDynamicProvider.Tailscale,
                 Sample(InfisicalDynamicProvider.Tailscale))).Throws<ArgumentException>();
@@ -245,7 +245,7 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
             var absent = InfisicalDynamicAlternativeProfileInputTests.Sample("Tailscale.federated_keys.oauth", 0);
             using var absentProfile = absent.Profile;
             await Assert.That(() => InfisicalDynamicNestedProfileOptions.SelectAlternative(variant,
-                "Tailscale.federated_keys.oauth", absent.Input)).Throws<ArgumentException>();
+                alternativeVariant: "Tailscale.federated_keys.oauth", absent.Input)).Throws<ArgumentException>();
         }
     }
 
@@ -271,34 +271,34 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
             switch (provider)
             {
                 case InfisicalDynamicProvider.AwsIam: input.AwsIam!.Options!.Tags![0] = new("changed"); break;
-                case InfisicalDynamicProvider.Milvus: input.Milvus!.Privileges![0] = new("changed", "changed"); break;
+                case InfisicalDynamicProvider.Milvus: input.Milvus!.Privileges![0] = new(ObjectType: "changed", Privilege: "changed"); break;
                 case InfisicalDynamicProvider.Couchbase:
                     input.Couchbase!.Roles[0] = "changed";
                     input.Couchbase.Buckets!.Buckets![0].Scopes![0].Collections![0] = "changed";
                     input.Couchbase.Buckets.Buckets[1] = new("changed");
                     break;
                 case InfisicalDynamicProvider.MongoDbAtlas:
-                    input.MongoDbAtlas!.Roles[0] = new("changed", "changed");
-                    input.MongoDbAtlas.Scopes[0] = new("changed", "changed"); break;
+                    input.MongoDbAtlas!.Roles[0] = new(DatabaseName: "changed", RoleName: "changed");
+                    input.MongoDbAtlas.Scopes[0] = new(Name: "changed", Type: "changed"); break;
                 case InfisicalDynamicProvider.RabbitMq: input.RabbitMq!.Tags![0] = "changed"; break;
                 case InfisicalDynamicProvider.GcpIam: input.GcpIam!.TokenScopes![0] = "changed"; break;
-                case InfisicalDynamicProvider.Oauth2: input.Oauth2!.ExtraParameters![0] = new("changed", "changed"); break;
+                case InfisicalDynamicProvider.Oauth2: input.Oauth2!.ExtraParameters![0] = new(Key: "changed", Value: "changed"); break;
                 case InfisicalDynamicProvider.Kubernetes: input.Kubernetes!.Audiences[0] = "changed"; break;
             }
             using var after = InfisicalDynamicProfileInputs.Create(provider, selected);
-            await Assert.That(JsonElement.DeepEquals(await Capture(after), expected)).IsTrue();
+            await Assert.That(JsonElement.DeepEquals(element1: await Capture(after), element2: expected)).IsTrue();
         }
         var alternative = InfisicalDynamicAlternativeProfileInputTests.Sample("Tailscale.federated_keys.oauth", 1);
         using var original = alternative.Profile;
-        var snapshot = InfisicalDynamicNestedProfileOptions.SelectAlternative("NativeTailscaleOptions.tags.value",
-            "Tailscale.federated_keys.oauth", alternative.Input);
+        var snapshot = InfisicalDynamicNestedProfileOptions.SelectAlternative(variant: "NativeTailscaleOptions.tags.value",
+            alternativeVariant: "Tailscale.federated_keys.oauth", alternative.Input);
         using var tailBefore = InfisicalDynamicAlternativeProfileInputs.Create("Tailscale.federated_keys.oauth", snapshot);
         var tailExpected = await Capture(tailBefore);
         alternative.Input.TailscaleFederatedOAuth!.Scopes[0] = "changed";
         alternative.Input.TailscaleFederatedOAuth.Options!.Tags![0] = "changed";
         using var tailAfter = InfisicalDynamicAlternativeProfileInputs.Create("Tailscale.federated_keys.oauth", snapshot);
         tailBefore.Dispose();
-        await Assert.That(JsonElement.DeepEquals(await Capture(tailAfter), tailExpected)).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: await Capture(tailAfter), element2: tailExpected)).IsTrue();
     }
 
     [Test]
@@ -313,7 +313,7 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
             var selected = InfisicalDynamicNestedProfileOptions.Select(variant, InfisicalDynamicProvider.Clickhouse, configured);
             using var expected = InfisicalDynamicProfileInputs.Create(InfisicalDynamicProvider.Clickhouse, input);
             using var actual = InfisicalDynamicProfileInputs.Create(InfisicalDynamicProvider.Clickhouse, selected);
-            await Assert.That(JsonElement.DeepEquals(await Capture(actual), await Capture(expected))).IsTrue();
+            await Assert.That(JsonElement.DeepEquals(element1: await Capture(actual), element2: await Capture(expected))).IsTrue();
             await Assert.That(configured.Clickhouse!.Gateway!.ClearGatewayId).IsEqualTo(!pool);
             await Assert.That(configured.Clickhouse.Gateway.ClearGatewayPoolId).IsEqualTo(pool);
         }
@@ -348,7 +348,7 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
 
     internal static InfisicalDynamicProfileInput Sample(InfisicalDynamicProvider provider)
     {
-        var sample = InfisicalDynamicProfileInputTests.Sample(provider, true);
+        var sample = InfisicalDynamicProfileInputTests.Sample(provider, selected: true);
         using var baseline = sample.Profile;
         var input = sample.Input;
         return provider switch
@@ -368,7 +368,7 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
                     }
                 }
             },
-            InfisicalDynamicProvider.Milvus => input with { Milvus = input.Milvus! with { Privileges = [new("Collection", "Search", "first", "db-first"), new("Collection", "Query", "second", "db-second")] } },
+            InfisicalDynamicProvider.Milvus => input with { Milvus = input.Milvus! with { Privileges = [new(ObjectType: "Collection", Privilege: "Search", ObjectName: "first", DbName: "db-first"), new(ObjectType: "Collection", Privilege: "Query", ObjectName: "second", DbName: "db-second")] } },
             InfisicalDynamicProvider.Couchbase => input with
             {
                 Couchbase = input.Couchbase! with
@@ -377,7 +377,7 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
                         new("bucket-second", [new("scope-third", ["collection-third"])])])
                 }
             },
-            InfisicalDynamicProvider.MongoDbAtlas => input with { MongoDbAtlas = input.MongoDbAtlas! with { Roles = [new("db-first", "read", "collection-first"), new("db-second", "readWrite", "collection-second")] } },
+            InfisicalDynamicProvider.MongoDbAtlas => input with { MongoDbAtlas = input.MongoDbAtlas! with { Roles = [new(DatabaseName: "db-first", RoleName: "read", CollectionName: "collection-first"), new(DatabaseName: "db-second", RoleName: "readWrite", CollectionName: "collection-second")] } },
             _ => input
         };
     }
@@ -440,11 +440,11 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
         string original = JsonSerializer.Serialize(sample.Input);
         var expected = JsonNode.Parse((await Capture(baseline)).GetRawText())!;
         ChangeExpected(expected["inputs"]!, variant, field, effect);
-        var selected = InfisicalDynamicNestedProfileOptions.SelectAlternative(variant, alternative, sample.Input);
+        var selected = InfisicalDynamicNestedProfileOptions.SelectAlternative(variant, alternativeVariant: alternative, sample.Input);
         using var first = InfisicalDynamicAlternativeProfileInputs.Create(alternative, selected);
         using var second = InfisicalDynamicAlternativeProfileInputs.Create(alternative, selected);
         first.Dispose();
-        await Assert.That(JsonElement.DeepEquals(await Capture(second), JsonSerializer.SerializeToElement(expected))).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: await Capture(second), element2: JsonSerializer.SerializeToElement(expected))).IsTrue();
         await Assert.That(JsonSerializer.Serialize(sample.Input)).IsEqualTo(original);
         await Assert.That(selected.ToString()).IsEqualTo("[InfisicalDynamicAlternativeProfileInput]");
     }
@@ -472,10 +472,10 @@ public sealed class InfisicalDynamicNestedProfileOptionTests
     {
         using var transport = new CaptureTransport();
         await using var clientConnection = new InfisicalConnection(new("https://dynamic.test"), new Tokens(), new() { Transport = InfisicalTransportOptions.HostControlled(transport) });
-        await using var client = new InfisicalDynamicClient(clientConnection, new("project", "environment", "/folder", CaptureTransport.FolderId));
+        await using var client = new InfisicalDynamicClient(clientConnection, new(projectSlug: "project", environmentSlug: "environment", path: "/folder", CaptureTransport.FolderId));
         var target = client.Definition("offline");
-        var outcome = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(60)),
-            new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition));
+        var outcome = await client.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromSeconds(60)),
+            maximumTtl: new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition));
         await Assert.That(outcome.IsSuccess).IsTrue();
         return transport.Provider!.Value;
     }

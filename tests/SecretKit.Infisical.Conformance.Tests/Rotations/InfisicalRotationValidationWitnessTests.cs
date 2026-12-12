@@ -13,7 +13,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 public sealed class InfisicalRotationValidationWitnessTests
 {
-    private static readonly DateTimeOffset Epoch = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Epoch = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     private const string ConnectionId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     private const string ExternalId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
@@ -117,7 +117,7 @@ public sealed class InfisicalRotationValidationWitnessTests
     [Arguments(InfisicalRotationProfile.MssqlCredentials, "DeleteValidationRuleAsync", "combined", "active", "lost-response-no-replay")]
     public async Task SqlRegexAndAffixesIgnoreGenerationBounds(InfisicalRotationProfile profile,
         string method, string shape, string transition, string boundary)
-        => await RegexTransitionAsync(method, transition == "inactive" || transition == "deactivate" ?
+        => await RegexTransitionAsync(method, variant: transition == "inactive" || transition == "deactivate" ?
             "isActive.false" : transition == "activate" ? "isActive.true" : "kind.SecretRotations",
             shape, transition, boundary, profile);
 
@@ -265,7 +265,7 @@ public sealed class InfisicalRotationValidationWitnessTests
     {
         await using var wire = new RotationValidationWire(mode, profile);
         var result = await RunAsync(wire, "UpdateValidationRuleAsync",
-            input: ShapedInput("UpdateValidationRuleAsync", shape, profile: profile));
+            input: ShapedInput(method: "UpdateValidationRuleAsync", shape, profile: profile));
         var captured = wire.Issued.ToArray();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(result.Passed).IsFalse();
@@ -462,7 +462,7 @@ public sealed class InfisicalRotationValidationWitnessTests
             "UpdateValidationRuleAsync" => applied ? transition != "deactivate" : baselineActive,
             _ => baselineActive
         };
-        string before = baselineActive ? ShapedPassword(shape, false) : Password32;
+        string before = baselineActive ? ShapedPassword(shape, changed: false) : Password32;
         bool changed = applied && method is "CreateValidationRuleAsync" or "UpdateValidationRuleAsync";
         string after = afterActive ? ShapedPassword(shape, changed) : Password32;
         await Assert.That(wire.Issued[0].Password).IsEqualTo(before);
@@ -499,7 +499,7 @@ public sealed class InfisicalRotationValidationWitnessTests
     {
         await using var wire = new RotationValidationWire(mode);
         var result = await RunAsync(wire, "UpdateValidationRuleAsync",
-            input: ShapedInput("UpdateValidationRuleAsync", shape));
+            input: ShapedInput(method: "UpdateValidationRuleAsync", shape));
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(wire.OwnerCreates).IsEqualTo(1);
@@ -523,7 +523,7 @@ public sealed class InfisicalRotationValidationWitnessTests
     public async Task UnsupportedRegexAffixesAndReuseRemainUnavailableBeforeOwnership(string field, string value)
     {
         await using var wire = new RotationValidationWire();
-        var input = ShapedInput("CreateValidationRuleAsync", "combined");
+        var input = ShapedInput(method: "CreateValidationRuleAsync", shape: "combined");
         var constraints = input["change"]!["passwordConstraints"]!;
         constraints[field] = field switch
         {
@@ -542,8 +542,8 @@ public sealed class InfisicalRotationValidationWitnessTests
     public async Task RegexCancellationStillRequiresInjectedOfflineCompletion()
     {
         await using var wire = new RotationValidationWire();
-        var result = await RunAsync(wire, "UpdateValidationRuleAsync", boundary: "cancellation-boundary",
-            input: ShapedInput("UpdateValidationRuleAsync", "regex", false), supplyOfflineTransport: false);
+        var result = await RunAsync(wire, method: "UpdateValidationRuleAsync", boundary: "cancellation-boundary",
+            input: ShapedInput(method: "UpdateValidationRuleAsync", shape: "regex", applied: false), supplyOfflineTransport: false);
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(wire.OwnerCreates + wire.ProviderMutations).IsEqualTo(0);
@@ -701,7 +701,7 @@ public sealed class InfisicalRotationValidationWitnessTests
     public async Task NativeCancellationCannotQualifyWithoutBoundProviderCompletion()
     {
         await using var wire = new RotationValidationWire();
-        var result = await RunAsync(wire, "UpdateValidationRuleAsync",
+        var result = await RunAsync(wire, method: "UpdateValidationRuleAsync",
             boundary: "cancellation-boundary", supplyOfflineTransport: false);
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
@@ -747,7 +747,7 @@ public sealed class InfisicalRotationValidationWitnessTests
         // Given the same TCP/native transport and independent role store used by the Red witnesses.
         await using var wire = new RotationValidationWire(profile: profile);
         var configured = shape == "plain" ? Input("CreateValidationRuleAsync", profile: profile) :
-            ShapedInput("CreateValidationRuleAsync", shape, profile: profile);
+            ShapedInput(method: "CreateValidationRuleAsync", shape, profile: profile);
         using var env = Environment(wire, Row("CreateValidationRuleAsync"), configured);
         var input = configured.Deserialize<ValidationPoliciesEffects.PolicyInput>(Options)!;
         await using var folder = new StaticOwnedFixture(env, input.Fixture, new NativeCaseProbe(), "offline");
@@ -759,7 +759,7 @@ public sealed class InfisicalRotationValidationWitnessTests
         {
             var management = env.CreateManagementClient();
             string id = await CreateFixtureRotationAsync(env, management, accounts, folder.Folder, profile);
-            var address = new InfisicalRotationAddress("project", "env", folder.Folder, profile, id);
+            var address = new InfisicalRotationAddress(projectId: "project", environment: "env", path: folder.Folder, profile, id);
             var a0 = wire.Active;
             await using var runtime = env.CreateRuntimeClient();
             using var http = new HttpClient(wire, disposeHandler: false);
@@ -771,28 +771,28 @@ public sealed class InfisicalRotationValidationWitnessTests
             var target = new SecretReference(authority, address);
             var first = await client.RotateSecretsAsync(target, new(target, InfisicalRotationAction.RotateSecrets));
             await Assert.That(first.IsSuccess).IsTrue();
-            var b1 = await ReadPairAsync(runtime, folder.Folder, "fixture-user", "fixture-password");
+            var b1 = await ReadPairAsync(runtime, folder.Folder, usernameKey: "fixture-user", passwordKey: "fixture-password");
             await Assert.That(b1.Password).IsEqualTo(Password32);
             await Assert.That((await MeasureAsync(wire, accounts.Coordinate, a0)).Authentication).IsEqualTo(BackendAuthentication.Accepted);
             var ruleTarget = new SecretReference(folder.Setup.Authority,
                 new InfisicalValidationAddress("project", InfisicalValidationKind.SecretRotations,
                     environment: "env", secretPath: folder.Folder));
             var seeded = await new InfisicalPolicyClient(folder.Setup).CreateValidationRuleAsync(ruleTarget,
-                input.Change.Build("fixture-rule", folder, true),
+                input.Change.Build("fixture-rule", folder, create: true),
                 new(folder.Setup.Authority, env.Tokens(NativeIdentityRole.Setup), "project"),
                 folder.Setup.CreateReceipt(ruleTarget));
             await Assert.That(seeded.IsSuccess).IsTrue();
             var second = await client.RotateSecretsAsync(target, new(target, InfisicalRotationAction.RotateSecrets));
             await Assert.That(second.IsSuccess).IsTrue();
-            var a2 = await ReadPairAsync(runtime, folder.Folder, "fixture-user", "fixture-password");
+            var a2 = await ReadPairAsync(runtime, folder.Folder, usernameKey: "fixture-user", passwordKey: "fixture-password");
             var actualIdentity = await MeasureAsync(wire, accounts.Coordinate, a2);
             await Assert.That(a2.User).IsEqualTo(a0.User);
-            await Assert.That(a2.Password).IsEqualTo(shape == "plain" ? Policy24 : ShapedPassword(shape, true));
+            await Assert.That(a2.Password).IsEqualTo(shape == "plain" ? Policy24 : ShapedPassword(shape, changed: true));
             await Assert.That((await MeasureAsync(wire, accounts.Coordinate, a0)).Authentication).IsEqualTo(BackendAuthentication.Rejected);
             await Assert.That((await MeasureAsync(wire, accounts.Coordinate, b1)).Authentication).IsEqualTo(BackendAuthentication.Accepted);
             using var wrong = SecretMaterial.FromText("deliberately-wrong");
             using var user = SecretMaterial.FromText(a2.User);
-            await Assert.That((await wire.MeasureCredentialsAsync(accounts.Coordinate, user, wrong, CancellationToken.None)).Authentication)
+            await Assert.That((await wire.MeasureCredentialsAsync(accounts.Coordinate, username: user, password: wrong, CancellationToken.None)).Authentication)
                 .IsEqualTo(BackendAuthentication.Rejected);
             await Assert.That((await MeasureAsync(wire, accounts.Coordinate, a2)).AuthenticatedUsername).IsEqualTo(a2.User);
             if (profile == InfisicalRotationProfile.MysqlCredentials)
@@ -828,7 +828,7 @@ public sealed class InfisicalRotationValidationWitnessTests
             }
             foreach (string key in new[] { "fixture-user", "fixture-password" })
             {
-                var selected = new InfisicalSecretAddress("project", "env", folder.Folder, key);
+                var selected = new InfisicalSecretAddress(projectId: "project", environment: "env", folder.Folder, key);
                 var exact = await new InfisicalSecretClient(folder.Observer).ReadAsync(new(folder.Observer.Authority, selected));
                 await Assert.That(await AbsenceWitness.SecretAbsentAsync(
                     folder.Observer, exact, selected, CancellationToken.None)).IsTrue();
@@ -836,8 +836,8 @@ public sealed class InfisicalRotationValidationWitnessTests
             await Assert.That(wire.OwnedRoleCount).IsEqualTo(2);
             await Assert.That(wire.RotationCount + wire.MappedSecretCount).IsEqualTo(0);
             var ownedRule = new SecretReference(folder.Administrative.Authority,
-                new InfisicalValidationAddress("project", InfisicalValidationKind.SecretRotations, seeded.Value.Id,
-                    "env", folder.Folder));
+                new InfisicalValidationAddress("project", InfisicalValidationKind.SecretRotations, ruleId: seeded.Value.Id,
+                    environment: "env", secretPath: folder.Folder));
             var deletedRule = await new InfisicalPolicyClient(folder.Administrative).DeleteValidationRuleAsync(ownedRule,
                 new(folder.Administrative.Authority, env.Tokens(NativeIdentityRole.Administrative), "project"), folder.Administrative.CreateReceipt(ownedRule));
             await Assert.That(deletedRule.IsSuccess).IsTrue();
@@ -874,10 +874,10 @@ public sealed class InfisicalRotationValidationWitnessTests
     {
         if (profile == InfisicalRotationProfile.MysqlCredentials)
         {
-            using var parameters = new SqlRotationParameters(accounts.Username1, accounts.Username2, new(32, 8, 8, 8, 8, "!"));
-            using var request = MySqlSecretRotationOperations.Create("organization", new("fixture", "project", "env",
-                folder, ConnectionId, 1, parameters, new("fixture-user", "fixture-password"), isAutoRotationEnabled: false));
-            var result = await ExecuteAsync(env, management, request, NativeIdentityRole.Setup, true);
+            using var parameters = new SqlRotationParameters(accounts.Username1, accounts.Username2, new(length: 32, digits: 8, lowercase: 8, symbols: 8, uppercase: 8, "!"));
+            using var request = MySqlSecretRotationOperations.Create("organization", new(name: "fixture", projectId: "project", environment: "env",
+                secretPath: folder, ConnectionId, 1, parameters, new(username: "fixture-user", password: "fixture-password"), isAutoRotationEnabled: false));
+            var result = await ExecuteAsync(env, management, request, NativeIdentityRole.Setup, mutation: true);
             await Assert.That(result.IsSuccess).IsTrue();
             using var config = result.Value;
             await Assert.That(config.ConnectionId).IsEqualTo(ConnectionId);
@@ -888,10 +888,10 @@ public sealed class InfisicalRotationValidationWitnessTests
         }
         if (profile == InfisicalRotationProfile.MssqlCredentials)
         {
-            using var parameters = new SqlRotationParameters(accounts.Username1, accounts.Username2, new(32, 8, 8, 8, 8, "!"));
-            using var request = MsSqlSecretRotationOperations.Create("organization", new("fixture", "project", "env",
-                folder, ConnectionId, 1, parameters, new("fixture-user", "fixture-password"), isAutoRotationEnabled: false));
-            var result = await ExecuteAsync(env, management, request, NativeIdentityRole.Setup, true);
+            using var parameters = new SqlRotationParameters(accounts.Username1, accounts.Username2, new(length: 32, digits: 8, lowercase: 8, symbols: 8, uppercase: 8, "!"));
+            using var request = MsSqlSecretRotationOperations.Create("organization", new(name: "fixture", projectId: "project", environment: "env",
+                secretPath: folder, ConnectionId, 1, parameters, new(username: "fixture-user", password: "fixture-password"), isAutoRotationEnabled: false));
+            var result = await ExecuteAsync(env, management, request, NativeIdentityRole.Setup, mutation: true);
             await Assert.That(result.IsSuccess).IsTrue();
             using var config = result.Value;
             await Assert.That(config.ConnectionId).IsEqualTo(ConnectionId);
@@ -900,10 +900,10 @@ public sealed class InfisicalRotationValidationWitnessTests
             await Assert.That(config.IsAutoRotationEnabled).IsFalse();
             return config.Id;
         }
-        using var pg = new SqlRotationParameters(accounts.Username1, accounts.Username2, new(32, 8, 8, 8, 8, "!"));
-        using var create = PostgresSecretRotationOperations.Create("organization", new("fixture", "project", "env",
-            folder, ConnectionId, 1, pg, new("fixture-user", "fixture-password"), isAutoRotationEnabled: false));
-        var created = await ExecuteAsync(env, management, create, NativeIdentityRole.Setup, true);
+        using var pg = new SqlRotationParameters(accounts.Username1, accounts.Username2, new(length: 32, digits: 8, lowercase: 8, symbols: 8, uppercase: 8, "!"));
+        using var create = PostgresSecretRotationOperations.Create("organization", new(name: "fixture", projectId: "project", environment: "env",
+            secretPath: folder, ConnectionId, 1, pg, new(username: "fixture-user", password: "fixture-password"), isAutoRotationEnabled: false));
+        var created = await ExecuteAsync(env, management, create, NativeIdentityRole.Setup, mutation: true);
         await Assert.That(created.IsSuccess).IsTrue();
         using var value = created.Value;
         await Assert.That(value.ConnectionId).IsEqualTo(ConnectionId);
@@ -918,8 +918,9 @@ public sealed class InfisicalRotationValidationWitnessTests
     {
         if (address.Profile == InfisicalRotationProfile.MysqlCredentials)
         {
-            using var remove = MySqlSecretRotationOperations.Delete("organization", address, true, true);
-            var result = await ExecuteAsync(env, management, remove, NativeIdentityRole.Administrative, true);
+            using var remove = MySqlSecretRotationOperations.Delete("organization", address,
+                new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true });
+            var result = await ExecuteAsync(env, management, remove, NativeIdentityRole.Administrative, mutation: true);
             await Assert.That(result.IsSuccess).IsTrue();
             result.Value.Dispose();
             using var get = MySqlSecretRotationOperations.Get("organization", address);
@@ -927,8 +928,9 @@ public sealed class InfisicalRotationValidationWitnessTests
         }
         else if (address.Profile == InfisicalRotationProfile.MssqlCredentials)
         {
-            using var remove = MsSqlSecretRotationOperations.Delete("organization", address, true, true);
-            var result = await ExecuteAsync(env, management, remove, NativeIdentityRole.Administrative, true);
+            using var remove = MsSqlSecretRotationOperations.Delete("organization", address,
+                new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true });
+            var result = await ExecuteAsync(env, management, remove, NativeIdentityRole.Administrative, mutation: true);
             await Assert.That(result.IsSuccess).IsTrue();
             result.Value.Dispose();
             using var get = MsSqlSecretRotationOperations.Get("organization", address);
@@ -936,8 +938,9 @@ public sealed class InfisicalRotationValidationWitnessTests
         }
         else
         {
-            using var remove = PostgresSecretRotationOperations.Delete("organization", address, true, true);
-            var result = await ExecuteAsync(env, management, remove, NativeIdentityRole.Administrative, true);
+            using var remove = PostgresSecretRotationOperations.Delete("organization", address,
+                new SqlRotationDeletion { DeleteSecrets = true, RevokeGeneratedCredentials = true });
+            var result = await ExecuteAsync(env, management, remove, NativeIdentityRole.Administrative, mutation: true);
             await Assert.That(result.IsSuccess).IsTrue();
             result.Value.Dispose();
             using var get = PostgresSecretRotationOperations.Get("organization", address);
@@ -946,29 +949,29 @@ public sealed class InfisicalRotationValidationWitnessTests
 
         async Task VerifyAbsenceAsync<T>(ManagementRequest<T> get) where T : notnull
         {
-            var exact = await ExecuteAsync(env, management, get, NativeIdentityRole.Observer, false);
-            using var list = AbsenceWitness.RotationInventory(address.Profile, "organization", address.ProjectId);
-            var inventory = await ExecuteAsync(env, management, list, NativeIdentityRole.Observer, false);
+            var exact = await ExecuteAsync(env, management, get, NativeIdentityRole.Observer, mutation: false);
+            using var list = AbsenceWitness.RotationInventory(address.Profile, organizationId: "organization", address.ProjectId);
+            var inventory = await ExecuteAsync(env, management, list, NativeIdentityRole.Observer, mutation: false);
             await Assert.That(AbsenceWitness.Holds(exact, inventory,
-                AbsenceWitness.Rotation(address.RotationId, "fixture"))).IsTrue();
+                AbsenceWitness.Rotation(id: address.RotationId, name: "fixture"))).IsTrue();
         }
     }
 
     private static async ValueTask<SecretOutcome<T>> ExecuteAsync<T>(NativeEnvironment env, ManagementClient client,
         ManagementRequest<T> request, NativeIdentityRole role, bool mutation) where T : notnull
     {
-        var authority = env.CreateManagementAuthority(client, role, "organization", "project");
+        var authority = env.CreateManagementAuthority(client, role, organizationId: "organization", projectId: "project");
         return await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
             mutation ? client.CreateReceipt(request) : null);
     }
 
     private static async Task<Pair> ReadPairAsync(InfisicalConnection client, string folder, string usernameKey, string passwordKey)
     {
-        var user = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "env", folder, usernameKey)));
-        var password = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "env", folder, passwordKey)));
+        var user = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "env", folder, key: usernameKey)));
+        var password = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "env", folder, key: passwordKey)));
         using var u = user.Value;
         using var p = password.Value;
-        return new(u.Material.Reveal(), p.Material.Reveal());
+        return new(User: u.Material.Reveal(), Password: p.Material.Reveal());
     }
 
     private static async ValueTask<RotationCredentialFacts> MeasureAsync(RotationValidationWire wire,
@@ -976,7 +979,7 @@ public sealed class InfisicalRotationValidationWitnessTests
     {
         using var user = SecretMaterial.FromText(pair.User);
         using var password = SecretMaterial.FromText(pair.Password);
-        return await wire.MeasureCredentialsAsync(coordinate, user, password, CancellationToken.None);
+        return await wire.MeasureCredentialsAsync(coordinate, username: user, password, CancellationToken.None);
     }
 
     private static JsonObject Input(string method, bool applied = true, string transition = "active",
@@ -988,17 +991,17 @@ public sealed class InfisicalRotationValidationWitnessTests
             InfisicalRotationProfile.MssqlCredentials => InfisicalValidationProvider.MssqlCredentials,
             _ => InfisicalValidationProvider.PostgresCredentials
         };
-        ValidationPoliciesEffects.RuleInput Rule(int length, bool active) => new(null, null, active,
-            null, null, new(length, length, null, null, null, null, null),
-            [provider], true, true, false, false, false, false);
+        ValidationPoliciesEffects.RuleInput Rule(int length, bool active) => new(Name: null, Description: null, active,
+            KeyConstraints: null, ValueConstraints: null, PasswordConstraints: new(MinimumLength: length, MaximumLength: length, RegexPattern: null, RequiredPrefix: null, RequiredSuffix: null, UniqueAcrossLastVersions: null, UniqueWithinScope: null),
+            [provider], SupplyEnvironment: true, SupplySecretPath: true, ClearDescription: false, ClearEnvironment: false, ClearKeyConstraints: false, ClearValueConstraints: false);
         var seed = Rule(24, transition != "activate");
-        var change = method == "UpdateValidationRuleAsync" && transition == "active" ? Rule(32, true) :
+        var change = method == "UpdateValidationRuleAsync" && transition == "active" ? Rule(32, active: true) :
             Rule(24, transition is not "inactive" and not "deactivate");
         return JsonSerializer.SerializeToNode(new ValidationPoliciesEffects.PolicyInput(
-            new("project", "env", EnvironmentId, "/owned", [], StaticApiRevision.SecretsV4FoldersV2),
-            InfisicalValidationKind.SecretRotations, seed, change, [], [],
-            1000, false, applied, true, RotationTrial:
-            new("organization", ConnectionId, "backend.invalid", 5432, "database", 1, ["select"], ["write"], profile)), Options)!.AsObject();
+            new(ProjectId: "project", Environment: "env", EnvironmentId, OwnedNamespace: "/owned", [], StaticApiRevision.SecretsV4FoldersV2),
+            InfisicalValidationKind.SecretRotations, seed, change, Before: [], After: [],
+            1000, AllKinds: false, ExpectedApplied: applied, Entitled: true, RotationTrial:
+            new(OrganizationId: "organization", ConnectionId, Host: "backend.invalid", 5432, "database", 1, AllowedActions: ["select"], DeniedActions: ["write"], profile)), Options)!.AsObject();
     }
 
     private static NativeCaseDefinition Row(string method, string variant = "kind.SecretRotations",
@@ -1016,7 +1019,14 @@ public sealed class InfisicalRotationValidationWitnessTests
                 $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Threading.CancellationToken)",
             _ => throw new ArgumentOutOfRangeException(nameof(method))
         };
-        return new(new("Infisical", "i.runtime.InfisicalClient." + method, variant, "offline", boundary), member);
+        return new(new()
+        {
+            Provider = "Infisical",
+            Operation = "i.runtime.InfisicalClient." + method,
+            Variant = variant,
+            Scope = "offline",
+            Case = boundary
+        }, member);
     }
 
     private static JsonObject ShapedInput(string method, string shape, bool applied = true, string transition = "active",
@@ -1113,7 +1123,7 @@ public sealed class InfisicalRotationValidationWitnessTests
         private readonly Dictionary<string, MssqlRotationLoginFacts> serverLogins = [];
         private readonly Dictionary<string, MssqlRotationUserFacts> databaseUsers = [];
         private readonly Dictionary<string, RotationCredentialIdentity> measuredIdentities = [];
-        private MysqlPasswordPolicyFacts mysqlPolicy = new(true, ["validate_password"], [], 0, 8, false, 0, 0, 0, "", null);
+        private MysqlPasswordPolicyFacts mysqlPolicy = new(IsComplete: true, ActiveValidationPlugins: ["validate_password"], InstalledValidationComponents: [], Policy: 0, MinimumLength: 8, CheckUserName: false, MixedCaseCount: 0, NumberCount: 0, SpecialCharCount: 0, "", null);
         private readonly InfisicalRotationProfile profile;
         private string App => profile switch
         {
@@ -1122,11 +1132,11 @@ public sealed class InfisicalRotationValidationWitnessTests
             _ => "postgres"
         };
         private string ProfilePath => App + "-credentials";
-        private RotationBackendCoordinate Coordinate => new(profile, "backend.invalid", 5432, "database", OwnedNames[0]);
+        private RotationBackendCoordinate Coordinate => new(profile, "backend.invalid", 5432, Database: "database", Account: OwnedNames[0]);
         private readonly HashSet<string> borrowedConnections = [ConnectionId];
         private readonly string mode;
         private readonly Task accept;
-        private Pair active = new("", "");
+        private Pair active = new(User: "", Password: "");
         private bool ownerDisposed;
         private int generation;
         internal Uri Origin { get; }
@@ -1170,7 +1180,7 @@ public sealed class InfisicalRotationValidationWitnessTests
             this.mode = mode;
             this.profile = profile;
             if (mode is "other-active" or "other-inactive")
-                rules[ExternalId] = ExternalRule(ExternalId, "project", mode == "other-active");
+                rules[ExternalId] = ExternalRule(id: ExternalId, project: "project", mode == "other-active");
             listener.Start();
             Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
             accept = AcceptAsync();
@@ -1246,13 +1256,13 @@ public sealed class InfisicalRotationValidationWitnessTests
                 {
                     string id = Guid.NewGuid().ToString("D");
                     folders[id] = (Text(body, "name"), Text(body, "path").TrimEnd('/') + "/" + Text(body, "name"));
-                    return (200, new { folder = Folder(id, "change") });
+                    return (200, new { folder = Folder(id, shape: "change") });
                 }
-                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(id => Folder(id, "list")).ToArray() });
+                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(id => Folder(id, shape: "list")).ToArray() });
                 string selector = Uri.UnescapeDataString(path.Split('/').Last());
                 string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
-                object folder = Folder(found, method == "DELETE" ? "metadata" : "get");
+                object folder = Folder(id: found, shape: method == "DELETE" ? "metadata" : "get");
                 // Folder deletion never erases SQL roles, rotations or orphaned mapped secrets.
                 if (method == "DELETE")
                 {
@@ -1286,7 +1296,7 @@ public sealed class InfisicalRotationValidationWitnessTests
                 string folder = method == "GET" ? Query(uri, "secretPath") : Text(body, "secretPath");
                 if (method == "POST")
                 {
-                    SetSecret(folder, key, Text(body, "secretValue"));
+                    SetSecret(path: folder, key, value: Text(body, "secretValue"));
                     return (200, new { secret = new { secretKey = key, workspace = "project", environment = "env", type = "shared", version = 1 } });
                 }
                 if (principal == "runtime" && secrets.ContainsKey((folder, key))) RuntimeMappedReads++;
@@ -1334,12 +1344,12 @@ public sealed class InfisicalRotationValidationWitnessTests
                 if (ProviderMutations == 0 && OwnerCreates == 0 && bound) ProjectInventoryBeforeOwnership = true;
                 if (mode == "missing-project") return (403, new { });
                 if (mode == "unbound-project")
-                    return (200, new { secretValidationRules = new[] { ExternalRule(ExternalId, "other", false) } });
+                    return (200, new { secretValidationRules = new[] { ExternalRule(id: ExternalId, project: "other", active: false) } });
                 if (mode == "incomplete-project")
                     return (200, new
                     {
-                        secretValidationRules = Enumerable.Range(1, 1001).Select(n =>
-                            ExternalRule(new Guid(n, 0, 0, new byte[8]).ToString("D"), "project", false)).ToArray()
+                        secretValidationRules = Enumerable.Range(start: 1, count: 1001).Select(n =>
+                            ExternalRule(id: new Guid(n, b: 0, c: 0, new byte[8]).ToString("D"), project: "project", active: false)).ToArray()
                     });
                 return (200, new JsonObject
                 {
@@ -1365,7 +1375,7 @@ public sealed class InfisicalRotationValidationWitnessTests
             string selector = uri.AbsolutePath.Split('/').Last();
             if (!rules.TryGetValue(selector, out var found)) return (404, new { });
             if (selector == ExternalId && method != "GET") throw new InvalidOperationException("fixture-external-rule-mutation");
-            if (method == "PATCH") ReplaceRule(found, body);
+            if (method == "PATCH") ReplaceRule(rule: found, body);
             var result = Response("secretValidationRule", found);
             if (method == "DELETE") rules.Remove(selector);
             return (200, result);
@@ -1497,8 +1507,8 @@ public sealed class InfisicalRotationValidationWitnessTests
         {
             string path = Text(rotation["folder"]!.AsObject(), "path");
             var mapping = rotation["secretsMapping"]!.AsObject();
-            SetSecret(path, Text(mapping, "username"), pair.User);
-            SetSecret(path, Text(mapping, "password"), pair.Password);
+            SetSecret(path, key: Text(mapping, "username"), value: pair.User);
+            SetSecret(path, key: Text(mapping, "password"), value: pair.Password);
         }
 
         private void SetSecret(string path, string key, string value)
@@ -1563,7 +1573,7 @@ public sealed class InfisicalRotationValidationWitnessTests
                     if (mode == "policy-changed" && ManualRotations == 1)
                         mysqlPolicy = mysqlPolicy with { Policy = 2, MinimumLength = 32 };
                     if (mode == "previous-invalidated" && ManualRotations > 0) roles[before.User] = "prematurely-invalidated";
-                    active = new(next, password);
+                    active = new(User: next, password);
                     generation++;
                     ManualRotations++;
                     var delivered = mode == "wrong-credentials" && ManualRotations > 1 ? active with { Password = "uninstalled-password" } : active;
@@ -1599,7 +1609,7 @@ public sealed class InfisicalRotationValidationWitnessTests
                 OwnerCreates++;
                 string nonce = Guid.NewGuid().ToString("N");
                 OwnedNames = ["sk_rv_" + nonce[..16] + "_a", "sk_rv_" + nonce[..16] + "_b"];
-                foreach (string name in OwnedNames) roles.Add(name, Password32);
+                foreach (string name in OwnedNames) roles.Add(key: name, value: Password32);
                 for (int n = 0; n < OwnedNames.Length; n++)
                 {
                     string name = OwnedNames[n];
@@ -1612,8 +1622,8 @@ public sealed class InfisicalRotationValidationWitnessTests
                     if (profile == InfisicalRotationProfile.MssqlCredentials)
                     {
                         byte[] sid = [(byte)(n + 1), 17, 42, 99];
-                        serverLogins.Add(name, new(name, sid.ToArray(), "SQL_LOGIN", false, false, false));
-                        databaseUsers.Add(name, new(name, sid.ToArray(), "SQL_USER", "INSTANCE"));
+                        serverLogins.Add(name, new(name, sid.ToArray(), "SQL_LOGIN", IsPolicyChecked: false, IsExpirationChecked: false, IsDisabled: false));
+                        databaseUsers.Add(name, new(name, sid.ToArray(), TypeDescription: "SQL_USER", AuthenticationTypeDescription: "INSTANCE"));
                     }
                 }
                 if (mode == "catalog-cross-mapped")
@@ -1622,7 +1632,7 @@ public sealed class InfisicalRotationValidationWitnessTests
                          databaseUsers[OwnedNames[1]] with { Sid = serverLogins[OwnedNames[0]].Sid.ToArray() });
                 if (mode == "catalog-contained")
                     databaseUsers[OwnedNames[0]] = databaseUsers[OwnedNames[0]] with { AuthenticationTypeDescription = "DATABASE" };
-                active = new(OwnedNames[0], Password32);
+                active = new(User: OwnedNames[0], Password: Password32);
                 var coordinate = Coordinate;
                 return ValueTask.FromResult<IInfisicalRotationValidationAccounts>(new Accounts(this,
                     mode == "wrong-owner-coordinate" ? coordinate with { Database = "other" } : coordinate));
@@ -1673,7 +1683,7 @@ public sealed class InfisicalRotationValidationWitnessTests
                     {
                         disposed = true;
                         owner.CredentialsRejectedBeforeOwnerDisposal = owner.Issued.Count > 0 &&
-                            owner.Issued.All(p => !owner.roles.TryGetValue(p.User, out string? password) || password != p.Password);
+                            owner.Issued.All(p => !owner.roles.TryGetValue(key: p.User, value: out string? password) || password != p.Password);
                         if (owner.mode != "retain-roles")
                             foreach (string name in owner.OwnedNames)
                             {
@@ -1696,9 +1706,9 @@ public sealed class InfisicalRotationValidationWitnessTests
             token.ThrowIfCancellationRequested();
             lock (folders)
             {
-                var pair = new Pair(username.Reveal(), password.Reveal());
+                var pair = new Pair(User: username.Reveal(), Password: password.Reveal());
                 bool bound = coordinate == Coordinate;
-                bool present = roles.TryGetValue(pair.User, out string? installed);
+                bool present = roles.TryGetValue(key: pair.User, value: out string? installed);
                 bool valid = present && installed == pair.Password;
                 bool principalPresent = profile switch
                 {
@@ -1729,8 +1739,8 @@ public sealed class InfisicalRotationValidationWitnessTests
                         accepted ? BackendAuthentication.Accepted : BackendAuthentication.Rejected,
                     accepted ? mode == "wrong-authenticated-user" && fault ? "borrowed-unrelated-role" : pair.User :
                         BothCleanupFlags && mode == "bad-rejection-user" ? pair.User : null,
-                    accepted ? mode == "wrong-actions" && fault ? ["insert"] : ["select"] : [],
-                    accepted ? ["write"] : [], accepted ? identity :
+                    AllowedActions: accepted ? mode == "wrong-actions" && fault ? ["insert"] : ["select"] : [],
+                    DeniedActions: accepted ? ["write"] : [], accepted ? identity :
                         BothCleanupFlags && mode == "bad-rejection-identity" ? measuredIdentities.GetValueOrDefault(pair.User) : null));
             }
         }
@@ -1748,13 +1758,13 @@ public sealed class InfisicalRotationValidationWitnessTests
                 if (fault && mode == "user-substitute") currentUser = username + "@client.invalid";
                 if (fault && mode == "wrong-identity-branch")
                     return new(null, new(username, [1], username, [1], username, [1], "database"));
-                return new(new(currentUser, fault && mode == "identity-database" ? "other" : "database"), null);
+                return new(new(currentUser, Database: fault && mode == "identity-database" ? "other" : "database"), null);
             }
             if (profile == InfisicalRotationProfile.MssqlCredentials)
             {
                 var login = serverLogins[username];
                 var user = databaseUsers[username];
-                if (fault && mode == "wrong-identity-branch") return new(new(username + "@%", "database"), null);
+                if (fault && mode == "wrong-identity-branch") return new(new(CurrentUser: username + "@%", Database: "database"), null);
                 return new(null, new(fault && mode == "connecting-login" ? "borrowed-unrelated-role" : login.Name,
                     fault && mode == "original-sid" ? [99, 98] : login.Sid.ToArray(),
                     fault && mode == "execution-login" ? "borrowed-unrelated-role" : login.Name,
@@ -1778,10 +1788,10 @@ public sealed class InfisicalRotationValidationWitnessTests
                 bool complete = mode != "catalog-incomplete" && !(ownerDisposed && mode == "ack-only-absence");
                 var mysql = profile == InfisicalRotationProfile.MysqlCredentials ? new MysqlRotationCatalogFacts(
                     "database", complete, mysqlAccounts.Where(a => usernames.Contains(a.Key.User))
-                        .Select(a => new MysqlRotationAccountFacts(a.Key.User, a.Key.Host, a.Value)).ToArray(), mysqlPolicy) : null;
+                        .Select(a => new MysqlRotationAccountFacts(Username: a.Key.User, a.Key.Host, AuthenticationPlugin: a.Value)).ToArray(), mysqlPolicy) : null;
                 var mssql = profile == InfisicalRotationProfile.MssqlCredentials ? new MssqlRotationCatalogFacts(
-                    "database", complete && mode != "catalog-server-incomplete",
-                    complete && mode != "catalog-database-incomplete", serverLogins.Values.Where(a => usernames.Contains(a.Name))
+                    "database", ServerPrincipalsComplete: complete && mode != "catalog-server-incomplete",
+                    DatabasePrincipalsComplete: complete && mode != "catalog-database-incomplete", serverLogins.Values.Where(a => usernames.Contains(a.Name))
                         .Select(a => a with { Sid = a.Sid.ToArray() }).ToArray(),
                     databaseUsers.Values.Where(a => usernames.Contains(a.Name))
                         .Select(a => a with { Sid = a.Sid.ToArray() }).ToArray()) : null;
@@ -1853,7 +1863,7 @@ public sealed class InfisicalRotationValidationWitnessTests
                     usernames.Order(StringComparer.Ordinal).SequenceEqual(OwnedNames.Order(StringComparer.Ordinal));
                 string[] remaining = usernames.Where(roles.ContainsKey).ToArray();
                 FinalInventoryExactCompleteAndBound = ownerDisposed && bound && exact && remaining.Length == 0;
-                return ValueTask.FromResult(new DynamicUsernameFacts(coordinate, usernames.ToArray(), remaining, bound && exact));
+                return ValueTask.FromResult(new DynamicUsernameFacts(coordinate, RequestedUsernames: usernames.ToArray(), ExistingUsernames: remaining, bound && exact));
             }
         }
 

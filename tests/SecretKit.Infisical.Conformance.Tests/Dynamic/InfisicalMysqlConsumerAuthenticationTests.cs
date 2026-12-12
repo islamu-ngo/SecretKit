@@ -10,7 +10,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 public sealed class InfisicalMysqlConsumerAuthenticationTests
 {
     private static readonly RotationBackendCoordinate Coordinate =
-        new(InfisicalRotationProfile.MysqlCredentials, "database.invalid", 3306, "owned", "anchor");
+        new(InfisicalRotationProfile.MysqlCredentials, "database.invalid", 3306, Database: "owned", Account: "anchor");
     private const string User1 = " first\"\\user ";
     private const string User2 = "second-user";
     private const string Password = " secret\"\\ #;= value ";
@@ -44,7 +44,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
     {
         using var stdout = new MemoryStream(output);
         using var stderr = new MemoryStream(Encoding.ASCII.GetBytes(error));
-        await consume(stdout, stderr, token);
+        await consume(arg1: stdout, arg2: stderr, token);
     }
 
     [Test]
@@ -67,8 +67,8 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
             await Assert.That(plugin != home && !Directory.EnumerateFileSystemEntries(plugin).Any()).IsTrue();
             string user = invocation++ == 0 ? User1 : User2;
             string text = await File.ReadAllTextAsync(path, token);
-            string escapedUser = user.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
-            string escapedPassword = Password.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+            string escapedUser = user.Replace(oldValue: "\\", newValue: "\\\\", StringComparison.Ordinal).Replace(oldValue: "\"", newValue: "\\\"", StringComparison.Ordinal);
+            string escapedPassword = Password.Replace(oldValue: "\\", newValue: "\\\\", StringComparison.Ordinal).Replace(oldValue: "\"", newValue: "\\\"", StringComparison.Ordinal);
             await Assert.That(text).IsEqualTo("[client]\nuser=\"" + escapedUser + "\"\npassword=\"" + escapedPassword + "\"\n");
             await Assert.That(environment.Keys.Order().ToArray()).IsEquivalentTo(new[] { "HOME", "APPDATA", "MYSQL_TEST_LOGIN_FILE" });
             await Assert.That(environment["APPDATA"]).IsEqualTo(home);
@@ -79,7 +79,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
                 arguments.Contains("--execute=SELECT HEX(CURRENT_USER()), HEX(DATABASE())")).IsTrue();
             await Assert.That(arguments.Any(a => a.Contains(user, StringComparison.Ordinal) || a.Contains(Password, StringComparison.Ordinal)) ||
                 environment.Values.Any(a => a.Contains(user, StringComparison.Ordinal) || a.Contains(Password, StringComparison.Ordinal))).IsFalse();
-            await Feed(consume, Output(user, user == User1 ? "%" : "localhost"), token);
+            await Feed(consume, Output(username: user, host: user == User1 ? "%" : "localhost"), token);
             return 0;
         }, new()
         {
@@ -143,7 +143,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
             if (fault == "read")
             {
                 using var broken = new BrokenReadStream();
-                await consume(broken, Stream.Null, token);
+                await consume(arg1: broken, arg2: Stream.Null, token);
                 return 0;
             }
             byte[] output = fault switch
@@ -174,14 +174,14 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
             if (fault == "repeat-during-drain")
                 token.Register(() =>
                 {
-                    try { consume(Stream.Null, Stream.Null, token).GetAwaiter().GetResult(); }
+                    try { consume(arg1: Stream.Null, arg2: Stream.Null, token).GetAwaiter().GetResult(); }
                     catch (NativeCaseFailureException) { }
                 }, useSynchronizationContext: false);
             return fault is "refusal" or "pre-tls" or "exit" ? 1 : 0;
         }, new() { Allocate = size => { var bytes = new byte[size]; allocations.Add(bytes); return bytes; } });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(home is null || !Directory.Exists(home)).IsTrue();
         await Assert.That(allocations.All(b => b.All(v => v == 0))).IsTrue();
     }
@@ -207,7 +207,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         });
         if (fault == "disposed") password.Dispose();
         await Assert.That(await source.AuthenticateAsync(fault == "coordinate" ? Coordinate with { Account = "other" } : Coordinate,
-            user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
+            username: user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(launched).IsFalse();
     }
 
@@ -266,7 +266,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(buffers.All(b => b.All(v => v == 0)) && characters.All(c => c.All(v => v == 0))).IsTrue();
     }
 
@@ -302,7 +302,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(buffers.All(b => b.All(v => v == 0)) && characters.All(c => c.All(v => v == 0))).IsTrue();
         await Assert.That(home is null || !Directory.Exists(home)).IsTrue();
     }
@@ -315,12 +315,12 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
             string path = arguments[0]["--defaults-file=".Length..];
             await Assert.That((await File.ReadAllTextAsync(path, token)).EndsWith("password=\"\"\n", StringComparison.Ordinal)).IsTrue();
             using var stdout = new ChunkedStream(Output());
-            await consume(stdout, Stream.Null, token);
+            await consume(arg1: stdout, arg2: Stream.Null, token);
             return 0;
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText("");
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default)).IsEqualTo(BackendAuthentication.Accepted);
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default)).IsEqualTo(BackendAuthentication.Accepted);
     }
 
     [Test]
@@ -335,7 +335,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default)).IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(erased is { Length: > 0 } && erased.All(b => b == 0)).IsTrue();
         await Assert.That(Directory.Exists(home)).IsFalse();
     }
@@ -357,7 +357,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         using var password = SecretMaterial.FromText(Password);
         try
         {
-            await Assert.That(async () => await source.AuthenticateAsync(Coordinate, user, password, cancellation.Token))
+            await Assert.That(async () => await source.AuthenticateAsync(Coordinate, username: user, password, cancellation.Token))
                 .Throws<NativeCaseFailureException>().WithMessage("cleanup-incomplete");
             await Assert.That(File.ReadAllBytes(path!).All(b => b == 0)).IsTrue();
         }
@@ -388,7 +388,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(async () => await source.AuthenticateAsync(Coordinate, user, password, default))
+        await Assert.That(async () => await source.AuthenticateAsync(Coordinate, username: user, password, default))
             .Throws<NativeCaseFailureException>().WithMessage("cleanup-incomplete");
         await Assert.That(buffers.All(b => b.All(v => v == 0)) && !Directory.Exists(home)).IsTrue();
     }
@@ -404,12 +404,12 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
             path = arguments[0]["--defaults-file=".Length..];
             using var stdout = new BrokenReadStream();
             using var stderr = new CancellationFaultStream(cancelled, release);
-            await consume(stdout, stderr, token);
+            await consume(arg1: stdout, arg2: stderr, token);
             return 0;
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, user, password, default).AsTask();
+        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, username: user, password, default).AsTask();
         try
         {
             await cancelled.Task.WaitAsync(Bound);
@@ -435,8 +435,8 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         var source = Source(async (arguments, _, consume, token) =>
         {
             path = arguments[0]["--defaults-file=".Length..];
-            using var output = new BarrierStream(Output(), entered, releaseReader);
-            reading = consume(output, Stream.Null, token);
+            using var output = new BarrierStream(Output(), entered, release: releaseReader);
+            reading = consume(arg1: output, arg2: Stream.Null, token);
             processEntered.SetResult();
             if (processReturnsEarly) return 0;
             await releaseProcess.Task;
@@ -445,7 +445,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, user, password, cancellation.Token).AsTask();
+        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, username: user, password, cancellation.Token).AsTask();
         try
         {
             await processEntered.Task.WaitAsync(Bound);
@@ -479,7 +479,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         }, profile: profile);
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(async () => await source.AuthenticateAsync(Coordinate, user, password, default))
+        await Assert.That(async () => await source.AuthenticateAsync(Coordinate, username: user, password, default))
             .Throws<NativeCaseFailureException>().WithMessage("deadline-exceeded");
     }
 
@@ -490,20 +490,20 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
     public async Task ActualAdapterClearsAmbientEnvironmentAndDrainsBothPipesOnExit(int exit, bool diagnostic)
     {
         string name = "SECRETKIT_MYSQL_AMBIENT_" + Guid.NewGuid().ToString("N");
-        Environment.SetEnvironmentVariable(name, Password);
+        Environment.SetEnvironmentVariable(variable: name, value: Password);
         var source = Source((_, environment, consume, token) =>
             InfisicalMysqlConsumerAuthentication.RunProcessAsync(new Process { StartInfo = new("/bin/sh") },
                 ["-c", "test -z \"$" + name + "\" || exit 3; printf '" +
-                    Encoding.ASCII.GetString(Output()).Replace("\n", "\\n", StringComparison.Ordinal) +
+                    Encoding.ASCII.GetString(Output()).Replace(oldValue: "\n", newValue: "\\n", StringComparison.Ordinal) +
                     "'" + (diagnostic ? "; printf 'diagnostic' >&2" : "") + "; exit " + exit], environment, consume, token));
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
         try
         {
-            await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default))
+            await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default))
                 .IsEqualTo(diagnostic || exit != 0 ? BackendAuthentication.Unavailable : BackendAuthentication.Accepted);
         }
-        finally { Environment.SetEnvironmentVariable(name, null); }
+        finally { Environment.SetEnvironmentVariable(variable: name, null); }
     }
 
     [Test]
@@ -529,7 +529,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        await Assert.That(await source.AuthenticateAsync(Coordinate, user, password, default).AsTask().WaitAsync(Bound))
+        await Assert.That(await source.AuthenticateAsync(Coordinate, username: user, password, default).AsTask().WaitAsync(Bound))
             .IsEqualTo(BackendAuthentication.Unavailable);
         await Assert.That(Directory.Exists(home)).IsFalse();
     }
@@ -555,14 +555,14 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
                         await stdout.ReadExactlyAsync(ready, childToken);
                         entered.SetResult();
                         await release.Task;
-                        await consume(stdout, stderr, childToken);
+                        await consume(arg1: stdout, arg2: stderr, childToken);
                     }
                     finally { Array.Clear(ready); }
                 }, token);
         });
         using var user = SecretMaterial.FromText(User1);
         using var password = SecretMaterial.FromText(Password);
-        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, user, password, cancellation.Token).AsTask();
+        Task<BackendAuthentication> pending = source.AuthenticateAsync(Coordinate, username: user, password, cancellation.Token).AsTask();
         try
         {
             await entered.Task.WaitAsync(Bound);
@@ -592,7 +592,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
         {
             if (!first) { await base.WriteAsync(buffer, cancellationToken); return; }
             first = false;
-            await base.WriteAsync(buffer[..Math.Min(17, buffer.Length)], cancellationToken);
+            await base.WriteAsync(buffer[..Math.Min(val1: 17, val2: buffer.Length)], cancellationToken);
             throw new IOException(Password);
         }
     }
@@ -639,7 +639,7 @@ public sealed class InfisicalMysqlConsumerAuthenticationTests
     private sealed class ChunkedStream(byte[] bytes) : MemoryStream(bytes)
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-            base.ReadAsync(buffer[..Math.Min(1, buffer.Length)], cancellationToken);
+            base.ReadAsync(buffer[..Math.Min(val1: 1, val2: buffer.Length)], cancellationToken);
     }
 
     private sealed class BarrierStream(byte[] bytes, TaskCompletionSource entered, TaskCompletionSource release) : MemoryStream(bytes)

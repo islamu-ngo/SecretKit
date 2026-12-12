@@ -22,8 +22,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         var names = new SubjectAlternativeNameBuilder();
         names.AddIpAddress(IPAddress.Loopback);
         request.CertificateExtensions.Add(names.Build());
-        using var certificate = request.CreateSelfSigned(new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
-            new(2099, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        using var certificate = request.CreateSelfSigned(notBefore: new(year: 2020, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero),
+            notAfter: new(year: 2099, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero));
         RoleFixtureObserverService? service = null;
         await using var host = RoleFixtureObserverHost.Start(certificate, new(IPAddress.Loopback, 0),
             (message, token) => service!.DispatchAsync(message, token));
@@ -34,7 +34,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         {
             ServerCertificateCustomValidationCallback = (_, peer, _, errors) => peer is not null &&
                 (errors & SslPolicyErrors.RemoteCertificateNameMismatch) == 0 &&
-                CryptographicOperations.FixedTimeEquals(peer.GetCertHash(HashAlgorithmName.SHA256), pin)
+                CryptographicOperations.FixedTimeEquals(left: peer.GetCertHash(HashAlgorithmName.SHA256), right: pin)
         };
         using var observer = new OwnedManagementObserver(
             new(host.Origin, "private-owner-capability", TimeSpan.FromSeconds(10)), handler);
@@ -98,7 +98,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     {
         await using var fixture = new ServiceFixture();
         using var request = fixture.Request("role/prepare", fixture.Input);
-        if (fault == "capability") request.Headers.Authorization = new("Bearer", "wrong");
+        if (fault == "capability") request.Headers.Authorization = new(scheme: "Bearer", parameter: "wrong");
         if (fault == "origin") request.RequestUri = new("https://foreign.invalid/role/prepare");
         if (fault == "method") request.Method = HttpMethod.Get;
         if (fault == "route") request.RequestUri = new("https://fixture.invalid/arbitrary");
@@ -250,8 +250,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         {
             this.origin = origin ?? new("https://fixture.invalid/");
             var member = RoleAdministrationEffects.Members.Single(m => m.Operation.EndsWith("." + operation, StringComparison.Ordinal));
-            var selector = new FixtureSelector(Guid.NewGuid(), "owned-source", member.Operation, member.Variants[0], "selected-contract");
-            Native = new(true, selector);
+            var selector = new FixtureSelector(Guid.NewGuid(), Scope: "owned-source", member.Operation, Variant: member.Variants[0], Case: "selected-contract");
+            Native = new(allowPurge: true, selector);
             Native.State.IncludeBorrowedRows = borrowed;
             Backends = new[] { "observer-arm", "intended-secret", "denied-secret", "observer-secret" }
                 .Select(r => new Backend(r, Native.State)).ToArray();
@@ -259,12 +259,12 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             clients = Backends.Select(b => new HttpClient(b)).ToArray();
             var transports = clients.Select(c => new HttpClientTransport(c)).ToArray();
             var clock = new ServiceClock(advanceClock);
-            var collector = new RoleAdministrationCollector(new("arm", Credentials[0], transports[0]),
-                new("intended", Credentials[1], transports[1]), new("denied", Credentials[2], transports[2]),
-                new("observer", Credentials[3], transports[3]), new(10, 100, 64 * 1024, TimeSpan.FromSeconds(10)),
+            var collector = new RoleAdministrationCollector(arm: new("arm", Credentials[0], transports[0]),
+                intended: new("intended", Credentials[1], transports[1]), denied: new("denied", Credentials[2], transports[2]),
+                observer: new("observer", Credentials[3], transports[3]), new(MaximumPages: 10, MaximumItems: 100, MaximumResponseBytes: 64 * 1024, TimeSpan.FromSeconds(10)),
                 clock);
-            Service = new(this.origin, "owner", "independent-observer", Capability,
-                new(Subscription, "fixture-group", "eastus", Tenant, PrincipalId, DefinitionId, true, true),
+            Service = new(this.origin, owner: "owner", observerIdentity: "independent-observer", Capability,
+                new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", TenantId: Tenant, IntendedPrincipalId: PrincipalId, IntendedRoleDefinitionId: DefinitionId, ExclusiveFixtureNamespace: true, AllowPurge: true),
                 borrowed ? [new(new ResourceGroupScope(new(Subscription), "fixture-group"), GroupAssignment),
                     new(new SubscriptionScope(Subscription), SubscriptionAssignment)] : [],
                 Native.Source, collector, clock);
@@ -272,14 +272,14 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             selectedHttp = new(SelectedBackend);
             var native = new HttpClientTransport(selectedHttp);
             SelectedTransport = configureSelected ? Service.CreateSelectedTransport(native, () => Native.Selector) : native;
-            Input = new(selector, Subscription, "fixture-group", "eastus", Tenant, DefinitionId, PrincipalId);
+            Input = new(selector, Subscription, ResourceGroup: "fixture-group", Location: "eastus", TenantId: Tenant, RoleDefinitionId: DefinitionId, IntendedPrincipalId: PrincipalId);
         }
         internal ByteArrayContent Content<T>(T value) =>
             new(JsonSerializer.SerializeToUtf8Bytes(value, ManagementAdmission.Json));
         internal HttpRequestMessage Request<T>(string route, T value)
         {
             var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, route)) { Content = Content(value) };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "private-owner-capability");
+            request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "private-owner-capability");
             return request;
         }
         internal async Task<HttpResponseMessage> Send<T>(string route, T value)

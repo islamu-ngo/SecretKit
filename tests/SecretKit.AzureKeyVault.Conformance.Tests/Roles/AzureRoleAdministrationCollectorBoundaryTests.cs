@@ -30,7 +30,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             if (definitions && request.RequestUri!.AbsolutePath == AssignmentPath)
                 return Task.FromResult(Json(200, Page("")));
             string row = definitions ? Definition(DefinitionId) : Assignment(AssignmentId);
-            var response = Json(200, budget == "pages" ? Page(row, Next(definitions)) :
+            var response = Json(200, budget == "pages" ? Page(rows: row, next: Next(definitions)) :
                 budget == "items" ? Page(row + "," + (definitions ? Definition(OtherId) : Assignment(OtherId))) :
                 new string('x', 4096));
             if (budget == "stream-bytes")
@@ -41,7 +41,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             }
             return Task.FromResult(response);
         };
-        var collector = fixture.Collector(new(1, 1, budget is "pages" or "items" ? 4096 : 1024, TimeSpan.FromSeconds(10)));
+        var collector = fixture.Collector(new(MaximumPages: 1, MaximumItems: 1, MaximumResponseBytes: budget is "pages" or "items" ? 4096 : 1024, TimeSpan.FromSeconds(10)));
         var binding = Binding();
         var result = await collector.CollectAsync(collector.Arm(binding), binding, RoleAdministrationCollector.Phase.After);
         await Assert.That(result.Failure).IsEqualTo(RoleAdministrationCollector.Failure.Budget);
@@ -76,22 +76,22 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             string id = fault switch
             {
                 "wrong-id" => SecretId + "/extra",
-                "wrong-name" => SecretId.Replace("/canary/", "/other/", StringComparison.Ordinal),
-                "wrong-version" => SecretId.Replace(Version, new string('b', 32), StringComparison.Ordinal),
-                "wrong-host" => SecretId.Replace("collector-vault", "foreign-vault", StringComparison.Ordinal),
+                "wrong-name" => SecretId.Replace(oldValue: "/canary/", newValue: "/other/", StringComparison.Ordinal),
+                "wrong-version" => SecretId.Replace(oldValue: Version, newValue: new string('b', 32), StringComparison.Ordinal),
+                "wrong-host" => SecretId.Replace(oldValue: "collector-vault", newValue: "foreign-vault", StringComparison.Ordinal),
                 _ => SecretId
             };
             response.Content.Dispose();
             string body = JsonSerializer.Serialize(new { id, value = Material, attributes = new { enabled = true } });
             if (fault == "missing-value") body = JsonSerializer.Serialize(new { id });
-            if (fault == "duplicate-value") body = body.Replace("\"value\":", "\"value\":\"other\",\"value\":", StringComparison.Ordinal);
+            if (fault == "duplicate-value") body = body.Replace(oldValue: "\"value\":", newValue: "\"value\":\"other\",\"value\":", StringComparison.Ordinal);
             if (fault == "oversized") body = new string('x', 65537);
             response.Content = new StringContent(body, Encoding.UTF8, "application/json");
             if (fault == "missing-request-id") response.Headers.Remove("x-ms-request-id");
             if (fault == "bad-request-id")
             {
                 response.Headers.Remove("x-ms-request-id");
-                response.Headers.TryAddWithoutValidation("x-ms-request-id", "private value");
+                response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: "private value");
             }
             if (fault == "redirect")
             {
@@ -122,7 +122,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
     {
         using var fixture = new Fixture();
         fixture.Intended.Respond = (_, _) => Task.FromResult(Json(status,
-            """{"error":{"code":"Failure","message":"private-native-error"}}""", "actual-failure"));
+            body: """{"error":{"code":"Failure","message":"private-native-error"}}""", id: "actual-failure"));
         var collector = fixture.Collector();
         var binding = Binding();
         var result = await collector.CollectAsync(collector.Arm(binding), binding, RoleAdministrationCollector.Phase.After);
@@ -148,9 +148,9 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             if (request.Headers.Authorization is not null)
             {
                 response.Dispose();
-                response = Json(401, """{"error":{"code":"Unauthorized","message":"private-native-error"}}""", "final-unauthorized");
-                response.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    "Bearer authorization=\"https://login.microsoftonline.com/22222222-2222-2222-2222-222222222222\", resource=\"https://vault.azure.net\"");
+                response = Json(401, body: """{"error":{"code":"Unauthorized","message":"private-native-error"}}""", id: "final-unauthorized");
+                response.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: "Bearer authorization=\"https://login.microsoftonline.com/22222222-2222-2222-2222-222222222222\", resource=\"https://vault.azure.net\"");
             }
             return response;
         };
@@ -190,7 +190,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
     {
         using var fixture = new Fixture();
         fixture.Arm.Respond = (_, _) => Task.FromResult(Json(200, Page("")));
-        var collector = fixture.Collector(new(1, 1, 1024, TimeSpan.FromSeconds(10)));
+        var collector = fixture.Collector(new(MaximumPages: 1, MaximumItems: 1, MaximumResponseBytes: 1024, TimeSpan.FromSeconds(10)));
         var binding = Binding();
         var result = await collector.CollectAsync(collector.Arm(binding), binding, RoleAdministrationCollector.Phase.After);
         await Assert.That(result.Complete).IsTrue();
@@ -213,9 +213,9 @@ public sealed partial class AzureRoleAdministrationCollectorTests
                 ? Assignment(AssignmentId, vault.ExportResourceId()) : Definition(DefinitionId))));
         fixture.Intended.Respond = (_, _) =>
         {
-            var response = Json(401, "{}", "challenge");
-            response.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                "Bearer authorization=\"https://login.microsoftonline.com/22222222-2222-2222-2222-222222222222\", resource=\"https://foreign.invalid\"");
+            var response = Json(401, body: "{}", id: "challenge");
+            response.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                value: "Bearer authorization=\"https://login.microsoftonline.com/22222222-2222-2222-2222-222222222222\", resource=\"https://foreign.invalid\"");
             return Task.FromResult(response);
         };
         var collector = fixture.Collector();
@@ -237,9 +237,9 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             alias == "credential" ? fixture.ArmCredential : fixture.IntendedCredential,
             alias == "transport" ? fixture.Transports[0] : fixture.Transports[1]);
         await Assert.That(() => new RoleAdministrationCollector(arm, intended,
-            new("denied", fixture.DeniedCredential, fixture.Transports[2]),
-            new("observer", fixture.ObserverCredential, fixture.Transports[3]),
-            new(4, 100, 65536, TimeSpan.FromSeconds(10)))).Throws<ArgumentException>();
+            denied: new("denied", fixture.DeniedCredential, fixture.Transports[2]),
+            observer: new("observer", fixture.ObserverCredential, fixture.Transports[3]),
+            new(MaximumPages: 4, MaximumItems: 100, MaximumResponseBytes: 65536, TimeSpan.FromSeconds(10)))).Throws<ArgumentException>();
         await Assert.That(fixture.Arm.Requests.Count).IsEqualTo(0);
     }
 
@@ -255,7 +255,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             assigned ? Assignment(AssignmentId) : "")));
         var read = fixture.Intended.Respond;
         fixture.Intended.Respond = (request, token) => assigned || request.Headers.Authorization is null
-            ? read(request, token) : Task.FromResult(Json(403, """{"error":{"code":"Forbidden","message":"denied"}}""", "intended-denial"));
+            ? read(request, token) : Task.FromResult(Json(403, body: """{"error":{"code":"Forbidden","message":"denied"}}""", id: "intended-denial"));
         var collector = fixture.Collector();
         var binding = Binding();
         var window = collector.Arm(binding);
@@ -278,15 +278,15 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         await Assert.That(after.WindowId).IsEqualTo(before.WindowId);
         if (persist)
         {
-            RoleAdministrationEffects.ValidateMutation("CreateRoleAssignmentAsync", false, binding.Target,
-                PrincipalId, DefinitionId, before.Assignments.ToArray(), after.Assignments.ToArray());
+            RoleAdministrationEffects.ValidateMutation("CreateRoleAssignmentAsync", denied: false, binding.Target,
+                PrincipalId, DefinitionId, baseline: before.Assignments.ToArray(), observed: after.Assignments.ToArray());
             await Assert.That(after.Intended.Status).IsEqualTo(ObservedCall.Accepted);
             await Assert.That(after.Intended.Sha256).IsNotNull();
         }
         else
         {
-            await Assert.That(() => RoleAdministrationEffects.ValidateMutation("CreateRoleAssignmentAsync", false,
-                binding.Target, PrincipalId, DefinitionId, before.Assignments.ToArray(), after.Assignments.ToArray()))
+            await Assert.That(() => RoleAdministrationEffects.ValidateMutation("CreateRoleAssignmentAsync", denied: false,
+                binding.Target, PrincipalId, DefinitionId, baseline: before.Assignments.ToArray(), observed: after.Assignments.ToArray()))
                 .Throws<NativeCaseFailureException>();
             await Assert.That(after.TargetPresent).IsFalse();
             await Assert.That(after.Intended.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
@@ -332,7 +332,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
                 request.RequestUri!.AbsolutePath != AssignmentPath + "/" + AssignmentId)
                 throw new InvalidOperationException("controlled-mutation-boundary");
             apply();
-            return Task.FromResult(Json(201, Assignment(AssignmentId), "selected-echo"));
+            return Task.FromResult(Json(201, body: Assignment(AssignmentId), id: "selected-echo"));
         }
     }
 
@@ -347,16 +347,16 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count)
         {
-            int length = Math.Min(count, bytes.Length - ReadBytes);
-            bytes.AsSpan(ReadBytes, length).CopyTo(buffer.AsSpan(offset, count));
+            int length = Math.Min(val1: count, val2: bytes.Length - ReadBytes);
+            bytes.AsSpan(start: ReadBytes, length).CopyTo(buffer.AsSpan(start: offset, length: count));
             ReadBytes += length;
             return length;
         }
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int length = Math.Min(buffer.Length, bytes.Length - ReadBytes);
-            bytes.AsMemory(ReadBytes, length).CopyTo(buffer);
+            int length = Math.Min(val1: buffer.Length, val2: bytes.Length - ReadBytes);
+            bytes.AsMemory(start: ReadBytes, length).CopyTo(buffer);
             ReadBytes += length;
             return ValueTask.FromResult(length);
         }

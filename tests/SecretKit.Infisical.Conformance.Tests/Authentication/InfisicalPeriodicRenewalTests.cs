@@ -15,7 +15,14 @@ public sealed class InfisicalPeriodicRenewalTests
     internal static NativeCaseDefinition Row(string method, string variant, string boundary)
     {
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a => a.Operation == PeriodicRenewalEffects.Prefix + method);
-        return new(new("Infisical", admission.Operation, variant, "controlled-periodic", boundary), admission.Member);
+        return new(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = variant,
+            Scope = "controlled-periodic",
+            Case = boundary
+        }, admission.Member);
     }
 
     internal static NativeEnvironment Environment(InfisicalPeriodicRenewalFixture fixture, NativeCaseDefinition row,
@@ -41,8 +48,8 @@ public sealed class InfisicalPeriodicRenewalTests
         };
         if (nativeScopes is not null)
             families[InfisicalPeriodicTokenSessionEffects.Family]!["observer"] = JsonSerializer.SerializeToNode(
-                new InfisicalLifecycleObservers.Settings(new("https://source.invalid/private/"), "private-channel-token",
-                    fixture.Input().SourceIdentity, 15), InfisicalPeriodicRenewalFixture.Json);
+                new InfisicalLifecycleObservers.Settings(new("https://source.invalid/private/"), Token: "private-channel-token",
+                    Identity: fixture.Input().SourceIdentity, 15), InfisicalPeriodicRenewalFixture.Json);
         return NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
         {
             origin = fixture.Origin.AbsoluteUri,
@@ -75,11 +82,20 @@ public sealed class InfisicalPeriodicRenewalTests
     public async Task NativeRenewalChecksScopeBeforeCredentialBearingOpen(string mode)
     {
         await using var fixture = new InfisicalPeriodicRenewalFixture();
-        var row = Row("RenewAsync", "lifetime.Finite", "independent-effect");
+        var row = Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect");
         var input = fixture.Input() with { Source = PeriodicRenewalSourceKind.NativeProvider };
-        var scope = new NativeProviderScope(mode == "other-scope" ? "other" : row.Key.Scope, "Infisical",
-            mode == "other-deployment" ? "other" : input.Deployment, mode == "stale" ? "v0.166.3" : "v0.167.14",
-            "runtime", "observer", "setup", "denied", "administrative");
+        var scope = new NativeProviderScope
+        {
+            Label = mode == "other-scope" ? "other" : row.Key.Scope,
+            Provider = "Infisical",
+            Deployment = mode == "other-deployment" ? "other" : input.Deployment,
+            ApiVersion = mode == "stale" ? "v0.166.3" : "v0.167.14",
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         using var env = Environment(fixture, row, node => node[PeriodicRenewalEffects.Selection] =
             JsonSerializer.SerializeToNode(input, InfisicalPeriodicRenewalFixture.Json), mode == "missing" ? [] : [scope]);
         using var transport = new RefusingObserver();
@@ -138,7 +154,7 @@ public sealed class InfisicalPeriodicRenewalTests
     public async Task CancellationCanSettleWithoutRewritingStoppedReceipt(string mode, string outcome)
     {
         await using var fixture = new InfisicalPeriodicRenewalFixture(mode: mode);
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "cancellation-boundary"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "cancellation-boundary"));
         await Assert.That(result.Passed).IsEqualTo(mode != "partial");
         await Assert.That(fixture.Source.Settlement!.Outcome.ToString()).IsEqualTo(outcome);
         await Assert.That(fixture.Source.Settlement.Receipt.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
@@ -152,7 +168,7 @@ public sealed class InfisicalPeriodicRenewalTests
     public async Task SameCredentialRenewalCleansCopiesWithoutRevokingBorrowedRow()
     {
         await using var fixture = new InfisicalPeriodicRenewalFixture(mode: "same-credential");
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(fixture.Source.Settlement!.CapturedTokenRow).IsEqualTo("runtime-row");
         await Assert.That(fixture.CapturedResources).IsEqualTo(0);
@@ -167,7 +183,7 @@ public sealed class InfisicalPeriodicRenewalTests
         {
             if (route == "settle") fixture.RecordForeignIngress();
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(fixture.RenewalPosts).IsEqualTo(1);
         await Assert.That(fixture.Commits.Count).IsEqualTo(1);
         await Assert.That(fixture.ForeignRequests).IsEqualTo(1);
@@ -192,7 +208,7 @@ public sealed class InfisicalPeriodicRenewalTests
         {
             if (route == "recover") facts["completeInventory"] = false;
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", boundary));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary));
         await Assert.That(fixture.RenewalPosts).IsEqualTo(1);
         await Assert.That(fixture.Commits.Count).IsEqualTo(1);
         await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
@@ -229,7 +245,7 @@ public sealed class InfisicalPeriodicRenewalTests
             facts["originalRequests"] = expectedPosts == 0 ? 1 : 0;
             facts["requestId"] = expectedPosts == 0 ? "fabricated-request" : "";
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", boundary));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary));
         await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(contradict);
         await Assert.That(result.Passed || result.EffectObserved).IsFalse();
@@ -289,7 +305,7 @@ public sealed class InfisicalPeriodicRenewalTests
                     break;
             }
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.Passed || result.EffectObserved).IsFalse();
@@ -375,7 +391,7 @@ public sealed class InfisicalPeriodicRenewalTests
                     break;
             }
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.Passed || result.EffectObserved).IsFalse();
@@ -414,7 +430,7 @@ public sealed class InfisicalPeriodicRenewalTests
                     break;
             }
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(result.Passed || result.EffectObserved).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(result.CleanupIncomplete).IsFalse();
@@ -426,34 +442,34 @@ public sealed class InfisicalPeriodicRenewalTests
     public async Task QualifiedRenewalLifetimeRejectsOverflowAndMalformedBaselines()
     {
         var epoch = InfisicalPeriodicRenewalFixture.Epoch;
-        var finiteMaxTtl = new PeriodicRenewalLifetime(epoch, epoch.AddSeconds(60),
-            InfisicalTokenLifetime.Finite, TimeSpan.MaxValue, null, null);
-        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(finiteMaxTtl, finiteMaxTtl)).IsFalse();
+        var finiteMaxTtl = new PeriodicRenewalLifetime(OriginalIssuedAt: epoch, ExpiresAt: epoch.AddSeconds(60),
+            InfisicalTokenLifetime.Finite, TimeSpan.MaxValue, Period: null, AbsoluteLifetimeLimit: null);
+        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(baseline: finiteMaxTtl, current: finiteMaxTtl)).IsFalse();
 
-        var nearMaxPositiveOffset = new DateTimeOffset(9999, 12, 31, 23, 0, 0, TimeSpan.FromHours(2));
-        var offsetFinite = new PeriodicRenewalLifetime(nearMaxPositiveOffset, nearMaxPositiveOffset.AddMinutes(30),
-            InfisicalTokenLifetime.Finite, TimeSpan.FromHours(2), null, null);
-        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(offsetFinite,
-            offsetFinite with { ExpiresAt = nearMaxPositiveOffset.AddMinutes(45) })).IsTrue();
-        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(offsetFinite,
-            offsetFinite with { ExpiresAt = nearMaxPositiveOffset.ToUniversalTime().AddHours(2).AddSeconds(1) })).IsFalse();
+        var nearMaxPositiveOffset = new DateTimeOffset(year: 9999, month: 12, day: 31, hour: 23, minute: 0, second: 0, TimeSpan.FromHours(2));
+        var offsetFinite = new PeriodicRenewalLifetime(OriginalIssuedAt: nearMaxPositiveOffset, ExpiresAt: nearMaxPositiveOffset.AddMinutes(30),
+            InfisicalTokenLifetime.Finite, TimeSpan.FromHours(2), Period: null, AbsoluteLifetimeLimit: null);
+        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(baseline: offsetFinite,
+            current: offsetFinite with { ExpiresAt = nearMaxPositiveOffset.AddMinutes(45) })).IsTrue();
+        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(baseline: offsetFinite,
+            current: offsetFinite with { ExpiresAt = nearMaxPositiveOffset.ToUniversalTime().AddHours(2).AddSeconds(1) })).IsFalse();
 
-        var finiteWithPeriod = new PeriodicRenewalLifetime(epoch, epoch.AddSeconds(60),
+        var finiteWithPeriod = new PeriodicRenewalLifetime(OriginalIssuedAt: epoch, ExpiresAt: epoch.AddSeconds(60),
             InfisicalTokenLifetime.Finite, TimeSpan.FromSeconds(120), TimeSpan.FromSeconds(60), null);
-        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(finiteWithPeriod, finiteWithPeriod)).IsFalse();
+        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(baseline: finiteWithPeriod, current: finiteWithPeriod)).IsFalse();
 
-        var periodicZeroPeriod = new PeriodicRenewalLifetime(epoch, epoch.AddSeconds(60),
+        var periodicZeroPeriod = new PeriodicRenewalLifetime(OriginalIssuedAt: epoch, ExpiresAt: epoch.AddSeconds(60),
             InfisicalTokenLifetime.Periodic, TimeSpan.Zero, TimeSpan.Zero, epoch.AddSeconds(120));
-        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(periodicZeroPeriod, periodicZeroPeriod)).IsFalse();
+        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(baseline: periodicZeroPeriod, current: periodicZeroPeriod)).IsFalse();
 
-        var periodicLimited = new PeriodicRenewalLifetime(epoch, epoch.AddSeconds(60),
+        var periodicLimited = new PeriodicRenewalLifetime(OriginalIssuedAt: epoch, ExpiresAt: epoch.AddSeconds(60),
             InfisicalTokenLifetime.Periodic, TimeSpan.Zero, TimeSpan.FromSeconds(60), epoch.AddSeconds(120));
-        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(periodicLimited,
-            periodicLimited with { ExpiresAt = epoch.AddSeconds(120) })).IsTrue();
-        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(periodicLimited,
-            periodicLimited with { ExpiresAt = epoch.AddSeconds(121) })).IsFalse();
-        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(periodicLimited,
-            periodicLimited with { ExpiresAt = epoch.AddSeconds(59) })).IsFalse();
+        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(baseline: periodicLimited,
+            current: periodicLimited with { ExpiresAt = epoch.AddSeconds(120) })).IsTrue();
+        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(baseline: periodicLimited,
+            current: periodicLimited with { ExpiresAt = epoch.AddSeconds(121) })).IsFalse();
+        await Assert.That(PeriodicRenewalTrial.QualifiedRenewalLifetime(baseline: periodicLimited,
+            current: periodicLimited with { ExpiresAt = epoch.AddSeconds(59) })).IsFalse();
     }
 
     [Test]
@@ -487,7 +503,7 @@ public sealed class InfisicalPeriodicRenewalTests
                     facts["capturedTokenRow"] = "fabricated-row";
                     facts["capturedCredentialHandle"] = "fabricated-handle";
                     facts["ownedCaptures"] = new JsonArray(JsonSerializer.SerializeToNode(
-                        new PeriodicRenewalCapturedCredential("fabricated-row", "fabricated-handle", renewed),
+                        new PeriodicRenewalCapturedCredential(TokenRow: "fabricated-row", CredentialHandle: "fabricated-handle", renewed),
                         InfisicalPeriodicRenewalFixture.Json));
                     break;
                 case "gettoken-claims-request":
@@ -512,9 +528,9 @@ public sealed class InfisicalPeriodicRenewalTests
     public async Task DirectRecoveryAndReleaseHttpBoundariesEnforceSingleUseAndExactCensus()
     {
         await using var fixture = new InfisicalPeriodicRenewalFixture();
-        var row = Row("RenewAsync", "lifetime.Finite", "independent-effect");
+        var row = Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect");
         var input = fixture.Input();
-        var root = PeriodicRenewalTrial.CreateRoot(input, row, true, PeriodicRenewalBoundary.None);
+        var root = PeriodicRenewalTrial.CreateRoot(input, row, expectsRequest: true, PeriodicRenewalBoundary.None);
         using var borrowed = SecretMaterial.FromText("runtime");
         using var capability = SecretMaterial.FromText(input.Capability);
         var source = fixture.Source.Client();
@@ -527,7 +543,7 @@ public sealed class InfisicalPeriodicRenewalTests
             {
                 Content = new StringContent(JsonSerializer.Serialize(payload, InfisicalPeriodicRenewalFixture.Json))
             };
-            req.Headers.Authorization = new("Bearer", "private-channel-token");
+            req.Headers.Authorization = new(scheme: "Bearer", parameter: "private-channel-token");
             return await service.SendAsync(req, CancellationToken.None);
         }
 
@@ -553,11 +569,11 @@ public sealed class InfisicalPeriodicRenewalTests
 
         // Fresh fixture: replay of a valid Release must be refused on the second attempt, and lost-release reports cleanup-incomplete.
         await using var fresh = new InfisicalPeriodicRenewalFixture();
-        var freshRoot = PeriodicRenewalTrial.CreateRoot(fresh.Input(), row, true, PeriodicRenewalBoundary.None);
+        var freshRoot = PeriodicRenewalTrial.CreateRoot(fresh.Input(), row, expectsRequest: true, PeriodicRenewalBoundary.None);
         var freshSource = fresh.Source.Client();
         var freshBinding = await freshSource.OpenAsync(freshRoot, borrowed, capability, CancellationToken.None);
         var freshRecovered = await freshSource.RecoverAsync(freshRoot, CancellationToken.None);
-        var freshRelease = PeriodicRenewalRelease.Admit(freshRoot, fresh.Baseline, freshRecovered, null, freshBinding, null, null, null, false);
+        var freshRelease = PeriodicRenewalRelease.Admit(freshRoot, fresh.Baseline, freshRecovered, null, freshBinding, armedHandle: null, arrival: null, accepted: null, armAttempted: false);
         await freshSource.ReleaseAsync(freshRelease, CancellationToken.None);
         await Assert.That(fresh.DestructiveCleanupEntries).IsEqualTo(1);
         using var freshService = new HttpMessageInvoker(fresh.Source, disposeHandler: false);
@@ -567,7 +583,7 @@ public sealed class InfisicalPeriodicRenewalTests
                 new { nonce = "n4", fence = freshRelease.Fence, censusHash = freshRelease.CensusHash },
                 InfisicalPeriodicRenewalFixture.Json))
         };
-        replayReq.Headers.Authorization = new("Bearer", "private-channel-token");
+        replayReq.Headers.Authorization = new(scheme: "Bearer", parameter: "private-channel-token");
         using var replayed = await freshService.SendAsync(replayReq, CancellationToken.None);
         await Assert.That(replayed.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Conflict);
         await Assert.That(fresh.DestructiveCleanupEntries).IsEqualTo(1);
@@ -593,7 +609,7 @@ public sealed class InfisicalPeriodicRenewalTests
             if (route == "recover")
                 measured = facts.Deserialize<PeriodicRenewalRecovery>(InfisicalPeriodicRenewalFixture.Json)!.Fingerprint();
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
@@ -609,7 +625,7 @@ public sealed class InfisicalPeriodicRenewalTests
             Content = new StringContent(JsonSerializer.Serialize(
                 new { fence = fixture.Source.RecoveredStamp!, censusHash = measured }, InfisicalPeriodicRenewalFixture.Json))
         };
-        request.Headers.Authorization = new("Bearer", "private-channel-token");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "private-channel-token");
         using var refused = await handler.SendAsync(request, CancellationToken.None);
         await Assert.That(refused.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Conflict);
         await Assert.That(fixture.Source.RecoveryFence).IsNull();
@@ -633,7 +649,7 @@ public sealed class InfisicalPeriodicRenewalTests
             if (mutation == "foreign-request") fixture.RecordForeignIngress();
             else fixture.MutateBorrowedLifetime(fixture.Current with { ExpiresAt = fixture.Current.ExpiresAt.AddSeconds(1) });
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(granted).IsTrue();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         await Assert.That(result.CleanupIncomplete).IsTrue();
@@ -651,9 +667,9 @@ public sealed class InfisicalPeriodicRenewalTests
     public async Task FormerDestructivePeriodicCloseCannotReleaseAnOpenedRoot()
     {
         await using var fixture = new InfisicalPeriodicRenewalFixture();
-        var row = Row("RenewAsync", "lifetime.Finite", "independent-effect");
+        var row = Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect");
         var input = fixture.Input();
-        var root = PeriodicRenewalTrial.CreateRoot(input, row, true, PeriodicRenewalBoundary.None);
+        var root = PeriodicRenewalTrial.CreateRoot(input, row, expectsRequest: true, PeriodicRenewalBoundary.None);
         using var borrowed = SecretMaterial.FromText("runtime");
         using var capability = SecretMaterial.FromText(input.Capability);
         var source = fixture.Source.Client();
@@ -663,14 +679,14 @@ public sealed class InfisicalPeriodicRenewalTests
         {
             Content = new StringContent(JsonSerializer.Serialize(new { root }, InfisicalPeriodicRenewalFixture.Json))
         };
-        request.Headers.Authorization = new("Bearer", "private-channel-token");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "private-channel-token");
         using var reply = await service.SendAsync(request, CancellationToken.None);
         await Assert.That(reply.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Gone);
         await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
         await Assert.That(fixture.Source.Registrations).IsEqualTo(1);
         await Assert.That(fixture.Source.CopiesDestroyed).IsFalse();
         var recovered = await source.RecoverAsync(root, CancellationToken.None);
-        await source.ReleaseAsync(PeriodicRenewalRelease.Admit(root, fixture.Baseline, recovered, null, binding, null, null, null, false),
+        await source.ReleaseAsync(PeriodicRenewalRelease.Admit(root, fixture.Baseline, recovered, null, binding, armedHandle: null, arrival: null, accepted: null, armAttempted: false),
             CancellationToken.None);
         await Assert.That(fixture.CapturedResources).IsEqualTo(0);
         await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
@@ -688,7 +704,7 @@ public sealed class InfisicalPeriodicRenewalTests
             {
                 if (route == "release") facts["completeInventory"] = false;
             };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That((fixture.Source.Opens, fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1, 1));
         await Assert.That(fixture.Source.OriginalRoot is not null &&
             fixture.Source.OriginalRoot == fixture.Source.RecoveredStamp!.Root).IsTrue();
@@ -709,7 +725,7 @@ public sealed class InfisicalPeriodicRenewalTests
     public async Task MissingOrFalseEvidenceNeverPassesAndClosesOriginalRoot(string mode)
     {
         await using var fixture = new InfisicalPeriodicRenewalFixture(mode: mode);
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1));
         await Assert.That(fixture.Source.OriginalRoot is not null &&
@@ -757,7 +773,7 @@ public sealed class InfisicalPeriodicRenewalTests
             else if (value.GetValueKind() == JsonValueKind.Number) node[field] = 2;
             else node[field] = "";
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse().Because(route + "/" + field);
         await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, route == "recover" ? 0 : 1));
     }
@@ -781,12 +797,12 @@ public sealed class InfisicalPeriodicRenewalTests
             var stamp = node["stamp"]!.AsObject();
             if (field == "sequence") stamp[field] = -1;
             else if (field == "at-default") stamp["at"] = JsonValue.Create(default(DateTimeOffset));
-            else if (field == "at-non-utc") stamp["at"] = JsonValue.Create(new DateTimeOffset(2040, 1, 1, 2, 0, 20, TimeSpan.FromHours(2)));
+            else if (field == "at-non-utc") stamp["at"] = JsonValue.Create(new DateTimeOffset(year: 2040, month: 1, day: 1, hour: 2, minute: 0, second: 20, TimeSpan.FromHours(2)));
             else if (field == "at-backwards") stamp["at"] = JsonValue.Create(InfisicalPeriodicRenewalFixture.Epoch.AddSeconds(-1));
             else if (field is "registration" or "event" or "clockAuthority") stamp[field] = "";
             else stamp["root"]![field] = "substituted";
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse().Because(route + "/" + field);
         await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, route == "recover" ? 0 : 1));
     }
@@ -812,7 +828,7 @@ public sealed class InfisicalPeriodicRenewalTests
                 _ => JsonValue.Create(InfisicalPeriodicRenewalFixture.Epoch.AddSeconds(1))
             };
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", boundary));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary));
         await Assert.That(result.Passed).IsFalse().Because(field);
         await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1));
     }
@@ -839,7 +855,7 @@ public sealed class InfisicalPeriodicRenewalTests
                 if (stage == "settle") node[field]!["expiresAt"] = JsonValue.Create(ceiling.AddSeconds(secondsPastCeiling));
             };
 
-        var result = await Run(fixture, Row("RenewAsync", variant, "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant, boundary: "lost-response-no-replay"));
 
         await Assert.That(fixture.Source.Settlement!.Outcome).IsEqualTo(PeriodicRenewalOutcome.Applied);
         await Assert.That(fixture.Source.Settlement.Receipt.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
@@ -854,7 +870,7 @@ public sealed class InfisicalPeriodicRenewalTests
     public async Task SnapshotCannotSupplyTheOptionalSourceAndSelectionDoesNotRemoveLegacy()
     {
         await using var fixture = new InfisicalPeriodicRenewalFixture();
-        var row = Row("RenewAsync", "lifetime.Finite", "independent-effect");
+        var row = Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "independent-effect");
         using var env = Environment(fixture, row);
         await Assert.That(PeriodicRenewalEffects.Selected(env, row)).IsTrue();
         using var legacy = Environment(fixture, row, node => node.Remove(PeriodicRenewalEffects.Selection));
@@ -891,7 +907,7 @@ public sealed class InfisicalPeriodicRenewalTests
                 else node[field] = "other-window-or-credential";
             }
         };
-        var result = await Run(fixture, Row("RenewAsync", "lifetime.Finite", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "RenewAsync", variant: "lifetime.Finite", boundary: "lost-response-no-replay"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1));
         await Assert.That(fixture.OriginalTerminal && fixture.BorrowedPreserved).IsTrue();

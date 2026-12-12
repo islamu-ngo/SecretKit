@@ -9,7 +9,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultRecoverCancellationCaptureRetainsActualTasksAndDistinctNativeReadKinds()
     {
-        using var f = new Fixture("RecoverVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "RecoverVault", boundary: "cancellation-boundary");
         ConfigureCancellationRecover(f);
         Task? start = null, canceled = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -48,7 +48,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("retention")]
     public async Task StatusVaultRecoverCancellationCaptureRejectsUnqualifiedFirstCheck(string fault)
     {
-        using var f = new Fixture("RecoverVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "RecoverVault", boundary: "cancellation-boundary");
         using var other = new Fixture("RecoverVault");
         ConfigureCancellationRecover(f);
         ConfigureCancellationRecover(other);
@@ -84,7 +84,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultRecoverCancellationCaptureMissingAndRepeatedCancellationCannotConsumeStatusSlot()
     {
-        using var f = new Fixture("RecoverVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "RecoverVault", boundary: "cancellation-boundary");
         ConfigureCancellationRecover(f);
         await f.Start();
         await Assert.That(async () => await f.Check()).Throws<InvalidOperationException>();
@@ -111,7 +111,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusVaultRecoverCancellationCaptureRejectsResponseAndStreamSubstitutions(int stage, bool streamOnly)
     {
         PurgeCancellationSubstitution? substitution = null;
-        using var f = new Fixture("RecoverVault", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "RecoverVault", boundary: "cancellation-boundary",
             decorate: inner => substitution = new(inner, stage, streamOnly));
         ConfigureCancellationRecover(f);
         Task? start = null, canceled = null, later = null;

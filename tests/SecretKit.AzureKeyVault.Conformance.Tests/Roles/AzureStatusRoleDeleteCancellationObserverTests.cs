@@ -321,8 +321,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     [Test]
     public async Task StatusRoleDeleteCancellationReadProofCannotBeCopiedOrBorrowed()
     {
-        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), "controlled",
-            Op.Members[0].Operation, "operation.DeleteRoleAssignment", "cancellation-boundary"));
+        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), Scope: "controlled",
+            Op.Members[0].Operation, Variant: "operation.DeleteRoleAssignment", Case: "cancellation-boundary"));
         var plan = f.Plan();
         await Assert.That((await f.Source.ProvisionAsync(plan, Material)).State).IsEqualTo(RoleFixtureProvisioner.State.Ready);
         using var http = new HttpClient(new Backend("observe-arm", f.State));
@@ -332,19 +332,19 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             subscription, DateTimeOffset.UtcNow);
         var proof = await f.Source.ObserveStatusRoleDeleteCancellationAsync(plan, Guid.Empty, default);
         await Assert.That(proof.NativeTask.IsCompletedSuccessfully && proof.Metadata is not null).IsTrue();
-        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, plan, subscription, Guid.Empty)).IsTrue();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, plan, subscription, selectedDispatch: Guid.Empty)).IsTrue();
         var copy = new RoleFixtureProvisioner.StatusRoleDeleteReadProof(proof.Plan, proof.Slot, proof.Subscription,
             proof.SelectedDispatch, proof.Reader, proof.ArmedAt, proof.NativeTask, proof.NativeError, proof.HttpStatus,
             proof.Metadata! with { }, proof.RequestSha256, proof.ResponseSha256, proof.NativeRequestId,
             proof.StartedAt, proof.FinishedAt);
-        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(copy, plan, subscription, Guid.Empty)).IsFalse();
-        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, plan, Guid.NewGuid(), Guid.Empty)).IsFalse();
-        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, plan, subscription, Guid.NewGuid())).IsFalse();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(copy, plan, subscription, selectedDispatch: Guid.Empty)).IsFalse();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, plan, subscription: Guid.NewGuid(), selectedDispatch: Guid.Empty)).IsFalse();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, plan, subscription, selectedDispatch: Guid.NewGuid())).IsFalse();
         var clone = new RoleFixtureProvisioner.Plan(plan.Source, plan.Owner, plan.Selector, plan.LeaseId,
             plan.VaultId, plan.AssignmentId, plan.CreateAssignment)
         { Consumed = 1 };
-        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, clone, subscription, Guid.Empty)).IsFalse();
-        await Assert.That(f.Reopen().OwnsStatusRoleDeleteRead(proof, plan, subscription, Guid.Empty)).IsFalse();
+        await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, clone, subscription, selectedDispatch: Guid.Empty)).IsFalse();
+        await Assert.That(f.Reopen().OwnsStatusRoleDeleteRead(proof, plan, subscription, selectedDispatch: Guid.Empty)).IsFalse();
         await Assert.That(async () => await f.Source.ObserveStatusRoleDeleteCancellationAsync(plan, Guid.Empty, default))
             .Throws<InvalidOperationException>();
     }
@@ -354,8 +354,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     [Arguments(true)]
     public async Task StatusRoleDeleteCancellationInvalidFirstReadConsumesItsSourceSlot(bool absent)
     {
-        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), "controlled",
-            Op.Members[0].Operation, "operation.DeleteRoleAssignment", "cancellation-boundary"));
+        using var f = new Fixture(allowPurge: true, selector: new(Guid.NewGuid(), Scope: "controlled",
+            Op.Members[0].Operation, Variant: "operation.DeleteRoleAssignment", Case: "cancellation-boundary"));
         var plan = f.Plan();
         await Assert.That((await f.Source.ProvisionAsync(plan, Material)).State).IsEqualTo(RoleFixtureProvisioner.State.Ready);
         using var http = new HttpClient(new Backend("observe-arm", f.State));
@@ -423,7 +423,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     private sealed class RoleCancellationBody(byte[] bytes, TaskCompletionSource entered,
         TaskCompletionSource resume) : Stream
     {
-        private readonly MemoryStream inner = new(bytes, false);
+        private readonly MemoryStream inner = new(bytes, writable: false);
         private bool paused;
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -442,7 +442,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             return await inner.ReadAsync(buffer, CancellationToken.None).ConfigureAwait(false);
         }
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         public override void Flush() => throw new NotSupportedException();
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();

@@ -16,7 +16,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("denied-authority")]
     public async Task StatusUnknownNotificationUpdateHookRejectsOtherCasesBeforeNativeDispatch(string boundary)
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: boundary, statusUnknownNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: boundary, statusUnknownNotificationUpdate: true);
         await Assert.That(async () => await f.Start()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
@@ -35,7 +35,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateRawExactSelectorCannotBypassTypedEnrollment()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract");
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract");
         await Assert.That(async () => await f.Start()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
@@ -43,11 +43,11 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateFutureStateCannotIssueExactUnknownProof()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract",
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract",
             statusUnknownNotificationUpdate: true);
         Task? start = null, selected = null;
         await f.Start(retained: task => start = task);
-        f.Backend.StatusBody = f.Backend.StatusBody.Replace("Unknown", "future-state", StringComparison.Ordinal);
+        f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Unknown", newValue: "future-state", StringComparison.Ordinal);
         await f.Check(retained: task => selected = task);
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCompletion(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, selected!, out _)).IsFalse();
@@ -59,7 +59,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateForeignHandleCannotStealActualCheck()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
         using var other = new Fixture("UpdateNotification");
         await f.Start();
         await other.Start();
@@ -76,7 +76,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateCaptureRetainsPendingStartAndOneActualGet()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
         Task? start = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -116,14 +116,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusUnknownNotificationUpdateCaptureCannotInventPendingStartProof(string fault)
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
         if (fault == "200") f.Backend.StartStatus = 200;
         if (fault == "202") f.Backend.StartStatus = 202;
         if (fault == "denied") f.Backend.StartStatus = 403;
         if (fault == "empty") f.Backend.StartBody = "";
         if (fault == "malformed") f.Backend.StartBody = "{";
-        if (fault == "succeeded") f.Backend.StartBody = f.Backend.StartBody.Replace("Updating", "Succeeded", StringComparison.Ordinal);
-        if (fault == "foreign-topic") f.Backend.StartBody = f.Backend.StartBody.Replace(Vault, Vault + "-foreign", StringComparison.Ordinal);
+        if (fault == "succeeded") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Updating", newValue: "Succeeded", StringComparison.Ordinal);
+        if (fault == "foreign-topic") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: Vault, newValue: Vault + "-foreign", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStart = true;
         Task? start = null;
         await f.Start(retained: t => start = t);
@@ -142,14 +142,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusUnknownNotificationUpdateCaptureRequiresActualUnknownNativeGet(string fault)
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
         Task? start = null, later = null;
         await f.Start(retained: t => start = t);
         if (fault == "denied") f.Backend.StatusStatus = 403;
         if (fault == "malformed") f.Backend.StatusBody = "{";
-        if (fault == "updating") f.Backend.StatusBody = f.Backend.StatusBody.Replace("Unknown", "Updating", StringComparison.Ordinal);
-        if (fault == "failed") f.Backend.StatusBody = f.Backend.StatusBody.Replace("Unknown", "Failed", StringComparison.Ordinal);
-        if (fault == "foreign-topic") f.Backend.StatusBody = f.Backend.StatusBody.Replace(Vault, Vault + "-foreign", StringComparison.Ordinal);
+        if (fault == "updating") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Unknown", newValue: "Updating", StringComparison.Ordinal);
+        if (fault == "failed") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Unknown", newValue: "Failed", StringComparison.Ordinal);
+        if (fault == "foreign-topic") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: Vault, newValue: Vault + "-foreign", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStatus = true;
         await f.Check(retained: t => later = t);
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCompletion(f.Window, f.Binding, f.Client,
@@ -168,7 +168,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusUnknownNotificationUpdateCaptureRejectsForeignContinuationAndPartialHeaders(string header)
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" : StatusUrl));
         Task? start = null;
@@ -188,7 +188,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusUnknownNotificationUpdateCaptureRejectsOriginalOrStatusParserSubstitution(int stage, string change)
     {
         NotificationUpdateSubstitution? substitution = null;
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true,
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true,
             decorate: inner => substitution = new(inner, stage, change));
         substitution!.Bytes = Encoding.UTF8.GetBytes(stage == 1 ? f.Backend.StartBody : f.Backend.StatusBody);
         Task? start = null, later = null;
@@ -209,7 +209,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract", statusUnknownNotificationUpdate: true);
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();
         Task? sealing = null;

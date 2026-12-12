@@ -16,7 +16,7 @@ public sealed class InfisicalWorkspacePermissionCounterexampleTests
     public async Task DeletionAcknowledgementCannotReplaceTerminalClosure(string operation, string fault, bool generic)
     {
         await using var provider = new InfisicalWorkspacePermissionFixture(fault);
-        var result = await InfisicalWorkspacePermissionEffectTests.RunAsync(provider, operation, "permission.Workspace.delete", "independent-effect", generic);
+        var result = await InfisicalWorkspacePermissionEffectTests.RunAsync(provider, operation, variant: "permission.Workspace.delete", boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(provider.Closes).IsEqualTo(1);
         await InfisicalWorkspacePermissionEffectTests.Clean(provider);
@@ -32,7 +32,7 @@ public sealed class InfisicalWorkspacePermissionCounterexampleTests
     {
         await using var provider = new InfisicalWorkspacePermissionFixture(fault);
         var result = await InfisicalWorkspacePermissionEffectTests.RunAsync(provider, operation,
-            WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), "independent-effect");
+            variant: WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await InfisicalWorkspacePermissionEffectTests.Clean(provider);
     }
@@ -49,7 +49,7 @@ public sealed class InfisicalWorkspacePermissionCounterexampleTests
         if (WorkspacePermissionContract.Gate(WorkspacePermissionContract.Scope(operation), (WorkspacePermissionAction)action) is not null)
         {
             var rejected = await InfisicalWorkspacePermissionEffectTests.RunAsync(provider, operation,
-                WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), "independent-effect");
+                variant: WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), boundary: "independent-effect");
             await Assert.That(rejected.Passed).IsFalse();
             await Assert.That(provider.Opens).IsEqualTo(0);
             await InfisicalWorkspacePermissionEffectTests.Clean(provider);
@@ -63,14 +63,14 @@ public sealed class InfisicalWorkspacePermissionCounterexampleTests
             var trial = await WorkspacePermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
             string originalScope = trial.Issued.Id(WorkspacePermissionPlan.Project);
             var originalBindings = trial.Issued.Bindings.ToArray();
-            await WorkspacePermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token);
+            await WorkspacePermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token);
             await Assert.That(trial.Inventory.Any(s => s.Target == originalScope)).IsTrue();
             await Assert.That(trial.Issued.Bindings.SequenceEqual(originalBindings)).IsTrue();
             await trial.ArmAsync(deadline.Token);
             var receipt = await WorkspacePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
             await WorkspacePermissionEffects.ActivateAsync(env, root, trial, deadline.Token);
-            await WorkspacePermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+            await WorkspacePermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
             await Assert.That(trial.Issued.Id(WorkspacePermissionPlan.Project)).IsEqualTo(originalScope);
             await Assert.That(trial.Issued.Bindings.Take(originalBindings.Length).SequenceEqual(originalBindings)).IsTrue();
             await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();

@@ -45,7 +45,7 @@ internal sealed class InfisicalOrganizationUserFixtureSource(InfisicalOrganizati
     }
     internal IOrganizationUserSource CreateClient(Func<int, byte[]>? allocate = null) =>
         new InfisicalOrganizationUserSource(new(new(new("https://organization-source.invalid/"),
-            "source-capability-token", Identity, 15), new Channel(this), allocate), Identity, Kind);
+            Token: "source-capability-token", Identity, 15), new Channel(this), allocate), Identity, Kind);
 
     private sealed class Channel(InfisicalOrganizationUserFixtureSource source) : HttpMessageHandler
     {
@@ -112,11 +112,11 @@ internal sealed class InfisicalOrganizationUserFixtureSource(InfisicalOrganizati
         return session;
     }
     private OrganizationUserScopeClock Clock(OrganizationUserRoot root) => new(root.Deployment,
-        "provider-application-clock", root.Epoch, ++sequence, new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        Authority: "provider-application-clock", root.Epoch, ++sequence, new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero));
     private OrganizationUserStamp Stamp(Session session)
     {
         var stamp = new OrganizationUserStamp(session.Root, session.Registration,
-            Guid.NewGuid().ToString(), Clock(session.Root));
+            Event: Guid.NewGuid().ToString(), Clock(session.Root));
         if (provider.Fault == "duplicate-event") stamp = stamp with { Event = "repeated-event" };
         if (session.Stage >= 2)
             stamp = provider.Fault switch
@@ -148,8 +148,8 @@ internal sealed class InfisicalOrganizationUserFixtureSource(InfisicalOrganizati
             Enter(root, 0);
             provider.Reserve(root);
             if (provider.Fault == "lost-reserve") throw new NativeCaseFailureException("observer-unavailable");
-            return ValueTask.FromResult(new OrganizationUserReservation(Stamp(session), true, true,
-                provider.Fault != "unqualified-issuance", true, [], provider.Borrowed()));
+            return ValueTask.FromResult(new OrganizationUserReservation(Stamp(session), CollisionChecked: true, ExclusiveRoot: true,
+                TransactionalIssuanceInventory: provider.Fault != "unqualified-issuance", Complete: true, [], provider.Borrowed()));
         }
     }
     public async ValueTask<OrganizationUserIssuance> OpenAsync(OrganizationUserRoot root, CancellationToken token)
@@ -166,7 +166,7 @@ internal sealed class InfisicalOrganizationUserFixtureSource(InfisicalOrganizati
         {
             if (PauseIssuer)
             {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, session.IssuerAbort.Token);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token1: token, token2: session.IssuerAbort.Token);
                 IssuerEntered.TrySetResult();
                 await IssuerRelease.Task.WaitAsync(linked.Token);
             }
@@ -213,7 +213,7 @@ internal sealed class InfisicalOrganizationUserFixtureSource(InfisicalOrganizati
             var session = Enter(root, phase == "before" ? 2 : 6);
             if (phase is not ("before" or "after")) throw new NativeCaseFailureException("observer-unavailable");
             provider.Begin(root, phase);
-            session.Window = new(Stamp(session), phase, true, provider.Fault != "unheld-window");
+            session.Window = new(Stamp(session), phase, Exclusive: true, StateHeld: provider.Fault != "unheld-window");
             return ValueTask.FromResult(session.Window);
         }
     }
@@ -236,9 +236,9 @@ internal sealed class InfisicalOrganizationUserFixtureSource(InfisicalOrganizati
                 access[0] = access[0] with { CredentialId = "other-credential" };
             if (provider.Fault == "access-replayed" && access.Length > 1)
                 access[1] = access[1] with { RequestId = access[0].RequestId };
-            return ValueTask.FromResult(new OrganizationUserObservation(Stamp(session), session.Window!.Stamp.Event,
-                phase, provider.Fault != "incomplete-inventory", provider.Fault != "metadata-echo",
-                provider.Fault != "unqualified-access", provider.Fault != "credential-reissued",
+            return ValueTask.FromResult(new OrganizationUserObservation(Stamp(session), WindowEvent: session.Window!.Stamp.Event,
+                phase, Complete: provider.Fault != "incomplete-inventory", IndependentMembershipStorage: provider.Fault != "metadata-echo",
+                IndependentAuthenticatedAccess: provider.Fault != "unqualified-access", CredentialIssuanceUnchanged: provider.Fault != "credential-reissued",
                 rows, access, provider.Borrowed()));
         }
     }
@@ -251,7 +251,7 @@ internal sealed class InfisicalOrganizationUserFixtureSource(InfisicalOrganizati
             var session = Enter(root, 4);
             session.Intent = intent;
             provider.Arm(root, intent);
-            session.Arm = new(Stamp(session), true, provider.Fault != "unexclusive-ingress", 1);
+            session.Arm = new(Stamp(session), ExactIntent: true, ExclusiveIngress: provider.Fault != "unexclusive-ingress", 1);
             return ValueTask.FromResult(session.Arm);
         }
     }
@@ -273,9 +273,9 @@ internal sealed class InfisicalOrganizationUserFixtureSource(InfisicalOrganizati
             var outcome = commits.Length == 0 ? OrganizationUserOutcome.NonApplied :
                 commits.Length == intent.MembershipIds.Length ? OrganizationUserOutcome.Applied : OrganizationUserOutcome.Partial;
             var result = new OrganizationUserFence(Stamp(session), session.Arm!.Stamp.Event, receipt,
-                requests.Select(r => r.Id).ToArray(), commits.Select(c => c.Membership).ToArray(), outcome,
-                exact && provider.Fault != "wrong-original-actor", provider.Fault != "nonterminal",
-                provider.Fault != "late-work", requests.Length <= 1 && provider.Fault != "replayed-original", 0);
+                RequestIds: requests.Select(r => r.Id).ToArray(), CommittedMembershipIds: commits.Select(c => c.Membership).ToArray(), outcome,
+                ExactAuthenticatedOriginal: exact && provider.Fault != "wrong-original-actor", Terminal: provider.Fault != "nonterminal",
+                LateDispatchExcluded: provider.Fault != "late-work", NoReplay: requests.Length <= 1 && provider.Fault != "replayed-original", 0);
             if (provider.Fault == "receipt-substituted")
                 result = result with { Receipt = receipt with { Evidence = DispatchEvidence.Applied } };
             if (provider.Fault == "extra-original") result = result with { RequestIds = ["first", "second"] };
@@ -308,10 +308,10 @@ internal sealed class InfisicalOrganizationUserFixtureSource(InfisicalOrganizati
         if (issuer is not null) await issuer.WaitAsync(token);
         lock (provider.Gate)
         {
-            var result = new OrganizationUserCleanup(root, Identity, Clock(root), true,
-                provider.Fault != "cleanup-creation-fence", provider.Fault != "cleanup-dispatch-fence",
-                provider.Fault != "cleanup-terminal", true, session.IssuerPending ? 1 : 0, 0, 0, issued,
-                provider.RemainingInventory(root), provider.Borrowed(), provider.BorrowedPreserved);
+            var result = new OrganizationUserCleanup(root, Identity, Clock(root), CompleteIssuanceInventory: true,
+                CreationFence: provider.Fault != "cleanup-creation-fence", DispatchFence: provider.Fault != "cleanup-dispatch-fence",
+                OriginalTerminal: provider.Fault != "cleanup-terminal", PrivateCopiesReleased: true, PendingIssuers: session.IssuerPending ? 1 : 0, PendingDispatches: 0, Registrations: 0, issued,
+                Remaining: provider.RemainingInventory(root), provider.Borrowed(), provider.BorrowedPreserved);
             if (provider.Fault == "cleanup-inventory") result = result with { CompleteIssuanceInventory = false };
             if (provider.Fault == "cleanup-pending-issuer") result = result with { PendingIssuers = 1 };
             if (provider.Fault == "cleanup-pending-dispatch") result = result with { PendingDispatches = 1 };

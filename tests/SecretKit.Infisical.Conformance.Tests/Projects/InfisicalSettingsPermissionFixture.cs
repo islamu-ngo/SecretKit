@@ -74,16 +74,16 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
         ownership = new(storage); ingress = new(issuer); policy = new(storage, ingress, fault);
         access = new(ingress, policy, membership, fault);
         journals = [ownership, issuer, storage, policy, membership, ingress, access];
-        Profile = new("controlled-settings", "controlled-epoch", "history-v1", journals.Select(j => j.Pin).ToArray());
+        Profile = new(Deployment: "controlled-settings", Epoch: "controlled-epoch", Revision: "history-v1", journals.Select(j => j.Pin).ToArray());
         borrowed = Borrowed(); listener.Start();
         Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"); Source = new(this); accept = AcceptAsync();
     }
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key,
-        SettingsPermissionContract.Hash(p.Value))).Concat(journals.Select(j => new MemberPermissionBorrowed("host-key", j.Pin.Writer,
-            SettingsPermissionContract.Hash(j.Pin.Spki)))).Concat([new MemberPermissionBorrowed("borrowed-project",
-                "30000000-0000-0000-0000-000000000001", "unchanged-borrowed-state")]).ToArray();
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key,
+        Digest: SettingsPermissionContract.Hash(p.Value))).Concat(journals.Select(j => new MemberPermissionBorrowed(Kind: "host-key", Id: j.Pin.Writer,
+            Digest: SettingsPermissionContract.Hash(j.Pin.Spki)))).Concat([new MemberPermissionBorrowed(Kind: "borrowed-project",
+                Id: "30000000-0000-0000-0000-000000000001", Digest: "unchanged-borrowed-state")]).ToArray();
     internal SettingsPermissionInput Input(string operation, SettingsPermissionAction action) =>
-        new(new(new("https://settings-source.invalid/"), "coordinator-token", "settings-coordinator", 30),
+        new(new(new("https://settings-source.invalid/"), Token: "coordinator-token", Identity: "settings-coordinator", 30),
             "settings-capability", Profile, SettingsPermissionContract.Scope(operation), SettingsPermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, SettingsPermissionAction action, bool configured = true)
     {
@@ -123,8 +123,8 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
         }, SettingsPermissionContract.Options));
     }
     internal SettingsPermissionRoot Root(string operation, SettingsPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            SettingsPermissionContract.Variant(action), boundary, "local", "settings-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: SettingsPermissionContract.Variant(action), boundary, Scope: "local", Source: "settings-coordinator", MemberPermissionSourceKind.ControlledFixture,
             SettingsPermissionContract.Scope(operation), SettingsPermissionContract.ActorKind(operation), action, Authorities, Profile);
     private SettingsPermissionIssued Issued => new(storage.Bindings, actors);
     private string Id(string key) => storage.Id(key);
@@ -135,13 +135,13 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
             if (step == SettingsPermissionStep.Reserve)
             {
                 SettingsPermissionContract.Require(root is null && capability == "settings-capability" && selected.Origin == Origin.AbsoluteUri &&
-                    selected.Organization == Organization && selected.Authorities == Authorities && SettingsPermissionVerifier.Same(selected.Profile, Profile));
+                    selected.Organization == Organization && selected.Authorities == Authorities && SettingsPermissionVerifier.Same(left: selected.Profile, right: Profile));
                 root = selected; plan = new(selected);
                 foreach (var journal in journals) journal.Enroll(selected);
                 ownership.Reserve(Borrowed());
                 if (Fault == "collision") throw new NativeCaseFailureException("observer-unavailable");
             }
-            SettingsPermissionContract.Require(root is not null && SettingsPermissionVerifier.Same(root, selected) && !closed &&
+            SettingsPermissionContract.Require(root is not null && SettingsPermissionVerifier.Same(left: root, right: selected) && !closed &&
                 (step == SettingsPermissionStep.Close || stage == (int)step));
             if (step != SettingsPermissionStep.Close) stage++;
             switch (step)
@@ -180,10 +180,10 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
         Opens++; storage.Create(SettingsPermissionPlan.Project);
         if (Fault == "partial-open") throw new NativeCaseFailureException("observer-unavailable");
         storage.Create(SettingsPermissionPlan.OtherProject);
-        foreach (var host in hostTokens) issuer.Host(host.Key, host.Value);
-        actors = Enumerable.Range(0, 4).Select(i =>
+        foreach (var host in hostTokens) issuer.Host(principal: host.Key, token: host.Value);
+        actors = Enumerable.Range(start: 0, count: 4).Select(i =>
         {
-            if (plan!.ActorKey(i).StartsWith('@')) return new SettingsPermissionActor(issuer.Host(Id(plan.ActorKey(i)), hostTokens[Id(plan.ActorKey(i))]), []);
+            if (plan!.ActorKey(i).StartsWith('@')) return new SettingsPermissionActor(issuer.Host(principal: Id(plan.ActorKey(i)), token: hostTokens[Id(plan.ActorKey(i))]), []);
             storage.Create(plan.ActorKey(i)); var actor = issuer.Issue(i); Copies.Add(actor.Credential); return actor;
         }).ToArray();
         policy.Bootstrap(actors[0]);
@@ -192,8 +192,8 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
             var b = storage.Create("member-" + i); var actor = actors[i].Identity;
             bool assigned = i == 0 && !SettingsPermissionContract.Create(root!.Operation) && !SettingsPermissionContract.Template(root.Operation);
             string assignment = assigned && actor.Kind == MemberPermissionActorKind.User ? storage.Create("assignment").CanonicalId : "";
-            membership.Assign("bootstrap", new(b.CanonicalId, actor.Principal, actor.Kind, Organization, Id(SettingsPermissionPlan.Project),
-                assigned ? Id(plan!.PolicyKey) : "", assigned ? plan!.Slug : "no-access", true, "accepted", assignment));
+            membership.Assign("bootstrap", new(Id: b.CanonicalId, actor.Principal, actor.Kind, Organization, Project: Id(SettingsPermissionPlan.Project),
+                Role: assigned ? Id(plan!.PolicyKey) : "", Slug: assigned ? plan!.Slug : "no-access", Active: true, Status: "accepted", assignment));
         }
         storage.Seed(SettingsPermissionPlan.Project); storage.Seed(SettingsPermissionPlan.OtherProject);
         if (Fault == "delayed-issuer")
@@ -233,11 +233,11 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
                     int count = 0;
                     while (count < header.Length)
                     {
-                        if (await stream.ReadAsync(header.AsMemory(count, 1), ingressStop.Token) == 0) return;
+                        if (await stream.ReadAsync(header.AsMemory(start: count, length: 1), ingressStop.Token) == 0) return;
                         count++;
-                        if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
+                        if (count >= 4 && header.AsSpan(start: count - 4, length: 4).SequenceEqual("\r\n\r\n"u8)) break;
                     }
-                    string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
+                    string[] lines = Encoding.ASCII.GetString(header, index: 0, count).Split("\r\n");
                     string[] request = lines[0].Split(' ');
                     int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?.Split(':')[1].Trim() ?? "0",
                         System.Globalization.CultureInfo.InvariantCulture);
@@ -265,7 +265,7 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
                     (int Status, object Body) result;
                     lock (gate)
                     {
-                        result = Handle(request[0], new Uri(Origin, request[1]).AbsolutePath, credential, body, admitted);
+                        result = Handle(method: request[0], path: new Uri(Origin, request[1]).AbsolutePath, bearer: credential, bytes: body, admitted);
                         // Capture completion precedes the response becoming
                         // observable. Transport draining is a separate boundary.
                         storageWork?.Dispose(); work?.Dispose();
@@ -299,7 +299,7 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
             using var document = JsonDocument.Parse(bytes); var body = document.RootElement;
             string intent = SettingsPermissionContract.RawHash(bytes);
             if (privilege) intent = WireHash(new object?[] { plan.ProjectSlug, Id("member-0"), create ? null : Id(plan.PolicyKey), body });
-            var r = ingress.Capture(bearer, method, path, bytes, intent, "original");
+            var r = ingress.Capture(bearer, method, path, bytes, intent, phase: "original");
             var d = access.Decide(r, Id(SettingsPermissionPlan.Project));
             if (!d.Allowed) return (403, new { });
             policy.Apply(r, bytes, actors[0]);
@@ -327,7 +327,7 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
             path == "/api/v1/projects/" + Id(SettingsPermissionPlan.Project) + "/memberships/" + Id("member-0") && method == "PATCH"))
         {
             using var document = JsonDocument.Parse(bytes); var body = document.RootElement;
-            var r = ingress.Capture(bearer, method, path, bytes, template ? SettingsPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), "activation");
+            var r = ingress.Capture(bearer, method, path, bytes, intent: template ? SettingsPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), phase: "activation");
             var d = access.Decide(r, Id(SettingsPermissionPlan.Project));
             if (!d.Allowed) return (403, new { });
             if (template)
@@ -340,7 +340,7 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
             SettingsPermissionContract.Require(body.GetProperty("roles")[0].GetProperty("role").GetString() == plan.Slug);
             if (Fault != "assignment-echo")
             {
-                storage.Create("assignment", r.Id, r.BodyHash);
+                storage.Create(name: "assignment", request: r.Id, requestInput: r.BodyHash);
                 Assign(r.Id);
             }
             return (200, new
@@ -354,7 +354,7 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
             var state = path.StartsWith("/api/v1/projects/slug/", StringComparison.Ordinal) ? storage.States.SingleOrDefault(s => s.Slug == path.Split('/').Last()) :
                 storage.States.SingleOrDefault(s => s.Id == path.Split('/').Last());
             if (state is null) return (404, new { });
-            var r = ingress.Capture(bearer, method, path, bytes, "", "observer"); var d = access.Decide(r, state.Id);
+            var r = ingress.Capture(bearer, method, path, bytes, intent: "", phase: "observer"); var d = access.Decide(r, state.Id);
             if (!d.Allowed) return (403, new { });
             if (Fault == "readback-echo" && state.Revision > 1) state = state with { Description = "echoed-wrong-state" };
             return (200, path.StartsWith("/api/v1/projects/slug/", StringComparison.Ordinal) ? Wire(state) : new { project = Wire(state) });
@@ -363,9 +363,9 @@ internal sealed class InfisicalSettingsPermissionFixture : IAsyncDisposable
         {
             if (!acceptingPatches && !admitted) return (403, new { });
             string project = path.Split('/')[4];
-            var r = ingress.Capture(bearer, method, path, bytes, SettingsPermissionContract.RawHash(bytes), "patch");
+            var r = ingress.Capture(bearer, method, path, bytes, intent: SettingsPermissionContract.RawHash(bytes), phase: "patch");
             var d = access.Decide(r, project); var result = storage.Apply(r, d, ingress, access, bytes);
-            return (d.Allowed ? 200 : 403, d.Allowed ? new { project = Wire(result, false) } : new object());
+            return (d.Allowed ? 200 : 403, d.Allowed ? new { project = Wire(result, details: false) } : new object());
         }
         return (404, new { });
     }

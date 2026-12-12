@@ -78,7 +78,11 @@ internal static class ValidationPoliciesEffects
         internal InfisicalValidationInput Build(string ownedName, StaticOwnedFixture f, bool create) =>
             new(create ? ownedName : Name, Description, IsActive, KeyConstraints?.Build(), ValueConstraints?.Build(),
                 PasswordConstraints?.Build(), Providers, SupplyEnvironment ? f.Input.Environment : null,
-                SupplySecretPath ? f.Folder : null, ClearDescription, ClearEnvironment, ClearKeyConstraints, ClearValueConstraints);
+                SupplySecretPath ? f.Folder : null,
+                (ClearDescription ? InfisicalValidationClearFields.Description : InfisicalValidationClearFields.None) |
+                (ClearEnvironment ? InfisicalValidationClearFields.Environment : InfisicalValidationClearFields.None) |
+                (ClearKeyConstraints ? InfisicalValidationClearFields.KeyConstraints : InfisicalValidationClearFields.None) |
+                (ClearValueConstraints ? InfisicalValidationClearFields.ValueConstraints : InfisicalValidationClearFields.None));
         public override string ToString() => "[RuleInput]";
     }
     internal sealed record Trial(string Key, string BaselineValue, string Value, bool Update, SecretErrorCategory? ExpectedStatus)

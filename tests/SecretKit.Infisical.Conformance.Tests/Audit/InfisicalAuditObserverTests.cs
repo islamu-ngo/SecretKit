@@ -14,7 +14,7 @@ public sealed class InfisicalAuditObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
+        new(new("https://observer.invalid/owned/"), Token: "service-token", Identity: "independent-service", 30);
 
     [Test]
     public async Task AuditCleanupCapabilityFormatsWithoutScopeCoordinates()
@@ -101,7 +101,7 @@ public sealed class InfisicalAuditObserverTests
                     break;
                 case "trigger":
                     await Assert.That(body["runtimeToken"]!.GetValue<string>()).IsEqualTo("runtime");
-                    facts = Trigger("selected-correlation", projectId);
+                    facts = Trigger(correlation: "selected-correlation", projectId);
                     break;
                 case "observe":
                     await Assert.That(body["observerToken"]!.GetValue<string>()).IsEqualTo("observer");
@@ -140,7 +140,7 @@ public sealed class InfisicalAuditObserverTests
         var admin = new Source("administrative");
         var runtime = new Source("runtime");
         var measured = new Source("observer");
-        OwnedAuditScope scope = await observer.ProvisionAsync("owned", project, setup, admin, measured, CancellationToken.None);
+        OwnedAuditScope scope = await observer.ProvisionAsync("owned", project, setup, administrative: admin, observer: measured, CancellationToken.None);
         TriggeredAuditEvent triggered = await observer.TriggerAsync(scope, AuditEventClass.Management,
             "selected-correlation", runtime, CancellationToken.None);
         AuditEventFacts result = await observer.ObserveAsync(scope, triggered, measured, CancellationToken.None);
@@ -177,8 +177,8 @@ public sealed class InfisicalAuditObserverTests
                     remainingOrganizations = mode == "cleanup-remains" ? 1 : 0,
                     remainingProjects = 0
                 } :
-                Trigger(mode == "correlation" ? "other" : "selected-correlation",
-                    mode == "project" ? "other" : "owned-project"), Json)!;
+                Trigger(correlation: mode == "correlation" ? "other" : "selected-correlation",
+                    projectId: mode == "project" ? "other" : "owned-project"), Json)!;
             if (mode == "cleanup-missing") facts.AsObject().Remove("remainingProjects");
             if (mode == "cleanup-missing-project") facts.AsObject().Remove("projectId");
             return Reply(body, facts);
@@ -188,8 +188,8 @@ public sealed class InfisicalAuditObserverTests
         await Assert.That(async () =>
         {
             if (mode.StartsWith("cleanup", StringComparison.Ordinal))
-                await observer.RemoveOwnedAsync(new("owned-org", "owned-project", "owned"), source, CancellationToken.None);
-            else await observer.TriggerAsync(new("owned-org", "owned-project", "owned"), AuditEventClass.Management,
+                await observer.RemoveOwnedAsync(new(OrganizationId: "owned-org", ProjectId: "owned-project", OwnedName: "owned"), source, CancellationToken.None);
+            else await observer.TriggerAsync(new(OrganizationId: "owned-org", ProjectId: "owned-project", OwnedName: "owned"), AuditEventClass.Management,
                 "selected-correlation", source, CancellationToken.None);
         }).Throws<NativeCaseFailureException>();
         await Assert.That(() => source.Issued.Single().Reveal()).Throws<ObjectDisposedException>();
@@ -214,7 +214,7 @@ public sealed class InfisicalAuditObserverTests
         });
         var setup = new Source("setup");
         var observer = new InfisicalAuditObserver(new(Settings, handler));
-        await Assert.That(async () => await observer.RemoveOwnedAsync(new("owned-org", null, "owned"), setup, CancellationToken.None))
+        await Assert.That(async () => await observer.RemoveOwnedAsync(new(OrganizationId: "owned-org", null, OwnedName: "owned"), setup, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         await Assert.That(setup.Issued).IsEmpty();
         await Assert.That(routes.Single()).IsEqualTo("cleanup-capability");

@@ -41,9 +41,9 @@ public sealed class InfisicalProjectTypeEffectTests
     {
         await using var provider = new InfisicalProjectTypeFixture(fault);
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
-        var result = await Run(provider, env, fault is "roles-omitted" or "roles-wrong-project" ?
+        var result = await Run(provider, env, variant: fault is "roles-omitted" or "roles-wrong-project" ?
             "includeRoles.true" : "type.CertificateManager",
-            "independent-effect");
+            boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse().Because(fault);
         await Assert.That(provider.Source.Closes).IsEqualTo(1).Because(result.ReasonCode);
         await Assert.That(provider.Source.Registrations).IsEqualTo(0);
@@ -57,7 +57,7 @@ public sealed class InfisicalProjectTypeEffectTests
     {
         await using var provider = new InfisicalProjectTypeFixture();
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
-        var result = await Run(provider, env, "type.CertificateManager", "lost-response-no-replay");
+        var result = await Run(provider, env, variant: "type.CertificateManager", boundary: "lost-response-no-replay");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(provider.Source.Opens).IsEqualTo(0);
     }

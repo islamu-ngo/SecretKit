@@ -17,7 +17,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     public async Task StatusSucceededDeleteVaultIndependentResourceProofRequiresActualPhaseAndReadTask(string phaseName)
     {
         var phase = Enum.Parse<R.StatusSucceededDeleteVaultIndependentReadPhase>(phaseName);
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "independent-effect");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "independent-effect");
         ConfigureSucceededIndependentResource(f, phase);
         var binding = SucceededIndependentResourceBinding(f, phase);
         var window = f.Collector.ArmStatusSucceededDeleteVaultIndependent(binding, SucceededIndependentResourceBaseline(), phase);
@@ -39,7 +39,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Test]
     public async Task StatusSucceededDeleteVaultIndependentRawResourceWindowCannotMintProfileProof()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "independent-effect");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "independent-effect");
         ConfigureSucceededIndependentResource(f, R.StatusSucceededDeleteVaultIndependentReadPhase.BaselineActive);
         var window = f.Collector.Arm(f.Binding);
         var task = f.Collector.CollectAsync(window, f.Binding).AsTask();
@@ -54,7 +54,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("contradictory")]
     public async Task StatusSucceededDeleteVaultIndependentResourceAbsenceRequiresNativeErrorAgreement(string fault)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "independent-effect");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "independent-effect");
         ConfigureSucceededIndependentResource(f, R.StatusSucceededDeleteVaultIndependentReadPhase.SelectedActive);
         f.Body = fault switch
         {
@@ -80,7 +80,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("network")]
     public async Task StatusSucceededDeleteVaultIndependentResourceBaselineCannotProjectMissingOrForeignFields(string field)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "independent-effect");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "independent-effect");
         ConfigureSucceededIndependentResource(f, R.StatusSucceededDeleteVaultIndependentReadPhase.BaselineActive);
         var body = JsonNode.Parse(f.Body)!;
         switch (field)
@@ -108,7 +108,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("protection")]
     public async Task StatusSucceededDeleteVaultIndependentResourceDeletedCounterpartRequiresOriginalOwnership(string field)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "independent-effect");
+        using var f = new Fixture(operation: "DeleteVault", variant: "status.Succeeded", boundary: "independent-effect");
         ConfigureSucceededIndependentResource(f, R.StatusSucceededDeleteVaultIndependentReadPhase.SelectedDeleted);
         var body = JsonNode.Parse(f.Body)!;
         switch (field)
@@ -129,12 +129,12 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     }
 
     private static VaultAdministrationEffects.Configuration SucceededIndependentResourceBaseline() =>
-        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, true, false, 7, true, []);
+        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, Rbac: true, PurgeProtection: false, 7, PublicNetworkAccess: true, []);
 
     private static ManagementOperationNativeCapture.Binding SucceededIndependentResourceBinding(Fixture f,
         R.StatusSucceededDeleteVaultIndependentReadPhase phase) => phase is R.StatusSucceededDeleteVaultIndependentReadPhase.BaselineDeleted or
             R.StatusSucceededDeleteVaultIndependentReadPhase.SelectedDeleted
-        ? f.Binding with { Resource = new DeletedVaultScope(((VaultScope)f.Binding.Resource).ResourceGroup.Subscription, "eastus", "resource-vault") }
+        ? f.Binding with { Resource = new DeletedVaultScope(((VaultScope)f.Binding.Resource).ResourceGroup.Subscription, location: "eastus", vaultName: "resource-vault") }
         : f.Binding;
 
     private static void ConfigureSucceededIndependentResource(Fixture f, R.StatusSucceededDeleteVaultIndependentReadPhase phase)

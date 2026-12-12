@@ -50,7 +50,7 @@ public sealed class InfisicalIntegrationPermissionHistoryTests
     public async Task CompleteHistoriesSurviveWindowChangesAndOwnedResourceRetirement()
     {
         await using var provider = new InfisicalIntegrationPermissionFixture();
-        var result = await InfisicalIntegrationPermissionEffectTests.RunAsync(provider, IntegrationPermissionContract.Operations[0], "permission.Integrations.read", "independent-effect");
+        var result = await InfisicalIntegrationPermissionEffectTests.RunAsync(provider, operation: IntegrationPermissionContract.Operations[0], variant: "permission.Integrations.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         var packet = provider.ClosedPacket!;
         await Assert.That(packet.Values<IntegrationPermissionRequest>(IntegrationPermissionJournal.Ingress, "request").Length).IsEqualTo(11);

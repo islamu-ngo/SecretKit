@@ -31,7 +31,7 @@ public sealed class InfisicalGroupPermissionEffectTests
     public async Task CounterexamplesCannotCertifyGroupsOrCleanup(string operation, string fault)
     {
         await using var provider = new InfisicalGroupPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.Groups.read", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.Groups.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse(); await Assert.That(provider.Closes).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change") await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         else await Clean(provider);
@@ -40,8 +40,8 @@ public sealed class InfisicalGroupPermissionEffectTests
     public async Task DeniedOrganizationGroupCreatesCannotReuseAnIngressRequest()
     {
         await using var provider = new InfisicalGroupPermissionFixture("reuse-create-ingress");
-        var result = await RunAsync(provider, "i.management.RoleChangeOperations.UpdateOrganizationRole",
-            GroupPermissionContract.Variant(GroupPermissionAction.Create), "independent-effect");
+        var result = await RunAsync(provider, operation: "i.management.RoleChangeOperations.UpdateOrganizationRole",
+            variant: GroupPermissionContract.Variant(GroupPermissionAction.Create), boundary: "independent-effect");
 
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(provider.Originals).IsEqualTo(0);
@@ -59,8 +59,8 @@ public sealed class InfisicalGroupPermissionEffectTests
     {
         await using var provider = new InfisicalGroupPermissionFixture(fault);
         string operation = fault == "terminal-policy-commit" ? "CreateOrganizationRole" : "UpdateOrganizationRole";
-        var result = await RunAsync(provider, "i.management.RoleChangeOperations." + operation,
-            GroupPermissionContract.Variant(GroupPermissionAction.Read), "independent-effect");
+        var result = await RunAsync(provider, operation: "i.management.RoleChangeOperations." + operation,
+            variant: GroupPermissionContract.Variant(GroupPermissionAction.Read), boundary: "independent-effect");
 
         bool clean = fault.Length == 0;
         await Assert.That(result.ReasonCode).IsEqualTo(clean ? "observed" : "cleanup-incomplete");
@@ -80,7 +80,7 @@ public sealed class InfisicalGroupPermissionEffectTests
     public async Task ActorActivationRequiresRealPersistedAssignment(string operation, string fault)
     {
         await using var provider = new InfisicalGroupPermissionFixture(fault);
-        await Assert.That((await RunAsync(provider, operation, "permission.Groups.read", "independent-effect")).Passed).IsFalse();
+        await Assert.That((await RunAsync(provider, operation, variant: "permission.Groups.read", boundary: "independent-effect")).Passed).IsFalse();
         await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, int Outcome)> Lost() =>
@@ -96,13 +96,13 @@ public sealed class InfisicalGroupPermissionEffectTests
         try
         {
             var trial = await GroupPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await GroupPermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await GroupPermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             var original = await GroupPermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
             await trial.SettleAsync(original, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome);
             await Assert.That(ReferenceEquals(original, trial.Original)).IsTrue();
             await Assert.That(original.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await GroupPermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+            if (outcome == 0) await GroupPermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1); await Clean(provider);

@@ -21,7 +21,7 @@ public sealed class InfisicalRolePermissionEffectTests
     public async Task ConfiguredActionEffectsRetainGenericFactoryLabel(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalRolePermissionFixture();
-        var result = await RunAsync(provider, operation, RolePermissionContract.Variant((RolePermissionAction)action), boundary, true);
+        var result = await RunAsync(provider, operation, variant: RolePermissionContract.Variant((RolePermissionAction)action), boundary, generic: true);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode); await Assert.That(result.Variant).IsEqualTo("factory." + operation); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, bool Generic)> Faults() =>
@@ -39,7 +39,7 @@ public sealed class InfisicalRolePermissionEffectTests
     public async Task ForgedOrIncompleteEvidenceCannotCertifyEffectsOrCleanup(string operation, string fault, bool generic)
     {
         await using var provider = new InfisicalRolePermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.Role.read", "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: "permission.Role.read", boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Assert.That(provider.Closes).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change") await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete"); else await Clean(provider);
     }
@@ -53,8 +53,8 @@ public sealed class InfisicalRolePermissionEffectTests
     public async Task DeniedOrganizationRoleCreatesCannotReuseAnIngressRequest()
     {
         await using var provider = new InfisicalRolePermissionFixture("reuse-create-ingress");
-        var result = await RunAsync(provider, "i.management.RoleChangeOperations.UpdateOrganizationRole",
-            RolePermissionContract.Variant(RolePermissionAction.Create), "independent-effect", false);
+        var result = await RunAsync(provider, operation: "i.management.RoleChangeOperations.UpdateOrganizationRole",
+            variant: RolePermissionContract.Variant(RolePermissionAction.Create), boundary: "independent-effect", generic: false);
 
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(provider.Originals).IsEqualTo(0);
@@ -72,8 +72,8 @@ public sealed class InfisicalRolePermissionEffectTests
     {
         await using var provider = new InfisicalRolePermissionFixture(fault);
         string operation = fault == "terminal-policy-commit" ? "CreateOrganizationRole" : "UpdateOrganizationRole";
-        var result = await RunAsync(provider, "i.management.RoleChangeOperations." + operation,
-            RolePermissionContract.Variant(RolePermissionAction.Read), "independent-effect");
+        var result = await RunAsync(provider, operation: "i.management.RoleChangeOperations." + operation,
+            variant: RolePermissionContract.Variant(RolePermissionAction.Read), boundary: "independent-effect");
 
         bool clean = fault.Length == 0;
         await Assert.That(result.Passed).IsEqualTo(clean);
@@ -90,7 +90,7 @@ public sealed class InfisicalRolePermissionEffectTests
     public async Task FullPersistedRoleCannotBeReplacedByMetadataEcho(string operation, int action, string fault, bool generic)
     {
         await using var provider = new InfisicalRolePermissionFixture(fault);
-        var result = await RunAsync(provider, operation, RolePermissionContract.Variant((RolePermissionAction)action), "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: RolePermissionContract.Variant((RolePermissionAction)action), boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, int Outcome)> Lost() =>
@@ -106,12 +106,12 @@ public sealed class InfisicalRolePermissionEffectTests
         try
         {
             var trial = await RolePermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await RolePermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await RolePermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             var receipt = await RolePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome); await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();
             await Assert.That(receipt.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await RolePermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+            if (outcome == 0) await RolePermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1); await Clean(provider);
@@ -121,7 +121,14 @@ public sealed class InfisicalRolePermissionEffectTests
         using var env = provider.Environment(operation, InfisicalRolePermissionGateTests.Action(variant));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var selected = InfisicalRolePermissionGateTests.Definition(operation, variant, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalRolePermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalRolePermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalRolePermissionGateTests.Execute].Member) : selected;
         var registry = new NativeCaseRegistry(); registry.Add(new(definition, async (probe, token) =>
         {

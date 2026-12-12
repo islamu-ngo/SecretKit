@@ -104,8 +104,12 @@ internal static class ValidationPermissionEffects
         if (trial.Outcome != ValidationPermissionOutcome.Applied) return;
         var p = trial.Plan; var v = trial.Issued;
         if (ValidationPermissionContract.Template(root.Operation))
-            trial.Activated(await SendAsync(env, root, ProjectOperations.CreateProject(root.Organization, p.CopySlug, p.CopySlug,
-                template: p.Slug, createDefaultEnvironments: false), token, true));
+            trial.Activated(await SendAsync(env, root, ProjectOperations.CreateProject(root.Organization,
+                new ProjectCreation(name: p.CopySlug, slug: p.CopySlug)
+                {
+                    Template = p.Slug,
+                    CreateDefaultEnvironments = false
+                }), token, true));
         else if (root.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal))
             trial.Activated(await SendAsync(env, root, ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization,
                 v.Id(ValidationPermissionPlan.Project), v.Id(p.ActorMembership(0)), [new(p.Slug)]), token, true));

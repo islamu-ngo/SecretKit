@@ -20,8 +20,8 @@ public sealed class AzureNotificationAdministrationCollectorTests
     private const string Resource = Collection + "/notify-subscription";
     private const string Protected = "notification-protected-sentinel";
     private const string Endpoint = "https://observer.invalid/callback?secret=" + Protected;
-    private static readonly DateTimeOffset Now = new(2026, 10, 15, 0, 0, 0, TimeSpan.Zero);
-    private static readonly C.Limits Limits = new(3, 10, 65536, 16384, 4096, TimeSpan.FromSeconds(20));
+    private static readonly DateTimeOffset Now = new(year: 2026, month: 10, day: 15, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
+    private static readonly C.Limits Limits = new(MaximumPages: 3, MaximumItems: 10, MaximumResponseBytes: 65536, MaximumRowBytes: 16384, MaximumNodes: 4096, TimeSpan.FromSeconds(20));
 
     private static VaultScope Vault() => new(new(new(Guid.Parse("11111111-1111-1111-1111-111111111111")), "notify-group"), "notify-vault");
 
@@ -36,7 +36,7 @@ public sealed class AzureNotificationAdministrationCollectorTests
             query == C.QueryKind.DeleteNotification ? "input.scope" :
             query == C.QueryKind.ListNotifications ? "collection.bounded" : "selector.exact";
         ManagementScope scope = read == C.ReadKind.Inventory ? Vault() : new NotificationScope(Vault(), "notify-subscription");
-        return new(new(Guid.NewGuid(), "original-owned-case-scope", member, variant, "selected-contract"),
+        return new(new(Guid.NewGuid(), Scope: "original-owned-case-scope", Operation: member, variant, Case: "selected-contract"),
             Guid.NewGuid(), query, read, scope);
     }
 
@@ -429,10 +429,10 @@ public sealed class AzureNotificationAdministrationCollectorTests
         {
             "relative" => Collection + "?api-version=2025-02-15&$skipToken=next",
             "fragment" => basis + "&$skipToken=next#x",
-            "revision" => basis.Replace("2025-02-15", "2020-01-01", StringComparison.Ordinal) + "&$skipToken=next",
+            "revision" => basis.Replace(oldValue: "2025-02-15", newValue: "2020-01-01", StringComparison.Ordinal) + "&$skipToken=next",
             "duplicate-query" => basis + "&api-version=2025-02-15&$skipToken=next",
             "same-page" => basis,
-            "other-scope" => basis.Replace("notify-vault", "another-vault", StringComparison.Ordinal) + "&$skipToken=next",
+            "other-scope" => basis.Replace(oldValue: "notify-vault", newValue: "another-vault", StringComparison.Ordinal) + "&$skipToken=next",
             _ => next
         };
         using var result = await f.Collect(Binding(C.QueryKind.ListNotifications, C.ReadKind.Inventory));
@@ -486,7 +486,7 @@ public sealed class AzureNotificationAdministrationCollectorTests
             if (tamper == "path") request.Uri.Reset(new Uri("https://evil.invalid/"));
             if (tamper == "query") request.Uri.Reset(new Uri(Origin + Resource + "?api-version=2020-01-01"));
             if (tamper == "body") request.Content = RequestContent.Create(new byte[] { 1 });
-            if (tamper == "host") request.Headers.SetValue("Host", "evil.invalid");
+            if (tamper == "host") request.Headers.SetValue(name: "Host", value: "evil.invalid");
         };
         using var result = await f.Collect(Binding());
         await Assert.That(result.ResponseComplete).IsFalse();
@@ -638,7 +638,7 @@ public sealed class AzureNotificationAdministrationCollectorTests
             protectedRole ? C.Access.Metadata : C.Access.ProtectedConfiguration);
         var material = new C.Authority("protected", f.ProtectedCredential, f.Backend,
             protectedRole ? C.Access.Metadata : C.Access.ProtectedConfiguration);
-        await Assert.That(() => new C(metadata, material, Limits, f.Time)).Throws<ArgumentException>();
+        await Assert.That(() => new C(metadata, protectedConfiguration: material, Limits, f.Time)).Throws<ArgumentException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
 
@@ -850,8 +850,8 @@ public sealed class AzureNotificationAdministrationCollectorTests
         internal readonly C Source;
         internal Fixture(C.Limits? limits = null, bool protectedAuthority = true)
         {
-            Source = new(new("metadata-label", MetadataCredential, Backend, C.Access.Metadata),
-                protectedAuthority ? new("protected-label", ProtectedCredential, Backend, C.Access.ProtectedConfiguration) : null,
+            Source = new(metadata: new("metadata-label", MetadataCredential, Backend, C.Access.Metadata),
+                protectedConfiguration: protectedAuthority ? new("protected-label", ProtectedCredential, Backend, C.Access.ProtectedConfiguration) : null,
                 limits ?? Limits, Time, new TestPayloadPool());
         }
         internal ValueTask<C.Measurement> Collect(C.Binding b) => Source.CollectAsync(Source.Arm(b), b);
@@ -912,8 +912,8 @@ public sealed class AzureNotificationAdministrationCollectorTests
         {
             client = new(new Handler(async (request, token) =>
             {
-                Requests.Add(new(request.Method.Method, request.RequestUri!.AbsoluteUri,
-                    request.Headers.Authorization?.ToString(), request.Content is null ? null : await request.Content.ReadAsStringAsync(token)));
+                Requests.Add(new(request.Method.Method, Uri: request.RequestUri!.AbsoluteUri,
+                    Authorization: request.Headers.Authorization?.ToString(), Body: request.Content is null ? null : await request.Content.ReadAsStringAsync(token)));
                 using var registration = token.Register(() => CancellationObserved.TrySetResult());
                 SendEntered.TrySetResult();
                 if (Barrier == "send") await Release.Task.ConfigureAwait(false);
@@ -925,12 +925,12 @@ public sealed class AzureNotificationAdministrationCollectorTests
                     Content = new StreamContent(new BodyStream(Encoding.UTF8.GetBytes(body), this, Barrier == "body", token))
                 };
                 response.Content.Headers.ContentType = new(Fault == "content-type" ? "text/plain" : "application/json");
-                response.Headers.TryAddWithoutValidation("x-ms-request-id", "native-notification-" + Requests.Count);
-                if (Fault == "redirect") response.Headers.TryAddWithoutValidation("Location", "https://evil.invalid/");
-                if (Fault == "encoding") response.Content.Headers.TryAddWithoutValidation("Content-Encoding", "gzip");
-                if (Fault == "range") response.Content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-1/10");
-                if (Fault == "length") response.Content.Headers.TryAddWithoutValidation("Content-Length", "999");
-                if (Fault == "header-bound") response.Headers.TryAddWithoutValidation("x-large", new string('x', 4097));
+                response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: "native-notification-" + Requests.Count);
+                if (Fault == "redirect") response.Headers.TryAddWithoutValidation(name: "Location", value: "https://evil.invalid/");
+                if (Fault == "encoding") response.Content.Headers.TryAddWithoutValidation(name: "Content-Encoding", value: "gzip");
+                if (Fault == "range") response.Content.Headers.TryAddWithoutValidation(name: "Content-Range", value: "bytes 0-1/10");
+                if (Fault == "length") response.Content.Headers.TryAddWithoutValidation(name: "Content-Length", value: "999");
+                if (Fault == "header-bound") response.Headers.TryAddWithoutValidation(name: "x-large", value: new string('x', 4097));
                 return response;
             }));
             transport = new(client);
@@ -989,9 +989,9 @@ public sealed class AzureNotificationAdministrationCollectorTests
             if (Fault == "root-status") row["status"] = "Failed";
             if (Fault == "root-provisioning") row["provisioningState"] = "Failed";
             if (Fault is "root-status" or "root-provisioning") text = row.ToJsonString();
-            if (Fault == "case-only") text = text.Replace("\"provisioningState\":", "\"ProvisioningState\":", StringComparison.Ordinal);
-            if (Fault == "duplicate-field") text = text.Replace("\"provisioningState\":", "\"provisioningState\":\"Failed\",\"provisioningState\":", StringComparison.Ordinal);
-            if (Fault == "case-conflict") text = text.Replace("\"provisioningState\":", "\"ProvisioningState\":\"Failed\",\"provisioningState\":", StringComparison.Ordinal);
+            if (Fault == "case-only") text = text.Replace(oldValue: "\"provisioningState\":", newValue: "\"ProvisioningState\":", StringComparison.Ordinal);
+            if (Fault == "duplicate-field") text = text.Replace(oldValue: "\"provisioningState\":", newValue: "\"provisioningState\":\"Failed\",\"provisioningState\":", StringComparison.Ordinal);
+            if (Fault == "case-conflict") text = text.Replace(oldValue: "\"provisioningState\":", newValue: "\"ProvisioningState\":\"Failed\",\"provisioningState\":", StringComparison.Ordinal);
             return text;
         }
         public override Request CreateRequest() => LastRequest = transport.CreateRequest();
@@ -1010,7 +1010,7 @@ public sealed class AzureNotificationAdministrationCollectorTests
     // the exact cancellation and borrowed-buffer lifetime barrier.
     private sealed class BodyStream(byte[] bytes, Backend backend, bool block, CancellationToken actualToken) : Stream
     {
-        private readonly MemoryStream source = new(bytes, false);
+        private readonly MemoryStream source = new(bytes, writable: false);
         public override bool CanRead => true;
         public override bool CanWrite => false;
         public override bool CanSeek => false;
@@ -1022,7 +1022,7 @@ public sealed class AzureNotificationAdministrationCollectorTests
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer, out var segment) && segment.Array is { } storage)

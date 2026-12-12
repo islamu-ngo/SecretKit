@@ -13,7 +13,7 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
         from shape in c.Variant.EndsWith(".value", StringComparison.Ordinal) ? new[] { 0, 1 } : new[] { 0 }
         select (c.Operation, c.Variant, c.Boundary, shape);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalProjectFamilies.Bindings[operation].Member);
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalProjectFamilies.Bindings[operation].Member);
 
     [Test]
     public async Task RetainedPrincipalInventoryIsExactAndOtherGatesStayClosed()
@@ -26,14 +26,14 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
             await Assert.That(TemplatePrincipalContract.Owns(Definition(c.Operation, c.Variant, c.Boundary))).IsTrue();
         foreach (var variant in new[] { "configuration.omitted", "permissions.metadata.elemMatch",
             "permission.Identity.create-token", "type.CertificateManager", "response.conditions-unprojected", "roles.empty" })
-            await Assert.That(TemplatePrincipalContract.Owns(Definition(TemplatePrincipalContract.Create,
-                variant, "independent-effect"))).IsFalse();
-        await Assert.That(ProjectTemplatesEffects.UnavailableReason(Definition(TemplatePrincipalContract.Create,
-            "configuration.omitted", "independent-effect"))).IsEqualTo("default-template-permission-policy-unestablished");
+            await Assert.That(TemplatePrincipalContract.Owns(Definition(operation: TemplatePrincipalContract.Create,
+                variant, boundary: "independent-effect"))).IsFalse();
+        await Assert.That(ProjectTemplatesEffects.UnavailableReason(Definition(operation: TemplatePrincipalContract.Create,
+            variant: "configuration.omitted", boundary: "independent-effect"))).IsEqualTo("default-template-permission-policy-unestablished");
         foreach (string field in TemplatePrincipalContract.Fields)
         {
-            await Assert.That(ProjectTemplatesEffects.UnavailableReason(Definition(TemplatePrincipalContract.Create,
-                "ProjectTemplateConfiguration." + field + ".value", "independent-effect")))
+            await Assert.That(ProjectTemplatesEffects.UnavailableReason(Definition(operation: TemplatePrincipalContract.Create,
+                variant: "ProjectTemplateConfiguration." + field + ".value", boundary: "independent-effect")))
                 .IsEqualTo("template-principal-credential-observer-unavailable");
         }
     }
@@ -55,8 +55,8 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
     public async Task LostOriginalUsesCommitJournalAndRetainsPossiblyDispatched(string fault, int outcome)
     {
         await using var fixture = new InfisicalTemplatePrincipalFixture(fault);
-        var result = await DirectAsync(fixture, TemplatePrincipalContract.Update,
-            "ProjectTemplateConfiguration.users.value", "lost-response-no-replay");
+        var result = await DirectAsync(fixture, operation: TemplatePrincipalContract.Update,
+            variant: "ProjectTemplateConfiguration.users.value", boundary: "lost-response-no-replay");
         await Assert.That((int)result.Outcome).IsEqualTo(outcome);
         await Assert.That(result.Original?.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(result.Original?.Cancelled).IsTrue();
@@ -77,15 +77,15 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
             var trial = await TemplatePrincipalTrial.OpenAsync(fixture.Source.CreateClient(), root, capability,
                 20, t => retained = t, timeout.Token);
             var i = trial.Issued;
-            await Send(() => ScopedAccessOperations.CreateGroup(root.Organization, i.GroupSlug, i.GroupSlug, "member"));
-            await Send(() => ScopedAccessOperations.AddGroupUser(root.Organization, i.GroupId, i.Users[1].Username));
-            await Send(() => ProjectTemplateOperations.CreateProjectTemplate(root.Organization,
-                operation == TemplatePrincipalContract.Create ? i.SeedName : i.TemplateName, configuration: Config(true)));
+            await Send(() => ScopedAccessOperations.CreateGroup(organizationId: root.Organization, name: i.GroupSlug, slug: i.GroupSlug, role: "member"));
+            await Send(() => ScopedAccessOperations.AddGroupUser(organizationId: root.Organization, i.GroupId, i.Users[1].Username));
+            await Send(() => ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization,
+                name: operation == TemplatePrincipalContract.Create ? i.SeedName : i.TemplateName, configuration: Config(true)));
             await Copy(false);
             await Witness(false);
             using var request = operation == TemplatePrincipalContract.Create ?
-                ProjectTemplateOperations.CreateProjectTemplate(root.Organization, i.TemplateName, configuration: Config(false)) :
-                ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, i.TemplateId, configuration: Config(false));
+                ProjectTemplateOperations.CreateProjectTemplate(organizationId: root.Organization, name: i.TemplateName, configuration: Config(false)) :
+                ProjectTemplateOperations.UpdateProjectTemplate(organizationId: root.Organization, i.TemplateId, configuration: Config(false));
             await trial.ArmAsync(request.Target.SecondaryId!, timeout.Token);
             var client = env.CreateManagementClient();
             var receipt = client.CreateReceipt(request);
@@ -138,13 +138,13 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                     return ProjectTemplateCollection<T>.FromValues(shape == TemplatePrincipalShape.Empty ? [] : [value]);
                 }
                 string[] roles = baseline ? [i.ReaderRole] : [i.ReaderRole, i.MarkerRole];
-                return new([new(i.ReaderRole, i.ReaderRole,
+                return new([new(name: i.ReaderRole, slug: i.ReaderRole,
                     [new(ProjectRoleSubject.Secrets, ProjectRoleAction.Read,
                         conditions: [new(RoleConditionField.Environment, ProjectTemplateStringClause.Literal(environment)),
                             new(RoleConditionField.SecretPath, ProjectTemplateStringClause.Literal("/"))])]),
-                    new(i.MarkerRole, i.MarkerRole, [])],
+                    new(name: i.MarkerRole, slug: i.MarkerRole, [])],
                     ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues(
-                        [new("Baseline", "baseline", 1), new("Witness", "witness", 2), new("Outside", "outside", 3)]),
+                        [new(name: "Baseline", slug: "baseline", 1), new(name: "Witness", slug: "witness", 2), new(name: "Outside", slug: "outside", 3)]),
                     Select("users", new ProjectTemplateUser(i.Users[0].Username, roles)),
                     Select("groups", new ProjectTemplateGroup(i.GroupSlug, roles)),
                     projectManagedIdentities: Select("projectManagedIdentities", new ProjectTemplateManagedIdentity(i.ManagedName, roles)));
@@ -153,7 +153,7 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
             {
                 using var request = factory();
                 var client = env.CreateManagementClient();
-                var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization, request.Target.ProjectId);
+                var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, organizationId: root.Organization, request.Target.ProjectId);
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
@@ -167,8 +167,12 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                 string project = after ? i.AfterProject : i.BeforeProject, slug = after ? i.AfterSlug : i.BeforeSlug;
                 string templateName = operation == TemplatePrincipalContract.Create &&
                     (!after || trial.Outcome == TemplatePrincipalOutcome.NonApplied) ? i.SeedName : i.TemplateName;
-                var projectResult = await Send(() => ProjectOperations.CreateProject(root.Organization, slug, slug,
-                    createDefaultEnvironments: false, template: templateName));
+                var projectResult = await Send(() => ProjectOperations.CreateProject(organizationId: root.Organization,
+                    new ProjectCreation(name: slug, slug)
+                    {
+                        CreateDefaultEnvironments = false,
+                        Template = templateName
+                    }));
                 await Assert.That(projectResult.Id).IsEqualTo(project);
                 bool expectedManaged = !after || trial.Outcome == TemplatePrincipalOutcome.NonApplied ||
                     variant != "projectManagedIdentities.null" &&
@@ -177,16 +181,16 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                 if (expectedManaged)
                 {
                     string identity = after ? i.AfterManaged : i.BeforeManaged;
-                    await Send(() => IdentityAuthenticationOperations.AttachTokenAuth(root.Organization, identity,
+                    await Send(() => IdentityAuthenticationOperations.AttachTokenAuth(organizationId: root.Organization, identityId: identity,
                         new(accessTokenTTL: 600, accessTokenMaxTTL: 600)));
-                    using var credential = await Send(() => IdentityAuthenticationOperations.CreateToken(root.Organization, identity, "witness"));
-                    trial.AddCredential(identity, project, credential.Metadata.Id, credential.AccessToken);
+                    using var credential = await Send(() => IdentityAuthenticationOperations.CreateToken(organizationId: root.Organization, identityId: identity, name: "witness"));
+                    trial.AddCredential(principal: identity, project, credential: credential.Metadata.Id, credential.AccessToken);
                 }
                 await using var setup = env.CreateClient(NativeIdentityRole.Setup);
                 using var value = TemplatePrincipalContract.Material(i.Value);
                 foreach (string environment in new[] { "baseline", "witness", "outside" })
                 {
-                    var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(project, environment, "/", i.Key));
+                    var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(projectId: project, environment, folder: "/", i.Key));
                     var receipt = setup.CreateReceipt(reference);
                     var result = await new InfisicalSecretClient(setup).CreateAsync(reference, value, receipt, timeout.Token);
                     await Assert.That(result.IsSuccess).IsTrue().Because(result.Error?.Category.ToString() ?? "Success");
@@ -209,18 +213,18 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                         variant.EndsWith(".omitted", StringComparison.Ordinal) && operation == TemplatePrincipalContract.Update ||
                         variant.EndsWith(".value", StringComparison.Ordinal) && shape == TemplatePrincipalShape.Values;
                     await User(credential, environment, expected);
-                    await User(i.Users[2], environment, false);
-                    await Host(NativeIdentityRole.Denied, environment, false);
+                    await User(i.Users[2], environment, expected: false);
+                    await Host(NativeIdentityRole.Denied, environment, expected: false);
                     await User(credential, environment, expected);
-                    await User(credential, "outside", false);
+                    await User(credential, "outside", expected: false);
                 }
-                await Host(NativeIdentityRole.Runtime, environment, false);
-                await Host(NativeIdentityRole.Observer, environment, true);
+                await Host(NativeIdentityRole.Runtime, environment, expected: false);
+                await Host(NativeIdentityRole.Observer, environment, expected: true);
                 await trial.ObserveAsync(after, attempts.ToArray(), timeout.Token);
                 async ValueTask User(TemplatePrincipalCredential c, string selectedEnvironment, bool expected)
                 {
                     using var material = TemplatePrincipalContract.Material(c.Bytes);
-                    await Read(new Tokens(material), c.Principal, c.CredentialId, c.Hash, selectedEnvironment, expected);
+                    await Read(new Tokens(material), actor: c.Principal, credential: c.CredentialId, c.Hash, selectedEnvironment, expected);
                 }
                 async ValueTask Host(NativeIdentityRole role, string selectedEnvironment, bool expected)
                 {
@@ -232,16 +236,16 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                     try { hash = TemplatePrincipalContract.HashBytes(bytes); }
                     finally { Array.Clear(chars); CryptographicOperations.ZeroMemory(bytes); }
                     await Assert.That(trial.Credentials.All(c => c.Hash != hash)).IsTrue();
-                    await Read(env.Tokens(role), role == NativeIdentityRole.Runtime ? root.Authorities.Runtime :
+                    await Read(env.Tokens(role), actor: role == NativeIdentityRole.Runtime ? root.Authorities.Runtime :
                         role == NativeIdentityRole.Denied ? root.Authorities.Denied : root.Authorities.Observer,
-                        "host", hash, selectedEnvironment, expected);
+                        credential: "host", hash, selectedEnvironment, expected);
                 }
                 async ValueTask Read(IInfisicalTokenSource tokens, string actor, string credential, string hash,
                     string selectedEnvironment, bool expected)
                 {
                     await using var client = new InfisicalConnection(env.Origin, tokens, new() { AllowLoopbackDevelopmentHttp = true });
                     var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
-                        new InfisicalSecretAddress(project, selectedEnvironment, "/", i.Key)), timeout.Token);
+                        new InfisicalSecretAddress(projectId: project, environment: selectedEnvironment, folder: "/", i.Key)), timeout.Token);
                     string? valueHash = null;
                     if (result.IsSuccess)
                     {
@@ -252,7 +256,7 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                         finally { Array.Clear(chars); CryptographicOperations.ZeroMemory(bytes); }
                     }
                     await Assert.That(expected ? result.IsSuccess && valueHash == i.ValueHash : result.Error?.Category == SecretErrorCategory.Denied).IsTrue();
-                    attempts.Add(new(actor, credential, hash, project, selectedEnvironment, expected, valueHash));
+                    attempts.Add(new(Principal: actor, credential, hash, project, Environment: selectedEnvironment, expected, valueHash));
                 }
             }
         }

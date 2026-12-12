@@ -39,8 +39,14 @@ internal sealed class AuthenticationIssuanceTrial : IAsyncDisposable
     {
         AuthenticationIssuanceContract.Require(source.Identity == root.Source && source.Kind == root.Kind &&
             Enum.IsDefined(root.Kind) && AuthenticationIssuanceContract.Interrupted(root.Boundary) &&
-            AuthenticationIssuanceContract.Owns(new(new("Infisical", root.Operation, root.Variant, root.Scope,
-                root.Boundary), root.Member)) &&
+            AuthenticationIssuanceContract.Owns(new(new()
+            {
+                Provider = "Infisical",
+                Operation = root.Operation,
+                Variant = root.Variant,
+                Scope = root.Scope,
+                Case = root.Boundary
+            }, root.Member)) &&
             new[] { root.Id, root.Nonce, root.Organization, root.Identity, root.Method, root.ObserverIdentity,
                 root.Project, root.Environment, root.Folder, root.AllowedKey, root.DeniedKey }.All(AuthenticationIssuanceContract.Text) &&
             Guid.TryParseExact(root.Identity, "D", out var identity) && identity != Guid.Empty &&

@@ -50,7 +50,7 @@ public sealed class InfisicalSettingsPermissionHistoryTests
     public async Task CompleteHistoriesSurviveWindowChangesAndOwnedResourceRetirement()
     {
         await using var provider = new InfisicalSettingsPermissionFixture();
-        var result = await InfisicalSettingsPermissionEffectTests.RunAsync(provider, SettingsPermissionContract.Operations[0], "permission.Settings.edit", "independent-effect");
+        var result = await InfisicalSettingsPermissionEffectTests.RunAsync(provider, operation: SettingsPermissionContract.Operations[0], variant: "permission.Settings.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         var packet = provider.ClosedPacket!;
         await Assert.That(packet.Values<SettingsPermissionRequest>(SettingsPermissionJournal.Ingress, "request").Length).IsEqualTo(19);

@@ -82,12 +82,12 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
     {
         Fault = fault;
         foreach (var journal in Enum.GetValues<WorkspacePermissionJournal>()) writers.Add(journal, new(journal));
-        Profile = new("controlled-roles", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
+        Profile = new(Deployment: "controlled-roles", Epoch: "controlled-epoch", Revision: "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
         borrowed = Borrowed(); listener.Start();
         Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"); Source = new(this); accept = AcceptAsync();
     }
     internal WorkspacePermissionInput Input(string operation, WorkspacePermissionAction action) =>
-        new(new(new("https://workspace-source.invalid/"), "coordinator-token", "workspace-coordinator", 30), "workspace-capability", Profile,
+        new(new(new("https://workspace-source.invalid/"), Token: "coordinator-token", Identity: "workspace-coordinator", 30), "workspace-capability", Profile,
             WorkspacePermissionContract.Scope(operation), WorkspacePermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, WorkspacePermissionAction action, bool configured = true)
     {
@@ -127,12 +127,12 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         }, WorkspacePermissionContract.Options));
     }
     internal WorkspacePermissionRoot Root(string operation, WorkspacePermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            WorkspacePermissionContract.Variant(action), boundary, "local", "workspace-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: WorkspacePermissionContract.Variant(action), boundary, Scope: "local", Source: "workspace-coordinator", MemberPermissionSourceKind.ControlledFixture,
             WorkspacePermissionContract.Scope(operation), WorkspacePermissionContract.ActorKind(operation), action, Authorities, Profile);
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key, WorkspacePermissionContract.Hash(p.Value)))
-        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed("host-key", w.Pin.Writer, WorkspacePermissionContract.Hash(w.Pin.Spki))))
-        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(p.Value, p.Key, WorkspacePermissionContract.Hash(p.Value)))).ToArray();
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: WorkspacePermissionContract.Hash(p.Value)))
+        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed(Kind: "host-key", Id: w.Pin.Writer, Digest: WorkspacePermissionContract.Hash(w.Pin.Spki))))
+        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(Kind: p.Value, Id: p.Key, Digest: WorkspacePermissionContract.Hash(p.Value)))).ToArray();
     private WorkspacePermissionIssued Issued => new(actors, storageBindings.ToArray());
     private string Id(string key) => Issued.Id(key);
     private string CommitCreation(string key, string? request = null, bool admitted = false)
@@ -143,9 +143,9 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         WorkspacePermissionContract.Require(Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         // There is deliberately no ID-generation path in Reserve or plan construction.
         string canonical = Guid.NewGuid().ToString();
-        var binding = new WorkspacePermissionBinding(key, WorkspacePermissionContract.Hash(intent), intent.Work, intent.Kind, Id(intent.Scope),
-            WorkspacePermissionPlan.InputHash(intent, Id), canonical, request ?? Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
-        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(key, canonical));
+        var binding = new WorkspacePermissionBinding(Intent: key, IntentHash: WorkspacePermissionContract.Hash(intent), intent.Work, intent.Kind, Scope: Id(intent.Scope),
+            InputHash: WorkspacePermissionPlan.InputHash(intent, Id), CanonicalId: canonical, Request: request ?? Guid.NewGuid().ToString("N"), Commit: Guid.NewGuid().ToString("N"));
+        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(Intent: key, CanonicalId: canonical));
         return canonical;
     }
     private WorkspacePermissionActor IssueActor(int i)
@@ -156,17 +156,17 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         string principal = Id(key); WorkspacePermissionCredential credential; byte[] bytes;
         if (owned)
         {
-            (credential, bytes) = IssueCredential("actor-credential-" + i, principal, kind, scope);
+            (credential, bytes) = IssueCredential(key: "actor-credential-" + i, principal, kind, scope);
         }
         else
         {
             bytes = Encoding.UTF8.GetBytes(hostTokens[principal]);
-            credential = new("host-" + principal, principal, kind, scope, WorkspacePermissionContract.RawHash(bytes), false);
+            credential = new(Id: "host-" + principal, principal, kind, Organization: scope, Hash: WorkspacePermissionContract.RawHash(bytes), Owned: false);
             CryptographicOperations.ZeroMemory(bytes); bytes = [];
             if (!credentials.Any(c => c.Id == credential.Id)) credentials.Add(credential);
         }
         CommitCreation(plan.ActorMembership(i));
-        return new(principal, kind, scope, credential.Id, credential.Hash, bytes, owned);
+        return new(principal, kind, Organization: scope, CredentialId: credential.Id, CredentialHash: credential.Hash, bytes, owned);
     }
     private (WorkspacePermissionCredential Credential, byte[] Bytes) IssueCredential(string key, string principal, MemberPermissionActorKind kind, string scope)
     {
@@ -174,7 +174,7 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes);
-        var credential = new WorkspacePermissionCredential(id, principal, kind, scope, WorkspacePermissionContract.RawHash(bytes), true);
+        var credential = new WorkspacePermissionCredential(id, principal, kind, Organization: scope, Hash: WorkspacePermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(credential); tokens.Add(Encoding.ASCII.GetString(bytes), credential); return (credential, bytes);
     }
     private void Open()
@@ -184,14 +184,14 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         if (root!.ScopeProfile == WorkspacePermissionScope.Project) { CommitCreation(WorkspacePermissionPlan.Project); CommitCreation(WorkspacePermissionPlan.OtherProject); }
         foreach (string key in new[] { "issuer-work", "dispatch-work", "registration", "canary", "owned-key" }) CommitCreation(key);
         ownedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        actors = Enumerable.Range(0, root!.ScopeProfile == WorkspacePermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
+        actors = Enumerable.Range(start: 0, count: root!.ScopeProfile == WorkspacePermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
         foreach (var row in plan!.Rows.Where(r => r.Window != "copy").DistinctBy(r => r.Target)) Bootstrap(row);
         assigned = !root.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal);
         if (assigned)
         {
             CommitCreation(plan.PolicyKey);
-            policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, actors[0].Kind, Organization,
-                root.ScopeProfile == WorkspacePermissionScope.Project && !WorkspacePermissionContract.Template(root.Operation) ? Id(WorkspacePermissionPlan.Project) : "", "workspace", [], [], plan.Slug);
+            policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, actors[0].Kind, Organization,
+                Project: root.ScopeProfile == WorkspacePermissionScope.Project && !WorkspacePermissionContract.Template(root.Operation) ? Id(WorkspacePermissionPlan.Project) : "", Subject: "workspace", Actions: [], Names: [], plan.Slug);
         }
         if (Fault == "delayed-issuer")
         {
@@ -253,7 +253,7 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
                     states.Clear(); credentials.Clear(); tokens.Clear(); policy = copiedPolicy = null;
                     foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
                     ownedKey?.Dispose(); ownedKey = null; closed = settled = true; armed = false; window = "";
-                    if (Fault == "cleanup") resources.Add("residual", new("canary", Id("canary")));
+                    if (Fault == "cleanup") resources.Add("residual", new(Intent: "canary", CanonicalId: Id("canary")));
                     if (Fault == "borrowed-change") borrowedObjects[borrowedObjects.Keys.First()] = "modified";
                     break;
             }
@@ -268,12 +268,12 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         bool originalAssigned = !WorkspacePermissionContract.Template(root!.Operation) &&
             (!WorkspacePermissionContract.Create(root.Operation) || assigned);
         var joins = actors.Select((actor, i) => new WorkspacePermissionJoin(actor.Principal,
-            actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization,
-            root!.ScopeProfile == WorkspacePermissionScope.Project ? Id(WorkspacePermissionPlan.Project) : "", Id(plan!.ActorMembership(i)),
-            i == 0 && originalAssigned, i == 0 && originalAssigned ? Id(plan.PolicyKey) : "",
-            i == 0 && originalAssigned ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", true, "accepted")).ToList();
-        if (copied) joins.Add(new(actors[0].Principal, "user", Organization, Id(WorkspacePermissionPlan.CopyProject), Id(plan!.ActorMembership(0, true)),
-            true, Id(WorkspacePermissionPlan.CopiedRole), Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug, true, "accepted"));
+            Kind: actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization,
+            Project: root!.ScopeProfile == WorkspacePermissionScope.Project ? Id(WorkspacePermissionPlan.Project) : "", Membership: Id(plan!.ActorMembership(i)),
+            i == 0 && originalAssigned, RoleId: i == 0 && originalAssigned ? Id(plan.PolicyKey) : "",
+            RoleSlug: i == 0 && originalAssigned ? Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug : "no-access", Active: true, "accepted")).ToList();
+        if (copied) joins.Add(new(actors[0].Principal, Kind: "user", Organization, Project: Id(WorkspacePermissionPlan.CopyProject), Membership: Id(plan!.ActorMembership(0, copy: true)),
+            Assigned: true, RoleId: Id(WorkspacePermissionPlan.CopiedRole), RoleSlug: Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug, Active: true, "accepted"));
         return joins.Where(j => resources.Values.Any(r => r.CanonicalId == j.Membership)).ToArray();
     }
     private WorkspacePermissionPacket Packet(WorkspacePermissionStep step)
@@ -329,8 +329,8 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         var intents = plan!.Intents.ToArray();
         if (open && Fault == "intent-mutation") intents[0] = intents[0] with { Input = "changed" };
         var packet = new WorkspacePermissionPacket(
-            Sign(step, WorkspacePermissionJournal.Ownership, new WorkspacePermissionOwner(intents, remaining, Borrowed(), true, true,
-                settled || closed, settled || closed, open && Fault == "pending-issuer" ? 1 : 0, closed ? 0 : 1, open ? actors : [])),
+            Sign(step, WorkspacePermissionJournal.Ownership, new WorkspacePermissionOwner(intents, remaining, Borrowed(), CollisionChecked: true, Exclusive: true,
+                IssuerFence: settled || closed, IngressFence: settled || closed, Pending: open && Fault == "pending-issuer" ? 1 : 0, Registrations: closed ? 0 : 1, open ? actors : [])),
             Sign(step, WorkspacePermissionJournal.Ingress, observe || step == WorkspacePermissionStep.Settle ? ingress.ToArray() : []),
             Sign(step, WorkspacePermissionJournal.Policy, new WorkspacePermissionPolicies(allPolicies, committed)),
             Sign(step, WorkspacePermissionJournal.Storage, new WorkspacePermissionStorage(storage, inventory, observe ? changes.ToArray() : [], observe ? cascades.ToArray() : [])),
@@ -342,7 +342,7 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         Add(WorkspacePermissionJournal.Issuer, packet.Issuer.Payload); Add(WorkspacePermissionJournal.Membership, packet.Membership.Payload); Add(WorkspacePermissionJournal.Access, packet.Access.Payload);
         return packet with { Seals = open && Fault == "missing-seal" ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(WorkspacePermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
-            new MemberPermissionSeal(WorkspacePermissionContract.Hash(payload), !(open && Fault == "nonterminal"), 0, 1)));
+            new MemberPermissionSeal(WorkspacePermissionContract.Hash(payload), !(open && Fault == "nonterminal"), Pending: 0, Count: 1)));
     }
     private async Task AcceptAsync()
     {
@@ -364,11 +364,11 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
                 var stream = socket.GetStream(); int count = 0;
                 while (count < header.Length)
                 {
-                    if (await stream.ReadAsync(header.AsMemory(count, 1), shutdown.Token) == 0) return;
+                    if (await stream.ReadAsync(header.AsMemory(start: count, length: 1), shutdown.Token) == 0) return;
                     count++;
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
+                    if (count >= 4 && header.AsSpan(start: count - 4, length: 4).SequenceEqual("\r\n\r\n"u8)) break;
                 }
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
+                string[] lines = Encoding.ASCII.GetString(header, index: 0, count).Split("\r\n");
                 string[] request = lines[0].Split(' ');
                 int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
                     .Split(':')[1].Trim() ?? "0");
@@ -400,11 +400,11 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         if (tokens.TryGetValue(bearer, out var credential)) return credential;
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, WorkspacePermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, Hash: WorkspacePermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, WorkspacePermissionCredential actor, string method, string path, byte[] bytes, string intent, bool allowed, string phase) =>
-        ingress.Add(new(request, actor.Principal, actor.Kind, actor.Hash, actor.Organization, method, path, WorkspacePermissionContract.RawHash(bytes), intent, allowed, phase));
+        ingress.Add(new(request, Actor: actor.Principal, actor.Kind, CredentialHash: actor.Hash, actor.Organization, method, path, BodyHash: WorkspacePermissionContract.RawHash(bytes), IntentHash: intent, allowed, phase));
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || actors.Length == 0 || closed || closing) return (403, new { });
@@ -432,10 +432,10 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
             string role = plan!.Slug;
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
-                if (create) CommitCreation(plan!.PolicyKey, request);
+                if (create) CommitCreation(key: plan!.PolicyKey, request);
                 string old = revision; revision = "policy-2";
-                policy = new(Id(plan!.PolicyKey), revision, principal, actors[0].Kind, Organization, organization || template ? "" : Id(WorkspacePermissionPlan.Project),
-                    permission.GetProperty("subject").GetString()!, Fault == "partial" ? [] : selected, Fault == "wrong-condition" ? ["forged-condition"] : names, Fault == "incomplete-policy" ? "" : role);
+                policy = new(Resource: Id(plan!.PolicyKey), revision, Actor: principal, actors[0].Kind, Organization, Project: organization || template ? "" : Id(WorkspacePermissionPlan.Project),
+                    permission.GetProperty("subject").GetString()!, Actions: Fault == "partial" ? [] : selected, Names: Fault == "wrong-condition" ? ["forged-condition"] : names, Fault == "incomplete-policy" ? "" : role);
                 if (template)
                 {
                     var persisted = new JsonObject();
@@ -444,7 +444,7 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
                     if (Fault == "template-settings") persisted["environments"] = new JsonArray("unexpected");
                     policy = policy with { TemplateConfiguration = persisted.ToJsonString() };
                 }
-                commits.Add(new(request, old, policy)); if (privilege) assigned = true;
+                commits.Add(new(request, PreviousRevision: old, policy)); if (privilege) assigned = true;
             }
             var result = new JsonObject
             {
@@ -475,7 +475,7 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         if (path == "/api/v1/projects")
         {
             if (copied || method != "POST" || body.GetProperty("template").GetString() != plan!.Slug || body.GetProperty("slug").GetString() != plan.CopySlug) return (403, new { });
-            CommitCreation(WorkspacePermissionPlan.CopyProject, request); CommitCreation(WorkspacePermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, true));
+            CommitCreation(key: WorkspacePermissionPlan.CopyProject, request); CommitCreation(WorkspacePermissionPlan.CopiedRole); CommitCreation(plan.ActorMembership(0, copy: true));
             copied = true; assigned = true;
             foreach (var row in plan.Rows.Where(r => r.Window == "copy").DistinctBy(r => r.Target)) Bootstrap(row);
             copiedPolicy = policy! with
@@ -487,8 +487,8 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
             var installed = JsonNode.Parse(policy.TemplateConfiguration)!.AsObject();
             if (Fault == "template-copy-configuration") installed["users"] = new JsonArray();
             copiedPolicy = copiedPolicy with { TemplateConfiguration = installed.ToJsonString() };
-            Record(request, actor, method, path, bytes, WorkspacePermissionContract.RawHash(bytes), true, "activation");
-            commits.Add(new(request, revision, copiedPolicy));
+            Record(request, actor, method, path, bytes, WorkspacePermissionContract.RawHash(bytes), allowed: true, "activation");
+            commits.Add(new(request, PreviousRevision: revision, copiedPolicy));
             return (200, new
             {
                 project = new
@@ -511,9 +511,9 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         string selected = org ? body.GetProperty("role").GetString()! : body.GetProperty("roles")[0].GetProperty("role").GetString()!;
         if (selected != plan!.Slug) return (403, new { });
         assigned = Fault != "assignment-echo";
-        if (!org && assigned) CommitCreation(WorkspacePermissionPlan.Assignment, request);
-        Record(request, actor, method, path, bytes, org ? WorkspacePermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), true, "activation");
-        commits.Add(new(request, revision, policy!));
+        if (!org && assigned) CommitCreation(key: WorkspacePermissionPlan.Assignment, request);
+        Record(request, actor, method, path, bytes, org ? WorkspacePermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), allowed: true, "activation");
+        commits.Add(new(request, PreviousRevision: revision, policy!));
         return org ? (200, new
         {
             membership = new
@@ -528,7 +528,7 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
                 updatedAt = "2026-01-01T00:00:00Z"
             }
         }) :
-            (200, new { roles = new[] { Role(Id(plan.ActorMembership(0)), selected) } });
+            (200, new { roles = new[] { Role(membership: Id(plan.ActorMembership(0)), role: selected) } });
     }
     private (int, object) TargetAction(WorkspacePermissionCredential actor, string method, string path, JsonElement body, byte[] bytes)
     {
@@ -575,15 +575,15 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         {
             if (action == WorkspacePermissionAction.Create)
             {
-                CommitCreation(row.Target, request); states.Add(row.Target, Persist(row, body, 1)); response = new { project = ProjectRow(states[row.Target]) };
+                CommitCreation(key: row.Target, request); states.Add(row.Target, Persist(row, body, 1)); response = new { project = ProjectRow(states[row.Target]) };
             }
             else if (action == WorkspacePermissionAction.Edit)
             {
-                states[row.Target] = Persist(row, body, 2); response = new { project = ProjectRow(states[row.Target], false) };
+                states[row.Target] = Persist(row, body, 2); response = new { project = ProjectRow(states[row.Target], details: false) };
             }
             else
             {
-                response = new { project = ProjectRow(previous!, false) };
+                response = new { project = ProjectRow(previous!, details: false) };
                 string deletedTarget = Fault == "wrong-target-project" ? Id(WorkspacePermissionPlan.OtherProject) : target;
                 var closure = resources.Values.Where(r => r.CanonicalId == deletedTarget || storageBindings.Any(b => b.CanonicalId == r.CanonicalId && b.Scope == deletedTarget)).ToArray();
                 var retained = resources.Values.Except(closure).ToArray();
@@ -595,14 +595,14 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
                     if (policy?.Project == deletedTarget) policy = null;
                     if (copiedPolicy?.Project == deletedTarget) copiedPolicy = null;
                 }
-                cascades.Add(new(request, deletedTarget, WorkspacePermissionContract.Hash(effective), WorkspacePermissionContract.Hash(join), actor.Id, actor.Hash,
-                    Fault == "wrong-cascade" ? closure.Skip(1).ToArray() : closure, retained));
+                cascades.Add(new(request, Project: deletedTarget, PolicyHash: WorkspacePermissionContract.Hash(effective), MembershipHash: WorkspacePermissionContract.Hash(join), CredentialId: actor.Id, CredentialHash: actor.Hash,
+                    Removed: Fault == "wrong-cascade" ? closure.Skip(1).ToArray() : closure, retained));
                 if (Fault == "retained-corruption") resources.Remove("canary");
             }
             if (action != WorkspacePermissionAction.Delete && Fault == "wrong-target-project" && states.TryGetValue(row.Target, out var wrong)) states[row.Target] = wrong with { Target = Guid.NewGuid().ToString() };
         }
-        decisions.Add(new(request, recorded.Principal, recorded.Kind, recorded.Id, recorded.Hash, org, project, Id(row.Target), revision, action, allowed));
-        changes.Add(new(request, row.Key, previous, states.GetValueOrDefault(row.Target)));
+        decisions.Add(new(request, Actor: recorded.Principal, recorded.Kind, CredentialId: recorded.Id, CredentialHash: recorded.Hash, Organization: org, project, Target: Id(row.Target), revision, action, allowed));
+        changes.Add(new(request, Row: row.Key, Before: previous, After: states.GetValueOrDefault(row.Target)));
         return (allowed ? 200 : 403, response);
     }
     private WorkspacePermissionState Persist(WorkspacePermissionRow row, JsonElement body, int version)
@@ -625,9 +625,9 @@ internal sealed class InfisicalWorkspacePermissionFixture : IAsyncDisposable
         if (!edit && body.GetProperty("shouldCreateDefaultEnvs").GetBoolean() || Fault == "wrong-defaults") config["environments"] = new JsonArray("development");
         if (Fault == "wrong-settings") config["auditLogsRetentionDays"] = 365;
         if (Fault == "omitted-settings") config.Remove("secretSharing");
-        return new(row.Target, Id(row.Target), Id(row.Organization), Id(row.Project), body.GetProperty(edit ? "name" : "projectName").GetString()!,
-            Fault == "wrong-slug" ? "foreign-slug" : body.GetProperty("slug").GetString()!,
-            Fault == "wrong-description" ? "foreign-description" : body.GetProperty(edit ? "description" : "projectDescription").GetString()!, config.ToJsonString(), version);
+        return new(Row: row.Target, Target: Id(row.Target), Organization: Id(row.Organization), Project: Id(row.Project), body.GetProperty(edit ? "name" : "projectName").GetString()!,
+            Slug: Fault == "wrong-slug" ? "foreign-slug" : body.GetProperty("slug").GetString()!,
+            Description: Fault == "wrong-description" ? "foreign-description" : body.GetProperty(edit ? "description" : "projectDescription").GetString()!, Configuration: config.ToJsonString(), version);
     }
     private static object ProjectRow(WorkspacePermissionState state, bool details = true)
     {

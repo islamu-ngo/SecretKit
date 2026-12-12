@@ -17,13 +17,13 @@ public sealed class RotationProgressTests
     {
         using var backend = new OwnedSqlBackend(Environment.GetEnvironmentVariable("SECRETKIT_LIVE_OWNER")!);
         await backend.StartAsync(record, cancellationToken);
-        var roles = await backend.QueryAsync("postgres", backend.Password,
-            "CREATE ROLE sdk_rotation_a LOGIN; CREATE ROLE sdk_rotation_b LOGIN; " +
+        var roles = await backend.QueryAsync(username: "postgres", backend.Password,
+            statement: "CREATE ROLE sdk_rotation_a LOGIN; CREATE ROLE sdk_rotation_b LOGIN; " +
                 "GRANT SELECT ON sdk_probe TO sdk_rotation_a, sdk_rotation_b;", cancellationToken);
         await Assert.That(roles.ExitCode).IsEqualTo(0);
         using var transport = new ManagementTransport(origin, new() { AllowLoopbackDevelopmentHttp = true });
         var management = new ManagementClient(transport);
-        var authority = new ManagementAuthority(management.Authority, administrator, organization, project);
+        var authority = new ManagementAuthority(management.Authority, administrator, organizationId: organization, projectId: project);
         // Test-only prerequisite provisioning, not an SDK connector API or conformance claim.
         // The verified owner and separately selected administrator above own this resource.
         string connectionId;
@@ -59,7 +59,7 @@ public sealed class RotationProgressTests
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post,
                     new Uri(origin, "/api/v1/app-connections/postgres"));
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Material.Reveal());
+                request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: token.Material.Reveal());
                 request.Content = new ByteArrayContent(body);
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -75,9 +75,9 @@ public sealed class RotationProgressTests
                 }
                 if (length == responseBytes.Length)
                     throw new InvalidOperationException("Owned rotation prerequisite exceeded its response budget.");
-                using var document = JsonDocument.Parse(responseBytes.AsMemory(0, length));
+                using var document = JsonDocument.Parse(responseBytes.AsMemory(start: 0, length));
                 connectionId = document.RootElement.GetProperty("appConnection").GetProperty("id").GetString()!;
-                if (!Guid.TryParseExact(connectionId, "D", out _))
+                if (!Guid.TryParseExact(input: connectionId, format: "D", out _))
                     throw new InvalidOperationException("Owned rotation prerequisite returned an invalid identifier.");
             }
             finally
@@ -86,16 +86,16 @@ public sealed class RotationProgressTests
                 Array.Clear(responseBytes);
             }
         }
-        record("app-connection", connectionId);
-        using var parameters = new SqlRotationParameters("sdk_rotation_a", "sdk_rotation_b");
-        var rotationCreation = new SqlSecretRotationCreation("sdk-owned-progress-observation", project, "dev", "/",
-            connectionId, 1, parameters, new("SDK_ROTATION_USERNAME", "SDK_ROTATION_PASSWORD"),
+        record(arg1: "app-connection", arg2: connectionId);
+        using var parameters = new SqlRotationParameters(username1: "sdk_rotation_a", username2: "sdk_rotation_b");
+        var rotationCreation = new SqlSecretRotationCreation(name: "sdk-owned-progress-observation", projectId: project, environment: "dev", secretPath: "/",
+            connectionId, 1, parameters, new(username: "SDK_ROTATION_USERNAME", password: "SDK_ROTATION_PASSWORD"),
             isAutoRotationEnabled: false);
         using var createRotation = PostgresSecretRotationOperations.Create(organization, rotationCreation);
         using var rotation = await Apply(createRotation,
             PostgresSecretRotationOperations.CreationTarget(organization, rotationCreation), "rotation-create");
-        record("secret-rotation", rotation.Id);
-        var address = new InfisicalRotationAddress(project, "dev", "/",
+        record(arg1: "secret-rotation", arg2: rotation.Id);
+        var address = new InfisicalRotationAddress(projectId: project, environment: "dev", path: "/",
             InfisicalRotationProfile.PostgresCredentials, rotation.Id);
         using var inspect = PostgresSecretRotationOperations.Get(organization, address);
         var result = await management.ExecuteAsync(inspect, authority,

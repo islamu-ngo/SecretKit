@@ -7,13 +7,44 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 public sealed class RuntimeHardeningAdmissionTests
 {
-    internal static RuntimeHardeningSelection Selection => new(1, "runtime-hardening", "infisical-runtime",
-        "selected-runtime-read-login-renew",
-        new(LocalProfileAdmissionTests.Binding, new string('a', 40), "10.0.404", "10.0.10", "linux-x64"),
-        new("owned-deployment", "1.2.3", "oss"),
-        new("finite", 60, 120, null, 0, 10, 5, "provider-observed",
-            RuntimeHardeningProfile.PolicyHash(new(60, 120, 0, 0))),
-        new("https://provider.invalid/", "SafeDefault", "hostname-validity-chain", "none", null, null, null));
+    internal static RuntimeHardeningSelection Selection => new()
+    {
+        SchemaVersion = 1,
+        Profile = "runtime-hardening",
+        PackageProfile = "infisical-runtime",
+        Authority = "selected-runtime-read-login-renew",
+        Binding = new()
+        {
+            Archives = LocalProfileAdmissionTests.Binding,
+            SourceRevision = new string('a', 40),
+            Sdk = "10.0.404",
+            Runtime = "10.0.10",
+            Platform = "linux-x64"
+        },
+        Provider = new(Deployment: "owned-deployment", Version: "1.2.3", Edition: "oss"),
+        Policy = new()
+        {
+            Lifetime = "finite",
+            TtlSeconds = 60,
+            MaximumTtlSeconds = 120,
+            PeriodSeconds = null,
+            UseLimit = 0,
+            RenewBeforeSeconds = 10,
+            RequestTimeoutSeconds = 5,
+            Evidence = "provider-observed",
+            EvidenceSha256 = RuntimeHardeningProfile.PolicyHash(new(TtlSeconds: 60, MaximumTtlSeconds: 120, UseLimit: 0, PeriodSeconds: 0))
+        },
+        Network = new()
+        {
+            Origin = "https://provider.invalid/",
+            Mode = "SafeDefault",
+            Tls = "hostname-validity-chain",
+            Proxy = "none",
+            ProxyEvidenceSha256 = null,
+            PrivateRootsSha256 = null,
+            HostPipelineSha256 = null
+        }
+    };
 
     private static byte[] Bytes(RuntimeHardeningSelection selection) =>
         JsonSerializer.SerializeToUtf8Bytes(selection, NativeWorkflow.JsonOptions);
@@ -107,7 +138,7 @@ public sealed class RuntimeHardeningAdmissionTests
                 start.ArgumentList.Add(argument);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
-            Task attempt = RuntimeHardeningProfileTests.CompleteAttemptAsync(parent, child, selection,
+            Task attempt = RuntimeHardeningProfileTests.CompleteAttemptAsync(reportPath: parent, childReport: child, selection,
                 RuntimeHardeningProfile.EmptyReport(selection, observed.RunId),
                 () => RuntimeHardeningProfileTests.LaunchAsync(start, [], observed.RunId, deadline.Token), () =>
                 {
@@ -160,7 +191,7 @@ public sealed class RuntimeHardeningAdmissionTests
         var directory = Directory.CreateTempSubdirectory("runtime-hardening-child-");
         try
         {
-            using var stdout = ChildProtocol(runId, "REPORT,REPORT");
+            using var stdout = ChildProtocol(runId, kinds: "REPORT,REPORT");
             string pidPath = Path.Combine(directory.FullName, "child.pid");
             var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
             foreach (string argument in new[] { "-c",
@@ -203,7 +234,7 @@ public sealed class RuntimeHardeningAdmissionTests
             RuntimeHardeningReport initial = RuntimeHardeningProfile.EmptyReport(selection);
             await RuntimeHardeningProfileTests.PersistAsync(path, initial, create: true);
             string leftover = path + "." + initial.RunId + ".tmp";
-            await File.WriteAllTextAsync(leftover, "interrupted-staging-canary");
+            await File.WriteAllTextAsync(path: leftover, contents: "interrupted-staging-canary");
             RuntimeHardeningReport updated = initial with { LoginEvidence = "applied" };
             await RuntimeHardeningProfileTests.PersistAsync(path, updated, create: false);
 
@@ -416,15 +447,26 @@ public sealed class RuntimeHardeningAdmissionTests
     internal static RuntimeHardeningInput Input(RuntimeHardeningSelection? selection = null)
     {
         selection ??= Selection;
-        var input = new RuntimeHardeningInput(1, "runtime-hardening", RuntimeHardeningProfile.SelectionHash(selection),
-            "selected-runtime-read-login-renew", "owned-read-fixtures",
-            new("10000000-0000-0000-0000-000000000001", "runtime-client", "fresh-bootstrap-canary"),
-            new("10000000-0000-0000-0000-000000000001", "runtime-client", "recovery-bootstrap-canary"),
-            [new("20000000-0000-0000-0000-000000000001", "dev", "/owned", "FIRST"),
-             new("20000000-0000-0000-0000-000000000001", "dev", "/owned", "SECOND")],
-            new("20000000-0000-0000-0000-000000000001", "dev", "/owned", "DENIED"),
-            new("20000000-0000-0000-0000-000000000002", "dev", "/owned", "FOREIGN"),
-            true, true, [], null, "", 300);
+        var input = new RuntimeHardeningInput
+        {
+            SchemaVersion = 1,
+            Profile = "runtime-hardening",
+            SelectionSha256 = RuntimeHardeningProfile.SelectionHash(selection),
+            Authority = "selected-runtime-read-login-renew",
+            ReadAuthority = "owned-read-fixtures",
+            Bootstrap = new(IdentityId: "10000000-0000-0000-0000-000000000001", ClientId: "runtime-client", ClientSecret: "fresh-bootstrap-canary"),
+            RecoveryBootstrap = new(IdentityId: "10000000-0000-0000-0000-000000000001", ClientId: "runtime-client", ClientSecret: "recovery-bootstrap-canary"),
+            AllowedReads = [new(ProjectId: "20000000-0000-0000-0000-000000000001", Environment: "dev", Folder: "/owned", Key: "FIRST"),
+            new(ProjectId: "20000000-0000-0000-0000-000000000001", Environment: "dev", Folder: "/owned", Key: "SECOND")],
+            DeniedRead = new(ProjectId: "20000000-0000-0000-0000-000000000001", Environment: "dev", Folder: "/owned", Key: "DENIED"),
+            CrossScopeRead = new(ProjectId: "20000000-0000-0000-0000-000000000002", Environment: "dev", Folder: "/owned", Key: "FOREIGN"),
+            AcknowledgeManagedStringExport = true,
+            AcknowledgeResponseLoss = true,
+            PublicRootsDer = [],
+            ProxyUri = null,
+            ResponseLossPipelineSha256 = "",
+            DeadlineSeconds = 300
+        };
         return input with { ResponseLossPipelineSha256 = RuntimeHardeningProfile.PipelineHash(selection, input) };
     }
 
@@ -505,7 +547,7 @@ public sealed class RuntimeHardeningAdmissionTests
     [Test]
     public async Task PolicyDigestUsesReturnedIntegralProjectionNotSelectedEvidence()
     {
-        var policy = new RuntimeHardeningObservedPolicy(60, 120, 0, 0);
+        var policy = new RuntimeHardeningObservedPolicy(TtlSeconds: 60, MaximumTtlSeconds: 120, UseLimit: 0, PeriodSeconds: 0);
         string expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes("runtime-hardening-universal-policy-v1\n60\n120\n0\n0\n"))).ToLowerInvariant();
         await Assert.That(RuntimeHardeningProfile.PolicyHash(policy)).IsEqualTo(expected);
@@ -583,7 +625,7 @@ public sealed class RuntimeHardeningAdmissionTests
         using var key = System.Security.Cryptography.RSA.Create(2048);
         var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=offline-root",
             key, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(1));
+        using var certificate = request.CreateSelfSigned(notBefore: DateTimeOffset.UnixEpoch, notAfter: DateTimeOffset.UnixEpoch.AddDays(1));
         string der = Convert.ToBase64String(certificate.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Cert));
         var selected = Selection with
         {
@@ -662,8 +704,8 @@ public sealed class RuntimeHardeningAdmissionTests
     {
         FreshLoginRun = new string('a', 32),
         CausalTokenHandoffRun = new string('a', 32),
-        PolicyObservationSha256 = RuntimeHardeningProfile.PolicyHash(new(60, 120, 0, 0)),
-        ObservedPolicy = new(60, 120, 0, 0),
+        PolicyObservationSha256 = RuntimeHardeningProfile.PolicyHash(new(TtlSeconds: 60, MaximumTtlSeconds: 120, UseLimit: 0, PeriodSeconds: 0)),
+        ObservedPolicy = new(TtlSeconds: 60, MaximumTtlSeconds: 120, UseLimit: 0, PeriodSeconds: 0),
         ExecutionCompleted = true,
         LoginEvidence = "applied",
         RenewalEvidence = "applied",
@@ -673,6 +715,6 @@ public sealed class RuntimeHardeningAdmissionTests
         RecoveryLoginEvidence = "applied",
         RecoveryReadObserved = true,
         Cases = new[] { "RH01", "RH02", "RH03", "RH04", "RH05", "RH06", "RH07", "RH08", "RH09" }
-            .Select(id => new LocalNativeCase(id, "passed", "observed")).ToArray()
+            .Select(id => new LocalNativeCase(id, Status: "passed", Reason: "observed")).ToArray()
     };
 }

@@ -13,7 +13,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateCancellationRequiresActualCanceledTaskAndExactPair()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary",
             statusUnknownNotificationUpdateCancellation: true);
         Task? start = null, selected = null;
         await f.Start(retained: task => start = task);
@@ -47,9 +47,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Canceled")]
     public async Task StatusUnknownNotificationUpdateCancellationActualOtherStatusTasksCannotSupplyAuthority(string status)
     {
-        using var owned = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary",
+        using var owned = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary",
             statusUnknownNotificationUpdateCancellation: true);
-        using var other = new Fixture("PurgeDeletedVault", "status." + status,
+        using var other = new Fixture(name: "PurgeDeletedVault", variant: "status." + status,
             statusPendingPurge: status == "Pending", statusFailedPurge: status == "Failed",
             statusCanceledPurge: status == "Canceled");
         if (status != "Pending") other.Backend.StatusBody = "{\"status\":\"" + status + "\"}";
@@ -76,9 +76,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateCancellationActualSelectedContractCannotSupplyTaskAuthority()
     {
-        using var owned = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary",
+        using var owned = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary",
             statusUnknownNotificationUpdateCancellation: true);
-        using var other = new Fixture("UpdateNotification", "status.Unknown", boundary: "selected-contract",
+        using var other = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "selected-contract",
             statusUnknownNotificationUpdate: true);
         Task? ownStart = null, otherStart = null;
         await owned.Start(retained: task => ownStart = task);
@@ -105,7 +105,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("denied-authority")]
     public async Task StatusUnknownNotificationUpdateCancellationHookRejectsOtherCasesBeforeNativeDispatch(string boundary)
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: boundary, statusUnknownNotificationUpdateCancellation: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: boundary, statusUnknownNotificationUpdateCancellation: true);
         await Assert.That(async () => await f.Start()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
@@ -124,7 +124,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateCancellationRawExactSelectorCannotBypassTypedEnrollment()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary");
         await Assert.That(async () => await f.Start()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
@@ -132,11 +132,11 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateCancellationFutureStateCannotIssueExactUnknownProof()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary",
             statusUnknownNotificationUpdateCancellation: true);
         Task? start = null, selected = null;
         await f.Start(retained: task => start = task);
-        f.Backend.StatusBody = f.Backend.StatusBody.Replace("Unknown", "future-state", StringComparison.Ordinal);
+        f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Unknown", newValue: "future-state", StringComparison.Ordinal);
         await f.Check(retained: task => selected = task);
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationCompletion(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, f.UnknownCanceledTask!, selected!, out _)).IsFalse();
@@ -148,7 +148,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateCancellationForeignHandleCannotStealActualCheck()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
         using var other = new Fixture("UpdateNotification");
         await f.Start();
         await other.Start();
@@ -165,7 +165,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateCancellationCaptureRetainsPendingStartAndOneActualGet()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
         Task? start = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -205,14 +205,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusUnknownNotificationUpdateCancellationCaptureCannotInventPendingStartProof(string fault)
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
         if (fault == "200") f.Backend.StartStatus = 200;
         if (fault == "202") f.Backend.StartStatus = 202;
         if (fault == "denied") f.Backend.StartStatus = 403;
         if (fault == "empty") f.Backend.StartBody = "";
         if (fault == "malformed") f.Backend.StartBody = "{";
-        if (fault == "succeeded") f.Backend.StartBody = f.Backend.StartBody.Replace("Updating", "Succeeded", StringComparison.Ordinal);
-        if (fault == "foreign-topic") f.Backend.StartBody = f.Backend.StartBody.Replace(Vault, Vault + "-foreign", StringComparison.Ordinal);
+        if (fault == "succeeded") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Updating", newValue: "Succeeded", StringComparison.Ordinal);
+        if (fault == "foreign-topic") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: Vault, newValue: Vault + "-foreign", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStart = true;
         Task? start = null;
         await f.Start(retained: t => start = t);
@@ -231,14 +231,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusUnknownNotificationUpdateCancellationCaptureRequiresActualUnknownNativeGet(string fault)
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
         Task? start = null, later = null;
         await f.Start(retained: t => start = t);
         if (fault == "denied") f.Backend.StatusStatus = 403;
         if (fault == "malformed") f.Backend.StatusBody = "{";
-        if (fault == "updating") f.Backend.StatusBody = f.Backend.StatusBody.Replace("Unknown", "Updating", StringComparison.Ordinal);
-        if (fault == "failed") f.Backend.StatusBody = f.Backend.StatusBody.Replace("Unknown", "Failed", StringComparison.Ordinal);
-        if (fault == "foreign-topic") f.Backend.StatusBody = f.Backend.StatusBody.Replace(Vault, Vault + "-foreign", StringComparison.Ordinal);
+        if (fault == "updating") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Unknown", newValue: "Updating", StringComparison.Ordinal);
+        if (fault == "failed") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Unknown", newValue: "Failed", StringComparison.Ordinal);
+        if (fault == "foreign-topic") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: Vault, newValue: Vault + "-foreign", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStatus = true;
         await f.Check(retained: t => later = t);
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationCompletion(f.Window, f.Binding, f.Client,
@@ -257,7 +257,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusUnknownNotificationUpdateCancellationCaptureRejectsForeignContinuationAndPartialHeaders(string header)
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" : StatusUrl));
         Task? start = null;
@@ -277,7 +277,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusUnknownNotificationUpdateCancellationCaptureRejectsOriginalOrStatusParserSubstitution(int stage, string change)
     {
         NotificationUpdateSubstitution? substitution = null;
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true,
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true,
             decorate: inner => substitution = new(inner, stage, change));
         substitution!.Bytes = Encoding.UTF8.GetBytes(stage == 1 ? f.Backend.StartBody : f.Backend.StatusBody);
         Task? start = null, later = null;
@@ -298,7 +298,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownNotificationUpdateCancellationCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
+        using var f = new Fixture(name: "UpdateNotification", variant: "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();
         Task? sealing = null;

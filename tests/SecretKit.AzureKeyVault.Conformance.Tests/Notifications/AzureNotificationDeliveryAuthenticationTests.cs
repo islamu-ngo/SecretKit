@@ -19,21 +19,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     private static readonly Guid DeliveryTenant = new("11111111-1111-1111-1111-111111111111");
     private static readonly Guid DeliveryApplication = new("22222222-2222-2222-2222-222222222222");
     private static readonly Guid DeliveryPrincipal = new("33333333-3333-3333-3333-333333333333");
-    private static Authentication.Limits DeliveryLimits => new(4096, TimeSpan.FromMinutes(10),
-        TimeSpan.FromMinutes(5), TimeSpan.FromHours(1));
+    private static Authentication.Limits DeliveryLimits => new(4096, MaximumTokenLifetime: TimeSpan.FromMinutes(10),
+        MaximumTokenAge: TimeSpan.FromMinutes(5), MaximumKeyAge: TimeSpan.FromHours(1));
 
     private static Authentication DeliveryTrust(RSA rsa, TimeProvider time,
         Authentication.AccessTokenVersion version = Authentication.AccessTokenVersion.V2,
         Authentication.SigningKey[]? keys = null) =>
         new(version == Authentication.AccessTokenVersion.V1 ? "https://sts.windows.net/" + DeliveryTenant.ToString("D") + "/" : DeliveryIssuer,
-            DeliveryTenant, DeliveryAudience, DeliveryApplication, DeliveryPrincipal,
-            DeliverySubject, DeliveryRole, version,
-            keys ?? [new("selected-key", rsa.ExportParameters(false), time.GetUtcNow(), time.GetUtcNow().AddHours(1))],
+            DeliveryTenant, DeliveryAudience, application: DeliveryApplication, principal: DeliveryPrincipal,
+            subject: DeliverySubject, role: DeliveryRole, version,
+            keys ?? [new("selected-key", rsa.ExportParameters(false), SuppliedAt: time.GetUtcNow(), ExpiresAt: time.GetUtcNow().AddHours(1))],
             DeliveryLimits, time);
 
     private static Webhook Receiver(NotificationCaptureScope f, Authentication authentication) =>
         new(f.Fixture.Journal, Owner, WebhookEndpoint,
-            new(4096, 16, 16, 128, 8, 16, 8192, TimeSpan.FromSeconds(10)), f.Clock, authentication);
+            new(MaximumBodyBytes: 4096, MaximumRequests: 16, MaximumEvents: 16, MaximumNodes: 128, MaximumDepth: 8, MaximumHeaders: 16, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(10)), f.Clock, authentication);
 
     private static JsonObject DeliveryClaims(TimeProvider time,
         Authentication.AccessTokenVersion version = Authentication.AccessTokenVersion.V2)
@@ -98,7 +98,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var capture = await Trigger(f);
         receiver.AttachCapture(window, f.Source, capture);
         using var request = Packet(f);
-        request.Headers.Authorization = new("Bearer", SignDelivery(signing, DeliveryClaims(f.Clock, version).ToJsonString()));
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: SignDelivery(signing, DeliveryClaims(f.Clock, version).ToJsonString()));
         using var response = await receiver.ReceiveAsync(window, request, default);
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await linked.WaitAsync(TimeSpan.FromSeconds(10));
@@ -252,7 +252,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             payload = payload[..^1] + ",\"" + name + "\":\"" + DeliveryPrincipal.ToString("D") + "\"}";
         }
         using var request = Packet(f);
-        request.Headers.Authorization = new("Bearer", SignDelivery(signing, payload));
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: SignDelivery(signing, payload));
         await AssertDeliveryUnauthorized(receiver, window, request);
         var measured = await receiver.CloseAsync(window, binding, default);
         await Assert.That(measured.Available || measured.ProviderIdentityEstablished).IsFalse();
@@ -295,8 +295,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         if (fault is "jwk" or "x5c" or "crit" or "b64") extra[fault] = "untrusted";
         if (fault == "typ") extra["typ"] = "id_token";
         string token = SignDelivery(fault == "wrong-key" ? foreign : signing, payload,
-            fault == "missing-kid" ? null : fault == "wrong-kid" ? "foreign" : fault == "kid-case" ? "SELECTED-KEY" : "selected-key",
-            fault == "RS512" ? SecurityAlgorithms.RsaSha512 : SecurityAlgorithms.RsaSha256, extra);
+            kid: fault == "missing-kid" ? null : fault == "wrong-kid" ? "foreign" : fault == "kid-case" ? "SELECTED-KEY" : "selected-key",
+            algorithm: fault == "RS512" ? SecurityAlgorithms.RsaSha512 : SecurityAlgorithms.RsaSha256, extra);
         string[] parts = token.Split('.');
         switch (fault)
         {
@@ -329,7 +329,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             case "encrypted": token += ".extra.part"; break;
         }
         using var request = Packet(f);
-        await Assert.That(request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token)).IsTrue();
+        await Assert.That(request.Headers.TryAddWithoutValidation(name: "Authorization", value: "Bearer " + token)).IsTrue();
         await AssertDeliveryUnauthorized(receiver, window, request);
     }
 
@@ -370,11 +370,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             "oversized-token" => "Bearer " + new string('x', 4097),
             _ => header
         };
-        if (value is not null) await Assert.That(request.Headers.TryAddWithoutValidation("Authorization", value)).IsTrue();
-        if (fault == "duplicate") await Assert.That(request.Headers.TryAddWithoutValidation("Authorization", header)).IsTrue();
-        if (fault == "oversized-header") request.Headers.TryAddWithoutValidation("X-Large", new string('x', 8193));
+        if (value is not null) await Assert.That(request.Headers.TryAddWithoutValidation(name: "Authorization", value)).IsTrue();
+        if (fault == "duplicate") await Assert.That(request.Headers.TryAddWithoutValidation(name: "Authorization", value: header)).IsTrue();
+        if (fault == "oversized-header") request.Headers.TryAddWithoutValidation(name: "X-Large", value: new string('x', 8193));
         if (fault == "too-many-headers")
-            for (int i = 0; i < 17; i++) request.Headers.TryAddWithoutValidation("X-" + i, "v");
+            for (int i = 0; i < 17; i++) request.Headers.TryAddWithoutValidation(name: "X-" + i, value: "v");
         await AssertDeliveryUnauthorized(receiver, window, request);
     }
 
@@ -388,15 +388,15 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         using var signing = RSA.Create(2048);
         DateTimeOffset now = f.Clock.GetUtcNow();
         Authentication.SigningKey[] keys = [new("selected-key", signing.ExportParameters(false),
-            fault == "stale-key" ? now.AddMinutes(-59) : now,
-            fault == "expired-key" ? now.AddMinutes(1) : now.AddHours(1))];
+            SuppliedAt: fault == "stale-key" ? now.AddMinutes(-59) : now,
+            ExpiresAt: fault == "expired-key" ? now.AddMinutes(1) : now.AddHours(1))];
         await using var receiver = Receiver(f, DeliveryTrust(signing, f.Clock, keys: keys));
         var window = receiver.Arm(WebhookBinding(f), []);
         string old = SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString());
         f.Clock.Elapsed = TimeSpan.FromMinutes(2);
         using var request = Packet(f);
-        request.Headers.Authorization = new("Bearer",
-            fault == "expired-token" ? old : SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
+        request.Headers.Authorization = new(scheme: "Bearer",
+            parameter: fault == "expired-token" ? old : SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
         await AssertDeliveryUnauthorized(receiver, window, request);
     }
 
@@ -406,24 +406,24 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);
         using var signing = RSA.Create(2048);
         var parameters = signing.ExportParameters(false);
-        var key = new Authentication.SigningKey("selected-key", parameters, f.Clock.GetUtcNow(), f.Clock.GetUtcNow().AddHours(1));
+        var key = new Authentication.SigningKey("selected-key", parameters, SuppliedAt: f.Clock.GetUtcNow(), ExpiresAt: f.Clock.GetUtcNow().AddHours(1));
         Authentication.SigningKey[] keys = [key];
         var trust = DeliveryTrust(signing, f.Clock, keys: keys);
         Array.Clear(parameters.Modulus!);
         Array.Clear(parameters.Exponent!);
-        keys[0] = new("foreign", default, default, default);
+        keys[0] = new("foreign", PublicKey: default, SuppliedAt: default, ExpiresAt: default);
         await using (var receiver = Receiver(f, trust))
         {
             var window = receiver.Arm(WebhookBinding(f), []);
             using var request = Packet(f);
-            request.Headers.Authorization = new("Bearer", SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
+            request.Headers.Authorization = new(scheme: "Bearer", parameter: SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
             using var response = await receiver.ReceiveAsync(window, request, default);
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         }
         // Both the caller's signer and the immutable policy survive receiver disposal.
         await Assert.That(signing.ExportParameters(false).Modulus!.Length).IsEqualTo(256);
         using var probe = new HttpRequestMessage();
-        probe.Headers.Authorization = new("Bearer", SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
+        probe.Headers.Authorization = new(scheme: "Bearer", parameter: SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
         await Assert.That(await trust.AuthenticateAsync(probe, default)).IsTrue();
         await Assert.That(JsonSerializer.Serialize(trust)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(key)).IsEqualTo("{}");
@@ -460,8 +460,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var now = time.GetUtcNow();
         var key = new Authentication.SigningKey(fault == "missing-kid" ? "" : "selected-key",
             signing.ExportParameters(fault == "private-key"),
-            fault == "future-key" ? now.AddMinutes(1) : fault == "stale-key" ? now.AddHours(-2) : now,
-            fault == "expired-key" ? now : now.AddHours(1));
+            SuppliedAt: fault == "future-key" ? now.AddMinutes(1) : fault == "stale-key" ? now.AddHours(-2) : now,
+            ExpiresAt: fault == "expired-key" ? now : now.AddHours(1));
         Authentication.SigningKey[] keys = fault == "empty-keys" ? [] : fault == "duplicate-kid" ? [key, key] : [key];
         var limits = DeliveryLimits;
         limits = fault switch
@@ -478,11 +478,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             _ = new Authentication(
                 fault == "common-issuer" ? "https://login.microsoftonline.com/common/v2.0" :
                 fault == "wildcard-issuer" ? "https://*.example/tenant" :
-                fault == "http-issuer" ? DeliveryIssuer.Replace("https:", "http:", StringComparison.Ordinal) : DeliveryIssuer,
+                fault == "http-issuer" ? DeliveryIssuer.Replace(oldValue: "https:", newValue: "http:", StringComparison.Ordinal) : DeliveryIssuer,
                 fault == "empty-tenant" ? Guid.Empty : DeliveryTenant, DeliveryAudience,
-                fault == "empty-actor" ? Guid.Empty : DeliveryApplication,
-                fault == "empty-principal" ? Guid.Empty : DeliveryPrincipal,
-                fault == "empty-subject" ? "" : DeliverySubject, fault == "empty-role" ? "" : DeliveryRole,
+                application: fault == "empty-actor" ? Guid.Empty : DeliveryApplication,
+                principal: fault == "empty-principal" ? Guid.Empty : DeliveryPrincipal,
+                subject: fault == "empty-subject" ? "" : DeliverySubject, role: fault == "empty-role" ? "" : DeliveryRole,
                 fault == "bad-version" ? (Authentication.AccessTokenVersion)99 : Authentication.AccessTokenVersion.V2,
                 keys, limits, time);
         }
@@ -505,7 +505,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var window = receiver.Arm(binding, []);
         receiver.AttachCapture(window, f.Source, await Trigger(f));
         using var request = Packet(f, fault);
-        request.Headers.Authorization = new("Bearer", SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
         using var response = await receiver.ReceiveAsync(window, request, default);
         await Assert.That(response.StatusCode).IsEqualTo(status);
         var measured = await receiver.CloseAsync(window, binding, default);
@@ -527,7 +527,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var window = receiver.Arm(binding, []);
         receiver.AttachCapture(window, f.Source, await Trigger(f));
         using var request = Packet(f);
-        request.Headers.Authorization = new("Bearer", SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
         var content = request.Content!;
         content.Headers.ContentLength = (await content.ReadAsByteArrayAsync()).Length + adjustment;
 

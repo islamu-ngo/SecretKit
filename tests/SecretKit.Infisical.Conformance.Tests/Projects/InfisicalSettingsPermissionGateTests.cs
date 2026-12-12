@@ -18,7 +18,7 @@ public sealed class InfisicalSettingsPermissionGateTests
         from action in Enum.GetValues<SettingsPermissionAction>()
         select (operation, boundary, (int)action);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var binding) ?
             binding.Member : InfisicalProjectFamilies.Bindings[operation].Member);
     internal static SettingsPermissionAction Action(string variant) => Enum.GetValues<SettingsPermissionAction>().Single(a => SettingsPermissionContract.Variant(a) == variant);
     [Test]
@@ -49,7 +49,7 @@ public sealed class InfisicalSettingsPermissionGateTests
     {
         await using var provider = new InfisicalSettingsPermissionFixture();
         var result = await InfisicalSettingsPermissionEffectTests.RunAsync(provider, operation,
-            SettingsPermissionContract.Variant((SettingsPermissionAction)action), boundary, true, false);
+            variant: SettingsPermissionContract.Variant((SettingsPermissionAction)action), boundary, generic: true, configured: false);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.Variant).IsEqualTo("factory." + operation);
         await Assert.That(provider.Opens).IsEqualTo(0);

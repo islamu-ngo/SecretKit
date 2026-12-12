@@ -112,7 +112,7 @@ public sealed class AzureRestoreInventoryTests
     public async Task RestoreWithoutAnAcknowledgedResponseDoesNotDeleteDestination(string boundary)
     {
         using var fixture = new RestoreWire("complete");
-        NativeCaseResult result = await RunRestoreAsync(fixture, "precondition.None", boundary);
+        NativeCaseResult result = await RunRestoreAsync(fixture, variant: "precondition.None", @case: boundary);
 
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         await Assert.That(result.Passed).IsFalse();
@@ -127,7 +127,7 @@ public sealed class AzureRestoreInventoryTests
     public async Task RestoreDeniedByProviderDoesNotDeleteDestination()
     {
         using var fixture = new RestoreWire("complete");
-        NativeCaseResult result = await RunRestoreAsync(fixture, "precondition.None", "denied-authority");
+        NativeCaseResult result = await RunRestoreAsync(fixture, variant: "precondition.None", @case: "denied-authority");
 
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(result.Passed).IsTrue();
@@ -170,7 +170,7 @@ public sealed class AzureRestoreInventoryTests
     [Arguments("inaccessible")]
     public async Task RestoreCleanupRequiresCompleteDestinationAbsence(string cleanupInventory)
     {
-        using var fixture = new RestoreWire("complete", cleanupInventory: cleanupInventory);
+        using var fixture = new RestoreWire(inventory: "complete", cleanupInventory: cleanupInventory);
         NativeCaseResult result = await RunRestoreAsync(fixture, "precondition.None");
 
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
@@ -205,9 +205,15 @@ public sealed class AzureRestoreInventoryTests
             }
             """);
         using var environment = OwnedAzureEnvironment.Create(settings.RootElement);
-        var definition = new NativeCaseDefinition(new("AzureKeyVault",
-            backup ? "a.runtime.AzureKeyVaultClient.BackupSecretAsync" :
-                "a.runtime.AzureKeyVaultClient.RestoreSecretBackupAsync", variant, "owned", @case),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = backup ? "a.runtime.AzureKeyVaultClient.BackupSecretAsync" :
+            "a.runtime.AzureKeyVaultClient.RestoreSecretBackupAsync",
+            Variant = variant,
+            Scope = "owned",
+            Case = @case
+        },
             backup ? "SecretKit.AzureKeyVault.AzureKeyVaultClient.BackupSecretAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)" :
                 "SecretKit.AzureKeyVault.AzureKeyVaultClient.RestoreSecretBackupAsync(SecretKit.AzureKeyVault.AzureRestoreSecretRequest,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)");
         var registry = new NativeCaseRegistry();
@@ -244,8 +250,8 @@ public sealed class AzureRestoreInventoryTests
             if (request.Headers.Authorization is null)
             {
                 var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
                 return challenge;
             }
             string path = uri.AbsolutePath.TrimEnd('/');
@@ -326,7 +332,7 @@ public sealed class AzureRestoreInventoryTests
                             return Bundle(host, index, exactRead: true);
                         }
                     if (host == Source && path == secretPath + "/versions")
-                        return SourceInventory(secretPath, uri.Query);
+                        return SourceInventory(path: secretPath, uri.Query);
                     if (host == Destination && path == secretPath + "/versions")
                     {
                         if (uri.Query == "?fixturePage=2")

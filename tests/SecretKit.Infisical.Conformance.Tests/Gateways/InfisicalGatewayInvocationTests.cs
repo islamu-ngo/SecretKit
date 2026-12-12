@@ -62,9 +62,15 @@ public sealed class InfisicalGatewayInvocationTests
         }));
         backend.Client = environment.CreateManagementClient();
         string id = "i.management.GatewayAdministrationOperations." + operation;
-        var definition = new NativeCaseDefinition(new("Infisical", id,
-            operation == "Create" ? "auth.Token" : operation == "Update" ? "name.value" :
-            operation == "Get" ? "selector.exact" : "input.organizationId-gatewayId", "local", "independent-effect"),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = id,
+            Variant = operation == "Create" ? "auth.Token" : operation == "Update" ? "name.value" :
+            operation == "Get" ? "selector.exact" : "input.organizationId-gatewayId",
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[id].Member);
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, environment, [definition], new() { Gateway = backend });
@@ -135,14 +141,14 @@ public sealed class InfisicalGatewayInvocationTests
                 string[] lines = Encoding.ASCII.GetString(header.ToArray()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
                 string[] request = lines[0].Split(' ');
                 var headers = lines.Skip(1).Select(line => line.Split(':', 2))
-                    .ToDictionary(parts => parts[0], parts => parts[1].Trim(), StringComparer.OrdinalIgnoreCase);
-                int length = headers.TryGetValue("Content-Length", out string? size) ?
+                    .ToDictionary(keySelector: parts => parts[0], elementSelector: parts => parts[1].Trim(), StringComparer.OrdinalIgnoreCase);
+                int length = headers.TryGetValue(key: "Content-Length", value: out string? size) ?
                     int.Parse(size, CultureInfo.InvariantCulture) : 0;
                 byte[] bytes = new byte[length];
                 await stream.ReadExactlyAsync(bytes, stop.Token);
                 JsonObject body = length == 0 ? new() : JsonNode.Parse(bytes)!.AsObject();
                 (int status, JsonObject body) reply;
-                lock (gate) reply = Respond(request[0], new Uri(Origin, request[1]).AbsolutePath, body);
+                lock (gate) reply = Respond(method: request[0], path: new Uri(Origin, request[1]).AbsolutePath, body);
                 byte[] response = Encoding.UTF8.GetBytes(reply.body.ToJsonString());
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {reply.status} Response\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"), stop.Token);
                 await stream.WriteAsync(response, stop.Token);
@@ -192,7 +198,7 @@ public sealed class InfisicalGatewayInvocationTests
                 }
                 id = gateway["id"]!.GetValue<string>();
             }
-            using ManagementRequest<GatewaySummary> request = GatewayAdministrationOperations.Get(organizationId, id);
+            using ManagementRequest<GatewaySummary> request = GatewayAdministrationOperations.Get(organizationId, gatewayId: id);
             var authority = new ManagementAuthority(Client.Authority, observer, organizationId);
             return await Client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                 cancellationToken: token);
@@ -212,7 +218,7 @@ public sealed class InfisicalGatewayInvocationTests
                 gateway!["heartbeat"] = mode == "missing-heartbeat" ? null : heartbeat.ToString("O");
                 if (mode == "omitted-heartbeat") gateway.Remove("heartbeat");
             }
-            return ValueTask.FromResult(new GatewayAgentFacts(selected.Id, Identity, selected.Authentication.Method, heartbeat, 1));
+            return ValueTask.FromResult(new GatewayAgentFacts(GatewayId: selected.Id, IdentityId: Identity, selected.Authentication.Method, heartbeat, 1));
         }
 
         public ValueTask<GatewayAgentFacts> EnrollAsync(string organizationId, GatewaySummary selected,
@@ -226,7 +232,7 @@ public sealed class InfisicalGatewayInvocationTests
         }
 
         public ValueTask<GatewayEnrollmentFacts> ObserveEnrollmentAsync(string gatewayId, CancellationToken token) =>
-            ValueTask.FromResult(new GatewayEnrollmentFacts(gatewayId, issued, enrolled));
+            ValueTask.FromResult(new GatewayEnrollmentFacts(gatewayId, IssuedTokens: issued, EnrolledAgents: enrolled));
 
         public ValueTask<SecretErrorCategory?> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
             IInfisicalTokenSource setup, CancellationToken token)

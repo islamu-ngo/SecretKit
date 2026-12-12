@@ -23,7 +23,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
         string deletionRoles, bool effect, bool remains, bool cleanupIncomplete)
     {
         await using var backend = new Backend(mode);
-        var result = await RunAsync(backend, "DeleteIdentityTemplate", "response.authMethod.Oidc", boundary);
+        var result = await RunAsync(backend, operation: "DeleteIdentityTemplate", variant: "response.authMethod.Oidc", caseName: boundary);
 
         await Assert.That(string.Join(',', backend.TemplateDeletes.Select(x => x.Role))).IsEqualTo(deletionRoles);
         await Assert.That(backend.TemplateDeletes.All(x => x.Id == backend.CreatedTemplateId)).IsTrue();
@@ -56,7 +56,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
             "missing-peer" => ("ListIdentityTemplates", "authMethod.Oidc"),
             _ => ("CreateIdentityTemplate", "IdentityTemplateOidcFields.boundAudiences.value")
         };
-        var result = await RunAsync(backend, operation, variant, boundary);
+        var result = await RunAsync(backend, operation, variant, caseName: boundary);
         await Assert.That(backend.TemplateCount).IsEqualTo(remaining);
         await Assert.That(backend.AttachRequests).IsEqualTo(attaches);
         await Assert.That(backend.DeleteRequests).IsEqualTo(deletes);
@@ -74,7 +74,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
         string boundary, string mode, string reason, int attaches, int logins, int deletes, int remaining)
     {
         await using var fixture = new LdapIdentityFixture(mode);
-        var result = await fixture.RunAsync(operation, variant, boundary);
+        var result = await fixture.RunAsync(operation, variant, caseName: boundary);
         await Assert.That(fixture.Source.Opened && fixture.Source.Closed).IsTrue();
         await Assert.That(fixture.AttachRequests).IsEqualTo(attaches);
         await Assert.That(fixture.LoginRequests).IsEqualTo(logins);
@@ -95,7 +95,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
                 "cancellation-boundary", "lost-response-no-replay" })
             {
                 await using var fixture = new LdapIdentityFixture("good");
-                var result = await fixture.RunAsync("CreateLdapIdentityTemplate", variant, caseName);
+                var result = await fixture.RunAsync(operation: "CreateLdapIdentityTemplate", variant, caseName);
                 bool lostCreate = caseName == "lost-response-no-replay";
                 if (result.ReasonCode != (lostCreate ? "observer-unavailable" : "observed"))
                     throw new InvalidOperationException(variant + "/" + caseName + "/" + result.ReasonCode);
@@ -149,10 +149,10 @@ public sealed class InfisicalIdentityTemplateEffectTests
     public async Task LdapPasswordMarkerCannotHideBrokenAuthentication(string mode)
     {
         await using var fixture = new LdapIdentityFixture(mode);
-        var result = await fixture.RunAsync("UpdateIdentityTemplateConfiguration",
-            mode == "omission-overwrites" ? "IdentityTemplateLdapFields.bindPassword.omitted" :
+        var result = await fixture.RunAsync(operation: "UpdateIdentityTemplateConfiguration",
+            variant: mode == "omission-overwrites" ? "IdentityTemplateLdapFields.bindPassword.omitted" :
                 "IdentityTemplateLdapFields.bindPassword.value",
-            mode == "lost-metadata-only" ? "lost-response-no-replay" : "independent-effect");
+            caseName: mode == "lost-metadata-only" ? "lost-response-no-replay" : "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Source.Opened).IsTrue();
         await Assert.That(fixture.Source.TemplateArms > 0).IsTrue();
@@ -165,7 +165,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
     public async Task CleanupRejectsNameMatchedReplacementWithoutDeletingIt()
     {
         await using var backend = new Backend("replacement");
-        var result = await RunAsync(backend, "GetIdentityTemplate", "selector.exact");
+        var result = await RunAsync(backend, operation: "GetIdentityTemplate", variant: "selector.exact");
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         await Assert.That(backend.ForeignDeleted).IsFalse();
         await Assert.That(backend.TemplateCount).IsEqualTo(1);
@@ -194,7 +194,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
     public async Task IgnoredConfigurationPatchCannotPass(string variant)
     {
         await using var backend = new Backend("ignore-patch");
-        var result = await RunAsync(backend, "UpdateIdentityTemplateConfiguration", variant);
+        var result = await RunAsync(backend, operation: "UpdateIdentityTemplateConfiguration", variant);
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(backend.TemplateCount).IsEqualTo(0);
     }
@@ -205,7 +205,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
     public async Task StoredPasswordMarkerCannotCertifyProtectedContents(string variant)
     {
         await using var backend = new Backend("good");
-        var result = await RunAsync(backend, "UpdateIdentityTemplateConfiguration", variant);
+        var result = await RunAsync(backend, operation: "UpdateIdentityTemplateConfiguration", variant);
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(backend.TemplateCount).IsEqualTo(0);
     }
@@ -214,8 +214,8 @@ public sealed class InfisicalIdentityTemplateEffectTests
     public async Task UnavailableReviewerContentsCannotBecomePositiveEvidence()
     {
         await using var backend = new Backend("hide-reviewer");
-        var result = await RunAsync(backend, "UpdateIdentityTemplateConfiguration",
-            "IdentityTemplateKubernetesFields.tokenReviewerJwt.value");
+        var result = await RunAsync(backend, operation: "UpdateIdentityTemplateConfiguration",
+            variant: "IdentityTemplateKubernetesFields.tokenReviewerJwt.value");
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(backend.TemplateCount).IsEqualTo(0);
     }
@@ -275,7 +275,14 @@ public sealed class InfisicalIdentityTemplateEffectTests
         string caseName = "independent-effect")
     {
         string id = "i.management.IdentityTemplateOperations." + operation;
-        var definition = new NativeCaseDefinition(new("Infisical", id, variant, "local", caseName),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = id,
+            Variant = variant,
+            Scope = "local",
+            Case = caseName
+        },
             InfisicalIdentityFamilies.Bindings[id].Member);
         var input = new
         {
@@ -528,7 +535,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
                         value["allowedAudience"] ??= "";
                         value["allowedNames"] = body["allowedNames"]!.DeepClone();
                         value["allowedNamespaces"] = body["allowedNamespaces"]!.DeepClone();
-                        if (mode != "hide-reviewer" && reviewers.TryGetValue(template, out string? reviewer))
+                        if (mode != "hide-reviewer" && reviewers.TryGetValue(key: template, value: out string? reviewer))
                             value["tokenReviewerJwt"] = reviewer;
                     }
                     auth[identity] = value;

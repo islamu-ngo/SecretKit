@@ -19,7 +19,7 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 
 public sealed class AzureVaultNetworkReadCollectorTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Now = new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private const string Origin = "https://network-vault.vault.azure.net";
     private const string Version = "0123456789abcdef0123456789abcdef";
     private const string Material = "local-protected-canary";
@@ -29,9 +29,9 @@ public sealed class AzureVaultNetworkReadCollectorTests
     private static C.Binding Binding(M.QueryKind query = M.QueryKind.GetPrivateConnection)
     {
         var member = VaultAdministrationEffects.Members.Single(m => m.Operation == M.Operation(query));
-        return new(new(new(Guid.NewGuid(), "controlled", member.Operation, member.Variants[0], "independent-effect"),
+        return new(new(new(Guid.NewGuid(), Scope: "controlled", member.Operation, Variant: member.Variants[0], Case: "independent-effect"),
             Guid.NewGuid(), query, M.DefaultRead(query), Guid.Parse("11111111-1111-1111-1111-111111111111"),
-            "network-group", "eastus", "network-vault", "original-connection"), "canary", Version, Digest, C.Revision);
+            ResourceGroup: "network-group", Location: "eastus", VaultName: "network-vault", ConnectionName: "original-connection"), CanaryName: "canary", CanaryVersion: Version, CanarySha256: Digest, ApiRevision: C.Revision);
     }
 
     [Test]
@@ -506,7 +506,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         var native = new SecretClient(new Uri(Origin), warmer.PrivateCredential,
             new SecretClientOptions(SecretClientOptions.ServiceVersion.V2025_07_01)
             { Transport = new HttpClientTransport(client) });
-        await native.GetSecretAsync("canary", Version);
+        await native.GetSecretAsync(name: "canary", Version);
         await Assert.That(warmer.Private.Requests.Count).IsEqualTo(2);
         using var f = new Fixture();
         var result = await f.Collect(Binding());
@@ -525,7 +525,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         internal readonly Clock Clock = new();
         internal readonly Credential PrivateCredential = new("private-token");
         internal readonly Credential PublicCredential;
-        internal readonly Backend Private = new("private-request", "private-token");
+        internal readonly Backend Private = new(requestId: "private-request", token: "private-token");
         internal readonly Backend Public;
         internal readonly C.Authority PrivateAuthority;
         internal readonly TrackingPayloadPool Payloads = new();
@@ -534,13 +534,13 @@ public sealed class AzureVaultNetworkReadCollectorTests
         internal Fixture(bool sharedCredential = false)
         {
             PublicCredential = sharedCredential ? PrivateCredential : new("public-token");
-            Public = new("public-request", sharedCredential ? "private-token" : "public-token");
+            Public = new(requestId: "public-request", token: sharedCredential ? "private-token" : "public-token");
             privateClient = new(Private);
             publicClient = new(Public);
             PrivateAuthority = new("private-declaration", PrivateCredential, new SpyTransport(new HttpClientTransport(privateClient), Private));
             Source = new(PrivateAuthority,
-                new("public-declaration", PublicCredential, new SpyTransport(new HttpClientTransport(publicClient), Public)),
-                new(8192, 4096, 128, 8, 8, TimeSpan.FromSeconds(10)), Clock, Payloads);
+                publicAuthority: new("public-declaration", PublicCredential, new SpyTransport(new HttpClientTransport(publicClient), Public)),
+                new(MaximumResponseBytes: 8192, MaximumRowBytes: 4096, MaximumNodes: 128, MaximumRows: 8, MaximumDepth: 8, TimeSpan.FromSeconds(10)), Clock, Payloads);
         }
         internal ValueTask<C.Measurement> Collect(C.Binding b, CancellationToken token = default) =>
             Source.CollectAsync(Source.Arm(b), b, token);
@@ -643,8 +643,8 @@ public sealed class AzureVaultNetworkReadCollectorTests
             if (WarmChallenge && Requests.Count == 1)
             {
                 var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    "Bearer authorization=\"https://login.windows.net/11111111-1111-1111-1111-111111111111\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: "Bearer authorization=\"https://login.windows.net/11111111-1111-1111-1111-111111111111\", resource=\"https://vault.azure.net\"");
                 return challenge;
             }
             try
@@ -653,23 +653,23 @@ public sealed class AzureVaultNetworkReadCollectorTests
                 if (Throw) throw new HttpRequestException(Origin + Material + "protected-native-error");
                 string id = Fault switch
                 {
-                    "foreign-id" => Id.Replace("network-vault", "foreign-vault", StringComparison.Ordinal),
-                    "foreign-name" => Id.Replace("/canary/", "/foreign/", StringComparison.Ordinal),
-                    "foreign-version" => Id.Replace(Version, new string('f', 32), StringComparison.Ordinal),
+                    "foreign-id" => Id.Replace(oldValue: "network-vault", newValue: "foreign-vault", StringComparison.Ordinal),
+                    "foreign-name" => Id.Replace(oldValue: "/canary/", newValue: "/foreign/", StringComparison.Ordinal),
+                    "foreign-version" => Id.Replace(oldValue: Version, newValue: new string('f', 32), StringComparison.Ordinal),
                     "id-query" => Id + "?other=1",
-                    "id-case" => Id.Replace("canary", "CANARY", StringComparison.Ordinal),
+                    "id-case" => Id.Replace(oldValue: "canary", newValue: "CANARY", StringComparison.Ordinal),
                     _ => Id
                 };
                 string value = Fault == "wrong-hash" ? "wrong-value" : Material;
                 string body = JsonSerializer.Serialize(new { value, id, attributes = new { enabled = true } });
                 if (Fault == "missing-value") body = JsonSerializer.Serialize(new { id, attributes = new { enabled = true } });
-                if (Fault == "null-value") body = body.Replace(JsonSerializer.Serialize(value), "null", StringComparison.Ordinal);
-                if (Fault == "disabled") body = body.Replace("true", "false", StringComparison.Ordinal);
-                if (Fault == "unknown-enabled") body = body.Replace("true", "\"future\"", StringComparison.Ordinal);
-                if (Fault == "expired") body = body.Replace("\"enabled\":true", "\"enabled\":true,\"exp\":1", StringComparison.Ordinal);
-                if (Fault == "not-yet-valid") body = body.Replace("\"enabled\":true", "\"enabled\":true,\"nbf\":4102444800", StringComparison.Ordinal);
-                if (Fault == "duplicate") body = body.Replace("\"id\":", "\"id\":\"duplicate\",\"id\":", StringComparison.Ordinal);
-                if (Fault == "case") body = body.Replace("\"value\":", "\"Value\":", StringComparison.Ordinal);
+                if (Fault == "null-value") body = body.Replace(oldValue: JsonSerializer.Serialize(value), newValue: "null", StringComparison.Ordinal);
+                if (Fault == "disabled") body = body.Replace(oldValue: "true", newValue: "false", StringComparison.Ordinal);
+                if (Fault == "unknown-enabled") body = body.Replace(oldValue: "true", newValue: "\"future\"", StringComparison.Ordinal);
+                if (Fault == "expired") body = body.Replace(oldValue: "\"enabled\":true", newValue: "\"enabled\":true,\"exp\":1", StringComparison.Ordinal);
+                if (Fault == "not-yet-valid") body = body.Replace(oldValue: "\"enabled\":true", newValue: "\"enabled\":true,\"nbf\":4102444800", StringComparison.Ordinal);
+                if (Fault == "duplicate") body = body.Replace(oldValue: "\"id\":", newValue: "\"id\":\"duplicate\",\"id\":", StringComparison.Ordinal);
+                if (Fault == "case") body = body.Replace(oldValue: "\"value\":", newValue: "\"Value\":", StringComparison.Ordinal);
                 if (Fault == "error-in-success") body = body[..^1] + ",\"error\":{\"code\":\"Forbidden\"}}";
                 if (Fault is "partial" or "nextLink") body = body[..^1] + ",\"" + Fault + "\":true}";
                 if (Fault == "array-root") body = "[" + body + "]";
@@ -683,24 +683,24 @@ public sealed class AzureVaultNetworkReadCollectorTests
                 {
                     string code = Status == 403 ? "Forbidden" : Status == 404 ? "SecretNotFound" : "Failure";
                     body = JsonSerializer.Serialize(new { error = new { code, message = "protected-native-error" } });
-                    if (Fault == "wrong-code") body = body.Replace(code, "FutureCode", StringComparison.Ordinal);
+                    if (Fault == "wrong-code") body = body.Replace(oldValue: code, newValue: "FutureCode", StringComparison.Ordinal);
                     if (Fault == "missing-code") body = """{"error":{"message":"protected-native-error"}}""";
                     if (Fault == "success-in-error") body = body[..^1] + ",\"value\":\"protected-native-error\"}";
                     if (Fault == "null-error") body = """{"error":null}""";
-                    if (Fault == "case-error") body = body.Replace("\"error\"", "\"Error\"", StringComparison.Ordinal);
+                    if (Fault == "case-error") body = body.Replace(oldValue: "\"error\"", newValue: "\"Error\"", StringComparison.Ordinal);
                 }
                 var response = new HttpResponseMessage((HttpStatusCode)(Fault == "partial-http" ? 206 :
                     Fault == "redirect" ? 307 : Status));
-                response.Headers.TryAddWithoutValidation("x-ms-request-id", Fault == "long-request-id" ? new string('a', 300) : requestId);
-                if (Fault == "duplicate-request-id") response.Headers.TryAddWithoutValidation("x-ms-request-id", "other");
+                response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: Fault == "long-request-id" ? new string('a', 300) : requestId);
+                if (Fault == "duplicate-request-id") response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: "other");
                 if (Fault == "header-count")
-                    for (int i = 0; i < 40; i++) response.Headers.TryAddWithoutValidation("X-Extra-" + i, "x");
-                if (Fault == "header-bytes") response.Headers.TryAddWithoutValidation("X-Extra", new string('x', 17000));
+                    for (int i = 0; i < 40; i++) response.Headers.TryAddWithoutValidation(name: "X-Extra-" + i, value: "x");
+                if (Fault == "header-bytes") response.Headers.TryAddWithoutValidation(name: "X-Extra", value: new string('x', 17000));
                 if (Fault == "redirect") response.Headers.Location = new("https://foreign.invalid/");
                 LastStream = new(Encoding.UTF8.GetBytes(body), BodyGate);
                 response.Content = new StreamContent(LastStream);
                 response.Content.Headers.ContentType = new(Fault == "wrong-content-type" ? "text/plain" : "application/json");
-                if (Fault == "range") response.Content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-1/2");
+                if (Fault == "range") response.Content.Headers.TryAddWithoutValidation(name: "Content-Range", value: "bytes 0-1/2");
                 if (Fault != "body-bytes")
                     response.Content.Headers.ContentLength = Fault == "declared-bytes" ? 10000 :
                         Encoding.UTF8.GetByteCount(body) + (Fault == "length-mismatch" ? 1 : 0);
@@ -727,7 +727,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count) => throw new InvalidOperationException("async-only");
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer, out var segment)) Destination = segment.Array;
@@ -810,7 +810,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
             finally { gate.Complete(() => storage.Any(v => v != 0)); }
         }
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             try

@@ -18,20 +18,20 @@ public sealed class InfisicalSqlInputObserverTests
     private static readonly DateTimeOffset Clock = DateTimeOffset.UnixEpoch.AddDays(1);
     private static readonly Guid Definition = Guid.Parse("00000000-0000-0000-0000-000000000002");
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "synthetic-token", "sql-source-instance", 30);
-    private static SqlInputRootAttempt Root() => new("root", "case", NativeEnvironment.AdmittedRuntimeRelease, "deployment",
-        "sql-profile", "owned-nonce", NativeSqlEngine.Postgres,
-        "00000000-0000-0000-0000-000000000001", "testing", "/owned", SqlInputSource.ControlledFixture);
+        new(new("https://observer.invalid/owned/"), Token: "synthetic-token", Identity: "sql-source-instance", 30);
+    private static SqlInputRootAttempt Root() => new(Id: "root", CaseIdentity: "case", ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, DeploymentId: "deployment",
+        SourceProfile: "sql-profile", RootNonce: "owned-nonce", NativeSqlEngine.Postgres,
+        ProjectId: "00000000-0000-0000-0000-000000000001", Environment: "testing", Folder: "/owned", SqlInputSource.ControlledFixture);
     private static DynamicSqlInput Profile(string target, string? ca = "synthetic-ca") =>
-        new(NativeSqlEngine.Postgres, target + ".invalid", 5432, target, target + "-admin",
-            target + "-private-password", "create synthetic", "revoke synthetic", "renew synthetic",
-            ca, null, null, null);
+        new(NativeSqlEngine.Postgres, target + ".invalid", 5432, Database: target, Username: target + "-admin",
+            Password: target + "-private-password", CreationStatement: "create synthetic", RevocationStatement: "revoke synthetic", RenewalStatement: "renew synthetic",
+            ca, SslEnabled: null, GatewayId: null, GatewayPoolId: null);
     private static SqlInputPrivateProfiles Profiles(string variant = "sql.ca.value", string? ca = "synthetic-ca") =>
-        new(Profile("baseline", ca), Profile("selected", ca), "update", variant,
-            metadata: [new("synthetic-key", "synthetic-value")], optionsSupplied: true);
+        new(baseline: Profile(target: "baseline", ca), selected: Profile(target: "selected", ca), operation: "update", variant,
+            metadata: [new(Key: "synthetic-key", Value: "synthetic-value")], optionsSupplied: true);
     private static SqlInputAttempt Attempt(SqlInputBinding binding, string id = "mutation",
         string variant = "sql.ca.value") =>
-        new(binding, id, "owned-definition", Definition, "update", variant, "selected-contract",
+        new(binding, id, OriginalName: "owned-definition", Definition, Operation: "update", variant, Case: "selected-contract",
             SqlInputConfiguration.Selected);
     private static async Task<SqlInputBinding> Open(InfisicalSqlInputObserver observer, SqlInputRootAttempt root)
     {
@@ -65,9 +65,9 @@ public sealed class InfisicalSqlInputObserverTests
         };
         var observer = service.Observer();
         var root = Root();
-        using var profiles = new SqlInputPrivateProfiles(Profile("baseline"), Profile("selected"),
-            "UpdateDefinitionAsync", "metadata.value", "selected-user",
-            [new("selected-key", "selected-value")], optionsSupplied: true, clearUsernameTemplate: true);
+        using var profiles = new SqlInputPrivateProfiles(baseline: Profile("baseline"), selected: Profile("selected"),
+            operation: "UpdateDefinitionAsync", variant: "metadata.value", usernameTemplate: "selected-user",
+            [new(Key: "selected-key", Value: "selected-value")], optionsSupplied: true, clearUsernameTemplate: true);
         await observer.OpenAsync(root, profiles, CancellationToken.None);
         await RecoverAndRelease(observer, root);
         await Assert.That(captured).IsTrue();
@@ -372,8 +372,8 @@ public sealed class InfisicalSqlInputObserverTests
             SqlInputConfiguration.Selected, CancellationToken.None)).Throws<NativeCaseFailureException>();
         await Assert.That(async () => await observer.RecoverAsync(root with { }, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
-        var syntheticRecovery = new SqlInputRecovery(root, "forged-recovery", "root-registration", 99, Clock,
-            true, true, 0, 0, 0, 0, 1, 1, true, true, 1, 0);
+        var syntheticRecovery = new SqlInputRecovery(root, RecoveryId: "forged-recovery", RegistrationId: "root-registration", 99, Clock,
+            OwnedRootPresent: true, BorrowedStatePreserved: true, DefinitionsCount: 0, LeasesCount: 0, PrincipalsCount: 0, FoldersCount: 0, MatchedRequests: 1, MatchedCommits: 1, OriginalAttemptsSettled: true, LateCreationFenced: true, RemainingRegistrations: 1, PendingDeliveries: 0);
         var prematureRelease = SqlInputRelease.Admit(root, syntheticRecovery);
         await Assert.That(async () => await observer.ReleaseAsync(root, prematureRelease, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
@@ -393,24 +393,24 @@ public sealed class InfisicalSqlInputObserverTests
     public async Task SqlRecoveryCannotContradictLiveMutationReceipt()
     {
         var root = Root();
-        SqlInputRecovery Make(int requests, int commits) => new(root, "recover-" + Guid.NewGuid().ToString("N"),
-            "root-registration", 10, Clock, true, true, 0, 0, 0, 0, requests, commits, true, true, 1, 0);
+        SqlInputRecovery Make(int requests, int commits) => new(root, RecoveryId: "recover-" + Guid.NewGuid().ToString("N"),
+            RegistrationId: "root-registration", 10, Clock, OwnedRootPresent: true, BorrowedStatePreserved: true, DefinitionsCount: 0, LeasesCount: 0, PrincipalsCount: 0, FoldersCount: 0, MatchedRequests: requests, MatchedCommits: commits, OriginalAttemptsSettled: true, LateCreationFenced: true, RemainingRegistrations: 1, PendingDeliveries: 0);
 
-        await Assert.That(() => SqlInputRelease.Admit(root, Make(1, 0), [DispatchEvidence.Applied]))
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(requests: 1, commits: 0), [DispatchEvidence.Applied]))
             .Throws<NativeCaseFailureException>();
-        await Assert.That(() => SqlInputRelease.Admit(root, Make(0, 0), [DispatchEvidence.Rejected]))
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(requests: 0, commits: 0), [DispatchEvidence.Rejected]))
             .Throws<NativeCaseFailureException>();
-        await Assert.That(() => SqlInputRelease.Admit(root, Make(1, 0), [DispatchEvidence.NotDispatched]))
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(requests: 1, commits: 0), [DispatchEvidence.NotDispatched]))
             .Throws<NativeCaseFailureException>();
-        await Assert.That(() => SqlInputRelease.Admit(root, Make(2, 1), [DispatchEvidence.Applied]))
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(requests: 2, commits: 1), [DispatchEvidence.Applied]))
             .Throws<NativeCaseFailureException>();
-        await Assert.That(() => SqlInputRelease.Admit(root, Make(1, 1), [DispatchEvidence.Pending]))
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(requests: 1, commits: 1), [DispatchEvidence.Pending]))
             .Throws<NativeCaseFailureException>();
 
-        var applied = SqlInputRelease.Admit(root, Make(1, 1), [DispatchEvidence.Applied]);
-        var rejected = SqlInputRelease.Admit(root, Make(2, 1), [DispatchEvidence.Applied, DispatchEvidence.Rejected]);
-        var uncertain = SqlInputRelease.Admit(root, Make(1, 1), [DispatchEvidence.Applied, DispatchEvidence.PossiblyDispatched]);
-        var notDispatched = SqlInputRelease.Admit(root, Make(0, 0), [DispatchEvidence.NotDispatched]);
+        var applied = SqlInputRelease.Admit(root, Make(requests: 1, commits: 1), [DispatchEvidence.Applied]);
+        var rejected = SqlInputRelease.Admit(root, Make(requests: 2, commits: 1), [DispatchEvidence.Applied, DispatchEvidence.Rejected]);
+        var uncertain = SqlInputRelease.Admit(root, Make(requests: 1, commits: 1), [DispatchEvidence.Applied, DispatchEvidence.PossiblyDispatched]);
+        var notDispatched = SqlInputRelease.Admit(root, Make(requests: 0, commits: 0), [DispatchEvidence.NotDispatched]);
         await Assert.That(applied.CensusHash).IsNotEmpty();
         await Assert.That(rejected.CensusHash).IsNotEmpty();
         await Assert.That(uncertain.CensusHash).IsNotEmpty();
@@ -575,42 +575,42 @@ public sealed class InfisicalSqlInputObserverTests
                             privateCopies.Add(JsonSerializer.SerializeToUtf8Bytes(profile, Json));
                         }
                         RootExists = true;
-                        evidence = new SqlInputBinding(root, "root-registration", Settings.Identity, "provider-clock",
-                            "epoch", Clock, ++sequence, true, true, true, true, true, true, true, true, true, true);
+                        evidence = new SqlInputBinding(root, RegistrationId: "root-registration", SourceIdentity: Settings.Identity, ClockAuthority: "provider-clock",
+                            ClockEpoch: "epoch", Clock, ++sequence, OwnedRootCreated: true, RootInitiallyAbsent: true, BaselineAdminAccepted: true, SelectedAdminAccepted: true, WrongAdminRejected: true, DistinctContrasts: true, IndependentStorageQualified: true, AdminSessionCaptureQualified: true, TlsCaptureQualified: true, RoutingCaptureQualified: true);
                         break;
                     case "arm":
                         var attempt = body.GetProperty("attempt").Deserialize<SqlInputAttempt>(Json)!;
-                        evidence = new SqlInputArm(attempt, "arm-" + sequence, ++sequence, Clock, true);
+                        evidence = new SqlInputArm(attempt, "arm-" + sequence, ++sequence, Clock, CaptureArmed: true);
                         break;
                     case "complete":
                         var arm = body.GetProperty("arm").Deserialize<SqlInputArm>(Json)!;
                         var receipt = body.GetProperty("receipt").Deserialize<DispatchEvidence>(Json);
-                        evidence = new SqlInputFence(arm, receipt, "event-" + sequence,
-                            receipt == DispatchEvidence.NotDispatched ? null : "request-" + sequence,
-                            ++sequence, Clock, receipt == DispatchEvidence.NotDispatched ? 0 : 1,
-                            Applied ? 1 : 0, Applied, Definition, true, false, true, true, true);
+                        evidence = new SqlInputFence(arm, receipt, EventId: "event-" + sequence,
+                            ProviderRequestId: receipt == DispatchEvidence.NotDispatched ? null : "request-" + sequence,
+                            ++sequence, Clock, MatchedRequests: receipt == DispatchEvidence.NotDispatched ? 0 : 1,
+                            MatchedCommits: Applied ? 1 : 0, Applied, Definition, IndependentStorageRead: true, DefinitionAbsent: false, OriginalAttemptSettled: true, ExcludesLateCommit: true, NoReplay: true);
                         break;
                     case "observe":
                         evidence = new SqlInputObservation(body.GetProperty("binding").Deserialize<SqlInputBinding>(Json)!,
                             body.GetProperty("definitionId").GetGuid(),
                             body.GetProperty("configuration").Deserialize<SqlInputConfiguration>(Json),
                             body.GetProperty("phase").GetString()!, "event-" + sequence, ++sequence, Clock,
-                            true, true, true, true, true, true, true, true, true, true, true, true, true);
+                            IndependentStorageRead: true, PersistedMergeMatches: true, OptionsMatch: true, AdminPrincipalMatches: true, AdminTargetMatches: true, WrongAdminRejected: true, ActualAdminSessionCaptured: true, GatewayRouteMatches: true, EngineQualifiedTlsMatches: true, OwnedCaChain: true, InvalidTrustRejected: true, FreshPublicLeaseObserved: true, RetainedStatementsMatch: true);
                         break;
                     case "close":
                         return new(HttpStatusCode.Gone);
                     case "recover":
                         var recoverAttempt = body.GetProperty("attempt").Deserialize<SqlInputRootAttempt>(Json)!;
-                        evidence = new SqlInputRecovery(recoverAttempt, "recover-" + sequence, "root-registration",
-                            ++sequence, Clock, RootExists, true, 0, 0, 0, 0, 1, Applied ? 1 : 0, true, true, 1, 0);
+                        evidence = new SqlInputRecovery(recoverAttempt, RecoveryId: "recover-" + sequence, RegistrationId: "root-registration",
+                            ++sequence, Clock, OwnedRootPresent: RootExists, BorrowedStatePreserved: true, DefinitionsCount: 0, LeasesCount: 0, PrincipalsCount: 0, FoldersCount: 0, MatchedRequests: 1, MatchedCommits: Applied ? 1 : 0, OriginalAttemptsSettled: true, LateCreationFenced: true, RemainingRegistrations: 1, PendingDeliveries: 0);
                         break;
                     case "release":
                         ClosedAttempt = body.GetProperty("attempt").Deserialize<SqlInputRootAttempt>(Json)!;
                         RootExists = false;
                         foreach (byte[] value in privateCopies) CryptographicOperations.ZeroMemory(value);
                         privateCopies.Clear();
-                        evidence = new SqlInputCleanup(ClosedAttempt, true, true, true, true, true, true,
-                            true, true, true, 0, 0);
+                        evidence = new SqlInputCleanup(ClosedAttempt, Closed: true, OwnedRootRemoved: true, BorrowedStatePreserved: true, DefinitionsAbsent: true, LeasesAbsent: true, PrincipalsAbsent: true,
+                            PrivateProfilesDestroyed: true, OriginalAttemptsSettled: true, LateCreationFenced: true, RemainingRegistrations: 0, PendingDeliveries: 0);
                         break;
                     default: throw new InvalidOperationException("unexpected-route");
                 }

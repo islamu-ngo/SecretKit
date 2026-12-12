@@ -20,12 +20,12 @@ internal sealed partial class InfisicalAuditPermissionFixture
         string request = Guid.NewGuid().ToString("N"), input = AuditPermissionContract.RawHash(bytes);
         if (Fault == "rejected-seed")
         {
-            Record(request, actor, method, path, bytes, input, false, "seed");
+            Record(request, actor, method, path, bytes, input, allowed: false, "seed");
             return (403, new { });
         }
-        string target = CommitCreation(seed.Target, request);
-        Record(request, actor, method, path, bytes, input, true, "seed");
-        var commit = new AuditPermissionSeedCommit(seed.Key, request, target, Id(seed.Organization), Id(seed.Project), input);
+        string target = CommitCreation(key: seed.Target, request);
+        Record(request, actor, method, path, bytes, input, allowed: true, "seed");
+        var commit = new AuditPermissionSeedCommit(Seed: seed.Key, request, target, Organization: Id(seed.Organization), Project: Id(seed.Project), InputHash: input);
         seedCommits.Add(commit); outbox.Enqueue((commit, actor, ingress[^1].At));
         if (Fault == "delayed-publisher" && publishing is null) publishing = PublishAsync();
         var role = new Dictionary<string, object?>
@@ -50,14 +50,14 @@ internal sealed partial class InfisicalAuditPermissionFixture
             while (outbox.TryDequeue(out var work))
             {
                 var c = work.Commit; var a = work.Actor; var seed = plan!.Seeds.Single(s => s.Key == c.Seed);
-                var e = new AuditPermissionEvent(c.Seed, Guid.NewGuid().ToString("N"), publications.Count + 1, c.Request, AuditPermissionContract.Hash(c),
-                    a.Principal, a.Kind, a.Id, a.Hash, c.Organization, c.Project,
-                    seed.Project.Length == 0 ? "create-org-role" : "create-project-role", AuditEventClass.Management, work.At, c.InputHash, c.Target);
+                var e = new AuditPermissionEvent(c.Seed, Event: Guid.NewGuid().ToString("N"), publications.Count + 1, ParentRequest: c.Request, ProducerCommitHash: AuditPermissionContract.Hash(c),
+                    Actor: a.Principal, a.Kind, CredentialId: a.Id, CredentialHash: a.Hash, c.Organization, c.Project,
+                    EventType: seed.Project.Length == 0 ? "create-org-role" : "create-project-role", AuditEventClass.Management, work.At, c.InputHash, c.Target);
                 // Publication's event ID is NOT a native storage ID. The independent
                 // issuance/storage join is append-only and observes the publication.
                 publications.Add(e);
-                string canonical = CommitCreation(seed.Audit, e.Event, admitted: true);
-                states.Add(new(canonical, e.Event, e.ParentRequest, AuditPermissionContract.Hash(e), e.Organization, e.Project,
+                string canonical = CommitCreation(key: seed.Audit, request: e.Event, admitted: true);
+                states.Add(new(Id: canonical, Publication: e.Event, e.ParentRequest, EventHash: AuditPermissionContract.Hash(e), e.Organization, e.Project,
                     e.Actor, e.Kind, e.CredentialHash, e.EventType, e.EventClass, e.At, e.InputHash, e.Target, root!.RetainUntil));
             }
             publicationFence = producerFence;
@@ -74,7 +74,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
     private (int, object) ReadAudit(AuditPermissionCredential actor, Uri uri, byte[] bytes)
     {
         if (window is not ("before" or "after") || !producerFence || !publicationFence) return (403, new { });
-        var query = uri.Query[1..].Split('&').Select(part => part.Split('=', 2)).ToDictionary(p => Uri.UnescapeDataString(p[0]), p => Uri.UnescapeDataString(p[1]));
+        var query = uri.Query[1..].Split('&').Select(part => part.Split('=', 2)).ToDictionary(keySelector: p => Uri.UnescapeDataString(p[0]), elementSelector: p => Uri.UnescapeDataString(p[1]));
         string project = query.GetValueOrDefault("projectId") ?? "";
         int offset = int.Parse(query["offset"], CultureInfo.InvariantCulture), limit = int.Parse(query["limit"], CultureInfo.InvariantCulture);
         var from = DateTimeOffset.Parse(query["startDate"], CultureInfo.InvariantCulture); var until = DateTimeOffset.Parse(query["endDate"], CultureInfo.InvariantCulture);
@@ -92,10 +92,10 @@ internal sealed partial class InfisicalAuditPermissionFixture
         string intent = WireHash(new { query = uri.Query[1..], classArray = true, typeArray = true });
         var recorded = Fault == "wrong-actor" ? actor with { Principal = Authorities.Observer } : actor;
         if (Fault == "wrong-credential") recorded = recorded with { Hash = "foreign-hash" };
-        Record(request, recorded, "GET", Fault == "wrong-read-path" ? "/unrelated?" + uri.Query[1..] : uri.PathAndQuery, bytes, intent, allowed, "read");
+        Record(request, recorded, method: "GET", path: Fault == "wrong-read-path" ? "/unrelated?" + uri.Query[1..] : uri.PathAndQuery, bytes, intent, allowed, "read");
         if (Fault == "unclaimed-read-ingress-" + window &&
             (window == "before" ? decisions.Count == 0 : allowed && offset == 0))
-            Record(Guid.NewGuid().ToString("N"), recorded, "GET", uri.PathAndQuery, bytes, intent, allowed, "read");
+            Record(Guid.NewGuid().ToString("N"), recorded, method: "GET", path: uri.PathAndQuery, bytes, intent, allowed, "read");
         var matches = states.Where(s => s.Organization == actor.Organization && (project.Length == 0 || s.Project == project) &&
             s.At >= from && s.At < until && s.Actor == query["actor"] && s.EventType == query["eventType"] && s.EventClass == AuditEventClass.Management).ToArray();
         if (Fault == "reverse-page-order") Array.Reverse(matches);
@@ -103,7 +103,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
         if (allowed && Fault == "omitted-page") selected = selected.Take(1).ToArray();
         if (allowed && Fault == "duplicate-page" && selected.Length > 0) selected = Enumerable.Repeat(selected[0], selected.Length).ToArray();
         if (allowed && Fault == "fabricated-page" && selected.Length > 0) selected[0] = selected[0] with { Id = Guid.NewGuid().ToString() };
-        decisions.Add(new(request, recorded.Principal, recorded.Kind, recorded.Id, recorded.Hash, actor.Organization, project, revision, intent, offset, limit, selected.Select(s => s.Id).ToArray(), allowed));
+        decisions.Add(new(request, Actor: recorded.Principal, recorded.Kind, CredentialId: recorded.Id, CredentialHash: recorded.Hash, actor.Organization, project, revision, QueryHash: intent, offset, limit, selected.Select(s => s.Id).ToArray(), allowed));
         if (!allowed) return (403, new { });
         var rows = selected.Select(AuditJson).ToArray();
         if (Fault == "partial-invalid-page" && rows.Length > 0) rows[0]["orgId"] = Guid.NewGuid().ToString();

@@ -12,10 +12,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("foreign-id", SecretErrorCategory.Unknown)]
     public async Task StatusUnknownVaultInvalidFinalValueDoesNotMakeHandleUnknown(string shape, SecretErrorCategory? expectedCategory)
     {
-        using var f = new Fixture("CreateOrUpdateVault", "status.Unknown");
+        using var f = new Fixture(name: "CreateOrUpdateVault", variant: "status.Unknown");
         f.AsyncStart();
         f.Backend.StartStatus = 201;
-        f.Backend.StartBody = f.Backend.FinalBody!.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        f.Backend.StartBody = f.Backend.FinalBody!.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         f.Backend.StatusBody = "{\"status\":\"Succeeded\"}";
         var final = JsonNode.Parse(f.Backend.FinalBody)!;
         if (shape == "missing-id") final.AsObject().Remove("id");
@@ -38,7 +38,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusUnknownPurgeUnknownTextDoesNotMakeHandleUnknown()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Unknown");
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Unknown");
         f.AsyncStart();
         f.Backend.StartBody = "{\"status\":\"InProgress\"}";
         f.Backend.StatusBody = "{\"status\":\"future-state\"}";

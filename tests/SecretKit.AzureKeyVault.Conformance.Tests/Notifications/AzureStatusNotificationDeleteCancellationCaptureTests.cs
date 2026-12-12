@@ -15,7 +15,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(204, true)]
     public async Task StatusNotificationDeleteCancellationCaptureRetainsRealEmptyResponseAndBothActualTasks(int status, bool nullIngress)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteNotification", boundary: "cancellation-boundary");
         f.Backend.StartStatus = status;
         f.Backend.NullResponseStream = nullIngress;
         Task? start = null, canceled = null, later = null;
@@ -48,7 +48,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         foreignCompletion.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(later, foreignCompletion.Task)).IsFalse();
         await Assert.That(f.Source.OwnsStatusNotificationDeleteCancellationCompletion(f.Window, f.Binding, f.Client,
-            (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, foreignCompletion.Task)).IsFalse();
+            (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, canceledTask: canceled, statusTask: foreignCompletion.Task)).IsFalse();
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out _)).IsFalse();
         await Assert.That(f.Window.Status!.Attempts.Count).IsEqualTo(0);
@@ -69,7 +69,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusNotificationDeleteCancellationCaptureRejectsAsyncAndPartialHeaders(string header)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteNotification", boundary: "cancellation-boundary");
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" :
                 Origin + Notification + "?api-version=2025-02-15"));
@@ -90,7 +90,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("declared-length")]
     public async Task StatusNotificationDeleteCancellationCaptureCannotInventEmptySynchronousProof(string fault)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteNotification", boundary: "cancellation-boundary");
         f.Backend.StartStatus = fault == "accepted202" ? 202 : fault == "denied" ? 403 :
             fault == "nonempty204" ? 204 : 200;
         if (fault.StartsWith("nonempty", StringComparison.Ordinal)) f.Backend.StartBody = """{"status":"Succeeded"}""";
@@ -114,7 +114,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusNotificationDeleteCancellationCaptureRejectsPlausibleEmptyResponseSubstitution(int status, string change)
     {
         NotificationEmptySubstitution? substitution = null;
-        using var f = new Fixture("DeleteNotification", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "cancellation-boundary",
             decorate: inner => substitution = new(inner, change));
         f.Backend.StartStatus = status;
         Task? start = null;
@@ -132,7 +132,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("retention")]
     public async Task StatusNotificationDeleteCancellationCaptureRejectsUnqualifiedFirstCheck(string fault)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteNotification", boundary: "cancellation-boundary");
         using var other = new Fixture("DeleteNotification");
         Task? start = null, canceled = null;
         await f.Start(retained: t => start = t);
@@ -166,7 +166,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationDeleteCancellationCaptureMissingAndRepeatedCancelCannotStealLaterSlot()
     {
-        using var f = new Fixture("DeleteNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteNotification", boundary: "cancellation-boundary");
         await f.Start();
         await Assert.That(async () => await f.Check()).Throws<InvalidOperationException>();
         await Assert.That(f.Window.Status).IsNull();
@@ -186,7 +186,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationDeleteCancellationCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("DeleteNotification", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteNotification", boundary: "cancellation-boundary");
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();
         Task? sealing = null;
@@ -217,7 +217,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             await inner.ProcessAsync(message);
             Replacements++;
             if (change == "response") message.Response = new OwnedArmResponse(message.Response.Status,
-                message.Response.ReasonPhrase, message.Response.ClientRequestId, message.Response.Headers.ToArray(),
+                reason: message.Response.ReasonPhrase, message.Response.ClientRequestId, message.Response.Headers.ToArray(),
                 new MemoryStream([]));
             else message.Response.ContentStream = change == "stream" ? new MemoryStream([]) : null;
         }

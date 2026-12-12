@@ -36,7 +36,14 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
                 await using var fixture = new InfisicalAuthenticationIssuanceFixture(tls);
                 fixture.Server.Apply = applied;
                 var root = fixture.Root(variant, proof, boundary);
-                var definition = new NativeCaseDefinition(new("Infisical", root.Operation, variant, "local", boundary), root.Member);
+                var definition = new NativeCaseDefinition(new()
+                {
+                    Provider = "Infisical",
+                    Operation = root.Operation,
+                    Variant = variant,
+                    Scope = "local",
+                    Case = boundary
+                }, root.Member);
                 using var environment = Environment(fixture.Server, definition, proof, fixture);
                 var registry = new NativeCaseRegistry();
                 InfisicalAuthenticationFamilies.Register(registry, environment, [definition], issuanceSource: fixture.Source,
@@ -61,9 +68,15 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
     public async Task OriginalTlsDeniedPeerCannotIssueCredential()
     {
         await using var server = new InfisicalAuthenticationIssuanceServer(true) { HoldResponse = false };
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalProofAuthenticationEffects.Operation,
-            "proof.TlsCertificate.host-mtls", "local", "denied-authority"), InfisicalProofAuthenticationEffects.Member);
-        using var environment = Environment(server, definition, true);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalProofAuthenticationEffects.Operation,
+            Variant = "proof.TlsCertificate.host-mtls",
+            Scope = "local",
+            Case = "denied-authority"
+        }, InfisicalProofAuthenticationEffects.Member);
+        using var environment = Environment(server, definition, proof: true);
         var registry = new NativeCaseRegistry();
         InfisicalAuthenticationFamilies.Register(registry, environment, [definition], configureProofTransport: server.TrustServer);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -80,9 +93,15 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
     public async Task DeniedProofPacketMustMatchBeforeFixtureSetup(bool mismatchedStrategy)
     {
         await using var server = new InfisicalAuthenticationIssuanceServer { HoldResponse = false };
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalProofAuthenticationEffects.Operation,
-            "proof.Jwt", "local", "denied-authority"), InfisicalProofAuthenticationEffects.Member);
-        using var environment = Environment(server, definition, true,
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalProofAuthenticationEffects.Operation,
+            Variant = "proof.Jwt",
+            Scope = "local",
+            Case = "denied-authority"
+        }, InfisicalProofAuthenticationEffects.Member);
+        using var environment = Environment(server, definition, proof: true,
             deniedStrategy: mismatchedStrategy ? "oidc" : null);
         var registry = new NativeCaseRegistry();
         InfisicalAuthenticationFamilies.Register(registry, environment, [definition]);
@@ -106,8 +125,14 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
     {
         await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = "recover-pending-issuer" };
         var root = fixture.Root(proof ? "proof.Jwt" : "organizationSlug.omitted", proof);
-        var definition = new NativeCaseDefinition(new("Infisical", root.Operation, root.Variant, "local",
-            "lost-response-no-replay"), root.Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = root.Operation,
+            Variant = root.Variant,
+            Scope = "local",
+            Case = "lost-response-no-replay"
+        }, root.Member);
         using var environment = Environment(fixture.Server, definition, proof, fixture);
         var registry = new NativeCaseRegistry();
         InfisicalAuthenticationFamilies.Register(registry, environment, [definition], issuanceSource: fixture.Source);
@@ -123,7 +148,7 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
         await Assert.That(result.Passed || result.EffectObserved).IsFalse();
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
     }
 
     [Test]
@@ -136,8 +161,14 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
         await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = fault };
         fixture.SecondaryFault = "recover-pending-issuer";
         var root = fixture.Root(proof ? "proof.Jwt" : "organizationSlug.omitted", proof);
-        var definition = new NativeCaseDefinition(new("Infisical", root.Operation, root.Variant, "local",
-            "lost-response-no-replay"), root.Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = root.Operation,
+            Variant = root.Variant,
+            Scope = "local",
+            Case = "lost-response-no-replay"
+        }, root.Member);
         using var environment = Environment(fixture.Server, definition, proof, fixture);
         var registry = new NativeCaseRegistry();
         InfisicalAuthenticationFamilies.Register(registry, environment, [definition], issuanceSource: fixture.Source);
@@ -153,7 +184,7 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
         await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
         await Assert.That(fixture.Server.Exists && !fixture.Server.Revoked && !fixture.Closed).IsTrue();
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
     }
 
     [Test]
@@ -165,22 +196,68 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
     public async Task NativeAuthenticationIssuanceChecksScopeBeforeCapabilityBearingReserve(string declaration)
     {
         await using var fixture = new InfisicalAuthenticationIssuanceFixture();
-        var root = fixture.Root("organizationSlug.omitted", false, "lost-response-no-replay");
-        var definition = new NativeCaseDefinition(new("Infisical", root.Operation, root.Variant, "local",
-            "lost-response-no-replay"), root.Member);
+        var root = fixture.Root("organizationSlug.omitted", proof: false, "lost-response-no-replay");
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = root.Operation,
+            Variant = root.Variant,
+            Scope = "local",
+            Case = "lost-response-no-replay"
+        }, root.Member);
         NativeProviderScope[] scopes = declaration switch
         {
-            "matching" => [new("local", "Infisical", "owned-local", NativeEnvironment.AdmittedRuntimeRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "stale" => [new("local", "Infisical", "owned-local", "v0.166.3",
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-deployment" => [new("local", "Infisical", "other-deployment", NativeEnvironment.AdmittedRuntimeRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-scope" => [new("other-scope", "Infisical", "owned-local", NativeEnvironment.AdmittedRuntimeRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
+            "matching" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedRuntimeRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "stale" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = "v0.166.3",
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-deployment" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "other-deployment",
+                ApiVersion = NativeEnvironment.AdmittedRuntimeRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-scope" => [new()
+            {
+                Label = "other-scope",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedRuntimeRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
             _ => []
         };
-        using var environment = Environment(fixture.Server, definition, false, fixture, declaredScopes: scopes);
+        using var environment = Environment(fixture.Server, definition, proof: false, fixture, declaredScopes: scopes);
         AuthenticationIssuanceTrial? trial = null;
         string? reason = null;
         try
@@ -220,8 +297,14 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
     {
         await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = fault };
         var root = fixture.Root(proof ? "proof.Jwt" : "organizationSlug.omitted", proof);
-        var definition = new NativeCaseDefinition(new("Infisical", root.Operation, root.Variant, "local",
-            "lost-response-no-replay"), root.Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = root.Operation,
+            Variant = root.Variant,
+            Scope = "local",
+            Case = "lost-response-no-replay"
+        }, root.Member);
         using var environment = Environment(fixture.Server, definition, proof, fixture);
         var registry = new NativeCaseRegistry();
         InfisicalAuthenticationFamilies.Register(registry, environment, [definition], issuanceSource: fixture.Source);
@@ -239,9 +322,15 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
     public async Task OriginalPositiveInterruptedCaseIsUnavailableWithoutPrearmedSource(bool proof)
     {
         await using var server = new InfisicalAuthenticationIssuanceServer();
-        var definition = new NativeCaseDefinition(new("Infisical", proof ?
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = proof ?
             InfisicalProofAuthenticationEffects.Operation : InfisicalUniversalAuthenticationEffects.Operation,
-            proof ? "proof.Jwt" : "organizationSlug.omitted", "local", "lost-response-no-replay"),
+            Variant = proof ? "proof.Jwt" : "organizationSlug.omitted",
+            Scope = "local",
+            Case = "lost-response-no-replay"
+        },
             proof ? InfisicalProofAuthenticationEffects.Member : InfisicalUniversalAuthenticationEffects.Member);
         using var environment = Environment(server, definition, proof);
         var registry = new NativeCaseRegistry();
@@ -260,9 +349,9 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
     }
 
     internal static AuthenticationFixtureInput Fixture() => new(
-        InfisicalAuthenticationIssuanceServer.Organization, InfisicalAuthenticationIssuanceServer.Identity,
-        InfisicalAuthenticationIssuanceServer.Name, "project", "dev", "/", "ALLOWED", "DENIED", "owned-material",
-        600, 1200, 0, 600, 1200, AuthenticationApiRevision.AuthV1IdentitiesV1SecretsV4);
+        OrganizationId: InfisicalAuthenticationIssuanceServer.Organization, IdentityId: InfisicalAuthenticationIssuanceServer.Identity,
+        OwnedName: InfisicalAuthenticationIssuanceServer.Name, ProjectId: "project", Environment: "dev", Folder: "/", AllowedKey: "ALLOWED", DeniedKey: "DENIED", ExpectedValue: "owned-material",
+        ExpectedTtl: 600, ExpectedMaximumTtl: 1200, ExpectedPeriod: 0, ExpectedExpiresIn: 600, ExpectedReportedMaximumTtl: 1200, AuthenticationApiRevision.AuthV1IdentitiesV1SecretsV4);
 
     private static NativeEnvironment Environment(InfisicalAuthenticationIssuanceServer server,
         NativeCaseDefinition definition, bool proof, InfisicalAuthenticationIssuanceFixture? issuance = null,
@@ -301,7 +390,7 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
             fixture = selectedFixture,
             organizationSlug = slug,
             proof = Fields("original-proof"),
-            deniedProof = Fields("denied-proof", deniedStrategy)
+            deniedProof = Fields(jwt: "denied-proof", strategyOverride: deniedStrategy)
         } :
             new
             {
@@ -320,8 +409,8 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
         };
         if (issuance is not null)
             scopeInput["authIssuance"] = new AuthenticationIssuanceInput(
-                new(new Uri("https://issuance.invalid/"), "private-channel", issuance.Source.Identity, 15),
-                issuance.Root(definition.Key.Variant, proof).Profile, "owned-capability", "observer");
+                new(new Uri("https://issuance.invalid/"), Token: "private-channel", issuance.Source.Identity, 15),
+                issuance.Root(definition.Key.Variant, proof).Profile, Capability: "owned-capability", ObserverIdentity: "observer");
         var families = new Dictionary<string, object>
         {
             [proof ? "C08-IR-InfisicalProofAuthentication" : "C08-IR-InfisicalUniversalAuthentication"] =

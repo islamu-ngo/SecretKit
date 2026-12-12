@@ -12,7 +12,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultPurgeCancellationCaptureJoinsActualTasksAndTwoNativeGets()
     {
-        using var f = new Fixture("PurgeDeletedVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "PurgeDeletedVault", boundary: "cancellation-boundary");
         ConfigureCancellationPurge(f);
         Task? start = null, canceled = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -52,7 +52,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("retention")]
     public async Task StatusVaultPurgeCancellationCaptureRejectsUnqualifiedCanceledAttempt(string fault)
     {
-        using var f = new Fixture("PurgeDeletedVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "PurgeDeletedVault", boundary: "cancellation-boundary");
         using var other = new Fixture("PurgeDeletedVault");
         ConfigureCancellationPurge(f);
         ConfigureCancellationPurge(other);
@@ -87,7 +87,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultPurgeCancellationCaptureDoesNotAdmitLaterCheckBeforeCanceledTask()
     {
-        using var f = new Fixture("PurgeDeletedVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "PurgeDeletedVault", boundary: "cancellation-boundary");
         ConfigureCancellationPurge(f);
         await f.Start();
         await Assert.That(async () => await f.Check()).Throws<InvalidOperationException>();
@@ -99,7 +99,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultPurgeCancellationCaptureRejectsRepeatedCanceledTaskWithoutConsumingLaterSlot()
     {
-        using var f = new Fixture("PurgeDeletedVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "PurgeDeletedVault", boundary: "cancellation-boundary");
         ConfigureCancellationPurge(f);
         await f.Start();
         using var stop = new CancellationTokenSource();
@@ -117,7 +117,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusVaultPurgeCancellationSealCannotTrustPoisonedDiagnosticsBeforeRetentionReturns()
     {
-        using var f = new Fixture("PurgeDeletedVault", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "PurgeDeletedVault", boundary: "cancellation-boundary");
         ConfigureCancellationPurge(f);
         await f.Start();
         using var stop = new CancellationTokenSource();
@@ -169,7 +169,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusVaultPurgeCancellationRejectsResponseOrStreamSubstitution(int stage, bool streamOnly)
     {
         PurgeCancellationSubstitution? substitution = null;
-        using var f = new Fixture("PurgeDeletedVault", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "PurgeDeletedVault", boundary: "cancellation-boundary",
             decorate: inner => substitution = new(inner, stage, streamOnly));
         ConfigureCancellationPurge(f);
         Task? start = null, canceled = null, later = null;
@@ -206,7 +206,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             var replacement = new MemoryStream(Encoding.UTF8.GetBytes(stage == 1
                 ? """{"status":"InProgress"}""" : """{"status":"Succeeded"}"""));
             if (streamOnly) message.Response.ContentStream = replacement;
-            else message.Response = new OwnedArmResponse(message.Response.Status, message.Response.ReasonPhrase,
+            else message.Response = new OwnedArmResponse(message.Response.Status, reason: message.Response.ReasonPhrase,
                 message.Response.ClientRequestId, message.Response.Headers.ToArray(), replacement);
         }
     }

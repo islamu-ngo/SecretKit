@@ -24,17 +24,17 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             for (int position = 0; position < original.Length;)
             {
                 last = position;
-                position += BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(position, 4)) + 36;
+                position += BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: position, length: 4)) + 36;
             }
-            int length = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(last, 4));
-            var frame = JsonNode.Parse(original.AsSpan(last + 4, length))!;
+            int length = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: last, length: 4));
+            var frame = JsonNode.Parse(original.AsSpan(start: last + 4, length))!;
             if (fault == "selector") frame["state"]!.AsObject().Remove("selector");
             else if (fault == "marker") frame["state"]!["purgeDeletedVault"]!.AsObject().Remove("pendingStage");
             else frame["state"]!["purgeDeletedVault"]!["pendingStage"] = "CleanupTerminal";
             byte[] payload = JsonSerializer.SerializeToUtf8Bytes(frame, ManagementAdmission.Json);
             byte[] corrupt = new byte[last + payload.Length + 36];
-            original.AsSpan(0, last).CopyTo(corrupt);
-            BinaryPrimitives.WriteInt32LittleEndian(corrupt.AsSpan(last, 4), payload.Length);
+            original.AsSpan(start: 0, length: last).CopyTo(corrupt);
+            BinaryPrimitives.WriteInt32LittleEndian(corrupt.AsSpan(start: last, length: 4), payload.Length);
             payload.CopyTo(corrupt, last + 4);
             SHA256.HashData(payload).CopyTo(corrupt, last + 4 + payload.Length);
             Exception? observed = null;

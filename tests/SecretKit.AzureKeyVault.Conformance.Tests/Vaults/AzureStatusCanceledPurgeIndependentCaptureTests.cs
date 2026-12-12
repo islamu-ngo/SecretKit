@@ -8,7 +8,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusCanceledPurgeIndependentCannotBorrowSelectedCancellationAuthority()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", statusCanceledPurge: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Canceled", statusCanceledPurge: true);
         f.Backend.StatusBody = "{\"status\":\"Canceled\"}";
         Task? start = null, selected = null;
         await f.Start(retained: task => start = task);
@@ -25,7 +25,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusCanceledPurgeIndependentCallerOceCannotMintProviderTerminalCancellation()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", boundary: "independent-effect", statusCanceledPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Canceled", boundary: "independent-effect", statusCanceledPurgeIndependent: true);
         Task? start = null, selected = null;
         await f.Start(retained: task => start = task);
         using var caller = new CancellationTokenSource();
@@ -46,7 +46,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("cancellation-boundary")]
     public async Task StatusCanceledPurgeIndependentCannotBorrowActualFailedTerminalAuthority(string boundary)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Failed", boundary: boundary,
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Failed", boundary: boundary,
             statusFailedPurge: boundary == "selected-contract",
             statusFailedPurgeIndependent: boundary == "independent-effect",
             statusFailedPurgeCancellation: boundary == "cancellation-boundary");
@@ -75,7 +75,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusCanceledPurgeIndependentProofRequiresActualTerminalCancellationTaskNotCachedUnknown()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", boundary: "independent-effect", statusCanceledPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Canceled", boundary: "independent-effect", statusCanceledPurgeIndependent: true);
         f.Backend.StatusBody = "{\"status\":\"Canceled\"}";
         Task? start = null, selected = null;
         await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
@@ -119,7 +119,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusCanceledPurgeIndependentOtherOrUnavailableNativeResultCannotMintFailure(string state)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", boundary: "independent-effect", statusCanceledPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Canceled", boundary: "independent-effect", statusCanceledPurgeIndependent: true);
         Task? start = null, selected = null;
         await f.Start(retained: task => start = task);
         f.Backend.StatusBody = state == "malformed" ? "{" : "{\"status\":\"" + state + "\"}";
@@ -138,7 +138,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("cancellation-boundary")]
     public async Task StatusCanceledPurgeIndependentCannotBorrowPendingStartAuthority(string boundary)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: boundary,
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Pending", boundary: boundary,
             statusPendingPurge: boundary == "selected-contract",
             statusPendingPurgeIndependent: boundary == "independent-effect",
             statusPendingPurgeCancellation: boundary == "cancellation-boundary");
@@ -152,7 +152,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusCanceledPurgeIndependentRegistrationCannotAuthorizePendingOrGenericCompletion()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", boundary: "independent-effect", statusCanceledPurgeIndependent: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status.Canceled", boundary: "independent-effect", statusCanceledPurgeIndependent: true);
         Task? start = null;
         await f.Start(retained: task => start = task);
         await Assert.That(f.Source.TryGetStatusPendingPurgeStart(f.Window, f.Binding, f.Client,
@@ -171,10 +171,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("independent-effect")]
     public async Task StatusCanceledPurgeIndependentProfileDoesNotBlockGenericNonPurgeNativeFacts(string boundary)
     {
-        using var f = new Fixture("CreateOrUpdateVault", "status.Canceled", boundary: boundary);
+        using var f = new Fixture(name: "CreateOrUpdateVault", variant: "status.Canceled", boundary: boundary);
         f.AsyncStart();
         f.Backend.StartStatus = 201;
-        f.Backend.StartBody = f.Backend.FinalBody!.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        f.Backend.StartBody = f.Backend.FinalBody!.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         f.Backend.StatusBody = "{\"status\":\"Succeeded\"}";
         await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);

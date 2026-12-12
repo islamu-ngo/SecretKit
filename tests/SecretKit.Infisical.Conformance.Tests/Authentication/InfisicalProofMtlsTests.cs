@@ -40,10 +40,10 @@ public sealed class InfisicalProofMtlsTests
         ProofCertificatePacket denied = Packet(certificates.Denied);
         switch (kind)
         {
-            case "malformed": accepted = new("not-base64", "private-password"); break;
-            case "empty": accepted = new("", ""); break;
-            case "oversized-encoded": accepted = new(new string('A', 90 * 1024 + 1), ""); break;
-            case "oversized-decoded": accepted = new(Convert.ToBase64String(new byte[64 * 1024 + 1]), ""); break;
+            case "malformed": accepted = new(Pkcs12Base64: "not-base64", Password: "private-password"); break;
+            case "empty": accepted = new(Pkcs12Base64: "", Password: ""); break;
+            case "oversized-encoded": accepted = new(Pkcs12Base64: new string('A', 90 * 1024 + 1), Password: ""); break;
+            case "oversized-decoded": accepted = new(Pkcs12Base64: Convert.ToBase64String(new byte[64 * 1024 + 1]), Password: ""); break;
             case "oversized-password": accepted = accepted with { Password = new string('p', 1025) }; break;
             case "wrong-password": accepted = accepted with { Password = "wrong-private-password" }; break;
             case "no-private-key":
@@ -80,7 +80,7 @@ public sealed class InfisicalProofMtlsTests
         using var certificates = new Certificates();
         ProofCertificatePacket packet = Packet(certificates.Accepted);
         await Assert.That(packet.ToString()).IsEqualTo("[ProofCertificatePacket]");
-        using var pair = ProofCertificatePair.Load(packet, Packet(certificates.Denied));
+        using var pair = ProofCertificatePair.Load(accepted: packet, denied: Packet(certificates.Denied));
         X509Certificate2 accepted;
         X509Certificate2 denied;
         using (SocketsHttpHandler first = pair.CreateHandler(false))
@@ -120,11 +120,11 @@ public sealed class InfisicalProofMtlsTests
     public async Task ActualTlsLeafSelectsLoginOrApplicationDenial(bool denied, bool organization)
     {
         using var certificates = new Certificates();
-        using var pair = ProofCertificatePair.Load(Packet(certificates.Accepted), Packet(certificates.Denied));
+        using var pair = ProofCertificatePair.Load(accepted: Packet(certificates.Accepted), denied: Packet(certificates.Denied));
         await using var server = new TlsServer(certificates);
         using SocketsHttpHandler handler = TrustedHandler(pair, denied, certificates);
         string? slug = organization ? "fixture-organization" : null;
-        using var proof = InfisicalLoginProof.TlsCertificate(Identity, slug);
+        using var proof = InfisicalLoginProof.TlsCertificate(identityId: Identity, organizationSlug: slug);
         for (int iteration = 0; iteration < 2; iteration++)
         {
             // The second SDK instance uses the very same host handler after the first
@@ -168,9 +168,9 @@ public sealed class InfisicalProofMtlsTests
     public async Task CommittedLoginWithInterruptedResponseRetainsUncertaintyAndCannotReplay(string interruption)
     {
         using var certificates = new Certificates();
-        using var pair = ProofCertificatePair.Load(Packet(certificates.Accepted), Packet(certificates.Denied));
+        using var pair = ProofCertificatePair.Load(accepted: Packet(certificates.Accepted), denied: Packet(certificates.Denied));
         await using var server = new TlsServer(certificates);
-        using SocketsHttpHandler handler = TrustedHandler(pair, false, certificates);
+        using SocketsHttpHandler handler = TrustedHandler(pair, denied: false, certificates);
         using var authentication = new InfisicalProofAuthentication(server.Origin,
             new() { Transport = InfisicalTransportOptions.HostControlled(handler) });
         using var proof = InfisicalLoginProof.TlsCertificate(Identity);
@@ -182,7 +182,7 @@ public sealed class InfisicalProofMtlsTests
         bool afterHeaders = interruption.EndsWith("after-headers", StringComparison.Ordinal);
         Exchange exchange = server.Arm(afterHeaders ? ResponseMode.HoldBody : ResponseMode.Drop);
         Task<SecretOutcome<InfisicalProofLogin>> pending = authentication.LoginAsync(proof, receipt, cancellation.Token).AsTask();
-        await ObserveAsync(exchange, certificates, false, null);
+        await ObserveAsync(exchange, certificates, denied: false, null);
         await Assert.That(await exchange.Committed.Task.WaitAsync(Deadline)).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         if (afterHeaders)
@@ -225,9 +225,9 @@ public sealed class InfisicalProofMtlsTests
     {
         using var certificates = new Certificates();
         // Server certificate also has a key but is not either accepted client leaf.
-        using var pair = ProofCertificatePair.Load(Packet(certificates.Server), Packet(certificates.Denied));
+        using var pair = ProofCertificatePair.Load(accepted: Packet(certificates.Server), denied: Packet(certificates.Denied));
         await using var server = new TlsServer(certificates);
-        using SocketsHttpHandler handler = TrustedHandler(pair, false, certificates);
+        using SocketsHttpHandler handler = TrustedHandler(pair, denied: false, certificates);
         if (!unexpected) handler.SslOptions.ClientCertificates!.Clear();
         // Force presentation of the unexpected leaf regardless of its server-only EKU.
         if (unexpected)
@@ -398,7 +398,7 @@ public sealed class InfisicalProofMtlsTests
             {
                 int separator = line.IndexOf(':');
                 if (separator < 1) throw new InvalidOperationException("Invalid fixture HTTP header.");
-                headers.Add(line[..separator], line[(separator + 1)..].Trim());
+                headers.Add(key: line[..separator], value: line[(separator + 1)..].Trim());
             }
             int length = int.Parse(headers["Content-Length"], CultureInfo.InvariantCulture);
             if (length is < 1 or > 1024) throw new InvalidOperationException("HTTP body exceeds fixture budget.");
@@ -425,7 +425,7 @@ public sealed class InfisicalProofMtlsTests
     private static ProofCertificatePacket Packet(X509Certificate2Collection certificates)
     {
         byte[] bytes = certificates.Export(X509ContentType.Pkcs12, "fixture-password")!;
-        try { return new(Convert.ToBase64String(bytes), "fixture-password"); }
+        try { return new(Pkcs12Base64: Convert.ToBase64String(bytes), Password: "fixture-password"); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
@@ -439,17 +439,17 @@ public sealed class InfisicalProofMtlsTests
         {
             using RSA key = RSA.Create(2048);
             var request = new CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: false, hasPathLengthConstraint: false, 0, critical: true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-                new OidCollection { new(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2") }, true));
+                new OidCollection { new(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2") }, critical: true));
             if (server)
             {
                 var names = new SubjectAlternativeNameBuilder();
                 names.AddIpAddress(IPAddress.Loopback);
                 request.CertificateExtensions.Add(names.Build());
             }
-            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+            return request.CreateSelfSigned(notBefore: DateTimeOffset.UtcNow.AddMinutes(-5), notAfter: DateTimeOffset.UtcNow.AddHours(1));
         }
 
         public void Dispose()

@@ -12,7 +12,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 public sealed class InfisicalSqlUsernameWitnessTests
 {
-    private static readonly DateTimeOffset Epoch = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Epoch = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     private const string A = "sk_u_0123456789abcdef_a";
     private const string B = "sk_u_0123456789abcdef_b";
@@ -211,17 +211,24 @@ public sealed class InfisicalSqlUsernameWitnessTests
 
     private static JsonObject Input() => JsonSerializer.SerializeToNode(
         new InfisicalDynamicClientEffects.DynamicInput(
-            new("project", "project-slug", "env", EnvironmentId, "/owned"),
-            new(NativeSqlEngine.Postgres, "backend.invalid", 5432, "database", "admin", "private-password",
-                "create-role", "revoke-role", "renew-role", null, false, null, null),
-            60, 300, 120, B, [], ["select"], ["write"], BaselineUsernameTemplate: A), Options)!.AsObject();
+            new(ProjectId: "project", ProjectSlug: "project-slug", Environment: "env", EnvironmentId, Parent: "/owned"),
+            new(NativeSqlEngine.Postgres, "backend.invalid", 5432, Database: "database", Username: "admin", Password: "private-password",
+                CreationStatement: "create-role", RevocationStatement: "revoke-role", RenewalStatement: "renew-role", null, SslEnabled: false, GatewayId: null, GatewayPoolId: null),
+            DefaultSeconds: 60, MaximumSeconds: 300, TtlSeconds: 120, B, [], AllowedActions: ["select"], DeniedActions: ["write"], BaselineUsernameTemplate: A), Options)!.AsObject();
 
     private static async Task<NativeCaseResult> RunAsync(UsernameWire wire, string method,
         string boundary = "independent-effect", JsonObject? input = null, bool nativeCatalog = false)
     {
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a =>
             a.Operation == "i.runtime.InfisicalDynamicClient." + method);
-        var row = new NativeCaseDefinition(new("Infisical", admission.Operation, "usernameTemplate.value", "offline", boundary),
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = "usernameTemplate.value",
+            Scope = "offline",
+            Case = boundary
+        },
             admission.Member);
         var families = new JsonObject
         {
@@ -243,7 +250,7 @@ public sealed class InfisicalSqlUsernameWitnessTests
         {
             var family = families[InfisicalDynamicClientEffects.Family]!.AsObject();
             family["observer"] = JsonSerializer.SerializeToNode(new InfisicalLifecycleObservers.Settings(
-                new("https://observer.invalid/owned/"), "service-token", "independent-service", 10), Options);
+                new("https://observer.invalid/owned/"), Token: "service-token", Identity: "independent-service", 10), Options);
             family["postgresRoleCatalog"] = new JsonObject
             {
                 ["host"] = "backend.invalid",
@@ -444,10 +451,16 @@ public sealed class InfisicalSqlUsernameWitnessTests
             {
                 if (method == "GET") return (200, new { dynamicSecrets = definitions.Values.Select(DefinitionJson).ToArray() });
                 string name = body.GetProperty("name").GetString()!;
-                definitions[name] = new(Guid.NewGuid(), name,
-                    folders.Single(f => f.Value.Path == body.GetProperty("path").GetString()).Key,
-                    body.GetProperty("defaultTTL").GetString()!, body.GetProperty("maxTTL").GetString()!,
-                    body.TryGetProperty("usernameTemplate", out var template) ? template.GetString() : null, 1);
+                definitions[name] = new()
+                {
+                    Id = Guid.NewGuid(),
+                    Name = name,
+                    FolderId = folders.Single(f => f.Value.Path == body.GetProperty("path").GetString()).Key,
+                    DefaultTtl = body.GetProperty("defaultTTL").GetString()!,
+                    MaximumTtl = body.GetProperty("maxTTL").GetString()!,
+                    Template = body.TryGetProperty("usernameTemplate", out var template) ? template.GetString() : null,
+                    Version = 1
+                };
                 return (200, new { dynamicSecret = DefinitionJson(definitions[name]) });
             }
             if (path == "/api/v1/dynamic-secrets/leases")
@@ -464,7 +477,7 @@ public sealed class InfisicalSqlUsernameWitnessTests
                     BaselineRejectedAndAbsentBeforeReissue = baselineAbsentAfterRejection;
                 if (user == B && roles.TryGetValue(A, out var baseline) && baseline is not null)
                     BaselineHeldDuringSelectedIssuance = Accepted.Contains(baseline.Id);
-                var issuance = new Issuance(Guid.NewGuid(), definition.Id, user, "password-" + Guid.NewGuid().ToString("N"));
+                var issuance = new Issuance(Id: Guid.NewGuid(), DefinitionId: definition.Id, user, Password: "password-" + Guid.NewGuid().ToString("N"));
                 leases[issuance.Id] = issuance;
                 roles[user] = issuance;
                 Issued.Add(issuance);
@@ -565,7 +578,7 @@ public sealed class InfisicalSqlUsernameWitnessTests
                 }
                 return ValueTask.FromResult(mode == "null-inventory" ? null! : new DynamicUsernameFacts(
                     mode == "unbound" ? coordinate with { Database = "other" } : coordinate,
-                    mode == "unbound" ? [] : usernames.ToArray(), existing, bound && mode != "incomplete"));
+                    RequestedUsernames: mode == "unbound" ? [] : usernames.ToArray(), ExistingUsernames: existing, bound && mode != "incomplete"));
             }
         }
 
@@ -599,15 +612,24 @@ public sealed class InfisicalSqlUsernameWitnessTests
                     mode == "wrong-coordinate" && active ? coordinate with { Database = "other" } : coordinate,
                     mode == "unavailable" && active ? BackendAuthentication.Unavailable :
                         accepted ? BackendAuthentication.Accepted : BackendAuthentication.Rejected,
-                    active ? mode == "wrong-actions" ? ["insert"] : ["select"] : [],
-                    active ? ["write"] : [],
+                    AllowedActions: active ? mode == "wrong-actions" ? ["insert"] : ["select"] : [],
+                    DeniedActions: active ? ["write"] : [],
                     active ? Epoch.AddSeconds(mode == "wrong-expiry" ? 122 : 121) : null));
             }
         }
 
         internal async Task VerifyStorageContractAsync()
         {
-            var definition = new Definition(Guid.NewGuid(), "fixture", "folder", "60s", "300s", A, 1);
+            var definition = new Definition
+            {
+                Id = Guid.NewGuid(),
+                Name = "fixture",
+                FolderId = "folder",
+                DefaultTtl = "60s",
+                MaximumTtl = "300s",
+                Template = A,
+                Version = 1
+            };
             definitions[definition.Name] = definition;
             using var body = JsonDocument.Parse("""{"dynamicSecretName":"fixture"}""");
             var acquisition = new Uri(Origin, "/api/v1/dynamic-secrets/leases");
@@ -615,17 +637,17 @@ public sealed class InfisicalSqlUsernameWitnessTests
             var first = Issued.Single();
             await Assert.That(Handle("POST", acquisition, "setup", body.RootElement).Item1).IsEqualTo(409);
             var coordinate = new DynamicBackendCoordinate(NativeSqlEngine.Postgres, "backend.invalid", 5432,
-                "database", definition.Id, first.Id);
+                "database", DefinitionId: definition.Id, LeaseId: first.Id);
             using var user = SecretMaterial.FromText(first.User);
             using var password = SecretMaterial.FromText(first.Password);
-            await Assert.That((await MeasureAsync(coordinate, user, password, CancellationToken.None)).Authentication)
+            await Assert.That((await MeasureAsync(coordinate, username: user, password, CancellationToken.None)).Authentication)
                 .IsEqualTo(BackendAuthentication.Accepted);
             Handle("DELETE", new(Origin, "/api/v1/dynamic-secrets/fixture"), "administrative", body.RootElement);
             await Assert.That(RoleCount).IsEqualTo(1);
-            await Assert.That((await MeasureAsync(coordinate, user, password, CancellationToken.None)).Authentication)
+            await Assert.That((await MeasureAsync(coordinate, username: user, password, CancellationToken.None)).Authentication)
                 .IsEqualTo(BackendAuthentication.Accepted);
             Handle("DELETE", new(Origin, "/api/v1/dynamic-secrets/leases/" + first.Id), "administrative", body.RootElement);
-            await Assert.That((await MeasureAsync(coordinate, user, password, CancellationToken.None)).Authentication)
+            await Assert.That((await MeasureAsync(coordinate, username: user, password, CancellationToken.None)).Authentication)
                 .IsEqualTo(BackendAuthentication.Rejected);
             var inventory = await InspectUsernamesAsync(new(NativeSqlEngine.Postgres, "backend.invalid", 5432, "database"),
                 [A, B], CancellationToken.None);
@@ -634,7 +656,7 @@ public sealed class InfisicalSqlUsernameWitnessTests
             await Assert.That(Handle("POST", acquisition, "setup", body.RootElement).Item1).IsEqualTo(200);
             var second = Issued[1];
             await Assert.That(second.Id == first.Id || second.Password == first.Password).IsFalse();
-            await Assert.That((await MeasureAsync(coordinate, user, password, CancellationToken.None)).Authentication)
+            await Assert.That((await MeasureAsync(coordinate, username: user, password, CancellationToken.None)).Authentication)
                 .IsEqualTo(BackendAuthentication.Rejected);
             Handle("DELETE", new(Origin, "/api/v1/dynamic-secrets/leases/" + second.Id), "administrative", body.RootElement);
             Handle("DELETE", new(Origin, "/api/v1/dynamic-secrets/fixture"), "administrative", body.RootElement);
@@ -651,8 +673,16 @@ public sealed class InfisicalSqlUsernameWitnessTests
             shutdown.Dispose();
         }
 
-        private sealed record Definition(Guid Id, string Name, string FolderId, string DefaultTtl,
-            string MaximumTtl, string? Template, int Version);
+        private sealed record Definition
+        {
+            public required Guid Id { get; init; }
+            public required string Name { get; init; }
+            public required string FolderId { get; init; }
+            public required string DefaultTtl { get; init; }
+            public required string MaximumTtl { get; init; }
+            public required string? Template { get; init; }
+            public required int Version { get; init; }
+        }
         internal sealed record Issuance(Guid Id, Guid DefinitionId, string User, string Password);
     }
 }

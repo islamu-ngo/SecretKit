@@ -215,7 +215,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("operation.DeleteRoleAssignment", "cancellation-boundary")]
     public async Task RoleDeletionProofRequiresExactOperationAndCase(string variant, string boundary)
     {
-        using var f = new Fixture("DeleteRoleAssignment", variant, boundary: boundary);
+        using var f = new Fixture(name: "DeleteRoleAssignment", variant, boundary: boundary);
         _ = await f.Start();
         await f.Source.SealAsync(f.Window);
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out _)).IsFalse();
@@ -291,7 +291,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var role = new Fixture("DeleteRoleAssignment");
         using var child = new Fixture("DeleteNotification");
-        var source = new Capture(new DeleteProfileTransport(role.Backend, child.Backend), 65536);
+        var source = new Capture(new DeleteProfileTransport(role: role.Backend, child: child.Backend), 65536);
         var client = new VaultAdministration(role.Credential, source.SelectedTransport);
         var roleWindow = source.Arm(role.Binding);
         var childWindow = source.Arm(child.Binding);
@@ -416,7 +416,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("operation.DeleteNotification", "cancellation-boundary")]
     public async Task SynchronousDeletionProofRequiresItsExactOriginalSelection(string variant, string boundary)
     {
-        using var f = new Fixture("DeleteNotification", variant, boundary: boundary);
+        using var f = new Fixture(name: "DeleteNotification", variant, boundary: boundary);
         _ = await f.Start();
         await f.Source.SealAsync(f.Window);
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out _)).IsFalse();
@@ -662,7 +662,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task SynchronousDeletionProofRejectsOriginalDeleteRequestTransferFraming()
     {
         using var f = new Fixture("DeleteNotification");
-        f.Credential.BeforeToken = () => f.Backend.LastRequest!.Headers.Add("Transfer-Encoding", "chunked");
+        f.Credential.BeforeToken = () => f.Backend.LastRequest!.Headers.Add(name: "Transfer-Encoding", value: "chunked");
         _ = await f.Start();
         await f.Source.SealAsync(f.Window);
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out _)).IsFalse();
@@ -676,7 +676,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var fixture = new Fixture(notification ? "CreateOrUpdateNotification" : "PurgeDeletedVault");
         if (notification)
         {
-            fixture.Backend.StartBody = fixture.Backend.StartBody.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+            fixture.Backend.StartBody = fixture.Backend.StartBody.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
             fixture.Backend.Targets.Add(("Location", Origin + Notification + "?api-version=" + fixture.Revision));
         }
         else fixture.AsyncStart();
@@ -713,7 +713,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var fixture = new Fixture("PurgeDeletedVault");
         fixture.AsyncStart();
         await fixture.Start();
-        fixture.Window.Continuation = StatusUrl.Replace(OperationId, Assignment, StringComparison.Ordinal);
+        fixture.Window.Continuation = StatusUrl.Replace(oldValue: OperationId, newValue: Assignment, StringComparison.Ordinal);
         await Assert.That(fixture.Source.TryGetStatusTarget(fixture.Window, fixture.Binding, out var issued)).IsTrue();
         var target = issued ?? throw new InvalidOperationException("missing-issued-target");
         await Assert.That(target.TargetUri.AbsoluteUri).IsEqualTo(StatusUrl);
@@ -763,8 +763,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var fixture = new Fixture("DeleteVault");
         var member = ManagementOperationEffects.Members.Single();
-        var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation,
-            "operation.DeleteVault", "controlled", "selected-contract"), member.Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = member.Operation,
+            Variant = "operation.DeleteVault",
+            Scope = "controlled",
+            Case = "selected-contract"
+        }, member.Member);
         var selector = FixtureSelector.For(definition);
         var binding = fixture.Binding with { Selector = selector, LeaseId = Guid.NewGuid() };
         var window = fixture.Source.Arm(binding);
@@ -834,7 +840,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var fixture = new Fixture(name);
         fixture.AsyncStart();
         fixture.Backend.StartStatus = name == "UpdatePrivateConnection" ? 200 : 201;
-        fixture.Backend.StartBody = fixture.Backend.FinalBody!.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        fixture.Backend.StartBody = fixture.Backend.FinalBody!.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         fixture.Backend.StatusBody = """{"status":"Succeeded"}""";
         await Assert.That(await fixture.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That((await fixture.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -997,7 +1003,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusEvidenceComesFromWireNotRequestedSucceededVariant(string state, int status,
         string expected)
     {
-        using var fixture = new Fixture("PurgeDeletedVault", "status.Succeeded");
+        using var fixture = new Fixture(name: "PurgeDeletedVault", variant: "status.Succeeded");
         fixture.AsyncStart();
         fixture.Backend.StatusStatus = status;
         fixture.Backend.StatusBody = JsonSerializer.Serialize(new
@@ -1154,16 +1160,16 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         fixture.AsyncStart();
         string url = fault switch
         {
-            "host" => StatusUrl.Replace("management.azure.com", "attacker.example.test", StringComparison.Ordinal),
-            "scheme" => StatusUrl.Replace("https:", "http:", StringComparison.Ordinal),
-            "port" => StatusUrl.Replace(".com/", ".com:444/", StringComparison.Ordinal),
-            "userinfo" => StatusUrl.Replace("https://", "https://user@", StringComparison.Ordinal),
+            "host" => StatusUrl.Replace(oldValue: "management.azure.com", newValue: "attacker.example.test", StringComparison.Ordinal),
+            "scheme" => StatusUrl.Replace(oldValue: "https:", newValue: "http:", StringComparison.Ordinal),
+            "port" => StatusUrl.Replace(oldValue: ".com/", newValue: ".com:444/", StringComparison.Ordinal),
+            "userinfo" => StatusUrl.Replace(oldValue: "https://", newValue: "https://user@", StringComparison.Ordinal),
             "fragment" => StatusUrl + "#private",
-            "subscription" => StatusUrl.Replace(Subscription, Tenant, StringComparison.Ordinal),
-            "location" => StatusUrl.Replace("eastus", "westus", StringComparison.Ordinal),
-            "revision" => StatusUrl.Replace("2026-02-01", "2022-04-01", StringComparison.Ordinal),
+            "subscription" => StatusUrl.Replace(oldValue: Subscription, newValue: Tenant, StringComparison.Ordinal),
+            "location" => StatusUrl.Replace(oldValue: "eastus", newValue: "westus", StringComparison.Ordinal),
+            "revision" => StatusUrl.Replace(oldValue: "2026-02-01", newValue: "2022-04-01", StringComparison.Ordinal),
             "query" => StatusUrl + "&secret=private",
-            "operation" => StatusUrl.Replace(OperationId, "fake-handle", StringComparison.Ordinal),
+            "operation" => StatusUrl.Replace(oldValue: OperationId, newValue: "fake-handle", StringComparison.Ordinal),
             "route" => Origin + Vault + "?api-version=2026-02-01",
             "relative" => new Uri(StatusUrl).PathAndQuery,
             "missing-revision" => StatusUrl.Split('?')[0],
@@ -1173,7 +1179,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         fixture.Backend.Targets.Add(("Azure-AsyncOperation", url));
         if (fault == "duplicate") fixture.Backend.Targets.Add(("Azure-AsyncOperation", url));
         if (fault == "mismatch") fixture.Backend.Targets.Add(("Location",
-            StatusUrl.Replace(OperationId, Assignment, StringComparison.Ordinal)));
+            StatusUrl.Replace(oldValue: OperationId, newValue: Assignment, StringComparison.Ordinal)));
         await Assert.That(await fixture.Start() == ObservedCall.Accepted).IsFalse();
         await Assert.That(async () => await fixture.Check()).Throws<InvalidOperationException>();
         var capture = await fixture.Source.SealAsync(fixture.Window);
@@ -1264,19 +1270,19 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
                 request.Content = new BorrowedContent(() =>
                 {
                     if (fault == "writer-path") request.Uri.Reset(new Uri(Origin + Vault + "-foreign?api-version=2026-02-01"));
-                    else request.Headers.SetValue("x-private-substitution", "private");
+                    else request.Headers.SetValue(name: "x-private-substitution", value: "private");
                 });
             }
             else if (fault == "method") request.Method = RequestMethod.Delete;
-            else if (fault == "headers") request.Headers.SetValue("x-private-oversize", new string('x', 4097));
+            else if (fault == "headers") request.Headers.SetValue(name: "x-private-oversize", value: new string('x', 4097));
             else
             {
                 string uri = Origin + Vault + "?api-version=2026-02-01";
                 uri = fault switch
                 {
-                    "path" => uri.Replace("capture-vault?", "other-vault?", StringComparison.Ordinal),
-                    "host" => uri.Replace("management.azure.com", "attacker.example.test", StringComparison.Ordinal),
-                    "revision" => uri.Replace("2026-02-01", "2022-04-01", StringComparison.Ordinal),
+                    "path" => uri.Replace(oldValue: "capture-vault?", newValue: "other-vault?", StringComparison.Ordinal),
+                    "host" => uri.Replace(oldValue: "management.azure.com", newValue: "attacker.example.test", StringComparison.Ordinal),
+                    "revision" => uri.Replace(oldValue: "2026-02-01", newValue: "2022-04-01", StringComparison.Ordinal),
                     "query" => uri + "&secret=private",
                     _ => uri + "&api-version=2026-02-01"
                 };
@@ -1309,7 +1315,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         else if (fault == "response") fixture.Backend.StartBody = new string('x', 1025);
         else if (fault == "headers") fixture.Backend.ExtraHeaders.Add(("x-private", new string('x', 4097)));
         else if (fault == "header-rows")
-            fixture.Backend.ExtraHeaders.AddRange(Enumerable.Range(0, 34).Select(i => ("x-private-" + i, "value")));
+            fixture.Backend.ExtraHeaders.AddRange(Enumerable.Range(start: 0, count: 34).Select(i => ("x-private-" + i, "value")));
         else if (fault == "declared-length") fixture.Backend.DeclaredLength = 1025;
         else if (fault == "rows") fixture.Backend.StartBody = "{\"value\":[" + string.Join(',', Enumerable.Repeat("0", 513)) + "]}";
         else if (fault == "depth") fixture.Backend.StartBody = new string('[', 18) + "0" + new string(']', 18);
@@ -1539,7 +1545,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task BindingCoordinatesDoNotReplaceOriginalReceiptBoundScope()
     {
         using var fixture = new Fixture("PurgeDeletedVault");
-        var originalScope = new DeletedVaultScope(new(Guid.Parse(Subscription)), "eastus", "capture-vault");
+        var originalScope = new DeletedVaultScope(new(Guid.Parse(Subscription)), location: "eastus", vaultName: "capture-vault");
         var originalReceipt = fixture.Client.PrepareReceipt(originalScope, fixture.Binding.Operation);
         await Assert.That(ReferenceEquals(originalScope, fixture.Binding.Resource)).IsFalse();
         var result = await fixture.Source.StartAsync(fixture.Window, fixture.Binding.Selector, fixture.Client,
@@ -1619,7 +1625,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("scope-coordinate")]
     public async Task OriginalInvocationMustStillMatchImmutableBinding(string fault)
     {
-        using var fixture = new Fixture("DeleteVault", "status.Succeeded");
+        using var fixture = new Fixture(name: "DeleteVault", variant: "status.Succeeded");
         var input = fault switch
         {
             "status-operation" => fixture.Input with { StatusOperation = ManagementMutation.PurgeDeletedVault },
@@ -1650,7 +1656,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(async () => await fixture.Source.CheckStatusAsync(fixture.Window, fixture.Binding.Selector,
             other.Handle!)).Throws<InvalidOperationException>();
         await Assert.That(fixture.Window.Status).IsNull();
-        fixture.Window.Continuation = StatusUrl.Replace(OperationId, Assignment, StringComparison.Ordinal);
+        fixture.Window.Continuation = StatusUrl.Replace(oldValue: OperationId, newValue: Assignment, StringComparison.Ordinal);
         await Assert.That((await fixture.Check())?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(fixture.Backend.Requests.Last().Path).IsEqualTo(new Uri(StatusUrl).AbsolutePath);
         await Assert.That(other.Backend.Requests.Count).IsEqualTo(1);
@@ -1908,7 +1914,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             var vault = new VaultScope(new(new(Guid.Parse(Subscription)), "capture-group"), "capture-vault");
             ManagementScope scope = operation switch
             {
-                ManagementMutation.PurgeDeletedVault => new DeletedVaultScope(vault.ResourceGroup.Subscription, "eastus", vault.VaultName),
+                ManagementMutation.PurgeDeletedVault => new DeletedVaultScope(vault.ResourceGroup.Subscription, location: "eastus", vault.VaultName),
                 ManagementMutation.UpdatePrivateConnection or ManagementMutation.DeletePrivateConnection => new PrivateConnectionScope(vault, "capture-connection"),
                 ManagementMutation.DeleteRoleAssignment => new RoleAssignmentScope(vault, Guid.Parse(Assignment)),
                 ManagementMutation.CreateOrUpdateNotification or ManagementMutation.UpdateNotification or
@@ -1916,14 +1922,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
                 _ => vault
             };
             Revision = scope is NotificationScope ? "2025-02-15" : scope is RoleAssignmentScope ? "2022-04-01" : "2026-02-01";
-            Binding = new(new(Guid.NewGuid(), "AzureKeyVault", ManagementOperationEffects.Members[0].Operation,
-                variant ?? "operation." + name, boundary), Guid.NewGuid(), scope, operation, "eastus", Revision);
-            Input = new(null!, null!, Guid.Parse(Subscription), "capture-group", "eastus", Guid.Parse(Tenant),
+            Binding = new(new(Guid.NewGuid(), Scope: "AzureKeyVault", ManagementOperationEffects.Members[0].Operation,
+                Variant: variant ?? "operation." + name, Case: boundary), Guid.NewGuid(), scope, operation, Location: "eastus", ApiRevision: Revision);
+            Input = new(null!, null!, Guid.Parse(Subscription), ResourceGroup: "capture-group", Location: "eastus", Guid.Parse(Tenant),
                 VaultSku.Standard, 7, operation, Material, Guid.Parse(Assignment));
             if (statusDeniedVaultRecover || statusDeniedVaultUpdate || PurgeStatusWire || statusDeniedPurge)
             {
                 AudienceToken Arm(string role) => new(role, DateTimeOffset.MaxValue, "https://management.azure.com/.default");
-                Input = Input with { Arm = new(Arm("setup"), Arm("selected"), Arm("denied"), Arm("observer")) };
+                Input = Input with { Arm = new(Setup: Arm("setup"), Administrative: Arm("selected"), Denied: Arm("denied"), Observer: Arm("observer")) };
             }
             Backend = new(name, Revision);
             if (PurgeStatusWire || statusDeniedPurge)
@@ -2054,39 +2060,39 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         {
             if (statusFailedPurgeCancellation)
                 PendingClock ??= Source.EnrollStatusFailedPurgeCancellation(Window, Binding, Client, (DeletedVaultScope)Scope,
-                    Receipt, Input.Arm.Administrative.ExpiresAt, new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)),
+                    Receipt, Input.Arm.Administrative.ExpiresAt, new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)),
                     TimeSpan.FromSeconds(20), token);
             if (statusFailedPurgeIndependent)
                 PendingClock ??= Source.EnrollStatusFailedPurgeIndependent(Window, Binding, Client, (DeletedVaultScope)Scope,
-                    Receipt, Input.Arm.Administrative.ExpiresAt, new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)),
+                    Receipt, Input.Arm.Administrative.ExpiresAt, new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)),
                     TimeSpan.FromSeconds(20), token);
             if (statusCanceledPurgeCancellation)
                 PendingClock ??= Source.EnrollStatusCanceledPurgeCancellation(Window, Binding, Client, (DeletedVaultScope)Scope,
-                    Receipt, Input.Arm.Administrative.ExpiresAt, new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)),
+                    Receipt, Input.Arm.Administrative.ExpiresAt, new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)),
                     TimeSpan.FromSeconds(20), token);
             if (statusCanceledPurgeIndependent)
                 PendingClock ??= Source.EnrollStatusCanceledPurgeIndependent(Window, Binding, Client, (DeletedVaultScope)Scope,
-                    Receipt, Input.Arm.Administrative.ExpiresAt, new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)),
+                    Receipt, Input.Arm.Administrative.ExpiresAt, new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)),
                     TimeSpan.FromSeconds(20), token);
             if (statusCanceledPurge)
                 PendingClock ??= Source.EnrollStatusCanceledPurge(Window, Binding, Client, (DeletedVaultScope)Scope,
-                    Receipt, Input.Arm.Administrative.ExpiresAt, new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)),
+                    Receipt, Input.Arm.Administrative.ExpiresAt, new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)),
                     TimeSpan.FromSeconds(20), token);
             if (statusFailedPurge)
                 PendingClock ??= Source.EnrollStatusFailedPurge(Window, Binding, Client, (DeletedVaultScope)Scope,
-                    Receipt, Input.Arm.Administrative.ExpiresAt, new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)),
+                    Receipt, Input.Arm.Administrative.ExpiresAt, new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)),
                     TimeSpan.FromSeconds(20), token);
             if (statusPendingPurgeCancellation)
                 PendingClock ??= Source.EnrollStatusPendingPurgeCancellation(Window, Binding, Client, (DeletedVaultScope)Scope,
-                    Receipt, Input.Arm.Administrative.ExpiresAt, new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)),
+                    Receipt, Input.Arm.Administrative.ExpiresAt, new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)),
                     TimeSpan.FromSeconds(20), token);
             if (statusPendingPurgeIndependent)
                 PendingClock ??= Source.EnrollStatusPendingPurgeIndependent(Window, Binding, Client, (DeletedVaultScope)Scope,
-                    Receipt, Input.Arm.Administrative.ExpiresAt, new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)),
+                    Receipt, Input.Arm.Administrative.ExpiresAt, new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)),
                     TimeSpan.FromSeconds(20), token);
             if (statusPendingPurge)
                 PendingClock ??= Source.EnrollStatusPendingPurge(Window, Binding, Client, (DeletedVaultScope)Scope,
-                    Receipt, Input.Arm.Administrative.ExpiresAt, new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)),
+                    Receipt, Input.Arm.Administrative.ExpiresAt, new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)),
                     TimeSpan.FromSeconds(20), token);
             var result = statusDeniedVaultRecover
                 ? await Source.StartStatusDeniedVaultRecoverAsync(Window, Binding.Selector, Client, Scope, Input, Receipt, token, retained)
@@ -2345,7 +2351,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             RequestBytes = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(token);
             if (status ? LoseStatus : LoseStart) throw new HttpRequestException("private-response-loss");
             ResponseBytes = Encoding.UTF8.GetBytes(status ? final ? FinalBody ?? StartBody : StatusBody : StartBody);
-            Stream input = BlockBody ? new BarrierStream(ResponseBytes, this, token) : new MemoryStream(ResponseBytes, false);
+            Stream input = BlockBody ? new BarrierStream(ResponseBytes, this, token) : new MemoryStream(ResponseBytes, writable: false);
             var response = new HttpResponseMessage((HttpStatusCode)(status ? StatusStatus : StartStatus))
             {
                 Content = new StreamContent(input)

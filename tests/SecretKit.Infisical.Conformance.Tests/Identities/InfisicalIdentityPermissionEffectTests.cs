@@ -31,7 +31,7 @@ public sealed class InfisicalIdentityPermissionEffectTests
     public async Task CounterexamplesCannotCertifyIdentityOrCleanup(string operation, string fault)
     {
         await using var provider = new InfisicalIdentityPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.Identity.read", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.Identity.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse(); await Assert.That(provider.Closes).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change") await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         else await Clean(provider);
@@ -44,7 +44,7 @@ public sealed class InfisicalIdentityPermissionEffectTests
     public async Task ActorActivationRequiresRealPersistedAssignment(string operation, string fault)
     {
         await using var provider = new InfisicalIdentityPermissionFixture(fault);
-        await Assert.That((await RunAsync(provider, operation, "permission.Identity.read", "independent-effect")).Passed).IsFalse();
+        await Assert.That((await RunAsync(provider, operation, variant: "permission.Identity.read", boundary: "independent-effect")).Passed).IsFalse();
         await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, int Outcome)> Lost() =>
@@ -60,13 +60,13 @@ public sealed class InfisicalIdentityPermissionEffectTests
         try
         {
             var trial = await IdentityPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await IdentityPermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await IdentityPermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             var original = await IdentityPermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
             await trial.SettleAsync(original, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome);
             await Assert.That(ReferenceEquals(original, trial.Original)).IsTrue();
             await Assert.That(original.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await IdentityPermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+            if (outcome == 0) await IdentityPermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1); await Clean(provider);
@@ -85,7 +85,7 @@ public sealed class InfisicalIdentityPermissionEffectTests
     public async Task TargetTokenFailuresCannotChangeActorInventoryOrCertifyAuthentication(string operation, string variant, string fault)
     {
         await using var provider = new InfisicalIdentityPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, variant, "independent-effect");
+        var result = await RunAsync(provider, operation, variant, boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse(); await Assert.That(provider.Closes).IsEqualTo(1);
         await Clean(provider);
     }

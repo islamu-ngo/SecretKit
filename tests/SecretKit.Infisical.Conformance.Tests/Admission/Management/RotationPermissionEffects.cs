@@ -144,8 +144,12 @@ internal static class RotationPermissionEffects
         }
         else if (RotationPermissionContract.Template(root.Operation))
         {
-            using var request = ProjectOperations.CreateProject(root.Organization, issued.CopySlug, issued.CopySlug,
-                template: issued.PolicySlug, createDefaultEnvironments: false);
+            using var request = ProjectOperations.CreateProject(root.Organization,
+                new ProjectCreation(name: issued.CopySlug, slug: issued.CopySlug)
+                {
+                    Template = issued.PolicySlug,
+                    CreateDefaultEnvironments = false
+                });
             var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization);
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);

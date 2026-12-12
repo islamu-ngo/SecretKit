@@ -39,7 +39,7 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
         internal ProjectTypeArm? Arm { get; set; }
     }
     internal IProjectTypeSource CreateClient() => new InfisicalProjectTypeSource(new(new(
-        new("https://project-source.invalid/"), "source-capability-token", Identity, 15), new Channel(this)), Identity, Kind);
+        new("https://project-source.invalid/"), Token: "source-capability-token", Identity, 15), new Channel(this)), Identity, Kind);
     private sealed class Channel(InfisicalProjectTypeFixtureSource source) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -104,11 +104,11 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
         return session;
     }
     private ProjectTypeClock Clock(ProjectTypeRoot root) =>
-        new(root.Deployment, root.Epoch, "provider-application-clock", ++sequence,
-            new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        new(root.Deployment, root.Epoch, Authority: "provider-application-clock", ++sequence,
+            new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero));
     private ProjectTypeStamp Stamp(Session session)
     {
-        var stamp = new ProjectTypeStamp(session.Root, session.Registration, Guid.NewGuid().ToString(), Clock(session.Root));
+        var stamp = new ProjectTypeStamp(session.Root, session.Registration, Event: Guid.NewGuid().ToString(), Clock(session.Root));
         if (session.Stage >= 2) stamp = provider.Fault switch
         {
             "wrong-epoch" => stamp with { Clock = stamp.Clock with { Epoch = "other-epoch" } },
@@ -140,8 +140,8 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
             var session = new Session(root); sessions.Add(root.Id, session);
             Enter(root, 0); provider.Reserve(root);
             if (provider.Fault == "lost-reserve") throw new NativeCaseFailureException("observer-unavailable");
-            return ValueTask.FromResult(new ProjectTypeReservation(Stamp(session), true, true,
-                provider.Fault != "unqualified-issuance", true, [], provider.Borrowed()));
+            return ValueTask.FromResult(new ProjectTypeReservation(Stamp(session), CollisionChecked: true, ExclusiveRoot: true,
+                EnrolledBeforeCreation: provider.Fault != "unqualified-issuance", Complete: true, [], provider.Borrowed()));
         }
     }
     public async ValueTask<ProjectTypeIssuance> OpenAsync(ProjectTypeRoot root, CancellationToken token)
@@ -157,7 +157,7 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
         {
             if (PauseIssuer)
             {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, session.Abort.Token);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token1: token, token2: session.Abort.Token);
                 IssuerEntered.TrySetResult();
                 await IssuerRelease.Task.WaitAsync(linked.Token);
             }
@@ -167,7 +167,7 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
                 if (provider.Fault == "lost-open") throw new NativeCaseFailureException("observer-unavailable");
                 var inventory = provider.Inventory(root);
                 if (provider.Fault == "inventory-missing") inventory = inventory[..^1];
-                return new(Stamp(session), true, true, rows, inventory);
+                return new(Stamp(session), RootReservedBeforeCreation: true, Complete: true, rows, inventory);
             }
         }
         catch (OperationCanceledException) when (session.Abort.IsCancellationRequested)
@@ -190,7 +190,7 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
             var session = Enter(root, phase == "before" ? 2 : 6);
             ProjectTypeContract.Require(phase is "before" or "after");
             provider.Begin(root, phase);
-            session.Window = new(Stamp(session), phase, true, provider.Fault != "unheld-window");
+            session.Window = new(Stamp(session), phase, Exclusive: true, StateHeld: provider.Fault != "unheld-window");
             return ValueTask.FromResult(session.Window);
         }
     }
@@ -210,9 +210,9 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
                 access[0] = access[0] with { Query = new(SecretKit.Infisical.Management.ProjectType.Pam, null) };
             if (provider.Fault == "access-replay" && access.Length > 1)
                 access[1] = access[1] with { RequestId = access[0].RequestId };
-            return ValueTask.FromResult(new ProjectTypeObservation(Stamp(session), session.Window!.Stamp.Event, phase,
-                provider.Fault != "incomplete-inventory", provider.Fault != "source-echo",
-                provider.Fault != "source-echo", provider.Fault != "unqualified-access", rows, access, provider.Borrowed()));
+            return ValueTask.FromResult(new ProjectTypeObservation(Stamp(session), WindowEvent: session.Window!.Stamp.Event, phase,
+                Complete: provider.Fault != "incomplete-inventory", IndependentTypeStorage: provider.Fault != "source-echo",
+                IndependentInventory: provider.Fault != "source-echo", IndependentAuthenticatedAccess: provider.Fault != "unqualified-access", rows, access, provider.Borrowed()));
         }
     }
     public ValueTask<ProjectTypeArm> ArmAsync(ProjectTypeRoot root, CancellationToken token)
@@ -221,7 +221,7 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
         lock (provider.Gate)
         {
             var session = Enter(root, 4); provider.Arm(root);
-            session.Arm = new(Stamp(session), true, provider.Fault != "unexclusive-ingress", 1);
+            session.Arm = new(Stamp(session), ExactQuery: true, ExclusiveIngress: provider.Fault != "unexclusive-ingress", 1);
             return ValueTask.FromResult(session.Arm);
         }
     }
@@ -235,10 +235,10 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
             if (provider.Fault == "wrong-original-actor" && requests.Length > 0)
                 requests[0] = requests[0] with { Actor = root.Authorities.Runtime };
             if (provider.Fault == "wrong-original-query" && requests.Length > 0)
-                requests[0] = requests[0] with { Query = new(null, null) };
+                requests[0] = requests[0] with { Query = new(Type: null, IncludeRoles: null) };
             if (provider.Fault == "replayed-original" && requests.Length > 0) requests = [.. requests, requests[0]];
             var result = new ProjectTypeFence(Stamp(session), session.Arm!.Stamp.Event,
-                provider.Fault != "nonterminal", provider.Fault != "late-work", true, 0, requests);
+                Terminal: provider.Fault != "nonterminal", LateDispatchExcluded: provider.Fault != "late-work", NoReplay: true, 0, requests);
             Fences.Add(result);
             return ValueTask.FromResult(result);
         }
@@ -259,8 +259,8 @@ internal sealed class InfisicalProjectTypeFixtureSource(InfisicalProjectTypeFixt
         lock (provider.Gate)
         {
             var issued = provider.Close(root);
-            var result = new ProjectTypeCleanup(root, Identity, Clock(root), true, true, true, true,
-                0, 0, 0, issued, provider.RemainingInventory(root), provider.Borrowed(), provider.BorrowedPreserved);
+            var result = new ProjectTypeCleanup(root, Identity, Clock(root), CompleteIssuanceInventory: true, CreationFence: true, DispatchFence: true, OriginalTerminal: true,
+                PendingIssuers: 0, PendingDispatches: 0, Registrations: 0, issued, Remaining: provider.RemainingInventory(root), provider.Borrowed(), provider.BorrowedPreserved);
             Cleanups.Add(result);
             return result;
         }

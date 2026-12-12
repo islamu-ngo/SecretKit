@@ -36,7 +36,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             bool definitions = request.RequestUri.AbsolutePath == DefinitionPath;
             string row = definitions ? Definition(second ? OtherId : DefinitionId) :
                 Assignment(second ? OtherId : AssignmentId, second ? SubscriptionPath : null);
-            return Task.FromResult(Json(200, Page(row, second ? null : Next(definitions))));
+            return Task.FromResult(Json(200, Page(rows: row, next: second ? null : Next(definitions))));
         };
         var collector = fixture.Collector();
         var binding = Binding();
@@ -115,39 +115,39 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             {
                 row = fault switch
                 {
-                    "foreign-assignment" => row.Replace(AssignmentPath, AssignmentPath.Replace("collector-vault", "foreign-vault"), StringComparison.Ordinal),
-                    "foreign-definition" => row.Replace(DefinitionPath, DefinitionPath.Replace(SubscriptionId.ToString(), OtherId.ToString()), StringComparison.Ordinal),
-                    "foreign-scope" => row.Replace("\"scope\":\"" + Vault().ExportResourceId(), "\"scope\":\"" + SubscriptionPath, StringComparison.Ordinal),
-                    "malformed-guid" => row.Replace(AssignmentId.ToString(), "invalid-guid", StringComparison.Ordinal),
+                    "foreign-assignment" => row.Replace(oldValue: AssignmentPath, newValue: AssignmentPath.Replace(oldValue: "collector-vault", newValue: "foreign-vault"), StringComparison.Ordinal),
+                    "foreign-definition" => row.Replace(oldValue: DefinitionPath, newValue: DefinitionPath.Replace(oldValue: SubscriptionId.ToString(), newValue: OtherId.ToString()), StringComparison.Ordinal),
+                    "foreign-scope" => row.Replace(oldValue: "\"scope\":\"" + Vault().ExportResourceId(), newValue: "\"scope\":\"" + SubscriptionPath, StringComparison.Ordinal),
+                    "malformed-guid" => row.Replace(oldValue: AssignmentId.ToString(), newValue: "invalid-guid", StringComparison.Ordinal),
                     "duplicate-row" => row + "," + row,
-                    "duplicate-property" => row.Replace("\"principalType\":", "\"principalId\":\"" + OtherId + "\",\"principalType\":", StringComparison.Ordinal),
-                    "wrong-name" => row.Replace("\"name\":\"" + AssignmentId, "\"name\":\"" + OtherId, StringComparison.Ordinal),
-                    "wrong-type" => row.Replace("\"type\":\"Microsoft.Authorization/roleAssignments\"", "\"type\":\"Microsoft.Authorization/roleDefinitions\"", StringComparison.Ordinal),
+                    "duplicate-property" => row.Replace(oldValue: "\"principalType\":", newValue: "\"principalId\":\"" + OtherId + "\",\"principalType\":", StringComparison.Ordinal),
+                    "wrong-name" => row.Replace(oldValue: "\"name\":\"" + AssignmentId, newValue: "\"name\":\"" + OtherId, StringComparison.Ordinal),
+                    "wrong-type" => row.Replace(oldValue: "\"type\":\"Microsoft.Authorization/roleAssignments\"", newValue: "\"type\":\"Microsoft.Authorization/roleDefinitions\"", StringComparison.Ordinal),
                     _ => row
                 };
             }
             else
             {
-                if (fault == "missing-permissions") row = row.Replace("\"permissions\":", "\"omitted\":", StringComparison.Ordinal);
-                if (fault == "missing-array") row = row.Replace("\"notDataActions\":", "\"omitted\":", StringComparison.Ordinal);
-                if (fault == "foreign-definition-row") row = row.Replace(SubscriptionId.ToString(), OtherId.ToString(), StringComparison.Ordinal);
+                if (fault == "missing-permissions") row = row.Replace(oldValue: "\"permissions\":", newValue: "\"omitted\":", StringComparison.Ordinal);
+                if (fault == "missing-array") row = row.Replace(oldValue: "\"notDataActions\":", newValue: "\"omitted\":", StringComparison.Ordinal);
+                if (fault == "foreign-definition-row") row = row.Replace(oldValue: SubscriptionId.ToString(), newValue: OtherId.ToString(), StringComparison.Ordinal);
                 if (fault == "duplicate-definition") row += "," + row;
-                if (fault == "malformed-definition") row = row.Replace(DefinitionId.ToString(), "invalid-guid", StringComparison.Ordinal);
+                if (fault == "malformed-definition") row = row.Replace(oldValue: DefinitionId.ToString(), newValue: "invalid-guid", StringComparison.Ordinal);
             }
             string? next = !definitions ? fault switch
             {
-                "foreign-link" => Next(false).Replace("management.azure.com", "foreign.invalid", StringComparison.Ordinal),
-                "wrong-revision" => Next(false).Replace("2022-04-01", "2021-01-01", StringComparison.Ordinal),
+                "foreign-link" => Next(false).Replace(oldValue: "management.azure.com", newValue: "foreign.invalid", StringComparison.Ordinal),
+                "wrong-revision" => Next(false).Replace(oldValue: "2022-04-01", newValue: "2021-01-01", StringComparison.Ordinal),
                 "duplicate-revision" => Next(false) + "&api-version=2022-04-01",
                 "changed-filter" => Next(false) + "&$filter=principalId%20eq%20%27other%27",
-                "path-traversal" => Next(false).Replace("/subscriptions/", "/other/../subscriptions/", StringComparison.Ordinal),
+                "path-traversal" => Next(false).Replace(oldValue: "/subscriptions/", newValue: "/other/../subscriptions/", StringComparison.Ordinal),
                 "relative-link" => "/relative",
                 "duplicate-link" => Next(false),
                 "empty-next" => "",
                 "empty-page" => Next(false),
                 "fragment" => Next(false) + "#",
                 "other-operation" => Next(true),
-                "encoded-foreign-link" => Next(false).Replace("/roleAssignments?", "/role%41ssignments?", StringComparison.Ordinal),
+                "encoded-foreign-link" => Next(false).Replace(oldValue: "/roleAssignments?", newValue: "/role%41ssignments?", StringComparison.Ordinal),
                 _ => null
             } : null;
             string body = fault switch
@@ -155,9 +155,9 @@ public sealed partial class AzureRoleAdministrationCollectorTests
                 "truncated-json" => "{\"value\":[",
                 "missing-list" => "{}",
                 "null-list" => "{\"value\":null}",
-                "empty-page" when !definitions => Page("", next),
-                "disagreeing-links" when !definitions => Page(row, Next(false))[..^1] + ",\"nextLink\":" + JsonSerializer.Serialize(Next(true)) + "}",
-                _ => Page(row, next)
+                "empty-page" when !definitions => Page(rows: "", next),
+                "disagreeing-links" when !definitions => Page(rows: row, next: Next(false))[..^1] + ",\"nextLink\":" + JsonSerializer.Serialize(Next(true)) + "}",
+                _ => Page(rows: row, next)
             };
             var response = Json(200, body);
             if (fault == "truncated-body") response.Content.Headers.ContentLength = Encoding.UTF8.GetByteCount(body) + 1;
@@ -175,8 +175,8 @@ public sealed partial class AzureRoleAdministrationCollectorTests
     }
 
     private static RoleAdministrationCollector.Binding Binding() =>
-        new(new(Guid.NewGuid(), "collector-scope", "role-operation", "scope.vault", "independent-effect"),
-            Guid.NewGuid(), Vault(), new(Vault(), AssignmentId), DefinitionId, "canary", Version, []);
+        new(new(Guid.NewGuid(), Scope: "collector-scope", Operation: "role-operation", Variant: "scope.vault", Case: "independent-effect"),
+            Guid.NewGuid(), Vault(), new(Vault(), AssignmentId), DefinitionId, SecretName: "canary", SecretVersion: Version, []);
 
     private static string Next(bool definitions) => ArmOrigin + (definitions ? DefinitionPath : AssignmentPath) +
         "?api-version=2022-04-01&$skiptoken=page2";
@@ -209,7 +209,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             description = "protected-description",
             type = "CustomRole",
             assignableScopes = new[] { SubscriptionPath, SubscriptionPath },
-            permissions = Enumerable.Range(0, 2).Select(_ => new
+            permissions = Enumerable.Range(start: 0, count: 2).Select(_ => new
             {
                 actions = new[] { "read", "read" },
                 notActions = new[] { "write" },
@@ -224,7 +224,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
-        response.Headers.Add("x-ms-request-id", id);
+        response.Headers.Add(name: "x-ms-request-id", value: id);
         return response;
     }
 
@@ -234,10 +234,10 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         internal readonly Backend Intended = new("intended");
         internal readonly Backend Denied = new("denied");
         internal readonly Backend Observer = new("observer");
-        internal readonly Credential ArmCredential = new("arm", "https://management.azure.com/.default");
-        internal readonly Credential IntendedCredential = new("intended", "https://vault.azure.net/.default");
-        internal readonly Credential DeniedCredential = new("denied", "https://vault.azure.net/.default");
-        internal readonly Credential ObserverCredential = new("observer", "https://vault.azure.net/.default");
+        internal readonly Credential ArmCredential = new(token: "arm", audience: "https://management.azure.com/.default");
+        internal readonly Credential IntendedCredential = new(token: "intended", audience: "https://vault.azure.net/.default");
+        internal readonly Credential DeniedCredential = new(token: "denied", audience: "https://vault.azure.net/.default");
+        internal readonly Credential ObserverCredential = new(token: "observer", audience: "https://vault.azure.net/.default");
         private readonly HttpClient[] clients;
         internal readonly HttpClientTransport[] Transports;
 
@@ -252,22 +252,22 @@ public sealed partial class AzureRoleAdministrationCollectorTests
                 {
                     if (request.Headers.Authorization is null)
                     {
-                        var challenge = Json(401, "{}", "challenge-not-final");
-                        challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                            "Bearer authorization=\"https://login.microsoftonline.com/22222222-2222-2222-2222-222222222222\", resource=\"https://vault.azure.net\"");
+                        var challenge = Json(401, body: "{}", id: "challenge-not-final");
+                        challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                            value: "Bearer authorization=\"https://login.microsoftonline.com/22222222-2222-2222-2222-222222222222\", resource=\"https://vault.azure.net\"");
                         return Task.FromResult(challenge);
                     }
                     return Task.FromResult(backend == Denied
-                        ? Json(403, """{"error":{"code":"Forbidden","message":"private-native-error"}}""", "denied-final")
-                        : Json(200, JsonSerializer.Serialize(new { id = SecretId, value = Material, attributes = new { enabled = true } }),
-                            backend == Intended ? "intended-final" : "observer-final"));
+                        ? Json(403, body: """{"error":{"code":"Forbidden","message":"private-native-error"}}""", id: "denied-final")
+                        : Json(200, body: JsonSerializer.Serialize(new { id = SecretId, value = Material, attributes = new { enabled = true } }),
+                            id: backend == Intended ? "intended-final" : "observer-final"));
                 };
         }
 
         internal RoleAdministrationCollector Collector(RoleAdministrationCollector.Limits? limits = null, TimeProvider? time = null) =>
-            new(new("arm", ArmCredential, Transports[0]), new("intended", IntendedCredential, Transports[1]),
-                new("denied", DeniedCredential, Transports[2]), new("observer", ObserverCredential, Transports[3]),
-                limits ?? new(4, 100, 64 * 1024, TimeSpan.FromSeconds(10)), time);
+            new(arm: new("arm", ArmCredential, Transports[0]), intended: new("intended", IntendedCredential, Transports[1]),
+                denied: new("denied", DeniedCredential, Transports[2]), observer: new("observer", ObserverCredential, Transports[3]),
+                limits ?? new(MaximumPages: 4, MaximumItems: 100, MaximumResponseBytes: 64 * 1024, TimeSpan.FromSeconds(10)), time);
 
         public void Dispose()
         {

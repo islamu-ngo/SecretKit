@@ -138,7 +138,7 @@ public sealed class InfisicalProxyPermissionSourceTests
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         ProxyPermissionTrial? retained = null; Task committed = provider.DispatchEntered.Task, closing = provider.CloseEntered.Task;
         var trial = await ProxyPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
+        await trial.BeginAsync(after: false, deadline.Token);
         var row = trial.Rows(false).Single(r => r.Action == ProxyPermissionAction.Create && r.Control == "selected");
         int before = provider.Generated;
         var dispatch = ProxyPermissionClient.ExecuteAsync(env, root, trial.Plan, trial.Issued, row, cancellation.Token).AsTask();

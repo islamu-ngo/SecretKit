@@ -19,18 +19,18 @@ public sealed class NativeAuthenticationTests
         var authority = new ManagementAuthority(management.Authority, administrator, organization);
         var policy = new TokenAuthConfigurationInput(accessTokenTTL: 600, accessTokenMaxTTL: 1200,
             accessTokenNumUsesLimit: 0);
-        using var attach = IdentityAuthenticationOperations.AttachTokenAuth(organization, identity, policy);
+        using var attach = IdentityAuthenticationOperations.AttachTokenAuth(organizationId: organization, identityId: identity, policy);
         _ = await Apply(attach,
-            IdentityAuthenticationOperations.TokenAuthConfigurationTarget(organization, identity, policy),
+            IdentityAuthenticationOperations.TokenAuthConfigurationTarget(organizationId: organization, identityId: identity, policy),
             "token-attach");
         var network = new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true };
         foreach (bool generic in new[] { false, true })
         {
             string name = generic ? "Owned generic lifecycle" : "Owned token lifecycle";
-            using var create = IdentityAuthenticationOperations.CreateToken(organization, identity, name);
+            using var create = IdentityAuthenticationOperations.CreateToken(organizationId: organization, identityId: identity, name);
             using var issued = await Apply(create,
-                IdentityAuthenticationOperations.TokenCreateTarget(organization, identity, name), "token-create");
-            record("token", issued.Metadata.Id);
+                IdentityAuthenticationOperations.TokenCreateTarget(organizationId: organization, identityId: identity, name), "token-create");
+            record(arg1: "token", arg2: issued.Metadata.Id);
             await Assert.That(issued.Metadata.IdentityId == identity).IsTrue();
             await Assert.That(issued.Metadata.AuthMethod).IsEqualTo("token-auth");
             await Assert.That(issued.ExpiresIn.GetInt64()).IsEqualTo(600L);
@@ -42,19 +42,19 @@ public sealed class NativeAuthenticationTests
                     ExpiresAt = issued.Metadata.CreatedAt.AddTicks(checked(issued.ExpiresIn.GetInt64() * TimeSpan.TicksPerSecond)),
                     Lifetime = InfisicalTokenLifetime.Finite,
                     ReportedMaximumTtl = TimeSpan.FromTicks(checked(issued.AccessTokenMaxTTL.GetInt64() * TimeSpan.TicksPerSecond))
-                }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10), network);
+                }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(10), network);
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.Ready);
             await using var reader = new InfisicalConnection(origin, session, network);
             var readerSecrets = new InfisicalSecretClient(reader);
             var selected = new SecretReference(reader.Authority,
-                new InfisicalSecretAddress(project, "dev", "/", key));
+                new InfisicalSecretAddress(projectId: project, environment: "dev", folder: "/", key));
             await VerifyRead();
             var denied = await readerSecrets.ReadAsync(new SecretReference(reader.Authority,
-                new InfisicalSecretAddress(otherProject, "dev", "/", key)), cancellationToken);
+                new InfisicalSecretAddress(projectId: otherProject, environment: "dev", folder: "/", key)), cancellationToken);
             if (denied.IsSuccess) denied.Value.Dispose();
             await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             var writeTarget = new SecretReference(reader.Authority,
-                new InfisicalSecretAddress(project, "dev", "/", "SDK_NATIVE_TOKEN_DENIED"));
+                new InfisicalSecretAddress(projectId: project, environment: "dev", folder: "/", key: "SDK_NATIVE_TOKEN_DENIED"));
             var writeReceipt = reader.CreateReceipt(writeTarget);
             var write = await readerSecrets.CreateAsync(writeTarget, expected, writeReceipt, cancellationToken);
             await Assert.That(write.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -76,14 +76,14 @@ public sealed class NativeAuthenticationTests
             }
             else
             {
-                using var revoke = IdentityAuthenticationOperations.RevokeToken(organization, issued.Metadata.Id);
-                _ = await Apply(revoke, new(organization, resourceId: issued.Metadata.Id), "token-revoke");
+                using var revoke = IdentityAuthenticationOperations.RevokeToken(organizationId: organization, tokenId: issued.Metadata.Id);
+                _ = await Apply(revoke, new(organizationId: organization, resourceId: issued.Metadata.Id), "token-revoke");
             }
             if (!generic)
             {
-                using var inspect = IdentityAuthenticationOperations.GetToken(organization, issued.Metadata.Id);
+                using var inspect = IdentityAuthenticationOperations.GetToken(organizationId: organization, tokenId: issued.Metadata.Id);
                 var metadata = await management.ExecuteAsync(inspect, authority,
-                    authority.IssueGrant(inspect.OperationId, new(organization, resourceId: issued.Metadata.Id)),
+                    authority.IssueGrant(inspect.OperationId, new(organizationId: organization, resourceId: issued.Metadata.Id)),
                     cancellationToken: cancellationToken);
                 Require(metadata.Error?.Category, "revoked-token-inspection", DispatchEvidence.NotDispatched);
                 await Assert.That(metadata.Value.IsAccessTokenRevoked == true).IsTrue();

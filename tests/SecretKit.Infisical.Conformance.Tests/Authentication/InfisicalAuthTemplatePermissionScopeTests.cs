@@ -22,15 +22,15 @@ public sealed class InfisicalAuthTemplatePermissionScopeTests
         try
         {
             var trial = await AuthTemplatePermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, false, deadline.Token);
+            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, after: false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
             await trial.SettleAsync(await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued,
                 deadline.Token, trial.AttachOriginalReceipt), deadline.Token);
             await AuthTemplatePermissionEffects.ActivateAsync(env, trial, deadline.Token);
-            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, true, deadline.Token);
+            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, after: true, deadline.Token);
             var client = env.CreateManagementClient();
             using (var tokens = new MemberPermissionTokens(trial.Issued.Actors[0].Credential))
-            using (var get = IdentityTemplateOperations.GetIdentityTemplate(root.Organization, trial.Issued.Id("selected")))
+            using (var get = IdentityTemplateOperations.GetIdentityTemplate(organizationId: root.Organization, templateId: trial.Issued.Id("selected")))
             {
                 var authority = new ManagementAuthority(client.Authority, tokens, root.Organization);
                 var result = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
@@ -38,7 +38,7 @@ public sealed class InfisicalAuthTemplatePermissionScopeTests
                 if (!attach) await Assert.That(result.Value.Id).IsEqualTo(trial.Issued.Id("selected"));
             }
             using (var tokens = new MemberPermissionTokens(trial.Issued.Actors[0].Credential))
-            using (var usage = IdentityTemplateOperations.GetIdentityTemplateUsage(root.Organization, trial.Issued.Id("selected")))
+            using (var usage = IdentityTemplateOperations.GetIdentityTemplateUsage(organizationId: root.Organization, templateId: trial.Issued.Id("selected")))
             {
                 var authority = new ManagementAuthority(client.Authority, tokens, root.Organization);
                 var result = await client.ExecuteAsync(usage, authority, authority.IssueGrant(usage.OperationId, usage.Target), cancellationToken: deadline.Token);

@@ -14,29 +14,29 @@ public sealed class InfisicalRotationIdentityCatalogTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new Uri("https://observer.invalid/owned/"), "fixture-token", "catalog-service", 30);
+        new(new Uri("https://observer.invalid/owned/"), Token: "fixture-token", Identity: "catalog-service", 30);
 
     private static RotationBackendCoordinate Coordinate(bool mysql) =>
         new(mysql ? InfisicalRotationProfile.MysqlCredentials : InfisicalRotationProfile.MssqlCredentials,
-            "database.invalid", mysql ? 3306 : 1433, "owned", "fixture-account");
+            "database.invalid", mysql ? 3306 : 1433, Database: "owned", Account: "fixture-account");
 
     private static MysqlPasswordPolicyFacts NoValidator() =>
-        new(true, [], [], null, null, null, null, null, null, null, null);
+        new(IsComplete: true, ActiveValidationPlugins: [], InstalledValidationComponents: [], Policy: null, MinimumLength: null, CheckUserName: null, MixedCaseCount: null, NumberCount: null, SpecialCharCount: null, DictionaryFile: null, ChangedCharactersPercentage: null);
 
     private static MysqlPasswordPolicyFacts Validator(bool component) =>
-        new(true, component ? [] : ["validate_password"],
-            component ? ["file://component_validate_password"] : [], 0, 8, false, 1, 1, 1, "", component ? 0 : null);
+        new(IsComplete: true, ActiveValidationPlugins: component ? [] : ["validate_password"],
+            InstalledValidationComponents: component ? ["file://component_validate_password"] : [], Policy: 0, MinimumLength: 8, CheckUserName: false, MixedCaseCount: 1, NumberCount: 1, SpecialCharCount: 1, "", component ? 0 : null);
 
     private static RotationIdentityCatalogFacts Facts(bool mysql, bool owned = true) =>
         new(Coordinate(mysql), Names.ToArray(),
-            mysql ? new("owned", true, owned ?
-                [new(Names[0], "%", "caching_sha2_password"), new(Names[1], "%", "mysql_native_password")] : [],
+            mysql ? new("owned", AllHostsComplete: true, owned ?
+                [new(Username: Names[0], Host: "%", AuthenticationPlugin: "caching_sha2_password"), new(Username: Names[1], Host: "%", AuthenticationPlugin: "mysql_native_password")] : [],
                 NoValidator()) : null,
-            mysql ? null : new("owned", true, true, owned ?
-                [new(Names[0], [1, 2], "SQL_LOGIN", false, false, false),
-                    new(Names[1], [3, 4], "SQL_LOGIN", false, false, false)] : [],
-                owned ? [new(Names[0], [1, 2], "SQL_USER", "INSTANCE"),
-                    new(Names[1], [3, 4], "SQL_USER", "INSTANCE")] : []));
+            mysql ? null : new("owned", ServerPrincipalsComplete: true, DatabasePrincipalsComplete: true, owned ?
+                [new(Names[0], [1, 2], "SQL_LOGIN", IsPolicyChecked: false, IsExpirationChecked: false, IsDisabled: false),
+                    new(Names[1], [3, 4], "SQL_LOGIN", IsPolicyChecked: false, IsExpirationChecked: false, IsDisabled: false)] : [],
+                owned ? [new(Names[0], [1, 2], TypeDescription: "SQL_USER", AuthenticationTypeDescription: "INSTANCE"),
+                    new(Names[1], [3, 4], TypeDescription: "SQL_USER", AuthenticationTypeDescription: "INSTANCE")] : []));
 
     [Test]
     [Arguments(true)]
@@ -58,7 +58,7 @@ public sealed class InfisicalRotationIdentityCatalogTests
             await Assert.That(body["usernames"]!.Deserialize<string[]>(ServiceJson)!.SequenceEqual(Names)).IsTrue();
             await Assert.That(body.Select(pair => pair.Key).Order().ToArray())
                 .IsEquivalentTo(new[] { "schemaVersion", "nonce", "coordinate", "usernames" });
-            RotationIdentityCatalogFacts observed = Facts(mysql, false);
+            RotationIdentityCatalogFacts observed = Facts(mysql, owned: false);
             observed = mysql
                 ? observed with { Mysql = observed.Mysql! with { Accounts = mysqlStore.ToArray() } }
                 : observed with
@@ -75,12 +75,12 @@ public sealed class InfisicalRotationIdentityCatalogTests
         async Task<RotationIdentityCatalogFacts> Inspect() =>
             await observer.InspectIdentityCatalogAsync(Coordinate(mysql), Names, CancellationToken.None);
         await Assert.That(RotationSqlIdentityEvidence.IsAbsent(await Inspect())).IsTrue();
-        if (mysql) mysqlStore.AddRange(Facts(true).Mysql!.Accounts);
-        else serverStore.AddRange(Facts(false).Mssql!.ServerPrincipals);
+        if (mysql) mysqlStore.AddRange(Facts(mysql: true).Mysql!.Accounts);
+        else serverStore.AddRange(Facts(mysql: false).Mssql!.ServerPrincipals);
         RotationIdentityCatalogFacts partial = await Inspect();
         await Assert.That(RotationSqlIdentityEvidence.IsAbsent(partial)).IsFalse();
         await Assert.That(RotationSqlIdentityEvidence.Owned(partial, Names)).IsEqualTo(mysql);
-        if (!mysql) databaseStore.AddRange(Facts(false).Mssql!.DatabasePrincipals);
+        if (!mysql) databaseStore.AddRange(Facts(mysql: false).Mssql!.DatabasePrincipals);
         await Assert.That(RotationSqlIdentityEvidence.Owned(await Inspect(), Names)).IsTrue();
         mysqlStore.Clear();
         serverStore.Clear();
@@ -191,15 +191,15 @@ public sealed class InfisicalRotationIdentityCatalogTests
     [Test]
     public async Task BindingRetainsIncompatibleAndOtherHostCollisionEvidence()
     {
-        RotationIdentityCatalogFacts mysql = Facts(true);
-        mysql = mysql with { Mysql = mysql.Mysql! with { Accounts = [new(Names[0], "localhost", "auth_socket")] } };
-        RotationIdentityCatalogFacts sql = Facts(false);
+        RotationIdentityCatalogFacts mysql = Facts(mysql: true);
+        mysql = mysql with { Mysql = mysql.Mysql! with { Accounts = [new(Username: Names[0], Host: "localhost", AuthenticationPlugin: "auth_socket")] } };
+        RotationIdentityCatalogFacts sql = Facts(mysql: false);
         sql = sql with
         {
             Mssql = sql.Mssql! with
             {
-                ServerPrincipals = [new(Names[0], [], "WINDOWS_LOGIN", null, null, true)],
-                DatabasePrincipals = [new(Names[1], [], "SQL_USER", "DATABASE")]
+                ServerPrincipals = [new(Names[0], [], "WINDOWS_LOGIN", IsPolicyChecked: null, IsExpirationChecked: null, IsDisabled: true)],
+                DatabasePrincipals = [new(Names[1], [], TypeDescription: "SQL_USER", AuthenticationTypeDescription: "DATABASE")]
             }
         };
         foreach (RotationIdentityCatalogFacts collision in new[] { mysql, sql })
@@ -218,7 +218,7 @@ public sealed class InfisicalRotationIdentityCatalogTests
     [Test]
     public async Task OwnershipUsesDeepSameNameDistinctSidMappingAndExactTypes()
     {
-        RotationIdentityCatalogFacts facts = Facts(false);
+        RotationIdentityCatalogFacts facts = Facts(mysql: false);
         await Assert.That(RotationSqlIdentityEvidence.Owned(facts, Names)).IsTrue();
         MssqlRotationCatalogFacts catalog = facts.Mssql!;
         var invalid = new[]
@@ -242,7 +242,7 @@ public sealed class InfisicalRotationIdentityCatalogTests
             await Assert.That(RotationSqlIdentityEvidence.Bound(facts with { Mssql = changed }, facts.Coordinate, Names)).IsTrue();
             await Assert.That(RotationSqlIdentityEvidence.Owned(facts with { Mssql = changed }, Names)).IsFalse();
         }
-        RotationIdentityCatalogFacts mysql = Facts(true);
+        RotationIdentityCatalogFacts mysql = Facts(mysql: true);
         foreach (MysqlRotationAccountFacts[] rows in new[]
         {
             new[] { mysql.Mysql!.Accounts[0] },
@@ -256,13 +256,13 @@ public sealed class InfisicalRotationIdentityCatalogTests
     [Test]
     public async Task PolicyRequiresCompletePreparedLowOrStrictlyAbsentValidator()
     {
-        RotationIdentityCatalogFacts facts = Facts(true, false);
+        RotationIdentityCatalogFacts facts = Facts(mysql: true, owned: false);
         bool Compatible(MysqlPasswordPolicyFacts policy) =>
             RotationSqlIdentityEvidence.PolicyCompatible(facts with { Mysql = facts.Mysql! with { PasswordPolicy = policy } });
         await Assert.That(Compatible(NoValidator())).IsTrue();
         await Assert.That(Compatible(NoValidator() with { Policy = 0 })).IsFalse();
         await Assert.That(Compatible(NoValidator() with { IsComplete = false })).IsFalse();
-        await Assert.That(RotationSqlIdentityEvidence.PolicyCompatible(Facts(false))).IsTrue();
+        await Assert.That(RotationSqlIdentityEvidence.PolicyCompatible(Facts(mysql: false))).IsTrue();
         foreach (bool component in new[] { false, true })
         {
             MysqlPasswordPolicyFacts policy = Validator(component);
@@ -293,12 +293,12 @@ public sealed class InfisicalRotationIdentityCatalogTests
     [Test]
     public async Task PolicyEqualityComparesAllMeasuredFieldsAndDiscoveryArrays()
     {
-        RotationIdentityCatalogFacts facts = Facts(true);
+        RotationIdentityCatalogFacts facts = Facts(mysql: true);
         MysqlPasswordPolicyFacts policy = Validator(false);
         facts = facts with { Mysql = facts.Mysql! with { PasswordPolicy = policy } };
         RotationIdentityCatalogFacts copy = JsonSerializer.Deserialize<RotationIdentityCatalogFacts>(
             JsonSerializer.Serialize(facts, ServiceJson), ServiceJson)!;
-        await Assert.That(RotationSqlIdentityEvidence.SameMysqlPolicy(facts, copy)).IsTrue();
+        await Assert.That(RotationSqlIdentityEvidence.SameMysqlPolicy(first: facts, second: copy)).IsTrue();
         foreach (MysqlPasswordPolicyFacts changed in new[]
         {
             policy with { IsComplete = false }, policy with { ActiveValidationPlugins = ["other"] },
@@ -308,8 +308,8 @@ public sealed class InfisicalRotationIdentityCatalogTests
             policy with { SpecialCharCount = 2 }, policy with { DictionaryFile = "other" },
             policy with { ChangedCharactersPercentage = 0 }
         })
-            await Assert.That(RotationSqlIdentityEvidence.SameMysqlPolicy(facts,
-                copy with { Mysql = copy.Mysql! with { PasswordPolicy = changed } })).IsFalse();
+            await Assert.That(RotationSqlIdentityEvidence.SameMysqlPolicy(first: facts,
+                second: copy with { Mysql = copy.Mysql! with { PasswordPolicy = changed } })).IsFalse();
     }
 
     [Test]
@@ -328,7 +328,7 @@ public sealed class InfisicalRotationIdentityCatalogTests
     {
         using var handler = new Handler(async (request, token) =>
         {
-            JsonObject response = Envelope(await Body(request, token), Facts(true));
+            JsonObject response = Envelope(await Body(request, token), Facts(mysql: true));
             switch (mode)
             {
                 case "nonce": response["nonce"] = "other"; break;
@@ -342,7 +342,7 @@ public sealed class InfisicalRotationIdentityCatalogTests
             string json = response.ToJsonString();
             json = mode switch
             {
-                "duplicate" => json.Replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"schemaVersion\":1", StringComparison.Ordinal),
+                "duplicate" => json.Replace(oldValue: "\"schemaVersion\":1", newValue: "\"schemaVersion\":1,\"schemaVersion\":1", StringComparison.Ordinal),
                 "malformed" => "{",
                 "budget" => new string(' ', 1024 * 1024 + 1),
                 "depth" => new string('[', 33) + "0" + new string(']', 33),
@@ -350,7 +350,7 @@ public sealed class InfisicalRotationIdentityCatalogTests
             };
             return new(HttpStatusCode.OK) { Content = new StringContent(json) };
         });
-        await Unavailable(new(Settings, handler), true);
+        await Unavailable(new(Settings, handler), mysql: true);
     }
 
     [Test]
@@ -375,10 +375,10 @@ public sealed class InfisicalRotationIdentityCatalogTests
     [Test]
     public async Task IdentityModelsHaveMaterialFreeFormattingAndRequiredCredentialFields()
     {
-        object[] models = [Facts(true), Facts(true).Mysql!, Facts(true).Mysql!.Accounts[0], Validator(false),
-            Facts(false).Mssql!, Facts(false).Mssql!.ServerPrincipals[0], Facts(false).Mssql!.DatabasePrincipals[0],
-            new RotationCredentialIdentity(new("sensitive-user", "sensitive-database"), null),
-            new MysqlCredentialIdentity("sensitive-user", "sensitive-database"),
+        object[] models = [Facts(mysql: true), Facts(mysql: true).Mysql!, Facts(mysql: true).Mysql!.Accounts[0], Validator(false),
+            Facts(mysql: false).Mssql!, Facts(mysql: false).Mssql!.ServerPrincipals[0], Facts(mysql: false).Mssql!.DatabasePrincipals[0],
+            new RotationCredentialIdentity(new(CurrentUser: "sensitive-user", Database: "sensitive-database"), null),
+            new MysqlCredentialIdentity(CurrentUser: "sensitive-user", Database: "sensitive-database"),
             new MssqlCredentialIdentity("sensitive-user", [1], "sensitive-user", [1], "sensitive-user", [1], "sensitive-database")];
         foreach (object model in models)
         {

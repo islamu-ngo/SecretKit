@@ -8,13 +8,13 @@ internal sealed class TagPermissionWriter : IDisposable
     private long sequence;
     internal TagPermissionPin Pin { get; }
     internal TagPermissionWriter(TagPermissionJournal journal, string writer) =>
-        Pin = new(journal, writer, writer + "-channel", "tag-permission-v1",
-            Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, writer, Channel: writer + "-channel", Schema: "tag-permission-v1",
+            Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal TagPermissionSigned<T> Sign<T>(TagPermissionRoot root, string window, T value)
     {
         var header = new TagPermissionHeader(TagPermissionContract.Hash(root), Pin.Journal, Pin.Writer,
-            Pin.Channel, Pin.Schema, TagPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()),
-            Guid.NewGuid().ToString("N"), ++sequence, window);
+            Pin.Channel, Pin.Schema, KeyHash: TagPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()),
+            Event: Guid.NewGuid().ToString("N"), ++sequence, window);
         var payload = new TagPermissionPayload<T>(header, value);
         byte[] bytes = TagPermissionContract.Bytes(payload);
         try

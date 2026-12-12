@@ -22,7 +22,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("properties.scheduledPurgeDate")]
     public async Task StatusDeniedVaultRecoverTombstoneCannotDefaultMissingFields(string field)
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority");
+        using var f = new Fixture(operation: "RecoverVault", boundary: "denied-authority");
         const C.StatusDeniedVaultRecoverReadPhase phase = C.StatusDeniedVaultRecoverReadPhase.BaselineDeleted;
         var (binding, expected) = ConfigureDeniedVaultRecoverRead(f, phase);
         var body = JsonNode.Parse(f.Body)!;
@@ -47,7 +47,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("location")]
     public async Task StatusDeniedVaultRecoverTombstoneRequiresExactPreDeleteIdentity(string fault)
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority");
+        using var f = new Fixture(operation: "RecoverVault", boundary: "denied-authority");
         const C.StatusDeniedVaultRecoverReadPhase phase = C.StatusDeniedVaultRecoverReadPhase.BaselineDeleted;
         var (binding, expected) = ConfigureDeniedVaultRecoverRead(f, phase);
         var body = JsonNode.Parse(f.Body)!;
@@ -73,7 +73,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("Unknown", false)]
     public async Task StatusDeniedVaultRecoverAbsenceRequiresNativeErrorAgreement(string code, bool valid)
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority");
+        using var f = new Fixture(operation: "RecoverVault", boundary: "denied-authority");
         const C.StatusDeniedVaultRecoverReadPhase phase = C.StatusDeniedVaultRecoverReadPhase.SelectedDeletedAbsent;
         var (binding, expected) = ConfigureDeniedVaultRecoverRead(f, phase);
         f.Body = JsonSerializer.Serialize(new { error = new { code } });
@@ -93,7 +93,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Test]
     public async Task StatusDeniedVaultRecoverGenericReadCannotGrantTypedProof()
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority");
+        using var f = new Fixture(operation: "RecoverVault", boundary: "denied-authority");
         const C.StatusDeniedVaultRecoverReadPhase phase = C.StatusDeniedVaultRecoverReadPhase.SelectedActive;
         var (binding, _) = ConfigureDeniedVaultRecoverRead(f, phase);
         var window = f.Collector.Arm(binding);
@@ -107,7 +107,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Test]
     public async Task StatusDeniedVaultRecoverLateOriginalCallerCancellationRevokesReadProof()
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority");
+        using var f = new Fixture(operation: "RecoverVault", boundary: "denied-authority");
         using var caller = new CancellationTokenSource();
         const C.StatusDeniedVaultRecoverReadPhase phase = C.StatusDeniedVaultRecoverReadPhase.SelectedActive;
         var (binding, expected) = ConfigureDeniedVaultRecoverRead(f, phase);
@@ -135,7 +135,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("FinalDeletedAbsent")]
     public async Task StatusDeniedVaultRecoverReadOwnsExactPhaseAndNativeTask(string phaseName)
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority");
+        using var f = new Fixture(operation: "RecoverVault", boundary: "denied-authority");
         var phase = Enum.Parse<C.StatusDeniedVaultRecoverReadPhase>(phaseName);
         var (binding, expected) = ConfigureDeniedVaultRecoverRead(f, phase);
         var window = f.Collector.ArmStatusDeniedVaultRecover(binding, expected, phase);
@@ -177,7 +177,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("properties.privateEndpointConnections")]
     public async Task StatusDeniedVaultRecoverReadCannotDefaultMissingConfiguration(string field)
     {
-        using var f = new Fixture("RecoverVault", boundary: "denied-authority");
+        using var f = new Fixture(operation: "RecoverVault", boundary: "denied-authority");
         const C.StatusDeniedVaultRecoverReadPhase phase = C.StatusDeniedVaultRecoverReadPhase.SelectedActive;
         var (binding, expected) = ConfigureDeniedVaultRecoverRead(f, phase);
         var body = JsonNode.Parse(f.Body)!;
@@ -206,8 +206,8 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             C.StatusDeniedVaultRecoverReadPhase.SelectedActive or C.StatusDeniedVaultRecoverReadPhase.CleanupActiveRecovered or
             C.StatusDeniedVaultRecoverReadPhase.CleanupDeletedPresent;
         var expected = new VaultAdministrationEffects.Configuration("eastus", Guid.Parse(Tenant), VaultSku.Standard,
-            true, false, 7, true, []);
-        ManagementScope scope = active ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, "eastus", name);
+            Rbac: true, PurgeProtection: false, 7, PublicNetworkAccess: true, []);
+        ManagementScope scope = active ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, location: "eastus", vaultName: name);
         var binding = f.Binding with { Resource = scope };
         f.Path = active ? vault.ExportResourceId() :
             "/subscriptions/" + Subscription + "/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/" + name;

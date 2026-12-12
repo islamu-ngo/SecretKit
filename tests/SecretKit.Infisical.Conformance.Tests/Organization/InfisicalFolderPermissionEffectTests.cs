@@ -34,8 +34,8 @@ public sealed class InfisicalFolderPermissionEffectTests
     public async Task IndependentProviderPolicyJournalBackendAndCleanupFaultsFail(string operation, string fault)
     {
         await using var fixture = new InfisicalFolderPermissionFixture(fault);
-        var result = await RunAsync(fixture, operation, FolderPermissionContract.Variant(operation, FolderPermissionAction.Edit),
-            "independent-effect");
+        var result = await RunAsync(fixture, operation, variant: FolderPermissionContract.Variant(operation, FolderPermissionAction.Edit),
+            boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Opens).IsEqualTo(fault == "collision" ? 0 : 1);
         await Assert.That(fixture.Closes).IsEqualTo(1);
@@ -73,7 +73,7 @@ public sealed class InfisicalFolderPermissionEffectTests
         try
         {
             var trial = await FolderPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await FolderPermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token);
+            await FolderPermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
             var receipt = await FolderPermissionEffects.DispatchAsync(env, root, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
@@ -82,7 +82,7 @@ public sealed class InfisicalFolderPermissionEffectTests
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             await Assert.That(receipt.Cancelled).IsTrue();
             if (fault == "lost-nonapplied")
-                await FolderPermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+                await FolderPermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(fixture.Originals).IsEqualTo(1);
@@ -94,7 +94,14 @@ public sealed class InfisicalFolderPermissionEffectTests
         foreach (var pair in InfisicalPermissionFamilies.Bindings.Concat(InfisicalProjectFamilies.Bindings))
             foreach (string variant in pair.Value.Variants)
             {
-                var d = new NativeCaseDefinition(new("Infisical", pair.Key, variant, "local", "independent-effect"), pair.Value.Member);
+                var d = new NativeCaseDefinition(new()
+                {
+                    Provider = "Infisical",
+                    Operation = pair.Key,
+                    Variant = variant,
+                    Scope = "local",
+                    Case = "independent-effect"
+                }, pair.Value.Member);
                 bool expected = FolderPermissionContract.Operations.Contains(pair.Key) &&
                     Enum.GetValues<FolderPermissionAction>().Any(a => FolderPermissionContract.Variant(pair.Key, a) == variant);
                 await Assert.That(FolderPermissionContract.Owns(d)).IsEqualTo(expected);

@@ -36,11 +36,11 @@ internal sealed partial class InfisicalProxyPermissionFixture
                 var stream = socket.GetStream(); int count = 0;
                 while (count < header.Length)
                 {
-                    if (await stream.ReadAsync(header.AsMemory(count, 1), shutdown.Token) == 0) return;
+                    if (await stream.ReadAsync(header.AsMemory(start: count, length: 1), shutdown.Token) == 0) return;
                     count++;
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
+                    if (count >= 4 && header.AsSpan(start: count - 4, length: 4).SequenceEqual("\r\n\r\n"u8)) break;
                 }
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
+                string[] lines = Encoding.ASCII.GetString(header, index: 0, count).Split("\r\n");
                 string[] request = lines[0].Split(' ');
                 int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
                     .Split(':')[1].Trim() ?? "0");

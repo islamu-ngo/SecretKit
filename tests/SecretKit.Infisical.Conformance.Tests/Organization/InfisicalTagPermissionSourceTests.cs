@@ -53,13 +53,13 @@ public sealed class InfisicalTagPermissionSourceTests
         await using var first = new InfisicalConnection(new("https://tag-affinity.invalid/"), firstTokens);
         await using var second = new InfisicalConnection(new("https://tag-affinity.invalid/"), secondTokens);
         var target = new SecretReference(first.Authority, new InfisicalTagAddress(
-            "30000000-0000-0000-0000-000000000001", "30000000-0000-0000-0000-000000000002"));
+            projectId: "30000000-0000-0000-0000-000000000001", selector: "30000000-0000-0000-0000-000000000002"));
         var read = await new InfisicalInventoryClient(second).GetTagAsync(target);
         await Assert.That(read.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var authority = new InfisicalNativeAuthority(second.Authority, secondTokens,
             "30000000-0000-0000-0000-000000000001");
         var receipt = first.CreateReceipt(target);
-        var mutation = await new InfisicalPolicyClient(first).UpdateTagAsync(target, "changed", "#A1B2C3", authority, receipt);
+        var mutation = await new InfisicalPolicyClient(first).UpdateTagAsync(target, slug: "changed", color: "#A1B2C3", authority, receipt);
         await Assert.That(mutation.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(firstTokens.Calls).IsEqualTo(0);

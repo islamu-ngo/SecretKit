@@ -18,11 +18,11 @@ public sealed class AzureVaultNotificationEffectValidationTests
     private static readonly Guid Tenant = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid Principal = Guid.Parse("33333333-3333-3333-3333-333333333333");
     private static readonly Guid Other = Guid.Parse("44444444-4444-4444-4444-444444444444");
-    private static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Start = new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private static VaultScope Vault(string name = "owned-vault") => new(new(new(Subscription), "owned-group"), name);
-    private static CollectionLimits Limits(int maximum = 10) => new(1, maximum, TimeSpan.FromSeconds(5));
+    private static CollectionLimits Limits(int maximum = 10) => new(maximumPages: 1, maximumItems: maximum, TimeSpan.FromSeconds(5));
     private static VA.Configuration Configuration(VA.Policy[]? policies = null) =>
-        new("eastus", Tenant, VaultSku.Standard, true, false, 30, true, policies ?? []);
+        new("eastus", Tenant, VaultSku.Standard, Rbac: true, PurgeProtection: false, 30, PublicNetworkAccess: true, policies ?? []);
     private static NA.Configuration NotificationConfiguration() =>
         new("https://webhook.invalid/selected", [VaultNotificationEvent.SecretNewVersionCreated], []);
 
@@ -144,14 +144,14 @@ public sealed class AzureVaultNotificationEffectValidationTests
         using var backend = new Backend((request, _) =>
             Task.FromResult(Json(200, IsObserver(request) ? persisted : selectedBody.ToJsonString())));
         using var session = new Session(backend);
-        var scope = new DeletedVaultScope(new(Subscription), "eastus", "owned-vault");
+        var scope = new DeletedVaultScope(new(Subscription), location: "eastus", vaultName: "owned-vault");
         var selected = await session.Selected.GetDeletedVaultAsync(scope);
         var observed = await session.Observer.GetDeletedVaultAsync(scope);
         await Assert.That(selected.IsSuccess).IsTrue();
         await Assert.That(observed.IsSuccess).IsTrue();
         var item = observed.Value;
         var row = new VA.DeletedVaultRow(item.Scope.Subscription.SubscriptionId, item.Scope.Location,
-            item.Scope.VaultName, item.DeletedOn, item.ScheduledPurgeOn, item.PurgeProtected);
+            Name: item.Scope.VaultName, item.DeletedOn, item.ScheduledPurgeOn, item.PurgeProtected);
         VA.DeletedVaultRow[] rows = observation switch
         {
             "foreign-location" => [row with { Location = "westus" }],
@@ -183,8 +183,8 @@ public sealed class AzureVaultNotificationEffectValidationTests
     public async Task PolicyMutationPreservesUnrelatedIdentityAndRemovesTheSelectedIdentity(
         AccessPolicyChange change, string mode)
     {
-        VA.Policy target = new(Tenant, Principal, [SecretPermission.Get], null);
-        VA.Policy unrelated = new(Tenant, Other, [SecretPermission.List], null);
+        VA.Policy target = new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null);
+        VA.Policy unrelated = new(TenantId: Tenant, PrincipalId: Other, [SecretPermission.List], null);
         VA.Policy[] initial = change == AccessPolicyChange.Add ? [unrelated] :
             [target with { Permissions = [SecretPermission.Set] }, unrelated];
         string state = VaultJson("owned-vault", Configuration(initial));
@@ -212,7 +212,7 @@ public sealed class AzureVaultNotificationEffectValidationTests
         using var session = new Session(backend);
         var baseline = ParseConfiguration(state);
         var lease = Lease(baseline);
-        VA.RequireMutationBaseline("ChangeAccessPoliciesAsync", "", Configuration(), lease, [target], change);
+        VA.RequireMutationBaseline(operation: "ChangeAccessPoliciesAsync", variant: "", Configuration(), lease, [target], change);
         var scope = Vault();
         var mutation = change switch
         {
@@ -230,13 +230,13 @@ public sealed class AzureVaultNotificationEffectValidationTests
         {
             PolicyEffects = Enum.GetValues<SecretPermission>().Select(permission =>
                 new VA.PolicyEffect(Principal, permission,
-                    afterState.Policies.Any(p => p.PrincipalId == Principal && p.Permissions.Contains(permission))
+                    IntendedStatus: afterState.Policies.Any(p => p.PrincipalId == Principal && p.Permissions.Contains(permission))
                         ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Denied),
-                    ObservedCall.Rejected(SecretErrorCategory.Denied), "offline-policy-read")).ToArray()
+                    DeniedStatus: ObservedCall.Rejected(SecretErrorCategory.Denied), "offline-policy-read")).ToArray()
         };
         VA.MatchResult(new(actual.ToObservation(), Policies: actual.Value), measured, scope, 10);
-        await ValidateAsync(() => VA.ValidateEffect("ChangeAccessPoliciesAsync", "", Configuration(), lease,
-            measured, [target], change, false), mode == "valid");
+        await ValidateAsync(() => VA.ValidateEffect(operation: "ChangeAccessPoliciesAsync", variant: "", Configuration(), lease,
+            measured, [target], change, unchanged: false), mode == "valid");
     }
 
     [Test]
@@ -244,8 +244,8 @@ public sealed class AzureVaultNotificationEffectValidationTests
     [Arguments(true)]
     public async Task PolicyProjectionCannotSubstituteDuplicateIdentity(bool faithful)
     {
-        VA.Policy first = new(Tenant, Principal, [SecretPermission.Get], null);
-        VA.Policy second = new(Tenant, Other, [SecretPermission.List], null);
+        VA.Policy first = new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null);
+        VA.Policy second = new(TenantId: Tenant, PrincipalId: Other, [SecretPermission.List], null);
         string persisted = VaultJson("owned-vault", Configuration([first, second]));
         using var backend = new Backend((request, _) =>
         {
@@ -297,15 +297,15 @@ public sealed class AzureVaultNotificationEffectValidationTests
         using var session = new Session(backend);
         await Assert.That((await session.Observer.GetVaultAsync(Vault())).IsSuccess).IsTrue();
         var lease = Lease(ParseConfiguration(state));
-        await ValidateAsync(() => VA.RequireMutationBaseline("UpdateSettingsAsync", variant, selected, lease, [],
+        await ValidateAsync(() => VA.RequireMutationBaseline(operation: "UpdateSettingsAsync", variant, selected, lease, [],
             AccessPolicyChange.Add), transition);
         var scope = Vault();
         var receipt = session.Selected.PrepareReceipt(scope, ManagementMutation.UpdateVault);
         var patch = variant switch
         {
-            "rbac.true" => new VaultSettingsPatch(enableRbacAuthorization: true),
-            "purgeProtection.true" => new VaultSettingsPatch(enablePurgeProtection: true),
-            _ => new VaultSettingsPatch(publicNetworkAccess: false)
+            "rbac.true" => new VaultSettingsPatch(authorization: VaultAuthorization.Rbac),
+            "purgeProtection.true" => new VaultSettingsPatch(purgeProtection: VaultPurgeProtection.Enabled),
+            _ => new VaultSettingsPatch(publicNetworkAccess: VaultPublicNetworkAccess.Disabled)
         };
         var actual = await session.Selected.UpdateSettingsAsync(scope, patch, receipt);
         await Assert.That(actual.IsSuccess).IsTrue();
@@ -313,7 +313,7 @@ public sealed class AzureVaultNotificationEffectValidationTests
         await Assert.That(observed.IsSuccess).IsTrue();
         var measured = Measurement(ParseConfiguration(state));
         VA.MatchResult(new(actual.ToObservation(), Vault: actual.Value), measured, scope, 10);
-        VA.ValidateEffect("UpdateSettingsAsync", variant, selected, lease, measured, [], AccessPolicyChange.Add, false);
+        VA.ValidateEffect(operation: "UpdateSettingsAsync", variant, selected, lease, measured, [], AccessPolicyChange.Add, unchanged: false);
         ManagementAdmission.Receipt(receipt, "selected-contract");
     }
 
@@ -341,7 +341,7 @@ public sealed class AzureVaultNotificationEffectValidationTests
         using var session = new Session(backend);
         await Assert.That((await session.Observer.GetVaultAsync(Vault())).IsSuccess).IsTrue();
         var lease = Lease(ParseConfiguration(state));
-        await ValidateAsync(() => VA.RequireMutationBaseline("CreateOrUpdateVaultAsync", "", selected,
+        await ValidateAsync(() => VA.RequireMutationBaseline(operation: "CreateOrUpdateVaultAsync", variant: "", selected,
             lease, [], AccessPolicyChange.Add), transition);
         await ValidateAsync(() => MO.RequireMutationBaseline(ManagementMutation.CreateOrUpdateVault, OperationInput(),
             OperationMeasurement(ManagementMutation.CreateOrUpdateVault, ObservedCall.Accepted) with
@@ -352,8 +352,8 @@ public sealed class AzureVaultNotificationEffectValidationTests
         await Assert.That(actual.IsSuccess).IsTrue();
         await Assert.That((await actual.Value.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That((await session.Observer.GetVaultAsync(Vault())).IsSuccess).IsTrue();
-        VA.ValidateEffect("CreateOrUpdateVaultAsync", "", selected, lease, Measurement(ParseConfiguration(state)),
-            [], AccessPolicyChange.Add, false);
+        VA.ValidateEffect(operation: "CreateOrUpdateVaultAsync", variant: "", selected, lease, Measurement(ParseConfiguration(state)),
+            [], AccessPolicyChange.Add, unchanged: false);
         MO.ValidatePersistedState(ManagementMutation.CreateOrUpdateVault, OperationInput(),
             OperationMeasurement(ManagementMutation.CreateOrUpdateVault, ObservedCall.Accepted) with
             { VaultConfiguration = ParseConfiguration(state) });
@@ -434,7 +434,7 @@ public sealed class AzureVaultNotificationEffectValidationTests
     [Arguments(true, true)]
     public async Task NotificationAttributesCannotSubstituteDuplicateName(bool bounded, bool faithful)
     {
-        string[] persisted = [AttributeJson("first", "one"), AttributeJson("second", "two"), AttributeJson("third", "three")];
+        string[] persisted = [AttributeJson(name: "first", value: "one"), AttributeJson(name: "second", value: "two"), AttributeJson(name: "third", value: "three")];
         using var backend = new Backend((request, _) =>
         {
             string[] rows = IsObserver(request) || faithful ? persisted : [persisted[0], persisted[0], persisted[2]];
@@ -454,9 +454,9 @@ public sealed class AzureVaultNotificationEffectValidationTests
                 NativeProvisioningState.Succeeded, ObservedCall.Accepted, NotificationConfiguration());
             await ValidateAsync(() => NA.MatchResult(new(actual.ToObservation(), Attributes: actual), state,
                 NotificationMeasurement([state], attributes), bounded ? "page.bounded" : "page.complete", bounded ? 2 : 10), faithful);
-            await Assert.That(NA.SameAttributes(actual.Items.Select(a =>
+            await Assert.That(NA.SameAttributes(a: actual.Items.Select(a =>
                 new NA.Attribute(a.Name, a.Kind, a.Value.Reveal(), a.IsSecret)).ToArray(),
-                attributes.Take(2).ToArray())).IsEqualTo(faithful);
+                b: attributes.Take(2).ToArray())).IsEqualTo(faithful);
         }
         finally
         {
@@ -499,8 +499,8 @@ public sealed class AzureVaultNotificationEffectValidationTests
                 row["properties"]!["filter"] = properties["filter"]!.DeepClone();
                 state = row.ToJsonString();
                 var response = Json(201, state);
-                response.Headers.TryAddWithoutValidation("Location",
-                    "https://management.azure.com" + path + "?api-version=2025-02-15");
+                response.Headers.TryAddWithoutValidation(name: "Location",
+                    value: "https://management.azure.com" + path + "?api-version=2025-02-15");
                 return response;
             }
             return state is null ? Json(404, """{"error":{"code":"NotFound","message":"withheld"}}""") : Json(200, state);
@@ -611,18 +611,18 @@ public sealed class AzureVaultNotificationEffectValidationTests
     private static string AttributeJson(string name, string value) =>
         JsonSerializer.Serialize(new { name, type = "Static", properties = new { value, isSecret = false } });
     private static NA.Measurement NotificationMeasurement(NA.SubscriptionState[] states, NA.Attribute[] attributes) =>
-        new(Subscription, Other, Principal, "observer", Start, Start, states, attributes, [], [], [], [], []);
+        new(LeaseId: Subscription, Nonce: Other, SubscriptionId: Principal, "observer", ObservedAt: Start, FilterWindowClosedAt: Start, states, attributes, [], RejectedCorrelations: [], NativeTriggerRequestIds: [], [], []);
     private static MO.Input OperationInput()
     {
         AudienceToken Token(string token) => new(token, DateTimeOffset.MaxValue, "https://management.azure.com/.default");
         return new(new(new("https://observer.invalid"), "offline", TimeSpan.FromSeconds(5)),
-            new(Token("setup"), Token("administrative"), Token("denied"), Token("observer")),
-            Subscription, "owned-group", "eastus", Tenant, VaultSku.Standard, 30,
+            new(Setup: Token("setup"), Administrative: Token("administrative"), Denied: Token("denied"), Observer: Token("observer")),
+            Subscription, ResourceGroup: "owned-group", Location: "eastus", Tenant, VaultSku.Standard, 30,
             ManagementMutation.UpdatePrivateConnection, NotificationConfiguration().EndpointUrl, Other);
     }
     private static MO.Measurement OperationMeasurement(ManagementMutation operation, ObservedCall status,
         PrivateConnectionState? connection = null, NA.Configuration? notification = null) =>
-        new(Subscription, Other, "observer", Start, operation, NativeProvisioningState.Succeeded,
+        new(LeaseId: Subscription, Nonce: Other, "observer", Start, operation, NativeProvisioningState.Succeeded,
             Vault().ExportResourceId(), status, null, connection, notification);
 
     private static async Task<(VA.Result Result, VA.Measurement Measured)> InventoryAsync(
@@ -640,7 +640,7 @@ public sealed class AzureVaultNotificationEffectValidationTests
                 return (new(deleted.ToObservation(), DeletedVaults: deleted), measured with
                 {
                     DeletedVaults = deleted.Items.Select(v => new VA.DeletedVaultRow(v.Scope.Subscription.SubscriptionId,
-                        v.Scope.Location, v.Scope.VaultName, v.DeletedOn, v.ScheduledPurgeOn, v.PurgeProtected)).ToArray()
+                        v.Scope.Location, Name: v.Scope.VaultName, v.DeletedOn, v.ScheduledPurgeOn, v.PurgeProtected)).ToArray()
                 });
             case "connection":
                 var connections = await client.ListPrivateConnectionsAsync(Vault(), limits);
@@ -654,19 +654,19 @@ public sealed class AzureVaultNotificationEffectValidationTests
                 return (new(links.ToObservation(), Links: links), measured with
                 {
                     PrivateLinks = links.Items.Select(l => new VA.PrivateLinkRow(l.Name, l.GroupId,
-                        l.RequiredMembers.ToArray(), l.RequiredZoneNames.ToArray())).ToArray()
+                        RequiredMembers: l.RequiredMembers.ToArray(), RequiredZoneNames: l.RequiredZoneNames.ToArray())).ToArray()
                 });
         }
     }
 
     private static VA.VaultRow VaultRow(VaultObservation v) => new(v.Scope.ExportResourceId(),
-        v.ProvisioningState, v.EnableRbacAuthorization, v.EnablePurgeProtection, v.RetentionDays);
+        v.ProvisioningState, Rbac: v.EnableRbacAuthorization, PurgeProtection: v.EnablePurgeProtection, v.RetentionDays);
     private static VA.Measurement Measurement(VA.Configuration configuration) => new(
-        Subscription, Other, "observer", Start, Vault().ExportResourceId(), ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent),
+        LeaseId: Subscription, Nonce: Other, "observer", Start, Vault().ExportResourceId(), VaultStatus: ObservedCall.Accepted, DeletedVaultStatus: ObservedCall.Rejected(SecretErrorCategory.Absent),
         configuration, configuration.Policies, PrivateConnectionState.Pending, ObservedCall.Accepted, [], null, [], [], [], [], null);
     private static VA.Lease Lease(VA.Configuration baseline) => new(
-        new(Other, Subscription, "observer", "https://management.azure.com", "2026-02-01", Start, [Vault().ExportResourceId()]),
-        "owned-vault", "owned-connection", "owned-secret", "offline-digest", baseline, PrivateConnectionState.Pending)
+        new(Nonce: Other, LeaseId: Subscription, ObserverIdentity: "observer", Origin: "https://management.azure.com", ApiRevision: "2026-02-01", Start, [Vault().ExportResourceId()]),
+        VaultName: "owned-vault", PrivateConnectionName: "owned-connection", RuntimeSecretName: "owned-secret", RuntimeSecretSha256: "offline-digest", baseline, PrivateConnectionState.Pending)
     {
         BaselineVaultStatus = ObservedCall.Accepted,
         BaselineDeletedVaultStatus = ObservedCall.Rejected(SecretErrorCategory.Absent),
@@ -709,15 +709,15 @@ public sealed class AzureVaultNotificationEffectValidationTests
         var row = JsonNode.Parse(json)!;
         var p = row["properties"]!;
         return new(row["location"]!.GetValue<string>(), Guid.Parse(p["tenantId"]!.GetValue<string>()),
-            Enum.Parse<VaultSku>(p["sku"]!["name"]!.GetValue<string>(), true),
-            p["enableRbacAuthorization"]!.GetValue<bool>(), p["enablePurgeProtection"]!.GetValue<bool>(),
+            Enum.Parse<VaultSku>(p["sku"]!["name"]!.GetValue<string>(), ignoreCase: true),
+            Rbac: p["enableRbacAuthorization"]!.GetValue<bool>(), PurgeProtection: p["enablePurgeProtection"]!.GetValue<bool>(),
             p["softDeleteRetentionInDays"]!.GetValue<int>(), p["publicNetworkAccess"]!.GetValue<string>() == "Enabled",
             ParsePolicies(p["accessPolicies"]!));
     }
     private static VA.Policy[] ParsePolicies(JsonNode rows) => rows.AsArray().Select(p => new VA.Policy(
-        Guid.Parse(p!["tenantId"]!.GetValue<string>()), Guid.Parse(p["objectId"]!.GetValue<string>()),
+        TenantId: Guid.Parse(p!["tenantId"]!.GetValue<string>()), PrincipalId: Guid.Parse(p["objectId"]!.GetValue<string>()),
         p["permissions"]!["secrets"]!.AsArray().Select(v =>
-            Enum.Parse<SecretPermission>(v!.GetValue<string>(), true)).ToArray(),
+            Enum.Parse<SecretPermission>(v!.GetValue<string>(), ignoreCase: true)).ToArray(),
         p["applicationId"] is { } application ? Guid.Parse(application.GetValue<string>()) : null)).ToArray();
     private static string DeletedJson(string name) => JsonSerializer.Serialize(new
     {

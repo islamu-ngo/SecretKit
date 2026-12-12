@@ -336,20 +336,20 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 clients.Add(client);
                 return new SettingsSdk(new HttpClientTransport(client), this, role);
             }
-            var host = new VaultFixtureProvisioner.HostScope(Subscription, "fixture-group", "eastus", Tenant, true, true);
+            var host = new VaultFixtureProvisioner.HostScope(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true);
             Parent = VaultFixtureProvisioner.ForSettings(Native.Journal, host, Baseline,
-                new("settings-admin", new SettingsCredential(this, "setup-arm"), Transport("setup-arm")),
-                new("settings-parent", new SettingsCredential(this, "read-arm"), Transport("read-arm")),
+                setupArm: new("settings-admin", new SettingsCredential(this, "setup-arm"), Transport("setup-arm")),
+                readArm: new("settings-parent", new SettingsCredential(this, "read-arm"), Transport("read-arm")),
                 new(65536, TimeSpan.FromSeconds(20)), time);
             source = new(Native.Journal, Parent,
                 new("settings-metadata", new SettingsCredential(this, "metadata-arm"), Transport("metadata-arm")),
-                new(2, 32, 65536, 8192, TimeSpan.FromSeconds(20)), Transport("selected-arm"));
+                new(MaximumPages: 2, MaximumItems: 32, MaximumResponseBytes: 65536, MaximumRowBytes: 8192, TimeSpan.FromSeconds(20)), Transport("selected-arm"));
             Source = Reopen();
             Observer = ObserverFor(Source);
         }
-        internal Service Reopen() => new(Origin, Owner, "settings-source", capability,
-            new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline, source,
-            new(65536, 65536, TimeSpan.FromSeconds(20)), time);
+        internal Service Reopen() => new(Origin, Owner, observerIdentity: "settings-source", capability,
+            new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline, source,
+            new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time);
         internal OwnedManagementObserver ObserverFor(Service service) =>
             new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(service.DispatchAsync));
         internal Effects.Configuration Selected => Native.Selector.Variant switch
@@ -363,12 +363,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         };
         internal static VaultSettingsPatch Patch(string variant) => variant switch
         {
-            "rbac.omitted" or "publicNetworkAccess.true" => new(publicNetworkAccess: true),
-            "rbac.false" => new(enableRbacAuthorization: false),
-            "rbac.true" or "purgeProtection.omitted" or "publicNetworkAccess.omitted" => new(enableRbacAuthorization: true),
-            "purgeProtection.true" => new(enablePurgeProtection: true),
-            "purgeProtection.false.rejected" => new(enablePurgeProtection: false),
-            "publicNetworkAccess.false" => new(publicNetworkAccess: false),
+            "rbac.omitted" or "publicNetworkAccess.true" => new(publicNetworkAccess: VaultPublicNetworkAccess.Enabled),
+            "rbac.false" => new(authorization: VaultAuthorization.AccessPolicies),
+            "rbac.true" or "purgeProtection.omitted" or "publicNetworkAccess.omitted" => new(authorization: VaultAuthorization.Rbac),
+            "purgeProtection.true" => new(purgeProtection: VaultPurgeProtection.Enabled),
+            "purgeProtection.false.rejected" => new(purgeProtection: VaultPurgeProtection.Disabled),
+            "publicNetworkAccess.false" => new(publicNetworkAccess: VaultPublicNetworkAccess.Disabled),
             _ => throw new InvalidOperationException("unexpected-settings-variant")
         };
         internal async Task<Effects.Lease> PrepareAndBaseline()
@@ -409,15 +409,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new Effects.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-arm"), Arm("denied-arm"), Arm("observer-arm")),
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-arm"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
                         Subscription, "fixture-group", Baseline, Baseline.Policies, Guid.Empty,
-                        2, 32, TimeSpan.FromSeconds(20))
+                        MaximumPages: 2, MaximumItems: 32, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = Effects.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             Effects.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
@@ -449,7 +455,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             if (request.RequestUri.Host != "management.azure.com") SecretRequests++;
             string channel = role == "read-arm" && path.Contains("/deletedVaults/", StringComparison.Ordinal)
                 ? "deleted-settings-arm" : role;
-            await Block(channel, "transport");
+            await Block(role: channel, stage: "transport");
             if (role == "selected-arm")
             {
                 if (request.Method == HttpMethod.Get) SelectedGets++;
@@ -478,7 +484,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 string payload = Fault == "malformed" ? "{" : Fault == "oversized" ?
                     "{\"padding\":\"" + new string('x', 70000) + "\"}" : acknowledged.ToJsonString();
                 var response = Reply(ReplyStatus, payload, Fault != "missing-request-id");
-                if (Fault == "async") response.Headers.Add("Azure-AsyncOperation", "https://management.azure.com/operations/controlled");
+                if (Fault == "async") response.Headers.Add(name: "Azure-AsyncOperation", value: "https://management.azure.com/operations/controlled");
                 return await Body(response, channel);
             }
             if (role == "setup-arm" && request.Method == HttpMethod.Delete) Deletes++;
@@ -508,7 +514,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var response = new HttpResponseMessage((HttpStatusCode)status)
             { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            if (id) response.Headers.Add("x-ms-request-id", "controlled-settings-" + Guid.NewGuid().ToString("N"));
+            if (id) response.Headers.Add(name: "x-ms-request-id", value: "controlled-settings-" + Guid.NewGuid().ToString("N"));
             return response;
         }
         private async ValueTask<HttpResponseMessage> Body(HttpResponseMessage response, string channel)
@@ -545,7 +551,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
             {
                 fixture.requests.TryGetValue(role, out var request);
-                await fixture.Block(fixture.BarrierRole(role, request), "credential");
+                await fixture.Block(role: fixture.BarrierRole(role, request), stage: "credential");
                 cancellationToken.ThrowIfCancellationRequested();
                 return new(role, DateTimeOffset.MaxValue);
             }
@@ -573,7 +579,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     message.Response = new SettingsChangingParentResponse(message.Response, fixture);
                 }
                 if (message.Request.Headers.Contains("Authorization"))
-                    await fixture.Block(fixture.BarrierRole(role, message.Request), "sdk");
+                    await fixture.Block(role: fixture.BarrierRole(role, message.Request), stage: "sdk");
             }
         }
         private sealed class SettingsChangingParentResponse(Response inner, SettingsFixture fixture) : Response
@@ -631,7 +637,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
-                await fixture.Block(role, "body");
+                await fixture.Block(role, stage: "body");
                 return await base.ReadAsync(buffer, cancellationToken);
             }
         }

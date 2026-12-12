@@ -19,7 +19,7 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
     private const string BorrowedGroup = "40000000-0000-0000-0000-000000000001";
     private const string Date = "2040-01-01T00:00:00Z";
     internal static OrganizationUserAuthorities Authorities { get; } = new(
-        "setup-principal", "runtime-principal", "denied-principal", "admin-principal", "observer-principal");
+        Setup: "setup-principal", Runtime: "runtime-principal", Denied: "denied-principal", Administrative: "admin-principal", Observer: "observer-principal");
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource shutdown = new();
     private readonly ConcurrentBag<Task> connections = [];
@@ -56,8 +56,16 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
                 memberships.Count - 1 + groups.Count - 1 + roles.Count - 1;
         }
     }
-    internal sealed record Original(string Id, string Root, string Actor, string Method,
-        string[] MembershipIds, string? Role, bool? Active);
+    internal sealed record Original
+    {
+        public required string Id { get; init; }
+        public required string Root { get; init; }
+        public required string Actor { get; init; }
+        public required string Method { get; init; }
+        public required string[] MembershipIds { get; init; }
+        public required string? Role { get; init; }
+        public required bool? Active { get; init; }
+    }
     private sealed record UserRow(string Id, string Username);
     private sealed record CredentialRow(string Id, string UserId, byte[] Bytes);
     private sealed record MemberRow(string Id, string UserId, string Role, bool Active);
@@ -67,10 +75,10 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
     internal InfisicalOrganizationUserFixture(string fault = "")
     {
         Fault = fault;
-        users.Add(BorrowedUser, new(BorrowedUser, "borrowed-user"));
-        memberships.Add(BorrowedMember, new(BorrowedMember, BorrowedUser, "borrowed-role", true));
-        groups.Add(BorrowedGroup, new(BorrowedGroup, "borrowed-group"));
-        roles.Add("borrowed-role-id", new("borrowed-role-id", "borrowed-role", false));
+        users.Add(BorrowedUser, new(Id: BorrowedUser, Username: "borrowed-user"));
+        memberships.Add(BorrowedMember, new(Id: BorrowedMember, UserId: BorrowedUser, Role: "borrowed-role", Active: true));
+        groups.Add(BorrowedGroup, new(Id: BorrowedGroup, Name: "borrowed-group"));
+        roles.Add("borrowed-role-id", new(Id: "borrowed-role-id", Slug: "borrowed-role", Read: false));
         listener.Start();
         Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         Source = new(this);
@@ -88,16 +96,16 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
         families
     }, OrganizationUserContract.Options));
     internal OrganizationUserBorrowed[] Borrowed() =>
-        [new("user", BorrowedUser, users.GetValueOrDefault(BorrowedUser)?.Username ?? "missing"),
-        new("membership", BorrowedMember, memberships.GetValueOrDefault(BorrowedMember) is { } m ?
+        [new(Kind: "user", Id: BorrowedUser, Revision: users.GetValueOrDefault(BorrowedUser)?.Username ?? "missing"),
+        new(Kind: "membership", Id: BorrowedMember, Revision: memberships.GetValueOrDefault(BorrowedMember) is { } m ?
             $"{m.UserId}/{m.Role}/{m.Active}" : "missing"),
-        new("group", BorrowedGroup, groups.GetValueOrDefault(BorrowedGroup)?.Name ?? "missing"),
-        new("role", "borrowed-role-id", roles.GetValueOrDefault("borrowed-role-id") is { } role ?
+        new(Kind: "group", Id: BorrowedGroup, Revision: groups.GetValueOrDefault(BorrowedGroup)?.Name ?? "missing"),
+        new(Kind: "role", Id: "borrowed-role-id", Revision: roles.GetValueOrDefault("borrowed-role-id") is { } role ?
             $"{role.Slug}/{role.Read}" : "missing")];
     internal bool BorrowedPreserved => users.GetValueOrDefault(BorrowedUser)?.Username == "borrowed-user" &&
-        memberships.GetValueOrDefault(BorrowedMember) == new MemberRow(BorrowedMember, BorrowedUser, "borrowed-role", true) &&
+        memberships.GetValueOrDefault(BorrowedMember) == new MemberRow(Id: BorrowedMember, UserId: BorrowedUser, Role: "borrowed-role", Active: true) &&
         groups.GetValueOrDefault(BorrowedGroup)?.Name == "borrowed-group" &&
-        roles.GetValueOrDefault("borrowed-role-id") == new RoleRow("borrowed-role-id", "borrowed-role", false);
+        roles.GetValueOrDefault("borrowed-role-id") == new RoleRow(Id: "borrowed-role-id", Slug: "borrowed-role", Read: false);
     internal void Reserve(OrganizationUserRoot root)
     {
         if (Fault == "collision" || reservations.ContainsKey(root.Id) ||
@@ -118,7 +126,7 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
         }
         // Called under Gate in the same critical section as its resource write.
         // A native implementation needs durable transaction/coordinator semantics.
-        issuance[root.Id].Add(new(root.Id, root.Nonce, kind, id));
+        issuance[root.Id].Add(new(RootId: root.Id, root.Nonce, kind, id));
     }
     internal OrganizationUserIssuance Issue(OrganizationUserRoot root, OrganizationUserStamp stamp, int stopAfter = int.MaxValue)
     {
@@ -129,9 +137,9 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
         {
             if (issuance[root.Id].Count == stopAfter) throw new NativeCaseFailureException("observer-unavailable");
         }
-        Enroll(root, "role", allowId); roles.Add(allowId, new(allowId, allow, true)); Added();
-        Enroll(root, "role", denyId); roles.Add(denyId, new(denyId, deny, false)); Added();
-        Enroll(root, "group", canary); groups.Add(canary, new(canary, name)); Added();
+        Enroll(root, kind: "role", id: allowId); roles.Add(allowId, new(Id: allowId, Slug: allow, Read: true)); Added();
+        Enroll(root, kind: "role", id: denyId); roles.Add(denyId, new(Id: denyId, Slug: deny, Read: false)); Added();
+        Enroll(root, kind: "group", id: canary); groups.Add(canary, new(Id: canary, name)); Added();
         int targets = root.Operation.EndsWith(".DeleteOrganizationMemberships", StringComparison.Ordinal) ? 2 : 1;
         var principals = new List<OrganizationUserPrincipal>();
         try
@@ -140,19 +148,19 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
             {
                 string user = Guid.NewGuid().ToString(), member = Guid.NewGuid().ToString(),
                     credential = Guid.NewGuid().ToString(), username = "fresh-" + Guid.NewGuid().ToString("N");
-                Enroll(root, "user", user); users.Add(user, new(user, username)); Added();
+                Enroll(root, kind: "user", id: user); users.Add(user, new(Id: user, username)); Added();
                 byte[] bytes = Encoding.UTF8.GetBytes(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
                 string hash = Convert.ToHexString(SHA256.HashData(bytes));
-                Enroll(root, "credential", credential); credentials.Add(hash, new(credential, user, bytes));
+                Enroll(root, kind: "credential", id: credential); credentials.Add(hash, new(Id: credential, UserId: user, bytes));
                 UserIssuerJournal.Add((root.Id, user, credential, hash)); Added();
                 bool granted = slot < targets && root.Variant is not ("role.value" or "isActive.omitted");
                 bool active = slot == targets || root.Variant != "isActive.true";
-                Enroll(root, "membership", member);
-                memberships.Add(member, new(member, user, granted ? allow : deny, active)); Added();
-                principals.Add(new(slot, user, username, member, credential, hash, bytes.ToArray()));
+                Enroll(root, kind: "membership", id: member);
+                memberships.Add(member, new(Id: member, UserId: user, Role: granted ? allow : deny, active)); Added();
+                principals.Add(new(slot, UserId: user, username, MembershipId: member, CredentialId: credential, CredentialHash: hash, bytes.ToArray()));
             }
-            return new(stamp, principals.ToArray(), allow, deny, allowId, denyId,
-                canary, name, true, true, true, Inventory(root));
+            return new(stamp, principals.ToArray(), AllowedRole: allow, DeniedRole: deny, AllowedRoleId: allowId, DeniedRoleId: denyId,
+                CanaryId: canary, CanaryName: name, RootReservedBeforeIssuance: true, Complete: true, IndependentCredentialUserJoin: true, Inventory(root));
         }
         catch { foreach (var p in principals) p.Erase(); throw; }
     }
@@ -162,12 +170,12 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
     {
         var ids = Inventory(root).Where(r => r.Kind == "membership").Select(r => r.Id).ToHashSet();
         var rows = memberships.Values.Where(m => ids.Contains(m.Id))
-            .Select(m => new OrganizationUserState(m.UserId, m.Id, users[m.UserId].Username,
+            .Select(m => new OrganizationUserState(m.UserId, MembershipId: m.Id, users[m.UserId].Username,
                 m.Role, m.Active, "accepted")).ToArray();
         StorageJournal.Add((root.Id, phase, rows));
         return rows;
     }
-    internal void Begin(OrganizationUserRoot root, string phase) => windows.Add(root.Id, phase);
+    internal void Begin(OrganizationUserRoot root, string phase) => windows.Add(key: root.Id, value: phase);
     internal void End(OrganizationUserRoot root) => windows.Remove(root.Id);
     internal void Arm(OrganizationUserRoot root, OrganizationUserIntent intent)
     {
@@ -301,9 +309,9 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
             if (Fault == "valid-recheck-denied" && credential is not null && AccessJournal.Any(a =>
                 a.Root == resourceRoot && a.Phase == windows.GetValueOrDefault(resourceRoot ?? "") &&
                 a.Access.CredentialId == credential.Id)) allowed = false;
-            if (resourceRoot is not null && windows.TryGetValue(resourceRoot, out string? phase))
-                AccessJournal.Add((resourceRoot, phase, new(Guid.NewGuid().ToString(), actor,
-                    credential?.Id, hash, id, allowed)));
+            if (resourceRoot is not null && windows.TryGetValue(key: resourceRoot, value: out string? phase))
+                AccessJournal.Add((resourceRoot, phase, new(RequestId: Guid.NewGuid().ToString(), PrincipalId: actor,
+                    CredentialId: credential?.Id, CredentialHash: hash, CanaryId: id, allowed)));
             if (!allowed) return (403, new { }, false);
             if (!groups.TryGetValue(id, out var g)) return (404, new { }, false);
             return (200, new
@@ -335,7 +343,16 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
             {
                 LateRejections.Add(owner.Id); return (409, new { }, true);
             }
-            RequestJournal.Add(new(requestId, owner.Id, actor, method, ids, role, active));
+            RequestJournal.Add(new()
+            {
+                Id = requestId,
+                Root = owner.Id,
+                Actor = actor,
+                Method = method,
+                MembershipIds = ids,
+                Role = role,
+                Active = active
+            });
             if (requestsUsed[owner.Id]++ != 0) return (409, new { }, true);
         }
         if (actor is not ("setup-principal" or "admin-principal" or "observer-principal") &&
@@ -343,7 +360,7 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
             return (403, new { }, original);
         if (method == "GET")
         {
-            var rows = memberships.Values.Select(m => Wire(m, true)).ToList();
+            var rows = memberships.Values.Select(m => Wire(m, list: true)).ToList();
             if (Fault == "list-duplicate" && rows.Count > 0) rows.Add(rows[0]);
             if (Fault == "list-missing" && rows.Count > 1) rows.RemoveAt(rows.Count - 1);
             return (200, new { users = rows }, original);
@@ -363,7 +380,7 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
                 if (owner is not null) MembershipJournal.Add((owner.Id, requestId, id));
             }
             var responseRow = method == "PATCH" ? before with { Role = role ?? before.Role, Active = active ?? before.Active } : before;
-            responses.Add(Wire(responseRow, false)); // May honestly or falsely echo; storage is separate.
+            responses.Add(Wire(responseRow, list: false)); // May honestly or falsely echo; storage is separate.
         }
         return parts.Length == 6 ? (200, new { membership = responses.Single() }, original) :
             (200, new { memberships = responses }, original);

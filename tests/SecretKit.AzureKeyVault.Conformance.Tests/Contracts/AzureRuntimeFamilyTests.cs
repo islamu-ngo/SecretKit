@@ -21,7 +21,7 @@ public sealed class AzureRuntimeFamilyTests
         using OwnedAzureEnvironment environment = EnvironmentWith("{}", trustedOrigin: true);
         using AzureKeyVaultClient client = environment.CreateClient(NativeIdentityRole.Runtime);
         const string version = "11111111111111111111111111111111";
-        var target = new SecretReference(client.Authority, new AzureSecretAddress("owned-name", version));
+        var target = new SecretReference(client.Authority, new AzureSecretAddress(name: "owned-name", version));
         var before = new SecretProperties(new Uri("https://owned.vault.azure.net/secrets/owned-name/" + version));
         var after = new SecretProperties(scenario switch
         {
@@ -30,11 +30,11 @@ public sealed class AzureRuntimeFamilyTests
             "foreign-version" => new Uri("https://owned.vault.azure.net/secrets/owned-name/22222222222222222222222222222222"),
             _ => before.Id
         });
-        if (scenario != "missing-baseline") before.Tags.Add("baseline", "observed");
-        if (scenario is "no-op" or "omitted") after.Tags.Add("baseline", "observed");
+        if (scenario != "missing-baseline") before.Tags.Add(key: "baseline", value: "observed");
+        if (scenario is "no-op" or "omitted") after.Tags.Add(key: "baseline", value: "observed");
         AzureUpdatePropertiesRequest? patch = scenario is "latest-cleared" or "omitted"
             ? null : new(target, tags: new Dictionary<string, string>());
-        await Assert.That(AzureNativeLifecycleEffects.Matches(after, before, patch)).IsEqualTo(expected);
+        await Assert.That(AzureNativeLifecycleEffects.Matches(actual: after, before, patch)).IsEqualTo(expected);
     }
 
     [Test]
@@ -83,11 +83,17 @@ public sealed class AzureRuntimeFamilyTests
         using OwnedAzureEnvironment environment = EnvironmentWith("""
             {"C08-AR-AzureNativeLifecycle":{"namespace":"","statusNamespace":""}}
             """);
-        var definition = new NativeCaseDefinition(new("AzureKeyVault",
-            "a.runtime.AzureKeyVaultClient." + method, method == "CheckLifecycleStatusAsync" ? "kind.Delete.Pending" :
-                method == "RestoreSecretBackupAsync" ? "precondition.None" :
-                method == "BackupSecretAsync" || method.StartsWith("Get", StringComparison.Ordinal) ?
-                    "selector.exact" : "input.target", "owned", "selected-contract"),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = "a.runtime.AzureKeyVaultClient." + method,
+            Variant = method == "CheckLifecycleStatusAsync" ? "kind.Delete.Pending" :
+            method == "RestoreSecretBackupAsync" ? "precondition.None" :
+            method == "BackupSecretAsync" || method.StartsWith("Get", StringComparison.Ordinal) ?
+                "selector.exact" : "input.target",
+            Scope = "owned",
+            Case = "selected-contract"
+        },
             "SecretKit.AzureKeyVault.AzureKeyVaultClient." + method + "(" + argument +
             ",System.Threading.CancellationToken)");
         var registry = new NativeCaseRegistry();
@@ -122,7 +128,7 @@ public sealed class AzureRuntimeFamilyTests
         using OwnedAzureEnvironment environment = EnvironmentWith("{}", trustedOrigin: true);
         using AzureKeyVaultClient client = environment.CreateClient(NativeIdentityRole.Runtime);
         var target = new SecretReference(client.Authority,
-            new AzureSecretAddress("owned-name", "11111111111111111111111111111111"));
+            new AzureSecretAddress(name: "owned-name", version: "11111111111111111111111111111111"));
         DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(2000000000);
         AzureUpdatePropertiesRequest patch = AzureNativeLifecycleEffects.Patch(target, variant, now);
         await Assert.That(ReferenceEquals(patch.Target, target)).IsTrue();
@@ -163,8 +169,14 @@ public sealed class AzureRuntimeFamilyTests
             {"C08-AR-AzureKeyVaultClient":{"namespace":""},"C08-AR-AzureNativeLifecycle":{"namespace":""}}
             """);
         string method = lifecycle ? "GetSecretVersionAsync" : "ReadAsync";
-        var definition = new NativeCaseDefinition(new("AzureKeyVault", "a.runtime.AzureKeyVaultClient." + method,
-            lifecycle ? "version.exact.valid" : "version.latest", "owned", "selected-contract"),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = "a.runtime.AzureKeyVaultClient." + method,
+            Variant = lifecycle ? "version.exact.valid" : "version.latest",
+            Scope = "owned",
+            Case = "selected-contract"
+        },
             "SecretKit.AzureKeyVault.AzureKeyVaultClient." + method + "(SecretKit.Core.SecretReference,System.Threading.CancellationToken)");
         var registry = new NativeCaseRegistry();
         AzureNativeCases.Register(registry, environment, [definition]);
@@ -182,9 +194,15 @@ public sealed class AzureRuntimeFamilyTests
     public async Task WrongFullMemberCannotExecuteFamily(bool lifecycle)
     {
         using OwnedAzureEnvironment environment = EnvironmentWith("{}");
-        var definition = new NativeCaseDefinition(new("AzureKeyVault", lifecycle ?
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = lifecycle ?
             "a.runtime.AzureKeyVaultClient.GetSecretVersionAsync" : "a.runtime.AzureKeyVaultClient.ReadAsync",
-            "version.latest", "owned", "selected-contract"), "Wrong.ReadAsync()");
+            Variant = "version.latest",
+            Scope = "owned",
+            Case = "selected-contract"
+        }, "Wrong.ReadAsync()");
         var registry = new NativeCaseRegistry();
         AzureNativeCases.Register(registry, environment, [definition]);
 
@@ -208,7 +226,7 @@ public sealed class AzureRuntimeFamilyTests
         if (!trustedOrigin) return OwnedAzureEnvironment.Create(settings.RootElement);
         // Patch construction never dispatches; use a syntactically trusted owned selector.
         using JsonDocument trusted = JsonDocument.Parse(settings.RootElement.GetRawText()
-            .Replace("https://invalid.example/", "https://native-patch-fixture.vault.azure.net/", StringComparison.Ordinal));
+            .Replace(oldValue: "https://invalid.example/", newValue: "https://native-patch-fixture.vault.azure.net/", StringComparison.Ordinal));
         return OwnedAzureEnvironment.Create(trusted.RootElement);
     }
 }

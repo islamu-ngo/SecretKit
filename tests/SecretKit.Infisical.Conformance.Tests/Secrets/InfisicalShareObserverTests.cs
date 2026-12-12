@@ -17,7 +17,7 @@ public sealed class InfisicalShareObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
+        new(new("https://observer.invalid/owned/"), Token: "service-token", Identity: "independent-service", 30);
     private static readonly DateTimeOffset Expiry = DateTimeOffset.UnixEpoch.AddMinutes(5);
 
     [Test]
@@ -74,13 +74,13 @@ public sealed class InfisicalShareObserverTests
         var measured = new Source("observer");
         var runtime = new Source("runtime");
         var denied = new Source("denied");
-        var metadata = await observer.FindOwnedAsync(Organization, "owned", measured, CancellationToken.None);
+        var metadata = await observer.FindOwnedAsync(organizationId: Organization, name: "owned", measured, CancellationToken.None);
         await Assert.That(sdk.Path).IsEqualTo("/api/v1/shared-secrets/share");
         await Assert.That(metadata.IsSuccess).IsTrue().Because(metadata.Error?.Category.ToString() ?? "Success");
         await Assert.That(metadata.Value.Id).IsEqualTo("share");
         await Assert.That((await observer.ObserveViewsAsync("share", measured, CancellationToken.None)).ConsumedViews).IsEqualTo(2);
         using var proof = SecretMaterial.FromText("owned-proof");
-        using ShareDeliveryFacts delivered = await observer.DeliverAsync(Organization, "share", proof, runtime, denied, CancellationToken.None);
+        using ShareDeliveryFacts delivered = await observer.DeliverAsync(organizationId: Organization, shareId: "share", proof, runtime, denied, CancellationToken.None);
         await Assert.That(delivered.Material!.Reveal()).IsEqualTo("owned-offline-material");
         await Assert.That(delivered.ViewsAfter).IsEqualTo(delivered.ViewsBefore + 1);
         await Assert.That(delivered.ExpiredObservationTime).IsEqualTo(Expiry);
@@ -124,7 +124,7 @@ public sealed class InfisicalShareObserverTests
         var observer = new InfisicalShareObserver(new(Settings, handler), new(transport));
 
         await Assert.That(async () =>
-            await observer.FindOwnedAsync(Organization, "owned", new Source("observer"), CancellationToken.None))
+            await observer.FindOwnedAsync(organizationId: Organization, name: "owned", new Source("observer"), CancellationToken.None))
             .Throws<NativeCaseFailureException>();
     }
 
@@ -141,7 +141,7 @@ public sealed class InfisicalShareObserverTests
             new() { Transport = InfisicalTransportOptions.HostControlled(sdk) });
         var observer = new InfisicalShareObserver(new(Settings, handler), new(transport));
 
-        var result = await observer.FindOwnedAsync(Organization, "owned", new Source("observer"), CancellationToken.None);
+        var result = await observer.FindOwnedAsync(organizationId: Organization, name: "owned", new Source("observer"), CancellationToken.None);
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
@@ -183,7 +183,7 @@ public sealed class InfisicalShareObserverTests
         var denied = new Source("denied");
         await Assert.That(async () =>
         {
-            using var result = await observer.DeliverAsync(Organization, "share", null, runtime, denied, CancellationToken.None);
+            using var result = await observer.DeliverAsync(organizationId: Organization, shareId: "share", null, runtime, denied, CancellationToken.None);
         }).Throws<NativeCaseFailureException>();
         foreach (SecretMaterial copy in runtime.Issued.Concat(denied.Issued))
             await Assert.That(() => copy.Reveal()).Throws<ObjectDisposedException>();
@@ -269,7 +269,7 @@ public sealed class InfisicalShareObserverTests
         var denied = new Source("denied");
         await Assert.That(async () =>
         {
-            using var result = await observer.DeliverAsync(Organization, "share", null, runtime, denied, CancellationToken.None);
+            using var result = await observer.DeliverAsync(organizationId: Organization, shareId: "share", null, runtime, denied, CancellationToken.None);
         }).Throws<NativeCaseFailureException>();
         foreach (SecretMaterial copy in runtime.Issued.Concat(denied.Issued))
             await Assert.That(() => copy.Reveal()).Throws<ObjectDisposedException>();
@@ -311,8 +311,8 @@ public sealed class InfisicalShareObserverTests
             return Reply(body, facts);
         });
         var observer = new InfisicalShareObserver(new(Settings, handler), new(transport));
-        using var delivered = await observer.DeliverAsync(Organization, "share", null,
-            new Source("runtime"), new Source("denied"), CancellationToken.None);
+        using var delivered = await observer.DeliverAsync(organizationId: Organization, shareId: "share", null,
+            runtime: new Source("runtime"), denied: new Source("denied"), CancellationToken.None);
         await Assert.That(delivered.MaximumViews).IsEqualTo(maximumViews);
         if (maximumViews is { } limit)
         {

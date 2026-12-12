@@ -14,7 +14,7 @@ public sealed class InfisicalDynamicProfileVariantTests
     [Arguments(false)]
     public async Task CouchbaseRepresentationAliasRequiresTheConfiguredTypedForm(bool text)
     {
-        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.Couchbase, true);
+        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.Couchbase, selected: true);
         using var baseline = sample.Profile;
         var couchbase = sample.Input.Couchbase ?? throw new InvalidOperationException();
         var input = text ? sample.Input with
@@ -184,7 +184,7 @@ public sealed class InfisicalDynamicProfileVariantTests
     public async Task SelectedVariantHasExactPublicTransportEffect(string variant,
         InfisicalDynamicProvider provider, string fields, string effect)
     {
-        var sample = InfisicalDynamicProfileInputTests.Sample(provider, true);
+        var sample = InfisicalDynamicProfileInputTests.Sample(provider, selected: true);
         using var expectedProfile = sample.Profile;
         var expected = JsonNode.Parse((await Capture(expectedProfile)).GetRawText())!;
         string before = JsonSerializer.Serialize(sample.Input, InfisicalLifecycleFamilies.Options);
@@ -218,14 +218,14 @@ public sealed class InfisicalDynamicProfileVariantTests
         }
         using var actualProfile = InfisicalDynamicProfileInputs.Create(provider, selected);
         JsonElement actual = await Capture(actualProfile);
-        await Assert.That(JsonElement.DeepEquals(actual, JsonSerializer.SerializeToElement(expected))).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: actual, element2: JsonSerializer.SerializeToElement(expected))).IsTrue();
         await Assert.That(JsonSerializer.Serialize(sample.Input, InfisicalLifecycleFamilies.Options)).IsEqualTo(before);
         await Assert.That(selected.ToString()).IsEqualTo("[InfisicalDynamicProfileInput]");
         await Assert.That(actualProfile.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
         actualProfile.Dispose();
         // Disposing one SDK-owned copy must not dispose a sibling made from the snapshot.
         using var sibling = InfisicalDynamicProfileInputs.Create(provider, selected);
-        await Assert.That(JsonElement.DeepEquals(actual, await Capture(sibling))).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: actual, element2: await Capture(sibling))).IsTrue();
     }
 
     [Test]
@@ -277,7 +277,7 @@ public sealed class InfisicalDynamicProfileVariantTests
         {
             await Assert.That(operation.GetProperty("variants").EnumerateArray().Any(v => v.GetString() == variant)).IsTrue();
             await Assert.That(InfisicalDynamicProfileVariants.TryProvider(variant, out var provider)).IsTrue();
-            var sample = InfisicalDynamicProfileInputTests.Sample(provider, true);
+            var sample = InfisicalDynamicProfileInputTests.Sample(provider, selected: true);
             using var baseline = sample.Profile;
             var input = sample.Input;
             if (variant == "Couchbase.buckets.text")
@@ -378,7 +378,7 @@ public sealed class InfisicalDynamicProfileVariantTests
     [Arguments("MongoDb.ca.value", InfisicalDynamicProvider.MongoDb)]
     public async Task ValueRequiresTheSelectedConfiguredOptional(string variant, InfisicalDynamicProvider provider)
     {
-        var absent = InfisicalDynamicProfileInputTests.Sample(provider, false);
+        var absent = InfisicalDynamicProfileInputTests.Sample(provider, selected: false);
         using var profile = absent.Profile;
         await Assert.That(() => InfisicalDynamicProfileVariants.Select(variant, absent.Input)).Throws<ArgumentException>();
     }
@@ -396,7 +396,7 @@ public sealed class InfisicalDynamicProfileVariantTests
     [Arguments("Tailscale.auth_keys.api_key", InfisicalDynamicProvider.Tailscale)]
     public async Task SnapshotCopiesEachMutableProviderContainer(string variant, InfisicalDynamicProvider provider)
     {
-        var sample = InfisicalDynamicProfileInputTests.Sample(provider, true);
+        var sample = InfisicalDynamicProfileInputTests.Sample(provider, selected: true);
         using var baseline = sample.Profile;
         var selected = InfisicalDynamicProfileVariants.Select(variant, sample.Input);
         using var before = InfisicalDynamicProfileInputs.Create(provider, selected);
@@ -404,13 +404,13 @@ public sealed class InfisicalDynamicProfileVariantTests
         switch (provider)
         {
             case InfisicalDynamicProvider.AwsIam:
-                sample.Input.AwsIam!.Options!.Tags![0] = new("changed-key", "changed-value");
+                sample.Input.AwsIam!.Options!.Tags![0] = new(Key: "changed-key", Value: "changed-value");
                 break;
             case InfisicalDynamicProvider.GcpIam:
                 sample.Input.GcpIam!.TokenScopes![0] = "changed-scope";
                 break;
             case InfisicalDynamicProvider.Milvus:
-                sample.Input.Milvus!.Privileges![0] = new("changed-object", "changed-privilege");
+                sample.Input.Milvus!.Privileges![0] = new(ObjectType: "changed-object", Privilege: "changed-privilege");
                 break;
             case InfisicalDynamicProvider.MongoDb:
                 sample.Input.MongoDb!.Roles[0] = "changed-role";
@@ -428,7 +428,7 @@ public sealed class InfisicalDynamicProfileVariantTests
                 sample.Input.Ssh!.Principals[0] = "changed-principal";
                 break;
             case InfisicalDynamicProvider.Oauth2:
-                sample.Input.Oauth2!.ExtraParameters![0] = new("changed-key", "changed-value");
+                sample.Input.Oauth2!.ExtraParameters![0] = new(Key: "changed-key", Value: "changed-value");
                 break;
             case InfisicalDynamicProvider.Tailscale:
                 sample.Input.Tailscale!.Tags![0] = "changed-tag";
@@ -437,19 +437,19 @@ public sealed class InfisicalDynamicProfileVariantTests
                 throw new ArgumentException("Unexpected mutable profile.");
         }
         using var actual = InfisicalDynamicProfileInputs.Create(provider, selected);
-        await Assert.That(JsonElement.DeepEquals(await Capture(actual), expected)).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: await Capture(actual), element2: expected)).IsTrue();
     }
 
     [Test]
     public async Task SnapshotCopiesMutableNestedInputsBeforeCallerMutation()
     {
-        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.Couchbase, true);
+        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.Couchbase, selected: true);
         using var expected = sample.Profile;
         var selected = InfisicalDynamicProfileVariants.Select("NativeCouchbaseDefinitionProfile.buckets.value", sample.Input);
         sample.Input.Couchbase!.Roles[0] = "changed-role";
         sample.Input.Couchbase.Buckets!.Buckets![0].Scopes![0].Collections![0] = "changed-collection";
         using var actual = InfisicalDynamicProfileInputs.Create(InfisicalDynamicProvider.Couchbase, selected);
-        await Assert.That(JsonElement.DeepEquals(await Capture(actual), await Capture(expected))).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: await Capture(actual), element2: await Capture(expected))).IsTrue();
     }
 
     [Test]
@@ -457,7 +457,7 @@ public sealed class InfisicalDynamicProfileVariantTests
     [Arguments("NativeMongoDefinitionProfile.ca.omitted", false)]
     public async Task MongoOmissionOverridesExplicitNullSelection(string variant, bool port)
     {
-        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.MongoDb, true);
+        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.MongoDb, selected: true);
         using var baseline = sample.Profile;
         var input = sample.Input with
         {
@@ -478,7 +478,7 @@ public sealed class InfisicalDynamicProfileVariantTests
     [Test]
     public async Task MongoFalseClearingPreservesConfiguredValues()
     {
-        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.MongoDb, true);
+        var sample = InfisicalDynamicProfileInputTests.Sample(InfisicalDynamicProvider.MongoDb, selected: true);
         using var expected = sample.Profile;
         var input = sample.Input with { MongoDb = sample.Input.MongoDb! with { ClearPort = true, ClearCa = true } };
         var port = InfisicalDynamicProfileVariants.Select("NativeMongoDefinitionProfile.clearPort.false", input);
@@ -488,7 +488,7 @@ public sealed class InfisicalDynamicProfileVariantTests
         var ca = InfisicalDynamicProfileVariants.Select("NativeMongoDefinitionProfile.clearCa.false", port);
         await Assert.That(ca.MongoDb!.Ca).IsEqualTo("ca-canary");
         using var actual = InfisicalDynamicProfileInputs.Create(InfisicalDynamicProvider.MongoDb, ca);
-        await Assert.That(JsonElement.DeepEquals(await Capture(actual), await Capture(expected))).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: await Capture(actual), element2: await Capture(expected))).IsTrue();
     }
 
     private static string FindRoot()
@@ -502,10 +502,10 @@ public sealed class InfisicalDynamicProfileVariantTests
     {
         using var transport = new CaptureTransport();
         await using var clientConnection = new InfisicalConnection(new("https://dynamic.test"), new Tokens(), new() { Transport = InfisicalTransportOptions.HostControlled(transport) });
-        await using var client = new InfisicalDynamicClient(clientConnection, new("project", "environment", "/folder", CaptureTransport.FolderId));
+        await using var client = new InfisicalDynamicClient(clientConnection, new(projectSlug: "project", environmentSlug: "environment", path: "/folder", CaptureTransport.FolderId));
         var target = client.Definition("offline");
-        var outcome = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(60)),
-            new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition));
+        var outcome = await client.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromSeconds(60)),
+            maximumTtl: new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition));
         await Assert.That(outcome.IsSuccess).IsTrue();
         return transport.Provider!.Value;
     }

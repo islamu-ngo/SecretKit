@@ -203,8 +203,8 @@ internal static class ProjectTemplatesEffects
                 string rejectedSlug = ProjectFamilyContext.FreshName();
                 var rejectionOwnership = c.OwnProjectCreate(rejectedSlug, NativeIdentityRole.Setup);
                 SecretOutcome<ProjectSummary> rejected = await c.ExecuteAsync(
-                    () => ProjectOperations.CreateProject(c.OrganizationId, rejectedSlug, rejectedSlug,
-                         template: before!.Id), NativeIdentityRole.Setup, ct, rejectionOwnership.Capture);
+                    () => ProjectOperations.CreateProject(c.OrganizationId,
+                        new ProjectCreation(name: rejectedSlug, slug: rejectedSlug) { Template = before!.Id }), NativeIdentityRole.Setup, ct, rejectionOwnership.Capture);
                 if (rejected.IsSuccess)
                 {
                     // This disproves rejection, but corroborated ownership still permits cleanup.
@@ -229,7 +229,11 @@ internal static class ProjectTemplatesEffects
             string projectName = ProjectFamilyContext.FreshName();
             var witnessOwnership = c.OwnProjectCreate(projectName, NativeIdentityRole.Setup);
             ProjectSummary project = await c.NeedAsync(() => ProjectOperations.CreateProject(c.OrganizationId,
-                 projectName, projectName, createDefaultEnvironments: false, template: current.Id),
+                new ProjectCreation(name: projectName, slug: projectName)
+                {
+                    CreateDefaultEnvironments = false,
+                    Template = current.Id
+                }),
                 NativeIdentityRole.Setup, ct, witnessOwnership.Capture);
             c.Probe.Contract(await CorroborateAsync(projectName, project, witnessOwnership, ct),
                 NativeFailure.MissingPrerequisite);

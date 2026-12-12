@@ -28,7 +28,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         await using var backend = new Backend();
         using NativeEnvironment environment = Environment(backend.Origin);
         var context = new ProjectFamilyContext(environment, "ScopedAccess",
-            Definition("ScopedAccessOperations.AddGroupUser", "input.organizationId-groupId-username"), new());
+            Definition(operation: "ScopedAccessOperations.AddGroupUser", variant: "input.organizationId-groupId-username"), new());
         var result = await context.ExecuteAsync(() => OrganizationMembershipOperations.ListOrganizationMemberships(Org),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(result.IsSuccess).IsTrue();
@@ -47,7 +47,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         {
             await using var backend = new Backend("ignore-update");
             using NativeEnvironment environment = Environment(backend.Origin);
-            var result = await RunAsync(environment, Definition(operation, "permissions.empty", caseName));
+            var result = await RunAsync(environment, Definition(operation, variant: "permissions.empty", caseName));
             await Assert.That(result.ReasonCode).IsEqualTo(caseName == "lost-response-no-replay" ?
                 "effect-mismatch" : "contract-mismatch").Because(result.ReasonCode);
             await Assert.That(backend.OwnedCount).IsEqualTo(0);
@@ -64,7 +64,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
         var result = await RunAsync(environment, Definition(operation,
-            operation.StartsWith("RoleChangeOperations.", StringComparison.Ordinal) ? "permissions.action.array" : "permissions.array"));
+            variant: operation.StartsWith("RoleChangeOperations.", StringComparison.Ordinal) ? "permissions.action.array" : "permissions.array"));
         await Assert.That(result.ReasonCode).IsEqualTo("contract-mismatch").Because(result.ReasonCode);
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
@@ -76,7 +76,7 @@ public sealed partial class InfisicalPermissionFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("IdentityPrivilegeOperations.ListProjectPrivileges", "collection.bounded"));
+        var result = await RunAsync(environment, Definition(operation: "IdentityPrivilegeOperations.ListProjectPrivileges", variant: "collection.bounded"));
         await Assert.That(result.ReasonCode).IsEqualTo("contract-mismatch").Because(result.ReasonCode);
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
@@ -105,14 +105,14 @@ public sealed partial class InfisicalPermissionFamilyTests
             "missing-seed-ack" => ("IdentityPrivilegeOperations.GetProjectPrivilege", "selector.exact"),
             _ => ("IdentityPrivilegeChangeOperations.CreateProjectPrivilege", "permission.scalar-crud")
         };
-        var result = await RunAsync(environment, Definition(operation, variant, boundary));
+        var result = await RunAsync(environment, Definition(operation, variant, caseName: boundary));
         bool clean = reason == "observed";
         await Assert.That(backend.PrivilegeSetupInventory).IsEqualTo((0, remaining));
         await Assert.That(backend.SetupPrivilegeDeletes).IsEqualTo(deletes);
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
     }
 
     [Test]
@@ -130,7 +130,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         await Assert.That(result.ReasonCode).IsEqualTo("legacy-privilege-id-cleanup-unavailable");
         await Assert.That(result.Passed || result.EffectObserved || result.CleanupIncomplete).IsFalse();
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
     }
 
     [Test]
@@ -140,7 +140,14 @@ public sealed partial class InfisicalPermissionFamilyTests
         const string factory = "factory.i.management.IdentityPrivilegeChangeOperations.CreatePermanentLegacyPrivilege";
         await using var backend = new Backend();
         using NativeEnvironment environment = Environment(backend.Origin);
-        var definition = new NativeCaseDefinition(new("Infisical", operation, factory, "local", "independent-effect"),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = factory,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[operation].Member);
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, environment, [definition]);
@@ -152,19 +159,26 @@ public sealed partial class InfisicalPermissionFamilyTests
         await Assert.That(backend.IngressWrites).IsEqualTo(0);
         await Assert.That(result.Passed || result.EffectObserved || result.CleanupIncomplete).IsFalse();
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
     }
 
     private static async Task<NativeCaseDefinition[]> DefinitionsAsync()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         return inventory.RootElement.GetProperty("operations").EnumerateArray()
             .Where(o => InfisicalPermissionFamilies.Owns(o.GetProperty("id").GetString()!))
             .SelectMany(o => o.GetProperty("variants").EnumerateArray().SelectMany(v =>
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
-                    new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
+                    new()
+                    {
+                        Provider = "Infisical",
+                        Operation = o.GetProperty("id").GetString()!,
+                        Variant = v.GetString()!,
+                        Scope = "local",
+                        Case = c.GetString()!
+                    },
                     o.GetProperty("member").GetString()!)))).ToArray();
     }
 
@@ -196,7 +210,7 @@ public sealed partial class InfisicalPermissionFamilyTests
     [Arguments("identities")]
     public async Task InvalidSelectionFailsBeforeAnyTransport(string defect)
     {
-        NativeCaseDefinition d = Definition("RoleChangeOperations.CreateProjectRole", "condition.literal");
+        NativeCaseDefinition d = Definition(operation: "RoleChangeOperations.CreateProjectRole", variant: "condition.literal");
         d = defect switch
         {
             "member" => d with { Member = d.Member + ".wrong" },
@@ -274,7 +288,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         bool selectedCreate = operation == "CreateProjectRole";
         string variant = organization ? "selector.exact" : "condition.literal";
         var result = await RunAsync(environment, Definition(
-            (organization ? "ScopedAccessOperations." : "RoleChangeOperations.") + operation, variant, boundary));
+            operation: (organization ? "ScopedAccessOperations." : "RoleChangeOperations.") + operation, variant, caseName: boundary));
 
         bool healthy = mode == "good" && boundary is "independent-effect" or "selected-contract";
         await Assert.That(backend.RoleCreates).IsEqualTo(boundary is "denied-authority" or "cancellation-boundary" ? 0 : 1);
@@ -299,7 +313,7 @@ public sealed partial class InfisicalPermissionFamilyTests
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
-        var result = await RunAsync(environment, Definition("ScopedAccessOperations.GetOrganizationRole", "selector.exact"));
+        var result = await RunAsync(environment, Definition(operation: "ScopedAccessOperations.GetOrganizationRole", variant: "selector.exact"));
         await Assert.That(backend.GroupAttachAttempts).IsEqualTo(writes);
         await Assert.That(backend.GroupDeleteAttempts).IsEqualTo(writes);
         await Assert.That(backend.RoleCreates).IsEqualTo(writes);
@@ -322,7 +336,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("RoleChangeOperations.CreateProjectRole", "condition.literal"));
+            Definition(operation: "RoleChangeOperations.CreateProjectRole", variant: "condition.literal"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(reason).Because(backend.Trace);
     }
@@ -336,16 +350,16 @@ public sealed partial class InfisicalPermissionFamilyTests
         using NativeEnvironment environment = Environment(backend.Origin);
 
         NativeCaseResult result = await RunAsync(environment,
-            Definition("RoleChangeOperations.CreateOrganizationRole", "permissions.action.scalar", caseName));
+            Definition(operation: "RoleChangeOperations.CreateOrganizationRole", variant: "permissions.action.scalar", caseName));
 
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(result.EffectObserved).IsTrue();
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "selected-runtime-identity")]).Single().Confirmed).IsFalse();
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "selected-runtime-identity")]).Single().Confirmed).IsFalse();
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "intended-principal-permission-observer"),
-            new("Infisical", "local", "permission-policy-entitlement")]).All(p => p.Confirmed)).IsTrue();
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "intended-principal-permission-observer"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "permission-policy-entitlement")]).All(p => p.Confirmed)).IsTrue();
     }
 
     [Test]
@@ -354,19 +368,19 @@ public sealed partial class InfisicalPermissionFamilyTests
         await using var backend = new Backend();
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("IdentityPrivilegeChangeOperations.CreateProjectPrivilege", "permission.scalar-crud"));
+            Definition(operation: "IdentityPrivilegeChangeOperations.CreateProjectPrivilege", variant: "permission.scalar-crud"));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode + "|" + backend.Trace);
         string[] measured = ["permission-policy-entitlement",
             "intended-principal-permission-observer", "approved-sandbox-cleanup"];
         await Assert.That(environment.PrerequisiteResults(measured.Select(p =>
-            new NativePrerequisiteKey("Infisical", "local", p)).ToArray()).All(p => p.Confirmed)).IsTrue();
+            new NativePrerequisiteKey(Provider: "Infisical", Scope: "local", Prerequisite: p)).ToArray()).All(p => p.Confirmed)).IsTrue();
         await Assert.That(environment.PrerequisiteResults([
-            new("Infisical", "local", "selected-runtime-identity"),
-            new("Infisical", "local", "selected-administrative-identity"),
-            new("Infisical", "local", "scoped-administrative-rights"),
-            new("Infisical", "local", "separate-observer-identity"),
-            new("Infisical", "local", "primary-permission-response-shapes"),
-            new("Infisical", "local", "owned-origin-api-revision")]).All(p => !p.Confirmed)).IsTrue();
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "selected-runtime-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "selected-administrative-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "scoped-administrative-rights"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "separate-observer-identity"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "primary-permission-response-shapes"),
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "owned-origin-api-revision")]).All(p => !p.Confirmed)).IsTrue();
     }
 
     [Test]
@@ -378,8 +392,8 @@ public sealed partial class InfisicalPermissionFamilyTests
         await using var backend = new Backend("temporal-control-" + fault);
         var expiry = new ControlledPrivilegeExpiryObserver(backend);
         using NativeEnvironment environment = Environment(backend.Origin, temporalDuration: "1m");
-        var result = await RunAsync(environment, Definition("IdentityPrivilegeChangeOperations.CreateProjectPrivilege",
-            "lifetime.relative-minute"), expiry);
+        var result = await RunAsync(environment, Definition(operation: "IdentityPrivilegeChangeOperations.CreateProjectPrivilege",
+            variant: "lifetime.relative-minute"), expiry);
 
         bool healthy = fault == "good";
         await Assert.That(backend.TemporalProjectCreates).IsEqualTo(2);
@@ -417,7 +431,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         await using var backend = new Backend();
         var expiry = new ControlledPrivilegeExpiryObserver(backend);
         using NativeEnvironment environment = Environment(backend.Origin, temporalDuration: duration);
-        NativeCaseDefinition definition = Definition("IdentityPrivilegeChangeOperations." + operation, variant, caseName);
+        NativeCaseDefinition definition = Definition(operation: "IdentityPrivilegeChangeOperations." + operation, variant, caseName);
         NativeCaseResult result = await RunAsync(environment, definition, expiry);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode + "|" + backend.Trace);
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
@@ -488,7 +502,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         await using var backend = new Backend();
         using NativeEnvironment environment = Environment(backend.Origin);
         NativeCaseResult result = await RunAsync(environment,
-            Definition("IdentityPrivilegeChangeOperations.CreateProjectPrivilege", variant));
+            Definition(operation: "IdentityPrivilegeChangeOperations.CreateProjectPrivilege", variant));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(backend.Accesses.Any(a => a.Credential == "runtime" && a.Status == 200)).IsTrue();
         await Assert.That(backend.Accesses.Any(a => a.Credential == "runtime" &&
@@ -529,7 +543,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         var expiry = new ControlledPrivilegeExpiryObserver(backend, fault);
         using NativeEnvironment environment = Environment(backend.Origin, temporalDuration: "1m");
         NativeCaseResult result = await RunAsync(environment,
-            Definition("IdentityPrivilegeChangeOperations." + operation, "lifetime.relative-minute", caseName), expiry);
+            Definition(operation: "IdentityPrivilegeChangeOperations." + operation, variant: "lifetime.relative-minute", caseName), expiry);
         await Assert.That(result.Passed).IsFalse();
         // An unavailable return has not dispatched or sampled this counterexample.
         await Assert.That(result.ReasonCode == "observer-unavailable").IsFalse().Because(fault);
@@ -564,8 +578,8 @@ public sealed partial class InfisicalPermissionFamilyTests
         var expiry = new ControlledPrivilegeExpiryObserver(backend);
         using NativeEnvironment environment = Environment(backend.Origin, temporalDuration: "1m", temporalFault: fault);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "IdentityPrivilegeChangeOperations.CreateProjectPrivilege",
-            fault == "native-budget" ? "lifetime.relative-day" : "lifetime.relative-minute"), expiry);
+            operation: "IdentityPrivilegeChangeOperations.CreateProjectPrivilege",
+            variant: fault == "native-budget" ? "lifetime.relative-day" : "lifetime.relative-minute"), expiry);
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(expiry.LastAttempt is null).IsTrue();
         await Assert.That(backend.AdministrativeMutations).IsEqualTo(0);
@@ -578,7 +592,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         await using var backend = new Backend();
         using NativeEnvironment environment = Environment(backend.Origin, temporalDuration: "1m");
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "IdentityPrivilegeChangeOperations.CreateProjectPrivilege", "lifetime.relative-minute"));
+            operation: "IdentityPrivilegeChangeOperations.CreateProjectPrivilege", variant: "lifetime.relative-minute"));
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
@@ -603,8 +617,8 @@ public sealed partial class InfisicalPermissionFamilyTests
         await using var backend = new Backend(fault);
         var expiry = new ControlledPrivilegeExpiryObserver(backend, fault);
         using NativeEnvironment environment = Environment(backend.Origin, temporalDuration: duration);
-        NativeCaseDefinition definition = Definition("IdentityPrivilegeChangeOperations." +
-            (legacy ? "CreateTemporaryLegacyPrivilege" : "CreateProjectPrivilege"), "lifetime.relative-minute");
+        NativeCaseDefinition definition = Definition(operation: "IdentityPrivilegeChangeOperations." +
+            (legacy ? "CreateTemporaryLegacyPrivilege" : "CreateProjectPrivilege"), variant: "lifetime.relative-minute");
         var context = new ProjectFamilyContext(environment, "IdentityPrivilegeChanges", definition, new());
         var control = new ProjectFamilyContext(environment, "IdentityPrivilegeChanges", definition, new());
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -616,24 +630,24 @@ public sealed partial class InfisicalPermissionFamilyTests
         {
             await context.EnsureProjectAsync(token);
             MembershipSummary member = await context.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(
-                Org, context.ProjectId, Runtime, new MembershipRoleSelection(roles: [new("no-access")])),
+                organizationId: Org, context.ProjectId, identityId: Runtime, new MembershipRoleSelection(roles: [new("no-access")])),
                 NativeIdentityRole.Setup, token);
             await control.EnsureProjectAsync(token, runtimeMember: true);
             PermissionWitness witness = await PermissionWitness.CreateAsync(context, token);
-            ProjectCanary controlCanary = await ProjectCanary.CreateAsync(control, control.ProjectId, "witness", token);
-            await Assert.That(await witness.ObserveAsync(false, token)).IsTrue();
-            await Assert.That(await controlCanary.ReadAsync(NativeIdentityRole.Runtime, true, token)).IsTrue();
+            ProjectCanary controlCanary = await ProjectCanary.CreateAsync(control, project: control.ProjectId, environment: "witness", token);
+            await Assert.That(await witness.ObserveAsync(access: false, token)).IsTrue();
+            await Assert.That(await controlCanary.ReadAsync(NativeIdentityRole.Runtime, allowed: true, token)).IsTrue();
             string slug = ProjectFamilyContext.FreshName();
-            attempt = new(Guid.NewGuid().ToString(), "fixture-sdk-clock", definition.Key.Operation,
+            attempt = new(Id: Guid.NewGuid().ToString(), CaseIdentity: "fixture-sdk-clock", definition.Key.Operation,
                 legacy ? PrivilegeExpiryVersion.LegacyV1 : PrivilegeExpiryVersion.ProjectV2,
-                NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
-                Org, context.ProjectId, context.ProjectSlug, Runtime, member.Id, slug, null,
+                ProviderVersion: NativeEnvironment.AdmittedManagementRelease, DeploymentId: "fixture-deployment",
+                OrganizationId: Org, context.ProjectId, context.ProjectSlug, IdentityId: Runtime, MembershipId: member.Id, PrivilegeSlug: slug, null,
                 PrivilegeExpirySource.ControlledFixture);
-            selection = new(Org, context.ProjectId, context.ProjectSlug, Runtime, member.Id);
+            selection = new(organizationId: Org, context.ProjectId, context.ProjectSlug, identityId: Runtime, membershipId: member.Id);
             PrivilegeExpiryArm arm = await expiry.ArmAsync(new(attempt, duration, 5), token);
             IdentityPrivilegeSummary created = await context.NeedAsync(() => legacy ?
                 IdentityPrivilegeChangeOperations.CreateTemporaryLegacyPrivilege(selection,
-                    new(slug, permissions: [new(ProjectRoleSubject.Secrets, LegacyPrivilegeAction.Read, new("witness", "/"))]),
+                    new(slug, permissions: [new(ProjectRoleSubject.Secrets, LegacyPrivilegeAction.Read, new(environment: "witness", secretPathGlob: "/"))]),
                     PrivilegeLifetime.Temporary(duration, arm.StartsAt)) :
                 IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection,
                     new(PermissionWitness.Policy("permission.scalar-crud"),
@@ -659,7 +673,7 @@ public sealed partial class InfisicalPermissionFamilyTests
             {
                 PrivilegeExpiryObservation<bool> observation = await expiry.ObserveAsync(fence, phase, async ct =>
                     await witness.ObserveAsync(phase == PrivilegeExpiryPhase.Active, ct) &&
-                    await controlCanary.ReadAsync(NativeIdentityRole.Runtime, true, ct), token);
+                    await controlCanary.ReadAsync(NativeIdentityRole.Runtime, allowed: true, ct), token);
                 bool counterexample = fault == "early-activation" && phase == PrivilegeExpiryPhase.BeforeActivation ||
                     fault == "delayed-activation" && phase == PrivilegeExpiryPhase.Active ||
                     fault is "expiry-ignored" or "token-expired-control" && phase == PrivilegeExpiryPhase.Expired;
@@ -675,7 +689,7 @@ public sealed partial class InfisicalPermissionFamilyTests
             if (selection is not null && privilegeId is not null)
                 await context.NeedAsync(() => legacy ?
                     LegacyIdentityPrivilegeOperations.DeletePrivilege(selection, attempt!.PrivilegeSlug) :
-                    IdentityPrivilegeOperations.DeleteProjectPrivilege(Org, selection.ProjectId, Runtime, privilegeId),
+                    IdentityPrivilegeOperations.DeleteProjectPrivilege(organizationId: Org, selection.ProjectId, identityId: Runtime, privilegeId),
                     NativeIdentityRole.Setup, CancellationToken.None);
             await control.CleanupAsync();
             await context.CleanupAsync();
@@ -693,7 +707,7 @@ public sealed partial class InfisicalPermissionFamilyTests
         var expiry = new ControlledPrivilegeExpiryObserver(backend);
         using NativeEnvironment environment = Environment(backend.Origin, temporalDuration: "1d", temporalFault: setting);
         NativeCaseResult result = await RunAsync(environment, Definition(
-            "IdentityPrivilegeChangeOperations.CreateProjectPrivilege", "lifetime.relative-day"), expiry);
+            operation: "IdentityPrivilegeChangeOperations.CreateProjectPrivilege", variant: "lifetime.relative-day"), expiry);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(expiry.Arm!.StartsAt - expiry.Arm.ArmedAt).IsEqualTo(TimeSpan.FromSeconds(lead));
         await Assert.That(expiry.Arm.EndsAt - expiry.Arm.StartsAt).IsEqualTo(TimeSpan.FromDays(1));
@@ -711,7 +725,7 @@ public sealed partial class InfisicalPermissionFamilyTests
     private static NativeCaseDefinition Definition(string operation, string variant, string caseName = "independent-effect")
     {
         string id = "i.management." + operation;
-        return new(new("Infisical", id, variant, "local", caseName), InfisicalPermissionFamilies.Bindings[id].Member);
+        return new(new() { Provider = "Infisical", Operation = id, Variant = variant, Scope = "local", Case = caseName }, InfisicalPermissionFamilies.Bindings[id].Member);
     }
 
     private static async Task<NativeCaseResult> RunAsync(NativeEnvironment environment, NativeCaseDefinition d,
@@ -796,7 +810,7 @@ public sealed partial class InfisicalPermissionFamilyTests
 
     private sealed class PrivilegeClock : TimeProvider
     {
-        private DateTimeOffset now = new(2026, 10, 13, 0, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset now = new(year: 2026, month: 10, day: 13, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => now;
         internal event Action? Changed;
         internal void AdvanceTo(DateTimeOffset value)
@@ -838,15 +852,15 @@ public sealed partial class InfisicalPermissionFamilyTests
             token.ThrowIfCancellationRequested();
             LastAttempt = intent.Attempt;
             DateTimeOffset time = backend.Clock.GetUtcNow();
-            var arm = new PrivilegeExpiryArm(intent, Guid.NewGuid().ToString(), "fixture-expiry-source",
-                "fixture-privilege-clock", "fixture-privilege-epoch", time,
-                time.AddSeconds(intent.ActivationLeadSeconds),
-                time.AddSeconds(intent.ActivationLeadSeconds).Add(Duration(intent.RelativeDuration)), ++sequence, true);
+            var arm = new PrivilegeExpiryArm(intent, RegistrationId: Guid.NewGuid().ToString(), SourceIdentity: "fixture-expiry-source",
+                ClockAuthority: "fixture-privilege-clock", ClockEpoch: "fixture-privilege-epoch", ArmedAt: time,
+                StartsAt: time.AddSeconds(intent.ActivationLeadSeconds),
+                EndsAt: time.AddSeconds(intent.ActivationLeadSeconds).Add(Duration(intent.RelativeDuration)), ++sequence, CaptureArmed: true);
             Arm = arm;
             // Both callbacks are armed before returning any schedule to the SDK caller.
             registrations.Add(intent.Attempt.Id, arm);
             terminals.Add(intent.Attempt.Id, new(TaskCreationOptions.RunContinuationsAsynchronously));
-            CapturedBaseline = backend.MembershipSnapshot(intent.Attempt.ProjectId, intent.Attempt.IdentityId);
+            CapturedBaseline = backend.MembershipSnapshot(project: intent.Attempt.ProjectId, identity: intent.Attempt.IdentityId);
             if (fault == "lost-arm") throw new IOException("fixture-lost-arm");
             return ValueTask.FromResult(fault switch
             {
@@ -888,7 +902,7 @@ public sealed partial class InfisicalPermissionFamilyTests
             {
                 PrivilegeExpiryAttempt attempt = arm.Intent.Attempt;
                 if (!MatchesAttempt(attempt, uri, body)) continue;
-                JsonObject? committed = backend.PrivilegeSnapshot(attempt.ProjectId, attempt.PrivilegeSlug);
+                JsonObject? committed = backend.PrivilegeSnapshot(project: attempt.ProjectId, slug: attempt.PrivilegeSlug);
                 bool applied = committed?["isTemporary"]?.GetValue<bool>() == true;
                 if (applied)
                 {
@@ -899,8 +913,8 @@ public sealed partial class InfisicalPermissionFamilyTests
                 // determines Applied even if the service reports a false denial.
                 var fence = new PrivilegeExpiryFence(arm, Guid.NewGuid().ToString(),
                     applied ? PrivilegeExpiryDisposition.Applied : PrivilegeExpiryDisposition.Rejected,
-                    applied ? committed!["id"]!.GetValue<string>() : attempt.ExistingPrivilegeId,
-                    attempt.PrivilegeSlug, ++sequence, true);
+                    PrivilegeId: applied ? committed!["id"]!.GetValue<string>() : attempt.ExistingPrivilegeId,
+                    attempt.PrivilegeSlug, ++sequence, ExcludesLateCommit: true);
                 if (!terminals[attempt.Id].TrySetResult(fence))
                     throw new InvalidOperationException("fixture-temporal-mutation-replayed");
                 if (!applied && status != 403) throw new InvalidOperationException("fixture-unsettled-mutation");
@@ -936,7 +950,7 @@ public sealed partial class InfisicalPermissionFamilyTests
             }
             else if (!terminals[attempt.Id].Task.IsCompleted)
                 throw new InvalidOperationException("fixture-missing-service-terminal");
-            sequence = Math.Max(sequence, binding.Sequence);
+            sequence = Math.Max(val1: sequence, val2: binding.Sequence);
             var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             void Changed() => reached.TrySetResult();
             backend.Clock.Changed += Changed;
@@ -948,8 +962,8 @@ public sealed partial class InfisicalPermissionFamilyTests
             finally { backend.Clock.Changed -= Changed; }
             backend.CorruptPrivilege(attempt, phase, fault);
             Samples.Add(phase);
-            var window = new PrivilegeExpiryWindow(binding, phase, Guid.NewGuid().ToString(),
-                Guid.NewGuid().ToString(), ++sequence, backend.Clock.GetUtcNow(), backend.Clock.GetUtcNow(), true, true);
+            var window = new PrivilegeExpiryWindow(binding, phase, WindowId: Guid.NewGuid().ToString(),
+                EventId: Guid.NewGuid().ToString(), ++sequence, OpenedAt: backend.Clock.GetUtcNow(), ClosedAt: backend.Clock.GetUtcNow(), Authoritative: true, EventObserved: true);
             T result = await sample(token);
             window = fault switch
             {
@@ -972,9 +986,9 @@ public sealed partial class InfisicalPermissionFamilyTests
             bool settled = !terminals.TryGetValue(attempt.Id, out var terminal) || terminal.Task.IsCompleted ||
                 AppliedMutations == 0;
             terminals.Remove(attempt.Id);
-            return ValueTask.FromResult(new PrivilegeExpiryCleanup(attempt, true, true, settled,
-                fault != "cleanup-inventory", registrations.Count,
-                fault == "cleanup-pending" ? 1 : 0));
+            return ValueTask.FromResult(new PrivilegeExpiryCleanup(attempt, Closed: true, LateCreationFenced: true, MutationSettled: settled,
+                InventoryComplete: fault != "cleanup-inventory", RemainingRegistrations: registrations.Count,
+                PendingDeliveries: fault == "cleanup-pending" ? 1 : 0));
         }
     }
 
@@ -1122,8 +1136,8 @@ public sealed partial class InfisicalPermissionFamilyTests
         {
             string[] p = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
             var selectors = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
-                .Select(s => s.Split('=', 2)).ToLookup(s => s[0], s => Uri.UnescapeDataString(s[1]));
-            var q = selectors.ToDictionary(s => s.Key, s => s.Last());
+                .Select(s => s.Split('=', 2)).ToLookup(keySelector: s => s[0], elementSelector: s => Uri.UnescapeDataString(s[1]));
+            var q = selectors.ToDictionary(keySelector: s => s.Key, elementSelector: s => s.Last());
             if (method == "POST" && p is [_, _, "groups", _, "machine-identities", _]) GroupAttachAttempts++;
             if (method == "DELETE" && p is [_, _, "groups", _]) GroupDeleteAttempts++;
             if (disputedControlId is not null && method != "GET" &&
@@ -1160,17 +1174,17 @@ public sealed partial class InfisicalPermissionFamilyTests
             {
                 if (method == "POST")
                 {
-                    JsonObject identity = Without(Identity(Guid.NewGuid().ToString(), Text(body, "name")), "activeLockoutAuthMethods");
+                    JsonObject identity = Without(Identity(id: Guid.NewGuid().ToString(), name: Text(body, "name")), "activeLockoutAuthMethods");
                     identities.Add(Text(identity, "id"), identity);
                     return (200, Wrap("identity", identity));
                 }
                 string? id = p.Length > 3 ? p[3] : null;
                 if (id is null) return (200, new JsonObject
                 {
-                    ["identities"] = new JsonArray(identities.Values.Select(i => IdentityMembership(i, false)).ToArray()),
+                    ["identities"] = new JsonArray(identities.Values.Select(i => IdentityMembership(i, details: false)).ToArray()),
                     ["totalCount"] = identities.Count
                 });
-                if (id == Runtime) return (200, Wrap("identity", IdentityMembership(Identity(Runtime, "fixture-runtime"))));
+                if (id == Runtime) return (200, Wrap("identity", IdentityMembership(Identity(id: Runtime, name: "fixture-runtime"))));
                 if (!identities.TryGetValue(id, out JsonObject? selected)) return (404, new JsonObject());
                 if (method == "DELETE") identities.Remove(id);
                 return (200, Wrap("identity", method == "GET" ? IdentityMembership(selected) :
@@ -1180,7 +1194,7 @@ public sealed partial class InfisicalPermissionFamilyTests
             {
                 bool group = p[3] == "available-groups";
                 IEnumerable<JsonObject> items = group ? groups.Values : identities.Values;
-                if (q.TryGetValue("identityName", out string? search)) items = items.Where(i => Text(i, "name").Contains(search, StringComparison.Ordinal));
+                if (q.TryGetValue(key: "identityName", value: out string? search)) items = items.Where(i => Text(i, "name").Contains(search, StringComparison.Ordinal));
                 return (200, new JsonObject
                 {
                     [group ? "groups" : "identities"] = new JsonArray(items.Select(i => group ?
@@ -1253,7 +1267,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                 return (200, Wrap("project", method == "DELETE" ?
                     Without(owner, "_id", "environments", "deletedEnvironments") : owner));
             }
-            if (p[4] == "roles") return Role(method, p, body, credential, projectId);
+            if (p[4] == "roles") return Role(method, p, body, credential, project: projectId);
             if (p[4] == "memberships")
             {
                 string principal = p[^1];
@@ -1273,7 +1287,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                     {
                         ["id"] = m["id"]!.DeepClone(),
                         ["roles"] = m["roles"]!.DeepClone(),
-                        ["identity"] = Fields(Identity(principal, "fixture-runtime"), "id", "name", "orgId",
+                        ["identity"] = Fields(Identity(id: principal, name: "fixture-runtime"), "id", "name", "orgId",
                             "projectId", "authMethods", "metadata")
                     })));
                 return (200, Wrap("identityMembership", new JsonObject
@@ -1303,7 +1317,7 @@ public sealed partial class InfisicalPermissionFamilyTests
             if (p[4] == "tags")
             {
                 string id = Guid.NewGuid().ToString();
-                tags.Add(id, Text(body, "slug"));
+                tags.Add(key: id, value: Text(body, "slug"));
                 return (200, Wrap("tag", new JsonObject
                 {
                     ["id"] = id,
@@ -1341,7 +1355,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                 RoleCreates++;
                 id = Guid.NewGuid().ToString();
                 value = Stamp(new JsonObject { ["id"] = id, [project is null ? "orgId" : "projectId"] = project ?? Org });
-                Merge(value, body);
+                Merge(target: value, source: body);
                 CorruptPermissions(value, credential);
                 if (mode != "drift" || credential != "administrative") roles.Add(id, (JsonObject)value.DeepClone());
                 if (mode == "role-seed-uncertain" && credential == "setup") return (503, new JsonObject());
@@ -1353,7 +1367,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                     (JsonObject)current.DeepClone();
                 if (method == "PATCH")
                 {
-                    if (mode != "ignore-update" || credential != "administrative") Merge(value, body);
+                    if (mode != "ignore-update" || credential != "administrative") Merge(target: value, source: body);
                     CorruptPermissions(value, credential);
                     if (mode != "drift" || credential != "administrative") roles[id] = (JsonObject)value.DeepClone();
                 }
@@ -1470,7 +1484,7 @@ public sealed partial class InfisicalPermissionFamilyTests
 
         private (int, JsonNode) Group(string method, string[] p, ILookup<string, string> selectors, JsonObject body, string credential)
         {
-            var q = selectors.ToDictionary(s => s.Key, s => s.Last());
+            var q = selectors.ToDictionary(keySelector: s => s.Key, elementSelector: s => s.Last());
             if (credential == "runtime" && !CanGroup()) return (403, new JsonObject());
             if (p.Length == 3)
             {
@@ -1502,7 +1516,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                 }
                 if (method == "PATCH")
                 {
-                    Merge(selected, body);
+                    Merge(target: selected, source: body);
                     if (body["role"] is not null)
                     {
                         selected["customRoleSlug"] = body["role"]!.DeepClone();
@@ -1541,7 +1555,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                     bool assigned = members.ContainsKey((id, group));
                     if (q.GetValueOrDefault("filter") == "assignedProjects" && !assigned ||
                         q.GetValueOrDefault("filter") == "unassignedProjects" && assigned ||
-                        q.TryGetValue("search", out string? s) && !Text(project, "name").Contains(s, StringComparison.Ordinal)) continue;
+                        q.TryGetValue(key: "search", value: out string? s) && !Text(project, "name").Contains(s, StringComparison.Ordinal)) continue;
                     var item = Fields(project, "id", "name", "slug", "type", "description");
                     item["joinedGroupAt"] = assigned ? Date : null;
                     items.Add(item);
@@ -1575,7 +1589,7 @@ public sealed partial class InfisicalPermissionFamilyTests
             {
                 bool user = p[4] == "users";
                 field = user ? "users" : "machineIdentities";
-                var candidates = user ? users : identities.ToDictionary(i => i.Key, i => Text(i.Value, "name"));
+                var candidates = user ? users : identities.ToDictionary(keySelector: i => i.Key, elementSelector: i => Text(i.Value, "name"));
                 if (!user) candidates[Runtime] = "fixture-runtime";
                 foreach (var (principal, name) in candidates)
                 {
@@ -1596,8 +1610,8 @@ public sealed partial class InfisicalPermissionFamilyTests
                 row["user"]?["username"]?.GetValue<string>() ?? row["machineIdentity"]!["name"]!.GetValue<string>() :
                 row["username"]?.GetValue<string>() ?? row["name"]!.GetValue<string>();
             var selectedItems = items.Where(row =>
-                (!q.TryGetValue("search", out string? search) || Name(row!).Contains(search, StringComparison.OrdinalIgnoreCase)) &&
-                (!q.TryGetValue("username", out string? username) || Name(row!) == username));
+                (!q.TryGetValue(key: "search", value: out string? search) || Name(row!).Contains(search, StringComparison.OrdinalIgnoreCase)) &&
+                (!q.TryGetValue(key: "username", value: out string? username) || Name(row!) == username));
             var ordered = q.GetValueOrDefault("orderDirection") == "desc" ?
                 selectedItems.OrderByDescending(row => Name(row!), StringComparer.Ordinal) :
                 selectedItems.OrderBy(row => Name(row!), StringComparer.Ordinal);
@@ -1636,7 +1650,7 @@ public sealed partial class InfisicalPermissionFamilyTests
             if (credential == "runtime")
             {
                 bool allowed = !RuntimeExpired &&
-                    CanSecret(project, environment, selectedKey, p.Length == 3 ? "describeSecret" : "readValue");
+                    CanSecret(project, environment, key: selectedKey, action: p.Length == 3 ? "describeSecret" : "readValue");
                 Accesses.Add((project, environment, credential, Clock.GetUtcNow(), allowed ? 200 : 403));
                 if (!allowed) return (403, new JsonObject());
             }

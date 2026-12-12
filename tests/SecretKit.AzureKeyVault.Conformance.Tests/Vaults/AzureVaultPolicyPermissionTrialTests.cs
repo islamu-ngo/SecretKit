@@ -20,7 +20,7 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 // nor establish the declared principal's identity or an actual permission grant.
 public sealed class AzureVaultPolicyPermissionTrialTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Now = new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private const string Version = "0123456789abcdef0123456789abcdef";
     private const string Material = "owned-permission-material";
     private static string Digest => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Material)));
@@ -413,7 +413,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
     public async Task WarmSdkChallengeAndColdTransportIssueOnlyOneNormalizedAuthorityToken()
     {
         await using var f = new Fixture(SecretPermission.Get);
-        using var warmer = new Backend(SecretPermission.Get, f.Intended.Origin, f.Intended.Name, "warm", "warm-token")
+        using var warmer = new Backend(SecretPermission.Get, f.Intended.Origin, f.Intended.Name, requestId: "warm", token: "warm-token")
         { Challenge = true };
         using var http = new HttpClient(warmer);
         var credential = new Credential("warm-token");
@@ -439,7 +439,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         await Assert.That(() => f.Source.Arm(tooMany)).Throws<ArgumentException>();
         var canary = f.Manifest with { Fixtures = [f.Manifest.Fixtures[0] with { Name = "canary" }] };
         await Assert.That(() => f.Source.Arm(canary)).Throws<ArgumentException>();
-        await Assert.That(Directory.GetFiles(f.Directory, "*.journal").Length).IsEqualTo(1);
+        await Assert.That(Directory.GetFiles(path: f.Directory, searchPattern: "*.journal").Length).IsEqualTo(1);
         await Assert.That(f.Intended.Requests.Count + f.Denied.Requests.Count).IsEqualTo(0);
     }
 
@@ -465,7 +465,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         var result = await f.Source.CollectAsync(f.Source.Arm(changed), f.Binding);
         await Assert.That(result.Observations.All(x => x.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable) && !x.Attempted)).IsTrue();
         await Assert.That(f.IntendedCredential.Calls + f.DeniedCredential.Calls).IsEqualTo(0);
-        await Assert.That(Directory.GetFiles(f.Directory, "*.journal").Length).IsEqualTo(1);
+        await Assert.That(Directory.GetFiles(path: f.Directory, searchPattern: "*.journal").Length).IsEqualTo(1);
     }
 
     [Test]
@@ -556,7 +556,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
     public async Task WarmNativeChallengePreservesTheOwnedWriteBody(SecretPermission permission)
     {
         await using var f = new Fixture(permission);
-        using var warmer = new Backend(SecretPermission.Get, f.Intended.Origin, f.Intended.Name, "warm", "warm-token")
+        using var warmer = new Backend(SecretPermission.Get, f.Intended.Origin, f.Intended.Name, requestId: "warm", token: "warm-token")
         { Challenge = true };
         using var http = new HttpClient(warmer);
         var native = new SecretClient(new(f.Intended.Origin), new Credential("warm-token"),
@@ -600,7 +600,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
 
     private static bool Mutates(SecretPermission permission) =>
         permission is not (SecretPermission.Get or SecretPermission.List or SecretPermission.Backup);
-    private static string Encode(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    private static string Encode(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace(oldChar: '+', newChar: '-').Replace(oldChar: '/', newChar: '_');
 
     private sealed class Fixture : IAsyncDisposable
     {
@@ -608,7 +608,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         internal readonly string Owner = "private-owner";
         internal readonly RoleFixtureJournal Journal;
         internal readonly Clock Clock = new();
-        internal readonly C.PrincipalClaim Claim = new(Guid.NewGuid(), Guid.NewGuid(), null);
+        internal readonly C.PrincipalClaim Claim = new(TenantId: Guid.NewGuid(), PrincipalId: Guid.NewGuid(), null);
         internal readonly Credential IntendedCredential = new("intended-token"), DeniedCredential = new("denied-token");
         internal readonly Backend Intended, Denied;
         internal readonly M.Binding Binding;
@@ -621,14 +621,14 @@ public sealed class AzureVaultPolicyPermissionTrialTests
             System.IO.Directory.CreateDirectory(Directory);
             Journal = new(Directory);
             string vault = "p" + Guid.NewGuid().ToString("N")[..20];
-            var selector = new FixtureSelector(Guid.NewGuid(), "owned", M.Operation(M.QueryKind.ChangeAccessPolicies),
-                variant, selectedCase);
+            var selector = new FixtureSelector(Guid.NewGuid(), Scope: "owned", Operation: M.Operation(M.QueryKind.ChangeAccessPolicies),
+                variant, Case: selectedCase);
             var original = new M.Binding(selector, Guid.Empty, M.QueryKind.ChangeAccessPolicies, M.ReadKind.GetVault,
-                Guid.Parse("11111111-1111-1111-1111-111111111111"), "owned-group", "eastus", vault, null);
+                Guid.Parse("11111111-1111-1111-1111-111111111111"), ResourceGroup: "owned-group", Location: "eastus", VaultName: vault, null);
             string vaultId = $"/subscriptions/{original.SubscriptionId:D}/resourceGroups/owned-group/providers/Microsoft.KeyVault/vaults/{vault}";
             string name = permission.ToString().ToLowerInvariant();
-            Intended = new(permission, "https://" + vault + ".vault.azure.net", name + "-intended", "intended-request", "intended-token");
-            Denied = new(permission, Intended.Origin, name + "-denied", "denied-request", "denied-token") { Status = 403 };
+            Intended = new(permission, origin: "https://" + vault + ".vault.azure.net", name: name + "-intended", requestId: "intended-request", token: "intended-token");
+            Denied = new(permission, Intended.Origin, name: name + "-denied", requestId: "denied-request", token: "denied-token") { Status = 403 };
             RoleFixtureJournal.Resource[] resources =
             [
                 new(vaultId, fault == "borrowed-vault"),
@@ -655,20 +655,20 @@ public sealed class AzureVaultPolicyPermissionTrialTests
                 _ => C.PreparedState.Active
             };
             Manifest = new(fault == "foreign-owner" ? "another-owner" : Owner, Binding, C.Revision,
-                [Entry(Intended.Name, false), Entry(Denied.Name, true)]);
+                [Entry(Intended.Name, denied: false), Entry(Denied.Name, denied: true)]);
             intendedHttp = new(Intended);
             deniedHttp = new(Denied);
             Source = Reopen();
 
-            C.PreparedFixture Entry(string target, bool denied) => new(permission, denied, target,
-                permission == SecretPermission.Set ? null : Version, state, Digest,
+            C.PreparedFixture Entry(string target, bool denied) => new(permission, denied, Name: target,
+                Version: permission == SecretPermission.Set ? null : Version, state, Digest,
                 permission == SecretPermission.Set ? SecretMaterial.FromText(Material) : null,
                 permission == SecretPermission.Restore ? AzureSecretBackup.FromBytes(Backup) : null);
         }
         internal C Reopen() => new(Journal, Claim,
-            new("intended-declaration", IntendedCredential, new SpyTransport(new HttpClientTransport(intendedHttp), Intended)),
-            new("denied-declaration", DeniedCredential, new SpyTransport(new HttpClientTransport(deniedHttp), Denied)),
-            new(8192, 4096, 4096, 128, 16, 8, TimeSpan.FromSeconds(10)), Clock);
+            intended: new("intended-declaration", IntendedCredential, new SpyTransport(new HttpClientTransport(intendedHttp), Intended)),
+            denied: new("denied-declaration", DeniedCredential, new SpyTransport(new HttpClientTransport(deniedHttp), Denied)),
+            new(MaximumResponseBytes: 8192, MaximumMaterialBytes: 4096, MaximumBackupBytes: 4096, MaximumNodes: 128, MaximumRows: 16, MaximumDepth: 8, TimeSpan.FromSeconds(10)), Clock);
         internal string Resource(string name) =>
             $"/subscriptions/{Binding.SubscriptionId:D}/resourceGroups/{Binding.ResourceGroup}/providers/Microsoft.KeyVault/vaults/{Binding.VaultName}/secrets/{name}";
         internal ValueTask<C.Measurement> Collect() => Source.CollectAsync(Source.Arm(Manifest), Binding);
@@ -754,13 +754,13 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         };
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Requests.Add(new(request.RequestUri!.AbsoluteUri, request.Method, request.Headers.Authorization?.ToString(),
-                request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken)));
+            Requests.Add(new(request.RequestUri!.AbsoluteUri, request.Method, Authorization: request.Headers.Authorization?.ToString(),
+                Body: request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken)));
             if (Challenge && Requests.Count == 1)
             {
                 var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-                challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                    "Bearer authorization=\"https://login.windows.net/11111111-1111-1111-1111-111111111111\", resource=\"https://vault.azure.net\"");
+                challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                    value: "Bearer authorization=\"https://login.windows.net/11111111-1111-1111-1111-111111111111\", resource=\"https://vault.azure.net\"");
                 return challenge;
             }
             try
@@ -790,14 +790,14 @@ public sealed class AzureVaultPolicyPermissionTrialTests
                         }
                     });
                 if (Fault == "duplicate") body = body[..^1] + ",\"id\":\"duplicate\"}";
-                if (Fault == "case") body = body.Replace("\"value\"", "\"Value\"", StringComparison.Ordinal);
+                if (Fault == "case") body = body.Replace(oldValue: "\"value\"", newValue: "\"Value\"", StringComparison.Ordinal);
                 if (Fault == "depth") body = new string('[', 12) + "{}" + new string(']', 12);
                 if (Fault == "nodes") body = "{\"value\":[" + string.Join(",", Enumerable.Repeat("0", 200)) + "]}";
                 if (Fault == "body") body = new string('x', 9000);
                 if (Fault == "next") body = body[..^1] + ",\"nextLink\":\"https://foreign.invalid/\"}";
                 var response = new HttpResponseMessage((HttpStatusCode)Status);
-                response.Headers.TryAddWithoutValidation("x-ms-request-id", requestId);
-                if (Fault == "headers") response.Headers.TryAddWithoutValidation("X-Oversize", new string('x', 17000));
+                response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: requestId);
+                if (Fault == "headers") response.Headers.TryAddWithoutValidation(name: "X-Oversize", value: new string('x', 17000));
                 if (Fault == "redirect") response.Headers.Location = new("https://foreign.invalid/");
                 LastBody = new(Encoding.UTF8.GetBytes(body), BodyGate);
                 response.Content = new StreamContent(LastBody);
@@ -826,7 +826,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count) => throw new InvalidOperationException("async-only");
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer, out var segment)) Destination = segment.Array;
@@ -909,7 +909,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
             finally { if (first) gate.Exit(storage.Any(b => b != 0)); }
         }
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             bool first = !entered;

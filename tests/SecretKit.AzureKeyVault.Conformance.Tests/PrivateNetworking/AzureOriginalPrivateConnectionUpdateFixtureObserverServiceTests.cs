@@ -211,8 +211,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     [Arguments("invalid")]
     public async Task OriginalPrivateUpdateRestartCannotReconstructInvocationProof(string state)
     {
-        await using var f = new OriginalPrivateUpdateFixture(state == "invalid" ? "state.Unknown.rejected" : "state.Approved",
-            state == "denied" ? "denied-authority" : "selected-contract");
+        await using var f = new OriginalPrivateUpdateFixture(variant: state == "invalid" ? "state.Unknown.rejected" : "state.Approved",
+            boundary: state == "denied" ? "denied-authority" : "selected-contract");
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease, denied: state == "denied");
         if (state != "unresolved")
@@ -304,7 +304,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             credentialReturned = true;
         };
         await Assert.That(async () => await f.Post(lease)).Throws<NativeCaseFailureException>();
-        await Assert.That(closing).IsNotNull();
+        await Assert.That(closing is not null).IsTrue();
         await closing!.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(credentialReturned).IsTrue();
         await Assert.That(f.Native.Read().Closing).IsTrue();
@@ -345,7 +345,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal readonly TaskCompletionSource Entered = Signal(), Resume = Signal();
         internal JsonObject? SelectedBody;
         private ObservationSubscription? subscription;
-        private static VaultFixtureProvisioner.HostScope Host => new(Subscription, "fixture-group", "eastus", Tenant, true, true);
+        private static VaultFixtureProvisioner.HostScope Host => new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true);
         internal OriginalPrivateUpdateFixture(string variant = "state.Approved", string boundary = "selected-contract",
             bool delete = false, TimeProvider? time = null)
         {
@@ -371,22 +371,22 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             var readSecret = new VaultFixtureProvisioner.Authority("update-parent-secret", CredentialFor("read-secret"), Transport("read-secret"));
             var limits = new VaultFixtureProvisioner.Limits(65536, TimeSpan.FromSeconds(20));
             Parent = delete
-                ? VaultFixtureProvisioner.ForPrivateConnectionDelete(Native.Journal, Host, Baseline, setup, setupSecret, read, readSecret, limits)
-                : VaultFixtureProvisioner.ForPrivateConnectionUpdate(Native.Journal, Host, variant, Baseline, setup, setupSecret, read, readSecret, limits);
-            Source = delete ? new(Origin, Owner, "original-private-delete-source", capability, Host,
+                ? VaultFixtureProvisioner.ForPrivateConnectionDelete(Native.Journal, Host, Baseline, setupArm: setup, setupSecret, readArm: read, readSecret, limits)
+                : VaultFixtureProvisioner.ForPrivateConnectionUpdate(Native.Journal, Host, variant, Baseline, setupArm: setup, setupSecret, readArm: read, readSecret, limits);
+            Source = delete ? new(Origin, Owner, observerIdentity: "original-private-delete-source", capability, Host,
                 new U.PrivateConnectionDeleteSource(Parent,
                     EndpointSource(),
-                    new("delete-private-runtime", CredentialFor("private-runtime-secret"), Transport("private-runtime-secret")),
-                    new("delete-public-runtime", CredentialFor("public-runtime-secret"), Transport("public-runtime-secret")),
-                    new(65536, 8192, 4096, 4, 16, TimeSpan.FromSeconds(20)), Transport("selected-arm")),
-                new(65536, 65536, TimeSpan.FromSeconds(20)), time) :
-                new(Origin, Owner, "original-private-update-source", capability, Host,
+                    PrivateRuntime: new("delete-private-runtime", CredentialFor("private-runtime-secret"), Transport("private-runtime-secret")),
+                    PublicRuntime: new("delete-public-runtime", CredentialFor("public-runtime-secret"), Transport("public-runtime-secret")),
+                    new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 4, MaximumDepth: 16, TimeSpan.FromSeconds(20)), Transport("selected-arm")),
+                new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time) :
+                new(Origin, Owner, observerIdentity: "original-private-update-source", capability, Host,
                 new U.PrivateConnectionUpdateSource(Parent,
                     EndpointSource(),
-                    new("update-private-runtime", CredentialFor("private-runtime-secret"), Transport("private-runtime-secret")),
-                    new("update-public-runtime", CredentialFor("public-runtime-secret"), Transport("public-runtime-secret")),
-                    new(65536, 8192, 4096, 4, 16, TimeSpan.FromSeconds(20)), Transport("selected-arm")),
-                new(65536, 65536, TimeSpan.FromSeconds(20)), time);
+                    PrivateRuntime: new("update-private-runtime", CredentialFor("private-runtime-secret"), Transport("private-runtime-secret")),
+                    PublicRuntime: new("update-public-runtime", CredentialFor("public-runtime-secret"), Transport("public-runtime-secret")),
+                    new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 4, MaximumDepth: 16, TimeSpan.FromSeconds(20)), Transport("selected-arm")),
+                new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time);
             Observer = new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(Source.DispatchAsync));
             Tap = new(Source);
         }
@@ -394,11 +394,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             new(role, role == "read-arm" ? () => OnParentCredential?.Invoke() :
                 role == "endpoint-setup-arm" ? () => OnEndpointCredential?.Invoke() : null);
         private U.PrivateConnectionSource EndpointSource() => new(DeclaredSubnet,
-            new("update-endpoint-setup", CredentialFor("endpoint-setup-arm"), Transport("endpoint-setup-arm")),
-            new("update-endpoint-reader", CredentialFor("endpoint-reader-arm"), Transport("endpoint-reader-arm")),
+            EndpointSetup: new("update-endpoint-setup", CredentialFor("endpoint-setup-arm"), Transport("endpoint-setup-arm")),
+            EndpointReader: new("update-endpoint-reader", CredentialFor("endpoint-reader-arm"), Transport("endpoint-reader-arm")),
             new("update-child-reader", CredentialFor("connection-reader-arm"), Transport("connection-reader-arm")),
-            new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-            new(2, 32, 65536, 8192, TimeSpan.FromSeconds(20)));
+            new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+            new(MaximumPages: 2, MaximumItems: 32, MaximumResponseBytes: 65536, MaximumRowBytes: 8192, TimeSpan.FromSeconds(20)));
         private HttpPipelineTransport Transport(string role)
         {
             if (transports.TryGetValue(role, out var existing)) return existing;
@@ -413,7 +413,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var lease = await Observer.PostAsync<V.Prepare, V.Lease>("vault/prepare",
                 new(Native.Selector, Subscription, "fixture-group", Baseline,
-                    [new(Tenant, Principal, [SecretPermission.Get], null)], Guid.Empty), default);
+                    [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null)], Guid.Empty), default);
             subscription = await Observer.SubscribeAsync("vault", lease.Facts, default);
             await Observer.PostAsync<ObserveLease, V.Measurement>("vault/observe",
                 new(lease.Facts.LeaseId, lease.Facts.Nonce, "baseline-before-dispatch", subscription.SubscriptionId), default);
@@ -439,14 +439,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             await using var parent = VaultFixtureProvisioner.ForCleanup(new RoleFixtureJournal(
                 Path.GetDirectoryName(Native.JournalPath) ?? throw new InvalidOperationException("journal-directory")),
-                Host, new("update-cleanup-admin", CredentialFor("setup-arm"), Transport("setup-arm")),
-                new("update-cleanup-reader", CredentialFor("read-arm"), Transport("read-arm")),
+                Host, setupArm: new("update-cleanup-admin", CredentialFor("setup-arm"), Transport("setup-arm")),
+                readArm: new("update-cleanup-reader", CredentialFor("read-arm"), Transport("read-arm")),
                 new(65536, TimeSpan.FromSeconds(20)));
             await using var source = Delete
-                ? U.ForPrivateConnectionDeleteCleanup(Origin, Owner, "delete-restart", capability,
-                    Host, parent, EndpointSource(), new(65536, 65536, TimeSpan.FromSeconds(20)))
-                : U.ForPrivateConnectionUpdateCleanup(Origin, Owner, "update-restart", capability,
-                    Host, parent, EndpointSource(), new(65536, 65536, TimeSpan.FromSeconds(20)));
+                ? U.ForPrivateConnectionDeleteCleanup(Origin, Owner, observerIdentity: "delete-restart", capability,
+                    Host, parent, EndpointSource(), new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)))
+                : U.ForPrivateConnectionUpdateCleanup(Origin, Owner, observerIdentity: "update-restart", capability,
+                    Host, parent, EndpointSource(), new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)));
             using var observer = new OwnedManagementObserver(new(Origin, Capability, TimeSpan.FromSeconds(20)),
                 new VaultForwarder(source.DispatchAsync));
             await observer.PostAsync<FixtureSelector, RoleFixtureRelease.Measurement>("vault/release", Native.Selector, default);
@@ -466,15 +466,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new V.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-arm"), Arm("denied-arm"), Arm("observer-arm")),
-                        Subscription, "fixture-group", Baseline, [new(Tenant, Principal, [SecretPermission.Get], null)],
-                        Guid.Empty, 2, 32, TimeSpan.FromSeconds(20))
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-arm"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
+                        Subscription, "fixture-group", Baseline, [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null)],
+                        Guid.Empty, MaximumPages: 2, MaximumItems: 32, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = V.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             V.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
@@ -561,10 +567,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                             var deletedResponse = Reply(IsFault("delete-status204") ? 204 : 200, payload);
                             if (IsFault("delete-charset")) deletedResponse.Content!.Headers.ContentType!.CharSet = "iso-8859-1";
                             if (IsFault("delete-length")) deletedResponse.Content!.Headers.ContentLength = Encoding.UTF8.GetByteCount(payload) + 1;
-                            if (IsFault("delete-continuation")) deletedResponse.Headers.Add("Azure-AsyncOperation", "https://management.azure.com/foreign?api-version=2026-02-01");
-                            if (IsFault("delete-retry")) deletedResponse.Headers.Add("Retry-After", "0");
+                            if (IsFault("delete-continuation")) deletedResponse.Headers.Add(name: "Azure-AsyncOperation", value: "https://management.azure.com/foreign?api-version=2026-02-01");
+                            if (IsFault("delete-retry")) deletedResponse.Headers.Add(name: "Retry-After", value: "0");
                             if (IsFault("delete-encoding")) deletedResponse.Content!.Headers.ContentEncoding.Add("gzip");
-                            if (IsFault("delete-content-range")) deletedResponse.Content!.Headers.Add("Content-Range", "bytes 0-1/100");
+                            if (IsFault("delete-content-range")) deletedResponse.Content!.Headers.Add(name: "Content-Range", value: "bytes 0-1/100");
                             return deletedResponse;
                         }
                         return new HttpResponseMessage(HttpStatusCode.NoContent)
@@ -589,7 +595,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     var response = Reply(IsFault("selected-accepted") ? 202 : IsFault("selected-created") ? 201 : 200,
                         IsFault("selected-malformed") ? "{" : row.ToJsonString());
                     if (IsFault("selected-continuation"))
-                        response.Headers.Add("Azure-AsyncOperation", "https://management.azure.com/foreign?api-version=2026-02-01");
+                        response.Headers.Add(name: "Azure-AsyncOperation", value: "https://management.azure.com/foreign?api-version=2026-02-01");
                     return response;
                 }
                 if (Delete && SelectedDeletes > 0 && path == Endpoint.ConnectionId && request.Method == HttpMethod.Get)
@@ -629,8 +635,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (request.Headers.Authorization is null)
                 {
                     var challenge = Reply(401, "{}");
-                    challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                        $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
+                    challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                        value: $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
                     return challenge;
                 }
                 if (request.Method != HttpMethod.Get || bearer != role ||
@@ -772,7 +778,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             }
             protected override bool TryGetHeaderValues(string name, [NotNullWhen(true)] out IEnumerable<string>? values)
             {
-                bool found = TryGetHeader(name, out var value);
+                bool found = TryGetHeader(name, value: out var value);
                 values = found ? [value!] : null;
                 return found;
             }

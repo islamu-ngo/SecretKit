@@ -16,13 +16,20 @@ public sealed class NativeInfrastructureTests
     [Test]
     public async Task ExactInventoryRegistersEveryInfisicalCase()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         byte[] bytes = await File.ReadAllBytesAsync(Path.Combine(root,
             "docs/internal/releases/admission/infisical.json"));
         AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(bytes);
         NativeCaseDefinition[] expected = inventory.Operations.SelectMany(operation =>
             operation.Variants.SelectMany(variant => operation.RequiredCases.Select(requiredCase =>
-                new NativeCaseDefinition(new("Infisical", operation.Id, variant, "offline", requiredCase),
+                new NativeCaseDefinition(new()
+                {
+                    Provider = "Infisical",
+                    Operation = operation.Id,
+                    Variant = variant,
+                    Scope = "offline",
+                    Case = requiredCase
+                },
                     operation.Member)))).ToArray();
         using JsonDocument settings = JsonDocument.Parse("""
             {"origin":"https://fixture.infisical.invalid","setup":"offline-setup","runtime":"offline-runtime",
@@ -44,8 +51,8 @@ public sealed class NativeInfrastructureTests
     [Test]
     public async Task InstalledNativeCasesRequireOwnedGateInputs()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
-        var report = await NativeConsumerLauncher.RunFromEnvironmentAsync(root, "Infisical", CancellationToken.None);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
+        var report = await NativeConsumerLauncher.RunFromEnvironmentAsync(root, provider: "Infisical", CancellationToken.None);
         await Assert.That(report.Discovered).IsGreaterThan(0);
         await Assert.That(report.ExitCode).IsEqualTo(0).Because("Native gate failed; protected diagnostics withheld.");
         await Assert.That(report.Failed).IsEqualTo(0);

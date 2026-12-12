@@ -270,10 +270,12 @@ internal static class ManagementOperationEffects
         {
             case ManagementMutation.CreateOrUpdateVault:
                 return client.CreateOrUpdateVaultAsync((VaultScope)scope,
-                    new(input.Location, input.TenantId, input.Sku, true, false, input.RetentionDays, true), receipt, token);
+                    new(input.Location, input.TenantId, input.Sku, VaultAuthorization.Rbac,
+                        VaultPurgeProtection.Disabled, input.RetentionDays, VaultPublicNetworkAccess.Enabled), receipt, token);
             case ManagementMutation.RecoverVault:
                 return client.RecoverVaultAsync((VaultScope)scope,
-                    new(input.Location, input.TenantId, input.Sku, true, false, input.RetentionDays, true), receipt, token);
+                    new(input.Location, input.TenantId, input.Sku, VaultAuthorization.Rbac,
+                        VaultPurgeProtection.Disabled, input.RetentionDays, VaultPublicNetworkAccess.Enabled), receipt, token);
             case ManagementMutation.DeleteVault:
                 return client.DeleteVaultAsync((VaultScope)scope, receipt, token);
             case ManagementMutation.PurgeDeletedVault:

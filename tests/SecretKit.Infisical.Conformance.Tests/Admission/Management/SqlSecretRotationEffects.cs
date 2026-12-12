@@ -129,7 +129,8 @@ internal sealed class SqlSecretRotationEffects(SqlRotationDialect dialect)
         {
             "Get" => () => dialect.Get(org, address),
             "GetByName" => () => dialect.GetByName(org, project, f.Environment, f.SourcePath, f.Name),
-            "Delete" => () => dialect.Delete(org, address, delete, revoke),
+            "Delete" => () => dialect.Delete(org, address,
+                new SqlRotationDeletion { DeleteSecrets = delete, RevokeGeneratedCredentials = revoke }),
             "Move" => () => dialect.Move(org, address, move),
             "Update" => () => dialect.Update(org, address, update),
             _ => throw new NativeCaseFailureException("contract-mismatch")

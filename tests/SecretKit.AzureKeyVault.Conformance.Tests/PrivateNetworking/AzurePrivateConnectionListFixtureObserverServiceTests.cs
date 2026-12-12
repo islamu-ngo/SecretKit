@@ -73,7 +73,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     [Arguments(4, 16, true)]
     public async Task PrivateInventoryUsesOriginalScopeAndLimitsForTheActualCompleteSingleton(int pages, int items, bool nullContinuation)
     {
-        var limits = new CollectionLimits(pages, items, TimeSpan.FromSeconds(20));
+        var limits = new CollectionLimits(maximumPages: pages, maximumItems: items, TimeSpan.FromSeconds(20));
         await using var f = new PrivateReadFixture(inventory: true, limits: limits);
         var lease = await f.PrepareAndBaseline();
         if (nullContinuation) f.Fault = "selected-null-continuation";

@@ -143,7 +143,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(() => f.Native.Journal.SettleDispatch(Owner, f.Native.Selector, row.Id, row.ActiveDispatch))
             .Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.CompleteStatusVaultPurgeCancellationRead(Owner, f.Native.Selector,
-            lease.Facts.LeaseId, row.ActiveDispatch, new Service.StatusVaultPurgeCancellationSettlement(f.Source, row.ActiveDispatch)))
+            lease.Facts.LeaseId, dispatch: row.ActiveDispatch, new Service.StatusVaultPurgeCancellationSettlement(f.Source, row.ActiveDispatch)))
             .Throws<InvalidOperationException>();
         await Assert.That(f.OriginalStatusReads).IsEqualTo(0);
         await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);

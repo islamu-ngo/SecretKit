@@ -62,7 +62,7 @@ public sealed class InfisicalWorkloadTransitionEffectTests
     public async Task IndependentFaultCannotBecomeAQualifiedEffect(string fault)
     {
         await using var provider = new InfisicalWorkloadTransitionFixture(fault);
-        var result = await RunAsync(provider, UpdateKubernetes, "templateId.value", "independent-effect");
+        var result = await RunAsync(provider, operation: UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(provider.Source.Recoveries).IsEqualTo(1);
         bool quarantined = fault is "cleanup-residual" or "cleanup-incomplete-inventory" or
@@ -85,7 +85,7 @@ public sealed class InfisicalWorkloadTransitionEffectTests
     public async Task OidcTemplateEffectsAlsoRejectIndependentFaults(string fault)
     {
         await using var provider = new InfisicalWorkloadTransitionFixture(fault);
-        var result = await RunAsync(provider, UpdateOidc, "templateId.value", "independent-effect");
+        var result = await RunAsync(provider, operation: UpdateOidc, variant: "templateId.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(provider.Remaining).IsEqualTo(0);
     }
@@ -97,7 +97,7 @@ public sealed class InfisicalWorkloadTransitionEffectTests
     public async Task LostOriginalUsesCausalCommitJournalNotSdkEcho(string fault, bool passed, int commits)
     {
         await using var provider = new InfisicalWorkloadTransitionFixture(fault);
-        var result = await RunAsync(provider, UpdateKubernetes, "templateId.value", "lost-response-no-replay");
+        var result = await RunAsync(provider, operation: UpdateKubernetes, variant: "templateId.value", boundary: "lost-response-no-replay");
         await Assert.That(result.Passed).IsEqualTo(passed);
         await Assert.That(provider.Source.Fences.Single().Commits.Length).IsEqualTo(commits);
         await Assert.That(provider.Source.Fences.Single().Requests.Length).IsEqualTo(1);
@@ -115,7 +115,7 @@ public sealed class InfisicalWorkloadTransitionEffectTests
     public async Task IneligibleWorkloadRecoveryCannotAuthorizeResourceRemovalOrDropRegistration(string fault)
     {
         await using var provider = new InfisicalWorkloadTransitionFixture(fault);
-        var result = await RunAsync(provider, UpdateKubernetes, "templateId.value", "independent-effect");
+        var result = await RunAsync(provider, operation: UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
         await Assert.That(result.CleanupIncomplete).IsTrue();
@@ -130,7 +130,7 @@ public sealed class InfisicalWorkloadTransitionEffectTests
     public async Task RejectedWorkloadRecoveryRetainsPrimaryDiagnosisAndOwnedResources(string fault, string expectedReason)
     {
         await using var provider = new InfisicalWorkloadTransitionFixture(fault) { SecondaryFault = "recover-incomplete" };
-        var result = await RunAsync(provider, UpdateKubernetes, "templateId.value", "independent-effect");
+        var result = await RunAsync(provider, operation: UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
@@ -150,23 +150,63 @@ public sealed class InfisicalWorkloadTransitionEffectTests
     {
         await using var provider = new InfisicalWorkloadTransitionFixture();
         var nativeInput = InfisicalWorkloadTransitionCalibrationTests.Input(
-            NativeEnvironment.AdmittedManagementRelease, "owned-local");
+            revision: NativeEnvironment.AdmittedManagementRelease, deployment: "owned-local");
         NativeProviderScope[] scopes = declaration switch
         {
-            "matching" => [new("local", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "stale" => [new("local", "Infisical", "owned-local", "v0.166.3",
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-deployment" => [new("local", "Infisical", "other-deployment", NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-scope" => [new("other-scope", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
+            "matching" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "stale" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = "v0.166.3",
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-deployment" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "other-deployment",
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-scope" => [new()
+            {
+                Label = "other-scope",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
             _ => []
         };
         using var env = provider.Environment(
             InfisicalWorkloadTransitionCalibrationTests.Families(nativeInput),
             declaredScopes: scopes);
-        var d = InfisicalWorkloadTransitionCalibrationTests.Definition(UpdateKubernetes, "templateId.value", "independent-effect");
+        var d = InfisicalWorkloadTransitionCalibrationTests.Definition(operation: UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         InfisicalIdentityAuthenticationFamilies.Register(registry, env, [d],
             workloadTransitionTransport: provider.Source.Transport);
@@ -202,7 +242,7 @@ public sealed class InfisicalWorkloadTransitionEffectTests
             if (drift == "late-original") provider.RecordLateOriginal();
             else provider.RecordBorrowedDamage();
         };
-        var result = await RunAsync(provider, UpdateKubernetes, "templateId.value", "independent-effect");
+        var result = await RunAsync(provider, operation: UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
@@ -224,7 +264,7 @@ public sealed class InfisicalWorkloadTransitionEffectTests
     public async Task WorkloadRecoveryCannotRewriteSettledFactsOrContradictReceipt(string fault)
     {
         await using var provider = new InfisicalWorkloadTransitionFixture();
-        var result = await RunAsync(provider, UpdateKubernetes, "templateId.value", "independent-effect",
+        var result = await RunAsync(provider, operation: UpdateKubernetes, variant: "templateId.value", boundary: "independent-effect",
             new TamperedRecoverySource(provider.Source.CreateClient(), fault));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();

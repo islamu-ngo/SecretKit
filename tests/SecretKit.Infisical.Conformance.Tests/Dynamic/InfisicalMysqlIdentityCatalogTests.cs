@@ -9,7 +9,7 @@ public sealed class InfisicalMysqlIdentityCatalogTests
 {
     private const string Family = "C08-IR-InfisicalRotationClient";
     private static readonly RotationBackendCoordinate Coordinate =
-        new(InfisicalRotationProfile.MysqlCredentials, "database.invalid", 3306, "owned", "fixture-account");
+        new(InfisicalRotationProfile.MysqlCredentials, "database.invalid", 3306, Database: "owned", Account: "fixture-account");
     private static readonly string[] Names = ["sk_identity_a", "sk_identity_b"];
     private static readonly JsonSerializerOptions Json = new(InfisicalLifecycleFamilies.Options)
     {
@@ -40,14 +40,14 @@ public sealed class InfisicalMysqlIdentityCatalogTests
             if (claim)
             {
                 claimed.Add(names[0]);
-                store.AddRange(names.Select(n => new MysqlRotationAccountFacts(n, "%", "caching_sha2_password")));
+                store.AddRange(names.Select(n => new MysqlRotationAccountFacts(Username: n, Host: "%", AuthenticationPlugin: "caching_sha2_password")));
             }
             else if (request.RequestUri.AbsolutePath.EndsWith("/release", StringComparison.Ordinal)) store.Clear();
             else await Assert.That(request.RequestUri.AbsolutePath.EndsWith("/remaining", StringComparison.Ordinal)).IsTrue();
             var facts = new InfisicalRotationValidationAccounts.Facts(
                 root.GetProperty("ownershipNonce").GetString()!, root.GetProperty("organizationId").GetString()!,
                 root.GetProperty("projectId").GetString()!, root.GetProperty("connectionId").GetString()!, coordinate,
-                claim ? names : [], [], claim ? 2 : 0, true);
+                OwnedUsernames: claim ? names : [], UnownedUsernames: [], claim ? 2 : 0, ConnectionRetained: true);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new
@@ -61,10 +61,10 @@ public sealed class InfisicalMysqlIdentityCatalogTests
             };
         });
         var owner = new InfisicalLifecycleObservers(
-            new(new Uri("https://owner.invalid/owned/"), "owner-token", "owner-service", 10), handler);
+            new(new Uri("https://owner.invalid/owned/"), Token: "owner-token", Identity: "owner-service", 10), handler);
         var factory = new InfisicalRotationValidationAccounts(owner, catalog);
-        var input = new ValidationPoliciesEffects.RotationValidationInput("organization", "connection", Coordinate.Host,
-            Coordinate.Port, Coordinate.Database, 60, ["select"], ["write"], InfisicalRotationProfile.MysqlCredentials);
+        var input = new ValidationPoliciesEffects.RotationValidationInput(OrganizationId: "organization", ConnectionId: "connection", Coordinate.Host,
+            Coordinate.Port, Coordinate.Database, 60, AllowedActions: ["select"], DeniedActions: ["write"], InfisicalRotationProfile.MysqlCredentials);
         for (int i = 0; i < 2; i++)
         {
             await using (var accounts = await factory.CreateAsync("project", input, default))
@@ -116,16 +116,16 @@ public sealed class InfisicalMysqlIdentityCatalogTests
         await Assert.That(Directory.Exists(home)).IsFalse();
 
         var rows = output["accounts"]!.AsArray();
-        rows.Add(Account(Names[0], "%"));
-        rows.Add(Account(Names[1], "%"));
+        rows.Add(Account(name: Names[0], host: "%"));
+        rows.Add(Account(name: Names[1], host: "%"));
         var owned = await observer.InspectIdentityCatalogAsync(Coordinate, Names, default);
         await Assert.That(RotationSqlIdentityEvidence.Owned(owned, Names)).IsTrue();
-        rows.Add(Account(Names[0], "localhost"));
+        rows.Add(Account(name: Names[0], host: "localhost"));
         var extraHost = await observer.InspectIdentityCatalogAsync(Coordinate, Names, default);
         await Assert.That(extraHost.Mysql!.Accounts.Length).IsEqualTo(3);
         await Assert.That(RotationSqlIdentityEvidence.Owned(extraHost, Names)).IsFalse();
         rows.Clear();
-        rows.Add(Account(Names[0], "localhost"));
+        rows.Add(Account(name: Names[0], host: "localhost"));
         await Assert.That(RotationSqlIdentityEvidence.IsAbsent(
             await observer.InspectIdentityCatalogAsync(Coordinate, Names, default))).IsFalse();
     }
@@ -153,17 +153,17 @@ public sealed class InfisicalMysqlIdentityCatalogTests
         {
             case "foreign-principal": output["principal"] = "foreign@%"; break;
             case "foreign-database": output["database"] = "foreign"; break;
-            case "foreign-account": output["accounts"]!.AsArray().Add(Account("foreign", "%")); break;
+            case "foreign-account": output["accounts"]!.AsArray().Add(Account(name: "foreign", host: "%")); break;
             case "duplicate-account":
-                output["accounts"]!.AsArray().Add(Account(Names[0], "%"));
-                output["accounts"]!.AsArray().Add(Account(Names[0], "%"));
+                output["accounts"]!.AsArray().Add(Account(name: Names[0], host: "%"));
+                output["accounts"]!.AsArray().Add(Account(name: Names[0], host: "%"));
                 break;
             case "unknown-component": output["components"]!.AsArray().Add("file://unreviewed"); break;
             case "unknown-plugin": output["plugins"]!.AsArray().Add("unreviewed"); break;
             case "missing-variable": output["variables"]!.AsArray().RemoveAt(0); break;
             case "null-variable": output["variables"]![0]!["value"] = null; break;
             case "duplicate-variable": output["variables"]!.AsArray().Add(output["variables"]![0]!.DeepClone()); break;
-            case "unknown-variable": output["variables"]!.AsArray().Add(Variable("component", "foreign", "0")); break;
+            case "unknown-variable": output["variables"]!.AsArray().Add(Variable(validator: "component", name: "foreign", value: "0")); break;
             case "bad-policy": output["variables"]![0]!["value"] = "unknown"; break;
             case "bad-boolean": output["variables"]![2]!["value"] = "unknown"; break;
         }
@@ -273,14 +273,14 @@ public sealed class InfisicalMysqlIdentityCatalogTests
         var variables = new JsonArray();
         if (validator != "none")
         {
-            variables.Add(Variable(validator, "policy", "LOW"));
-            variables.Add(Variable(validator, "length", "8"));
-            variables.Add(Variable(validator, "check_user_name", "OFF"));
-            variables.Add(Variable(validator, "mixed_case_count", "1"));
-            variables.Add(Variable(validator, "number_count", "1"));
-            variables.Add(Variable(validator, "special_char_count", "1"));
-            variables.Add(Variable(validator, "dictionary_file", ""));
-            if (validator == "component") variables.Add(Variable(validator, "changed_characters_percentage", "0"));
+            variables.Add(Variable(validator, name: "policy", value: "LOW"));
+            variables.Add(Variable(validator, name: "length", value: "8"));
+            variables.Add(Variable(validator, name: "check_user_name", value: "OFF"));
+            variables.Add(Variable(validator, name: "mixed_case_count", value: "1"));
+            variables.Add(Variable(validator, name: "number_count", value: "1"));
+            variables.Add(Variable(validator, name: "special_char_count", value: "1"));
+            variables.Add(Variable(validator, name: "dictionary_file", value: ""));
+            if (validator == "component") variables.Add(Variable(validator, name: "changed_characters_percentage", value: "0"));
         }
         return new()
         {

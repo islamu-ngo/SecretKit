@@ -6,8 +6,17 @@ using SecretKit.Release;
 namespace SecretKit.Infisical.Conformance.Tests;
 
 // This selection requests installed execution and sandbox inspection, not provider authority.
-internal sealed record EnterpriseHardeningNativeSelection(string Profile, string Scenario,
-    string ProfileSha256, string SourceRevision, string CohortSha256, string Sdk, string Runtime, string Platform);
+internal sealed record EnterpriseHardeningNativeSelection
+{
+    public required string Profile { get; init; }
+    public required string Scenario { get; init; }
+    public required string ProfileSha256 { get; init; }
+    public required string SourceRevision { get; init; }
+    public required string CohortSha256 { get; init; }
+    public required string Sdk { get; init; }
+    public required string Runtime { get; init; }
+    public required string Platform { get; init; }
+}
 
 internal sealed class EnterpriseHardeningNativeProof
 {
@@ -22,7 +31,7 @@ internal sealed class EnterpriseHardeningNativeProof
     {
         // Neither parent-owned cleanup result belongs to the child's evidence.
         Cases = report.Cases.Where(row => row.Id != "cleanup").ToArray(),
-        ProducerCleanup = new("unavailable", 0, 0)
+        ProducerCleanup = new("unavailable", OutstandingKnown: 0, Uncertain: 0)
     });
     internal static string Hash<T>(T value)
     {
@@ -44,28 +53,51 @@ internal sealed class EnterpriseHardeningNativeObservation(EnterpriseHardeningEx
 
 internal sealed partial class OwnedSandbox
 {
-    private sealed record NativeInspection(string Labels, string Image, string Ingress, string Mounts, string Volumes)
+    private sealed record NativeInspection
     {
+        public required string Labels { get; init; }
+        public required string Image { get; init; }
+        public required string Ingress { get; init; }
+        public required string Mounts { get; init; }
+        public required string Volumes { get; init; }
+
         public override string ToString() => "[NativeInspection]";
     }
     private NativeInspection? nativeInspection;
     // Only VerifyAsync calls this, after its actual successful child commands.
     // ObserveInspection remains useful to controlled fixtures and cannot issue it.
     private void RecordNativeInspection(string labels, string image, string ingress, string mounts, string volumes) =>
-        nativeInspection = new(labels, image, ingress, mounts, volumes);
+        nativeInspection = new()
+        {
+            Labels = labels,
+            Image = image,
+            Ingress = ingress,
+            Mounts = mounts,
+            Volumes = volumes
+        };
     internal void RequireNativeInspection()
     {
         NativeWorkflow.Require(nativeInspection is not null && Verified);
-        ObserveInspection(nativeInspection!.Labels, nativeInspection.Image, nativeInspection.Ingress,
+        ObserveInspection(podLabels: nativeInspection!.Labels, digest: nativeInspection.Image, nativeInspection.Ingress,
             nativeInspection.Mounts, nativeInspection.Volumes);
     }
 }
 
 internal sealed partial class LocalNativeProof
 {
-    private sealed record EnterpriseActor(string Identity, string Configuration, string Client, string? Role,
-        string? Project, string? OtherProject, int Ttl, int Maximum, int Period, long Uses)
+    private sealed record EnterpriseActor
     {
+        public required string Identity { get; init; }
+        public required string Configuration { get; init; }
+        public required string Client { get; init; }
+        public required string? Role { get; init; }
+        public required string? Project { get; init; }
+        public required string? OtherProject { get; init; }
+        public required int Ttl { get; init; }
+        public required int Maximum { get; init; }
+        public required int Period { get; init; }
+        public required long Uses { get; init; }
+
         public override string ToString() => "[EnterpriseActor]";
     }
     private readonly Dictionary<string, EnterpriseActor> enterpriseActors = [];
@@ -90,8 +122,19 @@ internal sealed partial class LocalNativeProof
     private void RecordEnterpriseActor(TrialActor actor, string? role, string? project, string? otherProject)
     {
         if (enterpriseSelection is null) return;
-        enterpriseActors.Add(actor.Purpose, new(actor.Identity, actor.ConfigurationId, actor.ClientId,
-            role, project, otherProject, actor.Ttl, actor.Maximum, actor.Period, actor.Uses));
+        enterpriseActors.Add(actor.Purpose, new()
+        {
+            Identity = actor.Identity,
+            Configuration = actor.ConfigurationId,
+            Client = actor.ClientId,
+            Role = role,
+            Project = project,
+            OtherProject = otherProject,
+            Ttl = actor.Ttl,
+            Maximum = actor.Maximum,
+            Period = actor.Period,
+            Uses = actor.Uses
+        });
     }
 
     private void CaptureEnterpriseReport(LocalNativeReport report)
@@ -102,7 +145,7 @@ internal sealed partial class LocalNativeProof
         if (enterpriseClosed || enterpriseProof is not null || !childObserved ||
             produced is null || !challengesObserved || !report.ExecutionCompleted ||
             report.ProofRun != RunId || report.Platform != selected.Platform ||
-            !LocalProfileConformance.SameBinding(report.Binding, binding) ||
+            !LocalProfileConformance.SameBinding(left: report.Binding, right: binding) ||
             report.CreateEffect != DispatchEvidence.Applied || report.UpdateEffect != DispatchEvidence.Applied) return;
         string[] required = ["read", "read-native", "denied-read", "runtime-write-denied", "create",
             "update-value", "network", "actor-binding", "policy-binding"];
@@ -115,11 +158,11 @@ internal sealed partial class LocalNativeProof
             enterpriseActors["observer"].Identity != produced.Observer.Id) return;
         var actors = enterpriseActors.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray();
         var evidence = new EnterpriseHardeningBinding(selected.ProfileSha256, selected.SourceRevision,
-            binding.SourceSha256, RunId, selected.Sdk, selected.Runtime, selected.Platform,
-            EnterpriseHardeningNativeProof.ReportHash(report))
+            SourceContentSha256: binding.SourceSha256, RunId, selected.Sdk, selected.Runtime, selected.Platform,
+            EvidenceSha256: EnterpriseHardeningNativeProof.ReportHash(report))
         {
             Archives = binding.Packages.OrderBy(package => package.Id, StringComparer.Ordinal)
-                .Select(package => new EnterpriseHardeningArchive(package.Id, binding.Version, package.Sha256)).ToArray(),
+                .Select(package => new EnterpriseHardeningArchive(PackageId: package.Id, binding.Version, package.Sha256)).ToArray(),
             CohortSha256 = selected.CohortSha256,
             TransportSha256 = EnterpriseHardeningNativeProof.Hash(new
             {
@@ -166,7 +209,7 @@ internal sealed partial class LocalNativeProof
     {
         NativeWorkflow.Require(!enterpriseClosed && ReferenceEquals(enterpriseProof, proof) &&
             proof.Matches(expected) && enterpriseCleanup is { IsCompletedSuccessfully: true } &&
-            enterpriseCleanup.Result == new LocalProducerCleanup("complete", 0, 0));
+            enterpriseCleanup.Result == new LocalProducerCleanup("complete", OutstandingKnown: 0, Uncertain: 0));
         return new(proof.Expectation);
     }
 
@@ -174,7 +217,7 @@ internal sealed partial class LocalNativeProof
         LocalNativeBinding archives, LocalNativeReport report)
     {
         NativeWorkflow.Require(!enterpriseClosed && enterpriseSelection == selected &&
-            LocalProfileConformance.SameBinding(binding, archives) &&
+            LocalProfileConformance.SameBinding(left: binding, right: archives) &&
             EnterpriseProof.Expectation.Binding.EvidenceSha256 == EnterpriseHardeningNativeProof.ReportHash(report));
         sandbox.RequireNativeInspection();
     }
@@ -187,15 +230,22 @@ internal static partial class LocalProfileConformance
     {
         NativeWorkflow.Require(Path.IsPathFullyQualified(cohort) && OperatingSystem.IsLinux() &&
             RuntimeInformation.ProcessArchitecture == Architecture.X64);
-        VerificationCohortRecord verified = VerificationCohort.Check(root, cohort);
+        VerificationCohortRecord verified = VerificationCohort.Check(source: root, directory: cohort);
         NativeWorkflow.Require(verified.Sdk == observedSdk &&
-            SameBinding(archives, Freeze(root, Path.Combine(cohort, "local"), Path.Combine(cohort, "qualification"))));
+            SameBinding(left: archives, right: Freeze(root, originals: Path.Combine(cohort, "local"), recordDirectory: Path.Combine(cohort, "qualification"))));
         string directory = Path.Combine(root, "docs/internal/compatibility");
         _ = EnterpriseHardeningProfile.ReadDeclaration(directory);
-        return new(EnterpriseHardeningProfile.Name, "S24",
-            Manifest.Hash(Manifest.ReadFile(directory, "enterprise-hardening-profile.json", EnterpriseHardeningProfile.MaximumBytes)),
-            verified.SourceCommit, Manifest.Hash(Manifest.ReadFile(cohort, VerificationCohort.RecordFile, 4 * 1024 * 1024)),
-            observedSdk, Environment.Version.ToString(), RuntimeInformation.RuntimeIdentifier);
+        return new()
+        {
+            Profile = EnterpriseHardeningProfile.Name,
+            Scenario = "S24",
+            ProfileSha256 = Manifest.Hash(Manifest.ReadFile(directory, name: "enterprise-hardening-profile.json", EnterpriseHardeningProfile.MaximumBytes)),
+            SourceRevision = verified.SourceCommit,
+            CohortSha256 = Manifest.Hash(Manifest.ReadFile(directory: cohort, name: VerificationCohort.RecordFile, 4 * 1024 * 1024)),
+            Sdk = observedSdk,
+            Runtime = Environment.Version.ToString(),
+            Platform = RuntimeInformation.RuntimeIdentifier
+        };
     }
 
     // Installed-process provenance cannot substitute for provider authority.

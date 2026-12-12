@@ -42,7 +42,7 @@ public sealed class AzurePrivateEndpointNativeSdkTests
                 }
             })
         };
-        data.Tags.Add("fixture-owner", "controlled-owner");
+        data.Tags.Add(key: "fixture-owner", value: "controlled-owner");
         var task = f.Client.GetGenericResources().CreateOrUpdateAsync(WaitUntil.Started, new(Endpoint), data);
         var operation = await task;
         await Assert.That(task.IsCompletedSuccessfully).IsTrue();
@@ -149,8 +149,8 @@ public sealed class AzurePrivateEndpointNativeSdkTests
                 {
                     Content = new StringContent(body, Encoding.UTF8, "application/json")
                 };
-                if (initial && asynchronous) response.Headers.Add("Azure-AsyncOperation", Origin + Poll + "?api-version=" + Revision);
-                response.Headers.Add("x-ms-request-id", "controlled-endpoint-native");
+                if (initial && asynchronous) response.Headers.Add(name: "Azure-AsyncOperation", value: Origin + Poll + "?api-version=" + Revision);
+                response.Headers.Add(name: "x-ms-request-id", value: "controlled-endpoint-native");
                 if (AfterReply is not null) await AfterReply(response);
                 return response;
             }));

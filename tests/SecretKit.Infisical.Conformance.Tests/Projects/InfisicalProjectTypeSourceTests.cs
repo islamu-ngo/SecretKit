@@ -14,7 +14,7 @@ public sealed class InfisicalProjectTypeSourceTests
     {
         await using var provider = new InfisicalProjectTypeFixture(fault);
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
-        var root = InfisicalProjectTypeCalibrationTests.Root(env, "type.Kms", "selected-contract");
+        var root = InfisicalProjectTypeCalibrationTests.Root(env, variant: "type.Kms", boundary: "selected-contract");
         ProjectTypeTrial? retained = null;
         bool rejected = false;
         using var capability = SecretMaterial.FromText("private-project-type-capability");
@@ -39,7 +39,7 @@ public sealed class InfisicalProjectTypeSourceTests
     {
         await using var provider = new InfisicalProjectTypeFixture();
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
-        var root = InfisicalProjectTypeCalibrationTests.Root(env, "type.Pam", "selected-contract");
+        var root = InfisicalProjectTypeCalibrationTests.Root(env, variant: "type.Pam", boundary: "selected-contract");
         ProjectTypeTrial? retained = null;
         using var capability = SecretMaterial.FromText("private-project-type-capability");
         provider.Source.PauseIssuer = true;
@@ -71,7 +71,7 @@ public sealed class InfisicalProjectTypeSourceTests
     {
         await using var provider = new InfisicalProjectTypeFixture();
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
-        var root = InfisicalProjectTypeCalibrationTests.Root(env, "type.AgentVault", "selected-contract");
+        var root = InfisicalProjectTypeCalibrationTests.Root(env, variant: "type.AgentVault", boundary: "selected-contract");
         using var capability = SecretMaterial.FromText("private-project-type-capability");
         await provider.Source.ReserveAsync(root, capability, CancellationToken.None);
         await provider.Source.OpenAsync(root, CancellationToken.None);
@@ -89,7 +89,7 @@ public sealed class InfisicalProjectTypeSourceTests
     {
         await using var provider = new InfisicalProjectTypeFixture();
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
-        var owner = InfisicalProjectTypeCalibrationTests.Root(env, "type.Kms", "selected-contract");
+        var owner = InfisicalProjectTypeCalibrationTests.Root(env, variant: "type.Kms", boundary: "selected-contract");
         using var capability = SecretMaterial.FromText("private-project-type-capability");
         await provider.Source.ReserveAsync(owner, capability, CancellationToken.None);
         var issued = await provider.Source.OpenAsync(owner, CancellationToken.None);
@@ -110,7 +110,7 @@ public sealed class InfisicalProjectTypeSourceTests
     {
         await using var provider = new InfisicalProjectTypeFixture();
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
-        var owner = InfisicalProjectTypeCalibrationTests.Root(env, "type.Kms", "selected-contract");
+        var owner = InfisicalProjectTypeCalibrationTests.Root(env, variant: "type.Kms", boundary: "selected-contract");
         using var capability = SecretMaterial.FromText("private-project-type-capability");
         await provider.Source.ReserveAsync(owner, capability, CancellationToken.None);
         await provider.Source.OpenAsync(owner, CancellationToken.None);
@@ -137,11 +137,11 @@ public sealed class InfisicalProjectTypeSourceTests
     {
         await using var provider = new InfisicalProjectTypeFixture();
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
-        await InfisicalProjectTypeCalibrationTests.DirectAsync(provider, env, "type.Kms", "selected-contract");
+        await InfisicalProjectTypeCalibrationTests.DirectAsync(provider, env, variant: "type.Kms", boundary: "selected-contract");
         using var transport = new ManagementTransport(env.Origin, new() { AllowLoopbackDevelopmentHttp = true });
         var client = new ManagementClient(transport);
         var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Administrative, InfisicalProjectTypeFixture.Org);
-        using var request = ProjectOperations.ListProjects(InfisicalProjectTypeFixture.Org, ProjectType.Kms, false);
+        using var request = ProjectOperations.ListProjects(InfisicalProjectTypeFixture.Org, ProjectType.Kms, includeRoles: false);
         var late = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target));
         await Assert.That(late.IsSuccess).IsFalse();
         await Assert.That(provider.LateRejections.Count).IsEqualTo(1);
@@ -159,12 +159,12 @@ public sealed class InfisicalProjectTypeSourceTests
     {
         await using var provider = new InfisicalProjectTypeFixture();
         using var env = provider.Environment(InfisicalProjectTypeCalibrationTests.Families());
-        var root = InfisicalProjectTypeCalibrationTests.Root(env, "type.Kms", "selected-contract");
+        var root = InfisicalProjectTypeCalibrationTests.Root(env, variant: "type.Kms", boundary: "selected-contract");
         root = fault switch
         {
             "source" => root with { Source = ProjectTypeSourceKind.NativeProvider },
             "roles" => root with { Authorities = root.Authorities with { Denied = root.Authorities.Observer } },
-            "query" => root with { Query = new(null, null) },
+            "query" => root with { Query = new(Type: null, IncludeRoles: null) },
             _ => root with { Case = "lost-response-no-replay" }
         };
         using var capability = SecretMaterial.FromText("private-project-type-capability");

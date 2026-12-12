@@ -10,7 +10,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Test]
     public async Task StatusCanceledPurgeIndependentCannotBorrowSelectedResourceAuthority()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", boundary: "selected-contract");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Canceled", boundary: "selected-contract");
         var binding = ConfigureCanceledPurgeResource(f, "SelectedDeletedPresent");
         var window = f.Collector.ArmStatusCanceledPurge(binding, CanceledPurgeResourceBaseline(),
             R.StatusCanceledPurgeReadPhase.SelectedDeletedPresent);
@@ -28,7 +28,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("cancellation-boundary")]
     public async Task StatusCanceledPurgeIndependentCannotBorrowActualFailedResourceAuthority(string boundary)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Failed", boundary: boundary);
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Failed", boundary);
         var binding = ConfigureFailedPurgeResource(f, "SelectedDeletedPresent");
         var baseline = FailedPurgeResourceBaseline();
         var window = boundary switch
@@ -69,7 +69,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("FinalDeletedAbsent")]
     public async Task StatusCanceledPurgeIndependentResourceProofRequiresExactPhaseAndActualNativeTask(string phaseName)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", boundary: "independent-effect");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Canceled", boundary: "independent-effect");
         var phase = Enum.Parse<R.StatusCanceledPurgeIndependentReadPhase>(phaseName);
         var binding = ConfigureCanceledPurgeIndependentResource(f, phaseName);
         var window = f.Collector.ArmStatusCanceledPurgeIndependent(binding, CanceledPurgeIndependentResourceBaseline(), phase);
@@ -97,7 +97,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("FinalDeletedAbsent", "DeletedVaultNotFound")]
     public async Task StatusCanceledPurgeIndependentResourceAbsenceRequiresStrictNativeResourceNotFound(string phaseName, string code)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", boundary: "independent-effect");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Canceled", boundary: "independent-effect");
         var phase = Enum.Parse<R.StatusCanceledPurgeIndependentReadPhase>(phaseName);
         var binding = ConfigureCanceledPurgeIndependentResource(f, phaseName);
         f.Body = code.Length == 0 || code.StartsWith('{') ? code : new JsonObject
@@ -118,7 +118,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Arguments("deletionDate")]
     public async Task StatusCanceledPurgeIndependentDeletedReadRequiresCompleteOwnedNativeMetadata(string field)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", boundary: "independent-effect");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Canceled", boundary: "independent-effect");
         var binding = ConfigureCanceledPurgeIndependentResource(f, "SelectedDeletedPresent");
         var body = JsonNode.Parse(f.Body)!;
         if (field == "id") body["id"] = f.Path + "-foreign";
@@ -133,14 +133,14 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     }
 
     private static VaultAdministrationEffects.Configuration CanceledPurgeIndependentResourceBaseline() =>
-        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, true, false, 7, true, []);
+        new("eastus", Guid.Parse(Tenant), VaultSku.Standard, Rbac: true, PurgeProtection: false, 7, PublicNetworkAccess: true, []);
 
     private static ManagementOperationNativeCapture.Binding ConfigureCanceledPurgeIndependentResource(Fixture f, string phase)
     {
         string name = "skv" + f.Binding.Selector.Nonce.ToString("N")[..21];
         var vault = new VaultScope(new(new(Guid.Parse(Subscription)), "resource-group"), name);
         ManagementScope scope = phase.Contains("Active", StringComparison.Ordinal)
-            ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, "eastus", name);
+            ? vault : new DeletedVaultScope(vault.ResourceGroup.Subscription, location: "eastus", vaultName: name);
         var binding = f.Binding with { Resource = scope };
         f.Path = scope is VaultScope ? vault.ExportResourceId() :
             "/subscriptions/" + Subscription + "/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/" + name;
@@ -164,7 +164,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     [Test]
     public async Task StatusCanceledPurgeIndependentResourceRequiresExplicitRegistrationNotGenericRead()
     {
-        using var f = new Fixture("PurgeDeletedVault", "status.Canceled", boundary: "independent-effect");
+        using var f = new Fixture(operation: "PurgeDeletedVault", variant: "status.Canceled", boundary: "independent-effect");
         var binding = ConfigureCanceledPurgeIndependentResource(f, "SelectedDeletedPresent");
         await Assert.That(() => f.Collector.Arm(binding)).Throws<ArgumentException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);

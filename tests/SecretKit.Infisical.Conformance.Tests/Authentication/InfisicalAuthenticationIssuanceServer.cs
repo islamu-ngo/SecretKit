@@ -68,12 +68,36 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
     internal string SelectedIdentity { get { lock (state) return selectedIdentity; } }
     internal Action? Issued { get; set; }
     internal ConcurrentQueue<(string Request, string Credential, string Key, bool Allowed)> Reads { get; } = [];
-    internal sealed record ServerSnapshot(bool Exists, bool Applied, bool Apply, bool HoldResponse, bool HoldHeaders,
-        int MaximumTtl, bool Revoked, int Logins, string RequestId, string Method, string SelectedIdentity);
+    internal sealed record ServerSnapshot
+    {
+        public required bool Exists { get; init; }
+        public required bool Applied { get; init; }
+        public required bool Apply { get; init; }
+        public required bool HoldResponse { get; init; }
+        public required bool HoldHeaders { get; init; }
+        public required int MaximumTtl { get; init; }
+        public required bool Revoked { get; init; }
+        public required int Logins { get; init; }
+        public required string RequestId { get; init; }
+        public required string Method { get; init; }
+        public required string SelectedIdentity { get; init; }
+    }
     internal ServerSnapshot Snapshot()
     {
-        lock (state) return new(exists, applied, apply, holdResponse, holdHeaders,
-            maximumTtl, revoked, logins, requestId, method, selectedIdentity);
+        lock (state) return new()
+        {
+            Exists = exists,
+            Applied = applied,
+            Apply = apply,
+            HoldResponse = holdResponse,
+            HoldHeaders = holdHeaders,
+            MaximumTtl = maximumTtl,
+            Revoked = revoked,
+            Logins = logins,
+            RequestId = requestId,
+            Method = method,
+            SelectedIdentity = selectedIdentity
+        };
     }
     internal void RecordLateLogin()
     {
@@ -89,16 +113,16 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
         listener.Start();
         ControlOrigin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         Origin = ControlOrigin;
-        accepting = AcceptAsync(listener, false);
+        accepting = AcceptAsync(listener, tls: false);
         if (tls)
         {
-            serverCertificate = Certificate("localhost", true);
-            allowedCertificate = Certificate("allowed", false);
-            deniedCertificate = Certificate("denied", false);
+            serverCertificate = Certificate("localhost", server: true);
+            allowedCertificate = Certificate("allowed", server: false);
+            deniedCertificate = Certificate("denied", server: false);
             tlsListener = new(IPAddress.Loopback, 0);
             tlsListener.Start();
             Origin = new($"https://127.0.0.1:{((IPEndPoint)tlsListener.LocalEndpoint).Port}/");
-            acceptingTls = AcceptAsync(tlsListener, true);
+            acceptingTls = AcceptAsync(tlsListener, tls: true);
         }
     }
 
@@ -106,21 +130,21 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256);
-        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: false, hasPathLengthConstraint: false, 0, critical: true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-            [new(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2")], true));
+            [new(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2")], critical: true));
         if (server)
         {
             var names = new SubjectAlternativeNameBuilder(); names.AddIpAddress(IPAddress.Loopback);
             request.CertificateExtensions.Add(names.Build());
         }
-        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        return request.CreateSelfSigned(notBefore: DateTimeOffset.UtcNow.AddDays(-1), notAfter: DateTimeOffset.UtcNow.AddDays(1));
     }
     internal ProofCertificatePacket Packet(bool denied)
     {
         byte[] bytes = (denied ? deniedCertificate! : allowedCertificate!).Export(X509ContentType.Pkcs12, "owned-fixture");
-        try { return new(Convert.ToBase64String(bytes), "owned-fixture"); }
+        try { return new(Pkcs12Base64: Convert.ToBase64String(bytes), Password: "owned-fixture"); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     internal void TrustServer(SocketsHttpHandler handler) =>
@@ -145,7 +169,7 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
             bool login = false;
             try
             {
-                using var encrypted = tls ? new SslStream(socket.GetStream(), false, (_, certificate, _, _) =>
+                using var encrypted = tls ? new SslStream(socket.GetStream(), leaveInnerStreamOpen: false, (_, certificate, _, _) =>
                     certificate is not null && (certificate.GetCertHashString(HashAlgorithmName.SHA256) == AllowedCertificateHash ||
                         certificate.GetCertHashString(HashAlgorithmName.SHA256) == DeniedCertificateHash)) : null;
                 if (encrypted is not null)
@@ -162,10 +186,10 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
                 {
                     if (await stream.ReadAsync(one, shutdown.Token) == 0) return;
                     header[count++] = one[0];
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
+                    if (count >= 4 && header.AsSpan(start: count - 4, length: 4).SequenceEqual("\r\n\r\n"u8)) break;
                 }
                 if (count == header.Length) throw new InvalidOperationException("fixture-header-budget");
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
+                string[] lines = Encoding.ASCII.GetString(header, index: 0, count).Split("\r\n");
                 string[] first = lines[0].Split(' ');
                 string authorization = lines.FirstOrDefault(l => l.StartsWith("Authorization:",
                     StringComparison.OrdinalIgnoreCase))?.Split(' ').Last() ?? "";
@@ -188,7 +212,7 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
                     TransportArrived.TrySetResult();
                     if (BlockIngress) await release.Task.WaitAsync(shutdown.Token);
                 }
-                var response = Handle(first[0], path, authorization, json.RootElement,
+                var response = Handle(verb: first[0], path, credential: authorization, json.RootElement,
                     encrypted?.RemoteCertificate?.GetCertHashString(HashAlgorithmName.SHA256));
                 payload = JsonSerializer.SerializeToUtf8Bytes(response.Body);
                 if (login && HoldHeaders)

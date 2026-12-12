@@ -21,7 +21,7 @@ public sealed class InfisicalGatewayPermissionCalibrationTests
     public async Task ConfiguredGenericCalibrationRetainsFactoryLabel(string operation, string boundary, int action)
     {
         await Assert.That(InfisicalGovernanceFamilies.Bindings[InfisicalGatewayPermissionGateTests.Execute].Variants.Contains("factory." + operation)).IsTrue();
-        await Calibrate(operation, GatewayPermissionContract.Variant((GatewayPermissionAction)action), boundary, true);
+        await Calibrate(operation, variant: GatewayPermissionContract.Variant((GatewayPermissionAction)action), boundary, retain: true);
     }
     private static async Task Calibrate(string operation, string variant, string boundary, bool retain)
     {
@@ -42,10 +42,10 @@ public sealed class InfisicalGatewayPermissionCalibrationTests
             foreach (var state in opened.Storage.Payload.Content.Inventory) expected.Add(state.Row, state);
             await Witness(false);
             Check(await source.StepAsync(root, GatewayPermissionStep.Arm, null, deadline.Token), GatewayPermissionStep.Arm);
-            var change = new OrganizationRoleChange(plan.Slug, plan.Slug, permissions: [new(OrganizationRoleSubject.Gateway,
+            var change = new OrganizationRoleChange(name: plan.Slug, plan.Slug, permissions: [new(OrganizationRoleSubject.Gateway,
                 action == GatewayPermissionAction.Create ? OrganizationRoleAction.CreateGateways : OrganizationRoleAction.EditGateways)]);
             var original = await Original(create ? RoleChangeOperations.CreateOrganizationRole(root.Organization, change) :
-                RoleChangeOperations.UpdateOrganizationRole(root.Organization, issued.Id(plan.PolicyKey), change));
+                RoleChangeOperations.UpdateOrganizationRole(organizationId: root.Organization, roleId: issued.Id(plan.PolicyKey), change));
             var settled = await source.StepAsync(root, GatewayPermissionStep.Settle, null, deadline.Token); Check(settled, GatewayPermissionStep.Settle);
             await Assert.That(settled.Ingress.Payload.Content.Length).IsEqualTo(boundary == "cancellation-boundary" ? 0 : 1);
             await Assert.That(settled.Policy.Payload.Content.Commits.Length).IsEqualTo(applied ? 1 : 0);
@@ -59,8 +59,8 @@ public sealed class InfisicalGatewayPermissionCalibrationTests
                 await Assert.That(policy.Actions.SequenceEqual([GatewayPermissionContract.Wire(action)])).IsTrue();
                 await Assert.That(policy.Names.Length).IsEqualTo(0); await Assert.That(policy.Role).IsEqualTo(plan.Slug);
                 await Assert.That(policy.Resource).IsEqualTo(issued.Id(plan.PolicyKey)); await Assert.That(policy.Organization).IsEqualTo(root.Organization);
-                if (create) _ = await Original(OrganizationMembershipOperations.UpdateOrganizationMembership(root.Organization,
-                    issued.Id(plan.ActorMembership(0)), role: plan.Slug), true);
+                if (create) _ = await Original(OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: root.Organization,
+                    membershipId: issued.Id(plan.ActorMembership(0)), role: plan.Slug), setup: true);
             }
             var evidence = original.Native.Evidence;
             await Assert.That(evidence).IsEqualTo(boundary switch
@@ -94,7 +94,7 @@ public sealed class InfisicalGatewayPermissionCalibrationTests
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 using var loss = !setup && boundary == "lost-response-no-replay" ? new ProjectResponseBoundary(env.Origin, cancellation) : null;
                 using var scope = loss?.Enter(); Task? signal = barrier?.Entered;
-                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(identity), root.Organization, request.Target.ProjectId);
+                var authority = new ManagementAuthority(client.Authority, barrier ?? env.Tokens(identity), organizationId: root.Organization, request.Target.ProjectId);
                 var execution = client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, cancellation.Token).AsTask();
                 SecretOutcome<T>? result = null; bool cancelled = false;
                 try
@@ -126,9 +126,9 @@ public sealed class InfisicalGatewayPermissionCalibrationTests
                 using var tokens = actor.Owned ? new MemberPermissionTokens(actor.Credential) : new MemberPermissionTokens(env.Tokens(NativeIdentityRole.Runtime));
                 int version = row.Action == GatewayPermissionAction.Edit ? 2 : 1;
                 string accounts = version == 1 ? "111111111111" : "222222222222";
-                using var auth = GatewayAuthenticationInput.Aws(accounts, "arn:aws:iam::" + accounts + ":role/closed-witness-v" + version);
+                using var auth = GatewayAuthenticationInput.Aws(allowedAccountIds: accounts, allowedPrincipalArns: "arn:aws:iam::" + accounts + ":role/closed-witness-v" + version);
                 using var request = version == 1 ? GatewayAdministrationOperations.Create(organization, new(row.Name, auth)) :
-                    GatewayAdministrationOperations.Update(organization, target, new(row.Name + "-edited", auth));
+                    GatewayAdministrationOperations.Update(organizationId: organization, gatewayId: target, new(row.Name + "-edited", auth));
                 submitted.Add(row.Key, request.Target.SecondaryId!);
                 var client = env.CreateManagementClient(); var receipt = client.CreateReceipt(request);
                 var authority = new ManagementAuthority(client.Authority, tokens, organization);
@@ -150,7 +150,7 @@ public sealed class InfisicalGatewayPermissionCalibrationTests
                 await Assert.That(decision.Actor).IsEqualTo(actor.Principal); await Assert.That(decision.Kind).IsEqualTo(actor.Kind);
                 await Assert.That(decision.CredentialId).IsEqualTo(actor.CredentialId); await Assert.That(decision.CredentialHash).IsEqualTo(actor.CredentialHash);
                 await Assert.That(decision.Organization).IsEqualTo(issued.Id(row.Organization)); await Assert.That(decision.Target).IsEqualTo(issued.Id(row.Target));
-                await Assert.That(packet.Issuer.Payload.Content.Credentials.Contains(new(actor.CredentialId, actor.Principal, actor.Kind, actor.Organization, actor.CredentialHash, actor.Owned))).IsTrue();
+                await Assert.That(packet.Issuer.Payload.Content.Credentials.Contains(new(Id: actor.CredentialId, actor.Principal, actor.Kind, actor.Organization, Hash: actor.CredentialHash, actor.Owned))).IsTrue();
                 var before = expected.GetValueOrDefault(row.Key); var transition = packet.Storage.Payload.Content.Changes.Single(c => c.Request == decision.Request);
                 await Assert.That(transition.Before).IsEqualTo(before);
                 if (returned.TryGetValue(row.Key, out var value))
@@ -179,7 +179,7 @@ public sealed class InfisicalGatewayPermissionCalibrationTests
             // Complete inventory is independently signed. Get only calibrates each fresh projection.
             foreach (var state in expected.Values)
             {
-                var client = env.CreateManagementClient(); using var get = GatewayAdministrationOperations.Get(state.Organization, state.Target);
+                var client = env.CreateManagementClient(); using var get = GatewayAdministrationOperations.Get(organizationId: state.Organization, gatewayId: state.Target);
                 var authority = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), state.Organization);
                 var read = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
                 await Assert.That(read.IsSuccess).IsTrue(); await Assert.That(read.Value.Id).IsEqualTo(state.Target);

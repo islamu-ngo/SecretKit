@@ -16,7 +16,7 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
 {
     internal const string Project = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     internal const string Rotation = "cccccccc-cccc-cccc-cccc-cccccccccccc";
-    internal static readonly DateTimeOffset Clock = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    internal static readonly DateTimeOffset Clock = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     internal static readonly JsonSerializerOptions Json = new(InfisicalLifecycleFamilies.Options)
     { IgnoreReadOnlyProperties = false };
     private readonly object gate = new();
@@ -172,15 +172,15 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
         accept = AcceptAsync();
     }
 
-    internal RotationMutationInput Input(bool selectedEnabled = true) => new(new("controlled-mutation",
-        "rotation-mutation-source", "mutation-clock-epoch", RotationMaterialSource.ControlledFixture, Project,
-        "testing", "/owned-mutation", Rotation, Profile, Kind, initialGeneration, Fields(7), "private-mutation-setup",
-        ["read"], ["write"], 128, 15), selectedEnabled, 16);
+    internal RotationMutationInput Input(bool selectedEnabled = true) => new(new(DeploymentId: "controlled-mutation",
+        SourceIdentity: "rotation-mutation-source", ClockEpoch: "mutation-clock-epoch", RotationMaterialSource.ControlledFixture, ProjectId: Project,
+        Environment: "testing", Folder: "/owned-mutation", RotationId: Rotation, Profile, Kind, initialGeneration, Fields(7), "private-mutation-setup",
+        AllowedActions: ["read"], DeniedActions: ["write"], MaximumItems: 128, TimeoutSeconds: 15), selectedEnabled, 16);
 
     internal RotationMaterialFieldInput[] Fields(long selectedGeneration) =>
-        NativeFields.Select((field, index) => new RotationMaterialFieldInput(field, "mutation-" + field,
-            (selectedGeneration * 10 + index).ToString(System.Globalization.CultureInfo.InvariantCulture),
-            Value(field, selectedGeneration))).ToArray();
+        NativeFields.Select((field, index) => new RotationMaterialFieldInput(field, Destination: "mutation-" + field,
+            Version: (selectedGeneration * 10 + index).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Value: Value(field, selectedGeneration))).ToArray();
 
     private string Value(string field, long g)
     {
@@ -387,8 +387,8 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
     {
         lock (gate) return new("selected-backend-resource", material.Keys.Order().Select(g =>
             new RotationMutationGeneration(Label(g), backend[g].Identity, backend[g].Resource, backend[g].Accepted,
-                ownedIdentities.Contains(backend[g].Identity), ownedResources.Contains(backend[g].Resource))).ToArray(),
-            ownedIdentities.Order(StringComparer.Ordinal).ToArray(), ownedResources.Order(StringComparer.Ordinal).ToArray(), retirements.ToArray());
+                IdentityOwned: ownedIdentities.Contains(backend[g].Identity), ResourceOwned: ownedResources.Contains(backend[g].Resource))).ToArray(),
+            OwnedIdentities: ownedIdentities.Order(StringComparer.Ordinal).ToArray(), OwnedResources: ownedResources.Order(StringComparer.Ordinal).ToArray(), retirements.ToArray());
     }
 
     private (RotationMutationStamp Stamp, string CensusHash)? grant;
@@ -414,12 +414,12 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
     private RotationMutationRecovery Census(RotationMutationStamp stamp, int registrations)
     {
         var owned = Ownership();
-        return new(stamp, OriginalTerminal, ExcludesLateWork, Mode != "incomplete-inventory" && IdentityInventoryQualified,
-            borrowed, setup, owned.SetupResource, registrations, Mode == "pending-delivery" ? 1 : pending.Count,
-            Mode == "pending-work" ? 1 : 0, RequestJournal.Select(r => r.Attempt).ToArray(),
-            RequestJournal.Any(r => r.Denied), RequestJournal.Count <= 1 && Mode != "replay",
+        return new(stamp, OriginalTerminal, ExcludesLateWork, CompleteInventory: Mode != "incomplete-inventory" && IdentityInventoryQualified,
+            BorrowedPreserved: borrowed, OwnedSetup: setup, owned.SetupResource, registrations, PendingDeliveries: Mode == "pending-delivery" ? 1 : pending.Count,
+            PendingWork: Mode == "pending-work" ? 1 : 0, RequestJournal.Select(r => r.Attempt).ToArray(),
+            Rejected: RequestJournal.Any(r => r.Denied), NoReplay: RequestJournal.Count <= 1 && Mode != "replay",
             commits, BackendJournal.Where(r => !r.Queued).Select(r => r.Attempt).ToArray(),
-            QueuedDeliveries, Label(OpportunityBaseline), SchedulerJournal.Count == 1, Enabled, Label(Generation),
+            QueuedDeliveries, Label(OpportunityBaseline), Opportunity: SchedulerJournal.Count == 1, Enabled, Label(Generation),
             owned.Generations, mapped.Select(pair =>
             {
                 var field = material[generation].Fields.Single(f => f.Destination == pair.Key);
@@ -456,16 +456,16 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
                 CleanupAuthenticationJournal.Add((set.Generation, backend.Values.Any(b => b.Accepted &&
                     ownedIdentities.Contains(b.Identity) && ownedResources.Contains(b.Resource) &&
                     set.Values.All(v => b.Values.TryGetValue(v.Key, out var supplied) &&
-                        Same(supplied, v.Value)))));
+                        Same(left: supplied, right: v.Value)))));
             bool retired = CleanupAuthenticationJournal.All(p => !p.Accepted) &&
                 OwnerAuthenticate("private-mutation-setup") && !OwnerAuthenticate("wrong-private-mutation-setup") &&
                 OwnerAuthenticate("private-mutation-setup");
             foreach (var set in material.Values) set.Dispose();
             material.Clear();
-            return new(originalRoot, OriginalTerminal, ExcludesLateWork, Mode != "incomplete-inventory",
-                retired, ownedIdentities.Count == 0, ownedResources.Count == 0, !setup,
-                mapped.Count == 0, borrowed, PrivateDestroyed, 0,
-                Mode == "pending-delivery" ? 1 : pending.Count, Mode == "pending-work" ? 1 : 0);
+            return new(originalRoot, OriginalTerminal, ExcludesLateWork, CompleteInventory: Mode != "incomplete-inventory",
+                CapturedSetsRetired: retired, OwnedIdentitiesAbsent: ownedIdentities.Count == 0, OwnedResourcesAbsent: ownedResources.Count == 0, NativeSetupAbsent: !setup,
+                MappedSecretsAbsent: mapped.Count == 0, BorrowedPreserved: borrowed, PrivateDestroyed, Registrations: 0,
+                PendingDeliveries: Mode == "pending-delivery" ? 1 : pending.Count, PendingWork: Mode == "pending-work" ? 1 : 0);
         }
     }
 
@@ -513,14 +513,14 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
                     {
                         if (fixture.Mode == "deferred-original")
                         {
-                            fixture.pending.Add("original-delivery", fixture.root.AttemptId);
+                            fixture.pending.Add(key: "original-delivery", value: fixture.root.AttemptId);
                             fixture.original = DeliverOriginal(fixture);
                         }
                         else fixture.Change(fixture.root.AttemptId);
                         if (fixture.Mode == "replay") fixture.Change(fixture.root.AttemptId);
                         if (fixture.Mode == "late-work")
                         {
-                            fixture.pending.Add("late-delivery", fixture.root.AttemptId);
+                            fixture.pending.Add(key: "late-delivery", value: fixture.root.AttemptId);
                             fixture.late = DeliverLate(fixture);
                         }
                     }
@@ -533,7 +533,7 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
             var projection = InfisicalRotationResponseProjection.CreateControlled(
                 (Rotation, Project, "testing", "/owned-mutation"), "controlled-mutation-rotation",
                 (fixture.Profile, wire), Clock,
-                fixture.NativeFields.ToDictionary(field => field, field => "mutation-" + field),
+                fixture.NativeFields.ToDictionary(keySelector: field => field, elementSelector: field => "mutation-" + field),
                 manual ? fixture.enabled : selected);
             return new(HttpStatusCode.OK)
             { Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { secretRotation = projection })) };

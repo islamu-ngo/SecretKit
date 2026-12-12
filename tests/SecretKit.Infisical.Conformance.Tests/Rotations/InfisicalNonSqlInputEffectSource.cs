@@ -11,13 +11,15 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // Private profiles are expectations only: committed state and original validation come from the wire.
 internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffectFixture fixture) : HttpMessageHandler
 {
-    private sealed record RecoveryGrant(
-        NonSqlInputRootAttempt Attempt,
-        string RecoveryId,
-        string RegistrationId,
-        long Sequence,
-        DateTimeOffset ObservedAt,
-        string CensusHash);
+    private sealed record RecoveryGrant
+    {
+        public required NonSqlInputRootAttempt Attempt { get; init; }
+        public required string RecoveryId { get; init; }
+        public required string RegistrationId { get; init; }
+        public required long Sequence { get; init; }
+        public required DateTimeOffset ObservedAt { get; init; }
+        public required string CensusHash { get; init; }
+    }
 
     private sealed class MutationWindow(NonSqlInputArm arm)
     {
@@ -70,7 +72,7 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
     internal void RecordBorrowedDamage() => fixture.MarkBorrowedDamaged();
 
     internal InfisicalNonSqlInputObserver CreateObserver() => new(
-        new(new(new("https://controlled.invalid/private/"), "controlled-source-token", "nonsql-source", 30),
+        new(new(new("https://controlled.invalid/private/"), Token: "controlled-source-token", Identity: "nonsql-source", 30),
             this, length => { byte[] bytes = new byte[length]; Buffers.Add(bytes); return bytes; }),
         "nonsql-source", NonSqlInputSource.ControlledFixture);
 
@@ -138,9 +140,9 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         bool absent = !registered && fixture.DefinitionCount == 0;
         registered = true;
         long sequence = fixture.Tick();
-        binding = new(root, Guid.NewGuid().ToString(), "nonsql-source",
-            "provider-application-clock", "controlled-epoch", fixture.Now, sequence, registered, absent,
-            !JsonNode.DeepEquals(baseline, selected), true, true, true, true);
+        binding = new(root, RegistrationId: Guid.NewGuid().ToString(), SourceIdentity: "nonsql-source",
+            ClockAuthority: "provider-application-clock", ClockEpoch: "controlled-epoch", fixture.Now, sequence, OwnedRootCreated: registered, RootInitiallyAbsent: absent,
+            DistinctContrasts: !JsonNode.DeepEquals(node1: baseline, node2: selected), IndependentStorageQualified: true, ProviderValidationCaptureQualified: true, UpstreamDispositionCaptureQualified: true, DeploymentAuthorityQualified: true);
         opens++;
         return fixture.Mode switch
         {
@@ -157,7 +159,7 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
     {
         var attempt = command["attempt"]!.Deserialize<NonSqlInputAttempt>(InfisicalNonSqlInputEffectTests.Options)!;
         long cursor = fixture.Tick();
-        pending = new(attempt, Guid.NewGuid().ToString(), cursor, fixture.Now, true);
+        pending = new(attempt, Guid.NewGuid().ToString(), cursor, fixture.Now, CaptureArmed: true);
         if (!NonSqlInputEvidenceGuard.IsRead(attempt.Operation))
             armedMutationWindows.Add(new(pending));
         return pending;
@@ -177,11 +179,11 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         long sequence = fixture.Tick();
         if (!read && armedMutationWindows.LastOrDefault(w => w.Arm.Attempt.Id == arm.Attempt.Id) is { } window)
             window.CompletedSequence = sequence;
-        fence = new(arm, receipt, Guid.NewGuid().ToString(),
-            actual.Length == 0 ? null : "native-request-" + actual[0].Sequence, sequence, fixture.Now,
-            actual.Length, commits, commits != 0 && !read, id, true, absent,
-            settled, settled,
-            actual.Length <= 1, fixture.PendingActions == 0, fixture.PendingActions);
+        fence = new(arm, receipt, EventId: Guid.NewGuid().ToString(),
+            ProviderRequestId: actual.Length == 0 ? null : "native-request-" + actual[0].Sequence, sequence, fixture.Now,
+            MatchedRequests: actual.Length, MatchedCommits: commits, commits != 0 && !read, id, IndependentStorageRead: true, DefinitionAbsent: absent,
+            OriginalAttemptSettled: settled, ExcludesLateCommit: settled,
+            NoReplay: actual.Length <= 1, UpstreamActionsTerminal: fixture.PendingActions == 0, fixture.PendingActions);
         pending = null;
         return fixture.Mode == "foreign-epoch-after-open" ?
             fence with
@@ -224,7 +226,7 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         if (fixture.Provider == InfisicalDynamicProvider.Ssh && committed is not null)
         { committed.Remove("caPrivateKey"); committed.Remove("caPublicKey"); }
         bool storage = configuration == NonSqlInputConfiguration.Absent ? saved is null :
-            committed is not null && JsonNode.DeepEquals(committed, expected);
+            committed is not null && JsonNode.DeepEquals(node1: committed, node2: expected);
         var settings = packet["options"]!.AsObject();
         bool optionsChanged = fence!.Applied && fence.Arm.Attempt.Variant != "seed" &&
             fence.Arm.Attempt.Operation is "CreateDefinitionAsync" or "UpdateDefinitionAsync";
@@ -233,8 +235,8 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
             variant == "metadata.value" ? settings["metadata"] : new JsonArray() : null;
         JsonNode? expectedUsername = optionsChanged && variant == "usernameTemplate.value" ?
             settings["usernameTemplate"] : null;
-        bool options = saved is null || JsonNode.DeepEquals(saved.Metadata, expectedMetadata) &&
-            JsonNode.DeepEquals(saved.UsernameTemplate, expectedUsername);
+        bool options = saved is null || JsonNode.DeepEquals(node1: saved.Metadata, node2: expectedMetadata) &&
+            JsonNode.DeepEquals(node1: saved.UsernameTemplate, node2: expectedUsername);
         bool validation = original is not null && original.Accepted &&
             (saved is null || saved.ValidationSequence == original.Sequence);
         bool admin = !local && original is not null && original.Principal == Principal(expected) &&
@@ -255,14 +257,14 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         observations++;
         if (fixture.Mode == "cleanup-replacement" && observations == 2 && saved is not null)
             fixture.ReplaceDefinitionForCleanup(saved);
-        return new(binding!, id, configuration, phase, Guid.NewGuid().ToString(), sequence, fixture.Now,
-            true, storage, options, root.ValidationKind,
-            local ? null : original?.Action, local ? null : original?.Principal, local ? null : original?.Target,
-            !local && admin, wrongRejected,
-            local && storage && fixture.Mode != "ignored-local", local && lineage,
-            !local && admin && transport,
-            !local && admin && original?.DeploymentIdentity == "controlled-deployment-identity",
-            validation, fixture.BorrowedRootIntact);
+        return new(binding!, id, configuration, phase, EventId: Guid.NewGuid().ToString(), sequence, fixture.Now,
+            IndependentStorageRead: true, PersistedMergeMatches: storage, OptionsMatch: options, root.ValidationKind,
+            AdministrativeAction: local ? null : original?.Action, AdministrativePrincipal: local ? null : original?.Principal, AdministrativeTarget: local ? null : original?.Target,
+            ActualAdministrativeActionCaptured: !local && admin, WrongAuthorityRejected: wrongRejected,
+            LocalTransformationMatches: local && storage && fixture.Mode != "ignored-local", LocalKeyLineageMatches: local && lineage,
+            ProviderSpecificTransportMatches: !local && admin && transport,
+            DeploymentAuthorityMatches: !local && admin && original?.DeploymentIdentity == "controlled-deployment-identity",
+            OriginalValidationMatched: validation, BorrowedStatePreserved: fixture.BorrowedRootIntact);
     }
 
     private NonSqlInputRecovery? RecoverLocked(JsonObject command, out Action? callback)
@@ -281,7 +283,15 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         DateTimeOffset observedAt = fixture.Now;
         var recovery = SnapshotLocked(attempt, recoveryId, registrationId, seq, observedAt);
         grant = recovery.Releasable
-            ? new(attempt, recoveryId, registrationId, seq, observedAt, NonSqlInputRelease.Fingerprint(recovery))
+            ? new()
+            {
+                Attempt = attempt,
+                RecoveryId = recoveryId,
+                RegistrationId = registrationId,
+                Sequence = seq,
+                ObservedAt = observedAt,
+                CensusHash = NonSqlInputRelease.Fingerprint(recovery)
+            }
             : null;
         callback = OnRecovered;
         return recovery;
@@ -313,10 +323,10 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         foreach (var validation in fixture.Validations) validation.Inputs.Clear();
         closed = true;
         releases++;
-        return new(attempt, true, !registered, fixture.BorrowedRootIntact, fixture.DefinitionCount == 0,
-            packet is null && baseline is null && selected is null, true, true,
-            fixture.ActiveResources == 0, fixture.ActiveMaterials == 0,
-            fixture.PendingActions, 0, 0);
+        return new(attempt, Closed: true, OwnedRootRemoved: !registered, BorrowedStatePreserved: fixture.BorrowedRootIntact, DefinitionsAbsent: fixture.DefinitionCount == 0,
+            PrivateProfilesDestroyed: packet is null && baseline is null && selected is null, OriginalAttemptsSettled: true, LateCreationFenced: true,
+            OwnedUpstreamResourcesAbsent: fixture.ActiveResources == 0, OwnedUpstreamMaterialDisposed: fixture.ActiveMaterials == 0,
+            PendingUpstreamActions: fixture.PendingActions, RemainingRegistrations: 0, PendingDeliveries: 0);
     }
 
     private NonSqlInputRecovery SnapshotLocked(NonSqlInputRootAttempt attempt, string recoveryId,
@@ -335,14 +345,14 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         }
         bool settled = fixture.PendingActions == 0 && MutationSettlementEstablished();
         int materials = fixture.Mode == "lost-open-incomplete-close"
-            ? Math.Max(fixture.ActiveMaterials, 1)
+            ? Math.Max(val1: fixture.ActiveMaterials, val2: 1)
             : fixture.ActiveMaterials;
         int currentRegistrations = (registered ? 1 : 0) + (pending is null ? 0 : 1);
         int pendingDeliveries = SecondaryFault == "recover-pending" || extraPendingDelivery || !settled ? 1 : 0;
-        return new(attempt, recoveryId, registrationId, seq, observedAt, registered,
-            fixture.BorrowedRootIntact, fixture.DefinitionCount, fixture.FolderCount,
-            fixture.ActiveResources, materials, fixture.PendingActions,
-            matchedRequests, matchedCommits, settled, settled, currentRegistrations, pendingDeliveries);
+        return new(attempt, recoveryId, registrationId, seq, observedAt, OwnedRootPresent: registered,
+            BorrowedStatePreserved: fixture.BorrowedRootIntact, DefinitionsCount: fixture.DefinitionCount, FoldersCount: fixture.FolderCount,
+            OwnedUpstreamResourcesCount: fixture.ActiveResources, OwnedUpstreamMaterialsCount: materials, PendingUpstreamActions: fixture.PendingActions,
+            MatchedMutationRequests: matchedRequests, MatchedMutationCommits: matchedCommits, OriginalAttemptsSettled: settled, LateCreationFenced: settled, RemainingRegistrations: currentRegistrations, pendingDeliveries);
     }
 
     private bool MutationSettlementEstablished() => fixture.Mode switch
@@ -367,8 +377,8 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
             InfisicalNonSqlInputEffectTests.Options)!.AsObject();
         var data = root.Single(pair => pair.Value is not null).Value!.DeepClone().AsObject();
         RemoveNulls(data);
-        Rename("creation", "creationStatement"); Rename("revocation", "revocationStatement");
-        Rename("renewal", "renewStatement"); Rename("masterCreation", "masterCreationStatement");
+        Rename(from: "creation", to: "creationStatement"); Rename(from: "revocation", to: "revocationStatement");
+        Rename(from: "renewal", to: "renewStatement"); Rename(from: "masterCreation", to: "masterCreationStatement");
         if (data.Remove("gateway", out var gatewayNode) && gatewayNode is JsonObject gateway)
         {
             foreach (string field in new[] { "gatewayId", "gatewayPoolId" })
@@ -398,7 +408,7 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
             foreach (var pair in optionFields) data[pair.Key] = pair.Value?.DeepClone();
         switch (provider)
         {
-            case InfisicalDynamicProvider.Snowflake: Rename("organizationId", "orgId"); break;
+            case InfisicalDynamicProvider.Snowflake: Rename(from: "organizationId", to: "orgId"); break;
             case InfisicalDynamicProvider.AwsIam:
                 string method = Text(data, "authentication");
                 data["method"] = method == "AssumeRole" ? "assume-role" : method == "Irsa" ? "irsa" : "access-key";
@@ -407,7 +417,7 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
                 break;
             case InfisicalDynamicProvider.AwsMemorydb:
                 Nest("auth", "type", "iam", "accessKeyId", "secretAccessKey"); break;
-            case InfisicalDynamicProvider.Github: Rename("applicationId", "appId"); break;
+            case InfisicalDynamicProvider.Github: Rename(from: "applicationId", to: "appId"); break;
             case InfisicalDynamicProvider.MongoDb:
                 if (data["clearPort"]?.GetValue<bool>() == true) data["port"] = null;
                 if (data["clearCa"]?.GetValue<bool>() == true) data["ca"] = null;
@@ -430,7 +440,7 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
                 data.Remove("configurePermission"); data.Remove("writePermission"); data.Remove("readPermission");
                 break;
             case InfisicalDynamicProvider.Kubernetes:
-                Rename("nameSpace", "namespace");
+                Rename(from: "nameSpace", to: "namespace");
                 data["credentialType"] = alternative is null ? "dynamic" : "static";
                 if (alternative is null) data["roleType"] = data["clusterRole"]!.GetValue<bool>() ? "cluster-role" : "role";
                 data.Remove("clusterRole");
@@ -439,11 +449,11 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
                 data["sslRejectUnauthorized"] = true;
                 break;
             case InfisicalDynamicProvider.Ldap:
-                Rename("bindDn", "binddn"); Rename("bindPassword", "bindpass");
+                Rename(from: "bindDn", to: "binddn"); Rename(from: "bindPassword", to: "bindpass");
                 data["credentialType"] = alternative is null ? "dynamic" : "static"; break;
             case InfisicalDynamicProvider.Totp:
                 data["configType"] = alternative is null ? "url" : "manual";
-                if (alternative is null) Rename("provisioningUrl", "url");
+                if (alternative is null) Rename(from: "provisioningUrl", to: "url");
                 else data["algorithm"] = Text(data, "algorithm").ToLowerInvariant();
                 break;
             case InfisicalDynamicProvider.Ssh:
@@ -459,18 +469,18 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
                     };
                 break;
             case InfisicalDynamicProvider.IbmApiConnect:
-                Rename("applicationId", "appId"); Rename("organizationId", "orgId");
-                Rename("consumerOrganizationId", "consumerOrgId"); break;
+                Rename(from: "applicationId", to: "appId"); Rename(from: "organizationId", to: "orgId");
+                Rename(from: "consumerOrganizationId", to: "consumerOrgId"); break;
             case InfisicalDynamicProvider.Oauth2:
                 Nest("clientAuth", "method", Text(data, "method") == "Basic" ? "client_secret_basic" : "client_secret_post", "clientSecret");
                 data.Remove("method"); data["grantType"] = "client-credentials";
-                Rename("extraParameters", "extraParams"); break;
+                Rename(from: "extraParameters", to: "extraParams"); break;
             case InfisicalDynamicProvider.Tailscale:
                 bool oauth = alternativeVariant?.EndsWith(".oauth", StringComparison.Ordinal) == true;
                 Nest("auth", "method", oauth ? "oauth" : "api_key", oauth ? "clientId" : "apiKey", oauth ? "clientSecret" : "");
                 data["authType"] = alternativeVariant?.Split('.')[1] ?? "auth_keys"; break;
             case InfisicalDynamicProvider.Couchbase:
-                Nest("auth", null, null, "apiKey"); Rename("organizationId", "orgId");
+                Nest("auth", null, null, "apiKey"); Rename(from: "organizationId", to: "orgId");
                 if (data.Remove("buckets", out var buckets) && buckets is JsonObject choices)
                     data["buckets"] = (choices["text"] ?? choices["buckets"])?.DeepClone();
                 break;
@@ -535,12 +545,12 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
                 var query = new Uri(Text(expected, "url")).Query[1..].Split('&').Select(x => x.Split('=', 2));
                 foreach (var pair in query)
                 {
-                    if (pair[0] == "secret") expected["secret"] = Uri.UnescapeDataString(pair[1]).Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
+                    if (pair[0] == "secret") expected["secret"] = Uri.UnescapeDataString(pair[1]).Replace(oldValue: " ", newValue: "", StringComparison.Ordinal).ToUpperInvariant();
                     if (pair[0] == "algorithm") expected["algorithm"] = pair[1].ToLowerInvariant();
                     if (pair[0] is "digits" or "period") expected[pair[0]] = int.Parse(pair[1]);
                 }
             }
-            else expected["secret"] = Text(expected, "secret").Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
+            else expected["secret"] = Text(expected, "secret").Replace(oldValue: " ", newValue: "", StringComparison.Ordinal).ToUpperInvariant();
             if (!expected.ContainsKey("algorithm")) expected["algorithm"] = "sha1";
             if (!expected.ContainsKey("digits")) expected["digits"] = 6;
             if (!expected.ContainsKey("period")) expected["period"] = 30;

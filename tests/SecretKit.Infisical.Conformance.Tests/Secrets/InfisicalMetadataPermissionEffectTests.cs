@@ -39,7 +39,7 @@ public sealed class InfisicalMetadataPermissionEffectTests
     public async Task IndependentFaultsFailTheActualMetadataFlow(string operation, string variant, string fault)
     {
         await using var fixture = new InfisicalMetadataPermissionFixture(fault);
-        var result = await RunAsync(fixture, operation, variant, "independent-effect");
+        var result = await RunAsync(fixture, operation, variant, boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(fixture.Opens).IsEqualTo(1);
         await Assert.That(fixture.Closes).IsEqualTo(1);
@@ -72,7 +72,7 @@ public sealed class InfisicalMetadataPermissionEffectTests
         await using var fixture = new InfisicalMetadataPermissionFixture(fault);
         using var env = fixture.Environment();
         var c = NativeCases().First(c => c.Operation.EndsWith("UpdateProjectRole", StringComparison.Ordinal));
-        var root = fixture.Root(c.Operation, c.Variant, "lost-response-no-replay");
+        var root = fixture.Root(c.Operation, c.Variant, boundary: "lost-response-no-replay");
         MetadataPermissionTrial? retained = null;
         using var capability = SecretKit.Core.SecretMaterial.FromText("metadata-capability");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -80,7 +80,7 @@ public sealed class InfisicalMetadataPermissionEffectTests
         {
             var trial = await MetadataPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability,
                 t => retained = t, timeout.Token);
-            await MetadataPermissionEffects.WitnessAsync(env, root, trial, false, timeout.Token);
+            await MetadataPermissionEffects.WitnessAsync(env, root, trial, after: false, timeout.Token);
             await trial.ArmAsync(timeout.Token);
             var receipt = await MetadataPermissionEffects.DispatchAsync(env, root, trial.Issued, timeout.Token);
             await trial.SettleAsync(receipt, timeout.Token);
@@ -89,7 +89,7 @@ public sealed class InfisicalMetadataPermissionEffectTests
             await Assert.That(receipt.Evidence).IsEqualTo(SecretKit.Core.DispatchEvidence.PossiblyDispatched);
             await Assert.That(receipt.Cancelled).IsTrue();
             if (fault == "lost-nonapplied")
-                await MetadataPermissionEffects.WitnessAsync(env, root, trial, true, timeout.Token);
+                await MetadataPermissionEffects.WitnessAsync(env, root, trial, after: true, timeout.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await CheckClean(fixture);
@@ -131,13 +131,13 @@ public sealed class InfisicalMetadataPermissionEffectTests
         try
         {
             _ = new ProjectRolePermission(ProjectRoleSubject.Secrets, ProjectRoleAction.Read,
-            metadata: new(RoleStringClause.Compare(equal: "team"), RoleStringClause.Compare(equal: "blue")));
+            metadata: new(key: RoleStringClause.Compare(equal: "team"), value: RoleStringClause.Compare(equal: "blue")));
         }
         catch (ArgumentException) { roleRejected = true; }
         try
         {
             _ = new ProjectTemplatePermission(ProjectRoleSubject.Secrets, ProjectRoleAction.Read,
-            metadata: new(ProjectTemplateStringClause.Compare(equal: "team"), ProjectTemplateStringClause.Compare(equal: "blue")));
+            metadata: new(key: ProjectTemplateStringClause.Compare(equal: "team"), value: ProjectTemplateStringClause.Compare(equal: "blue")));
         }
         catch (ArgumentException) { templateRejected = true; }
         await Assert.That(roleRejected && templateRejected).IsTrue();

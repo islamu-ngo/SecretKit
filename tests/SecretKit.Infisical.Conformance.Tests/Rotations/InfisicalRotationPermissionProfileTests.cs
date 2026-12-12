@@ -17,8 +17,14 @@ public sealed class InfisicalRotationPermissionProfileTests
         await using var fixture = new InfisicalRotationPermissionFixture(profile: (InfisicalRotationProfile)profile);
         using var env = fixture.Environment(InfisicalRotationPermissionGateTests.Action(variant));
         var d = generic ?
-            new NativeCaseDefinition(new("Infisical", InfisicalRotationPermissionGateTests.Execute,
-                "factory." + operation, "local", boundary),
+            new NativeCaseDefinition(new()
+            {
+                Provider = "Infisical",
+                Operation = InfisicalRotationPermissionGateTests.Execute,
+                Variant = "factory." + operation,
+                Scope = "local",
+                Case = boundary
+            },
                 InfisicalGovernanceFamilies.Bindings[InfisicalRotationPermissionGateTests.Execute].Member) :
             InfisicalRotationPermissionGateTests.Definition(operation, variant, boundary);
         var registry = new NativeCaseRegistry();
@@ -53,7 +59,7 @@ public sealed class InfisicalRotationPermissionProfileTests
         using var env = fixture.Environment(RotationPermissionAction.Edit);
         const string operation = "i.management.RoleChangeOperations.UpdateProjectRole";
         var d = InfisicalRotationPermissionGateTests.Definition(operation,
-            "permission.SecretRotation.edit", "independent-effect");
+            variant: "permission.SecretRotation.edit", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         InfisicalPermissionFamilies.Register(registry, env, [d], rotationPermissions: fixture.Source.CreateClient(),
             rotationPermissionRuntime: fixture.Runtime);

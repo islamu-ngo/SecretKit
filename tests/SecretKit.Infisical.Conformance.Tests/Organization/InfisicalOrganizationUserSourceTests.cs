@@ -8,7 +8,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 public sealed class InfisicalOrganizationUserSourceTests
 {
     private static NativeCaseDefinition Definition => InfisicalOrganizationUserCalibrationTests.Definition(
-        OrganizationUserContract.Prefix + "UpdateOrganizationMembership", "role.value", "independent-effect");
+        operation: OrganizationUserContract.Prefix + "UpdateOrganizationMembership", variant: "role.value", boundary: "independent-effect");
 
     [Test]
     [Arguments("lost-reserve", 0)]
@@ -30,7 +30,7 @@ public sealed class InfisicalOrganizationUserSourceTests
         await using var provider = new InfisicalOrganizationUserFixture(fault);
         using var env = provider.Environment(InfisicalOrganizationUserCalibrationTests.Families());
         var definition = resources > 9 ? InfisicalOrganizationUserCalibrationTests.Definition(
-            OrganizationUserContract.Batch, "input.organizationId-membershipIds", "independent-effect") : Definition;
+            operation: OrganizationUserContract.Batch, variant: "input.organizationId-membershipIds", boundary: "independent-effect") : Definition;
         var root = InfisicalOrganizationUserCalibrationTests.Root(env, definition);
         OrganizationUserTrial? retained = null;
         using var capability = SecretMaterial.FromText("private-user-issuer-capability");
@@ -245,16 +245,16 @@ public sealed class InfisicalOrganizationUserSourceTests
         {
             var trial = await OrganizationUserTrial.OpenAsync(provider.Source.CreateClient(), root, capability,
                 15, t => retained = t, CancellationToken.None);
-            await InfisicalOrganizationUserCalibrationTests.WitnessAsync(env, root, trial, false);
+            await InfisicalOrganizationUserCalibrationTests.WitnessAsync(env, root, trial, after: false);
             await trial.ArmAsync(CancellationToken.None);
             var intent = trial.Intent;
             var first = await InfisicalOrganizationUserCalibrationTests.ExecuteAsync(env, Definition,
                 () => OrganizationMembershipOperations.UpdateOrganizationMembership(root.OrganizationId,
-                    intent.MembershipIds[0], intent.Role, intent.Active), _ => true);
+                    membershipId: intent.MembershipIds[0], intent.Role, intent.Active), _ => true);
             if (afterFence) await trial.SettleAsync(first, CancellationToken.None);
             var client = env.CreateManagementClient();
             using var request = OrganizationMembershipOperations.UpdateOrganizationMembership(root.OrganizationId,
-                intent.MembershipIds[0], intent.Role, intent.Active);
+                membershipId: intent.MembershipIds[0], intent.Role, intent.Active);
             var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Administrative, root.OrganizationId);
             var receipt = client.CreateReceipt(request);
             var second = await client.ExecuteAsync(request, authority,

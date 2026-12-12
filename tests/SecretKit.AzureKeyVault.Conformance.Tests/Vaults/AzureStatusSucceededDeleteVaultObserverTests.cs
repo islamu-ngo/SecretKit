@@ -344,8 +344,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         RoleFixtureJournal.Snapshot? candidate = null;
         while (offset < history.Length)
         {
-            int length = BinaryPrimitives.ReadInt32LittleEndian(history.AsSpan(offset, 4));
-            var payload = history.AsMemory(offset + 4, length);
+            int length = BinaryPrimitives.ReadInt32LittleEndian(history.AsSpan(start: offset, length: 4));
+            var payload = history.AsMemory(start: offset + 4, length);
             using var frame = JsonDocument.Parse(payload);
             var state = frame.RootElement.GetProperty("state").Deserialize<RoleFixtureJournal.Snapshot>(ManagementAdmission.Json)!;
             var marker = state.Resources.Single(r => r.Id == f.Plan().DeletedId);

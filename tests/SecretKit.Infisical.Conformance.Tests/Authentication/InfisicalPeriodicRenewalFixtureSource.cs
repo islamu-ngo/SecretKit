@@ -38,7 +38,7 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
     internal byte[][] Buffers { get { lock (stateGate) return buffers.ToArray(); } }
     internal Action<string, JsonObject>? Change { get; set; }
     internal InfisicalPeriodicRenewalSource Client() => new(new(
-        new(new("https://source.invalid/private/"), "private-channel-token", "periodic-original-source", 15),
+        new(new("https://source.invalid/private/"), Token: "private-channel-token", Identity: "periodic-original-source", 15),
         this, length => { var bytes = new byte[length]; lock (stateGate) buffers.Add(bytes); return bytes; }),
         "periodic-original-source", PeriodicRenewalSourceKind.ControlledFixture);
 
@@ -47,7 +47,7 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
         lock (stateGate)
         {
             long next = ++sequence;
-            return new(root!, registration, "event-" + next, next, fixture.Clock.GetUtcNow(), "provider-application-clock");
+            return new(root!, registration, Event: "event-" + next, next, fixture.Clock.GetUtcNow(), "provider-application-clock");
         }
     }
 
@@ -122,10 +122,10 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
             registration = Guid.NewGuid().ToString("N");
             registrations++;
             long next = ++sequence;
-            var stamp = new PeriodicRenewalStamp(root, registration, "event-" + next, next,
+            var stamp = new PeriodicRenewalStamp(root, registration, Event: "event-" + next, next,
                 fixture.Clock.GetUtcNow(), "provider-application-clock");
-            return binding = new(stamp, credential.Handle, lifetime, true,
-                fixture.Mode != "echo-source", preserved);
+            return binding = new(stamp, credential.Handle, lifetime, ExactCredentialRowJoin: true,
+                IndependentJournal: fixture.Mode != "echo-source", BorrowedIdentityAndGrants: preserved);
         }
     }
 
@@ -135,7 +135,7 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
         fixture.Clock.AdvanceTo(currentBinding.Lifetime.ExpiresAt);
         var current = fixture.Current;
         bool preserved = fixture.BorrowedPreserved;
-        return new(Stamp(), current, true, preserved, true);
+        return new(Stamp(), current, NaturalExpiry: true, PolicyAndGrantsUnchanged: preserved, InjectedClock: true);
     }
 
     private PeriodicRenewalArm Arm(JsonElement body)
@@ -144,7 +144,7 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
         string armedWindow = fixture.Arm();
         int pending = fixture.PendingWork;
         lock (stateGate)
-            return arm = new(Stamp(), currentBinding, armedWindow, true, true, pending);
+            return arm = new(Stamp(), currentBinding, armedWindow, ExclusiveOriginalWindow: true, CaptureArmed: true, pending);
     }
 
     private async ValueTask<PeriodicRenewalArrival> Boundary(JsonElement body, CancellationToken token)
@@ -154,7 +154,7 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
         var request = fixture.OriginalRequest();
         PeriodicRenewalRoot currentRoot;
         lock (stateGate) currentRoot = root!;
-        return new(Stamp(), request.Window, request.RequestId, request.CredentialHandle, currentRoot.Boundary, true);
+        return new(Stamp(), request.Window, request.RequestId, request.CredentialHandle, currentRoot.Boundary, ResponseHeld: true);
     }
 
     private async ValueTask<PeriodicRenewalSettlement> Settle(JsonElement body, CancellationToken token)

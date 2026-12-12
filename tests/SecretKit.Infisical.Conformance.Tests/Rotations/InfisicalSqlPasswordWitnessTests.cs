@@ -12,7 +12,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 public sealed class InfisicalSqlPasswordWitnessTests
 {
-    private static readonly DateTimeOffset Epoch = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Epoch = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     private const string PasswordA = "aaaaaaAAAAAA111111!!!!!!";
     private const string PasswordB = "aaaaaaaaAAAAAAAA11111111!!!!!!!!";
@@ -134,7 +134,7 @@ public sealed class InfisicalSqlPasswordWitnessTests
             case "nonclosed": profile["passwordRequirements"]!["lowercase"] = 5; break;
             case "symbols": profile["passwordRequirements"]!["allowedSymbols"] = "?"; break;
             case "length":
-                profile["passwordRequirements"] = JsonSerializer.SerializeToNode(new DynamicPasswordInput(16, 4, 4, 4, 4, "!"), Options);
+                profile["passwordRequirements"] = JsonSerializer.SerializeToNode(new DynamicPasswordInput(Length: 16, Lowercase: 4, Uppercase: 4, Digits: 4, Symbols: 4, "!"), Options);
                 break;
         }
         var result = await RunAsync(wire, "CreateDefinitionAsync", input: input);
@@ -145,12 +145,12 @@ public sealed class InfisicalSqlPasswordWitnessTests
 
     private static JsonObject Input(string method) => JsonSerializer.SerializeToNode(
         new InfisicalDynamicClientEffects.DynamicInput(
-            new("project", "project-slug", "env", EnvironmentId, "/owned"),
-            new(NativeSqlEngine.Postgres, "backend.invalid", 5432, "database", "admin", "private-password",
-                "create-role", "revoke-role", "renew-role", null, false, null, null,
-                method == "UpdateDefinitionAsync" ? new(32, 8, 8, 8, 8, "!") : new(24, 6, 6, 6, 6, "!"),
-                new(24, 6, 6, 6, 6, "!")),
-            60, 300, 120, null, [], ["select"], ["write"]), Options)!.AsObject();
+            new(ProjectId: "project", ProjectSlug: "project-slug", Environment: "env", EnvironmentId, Parent: "/owned"),
+            new(NativeSqlEngine.Postgres, "backend.invalid", 5432, Database: "database", Username: "admin", Password: "private-password",
+                CreationStatement: "create-role", RevocationStatement: "revoke-role", RenewalStatement: "renew-role", null, SslEnabled: false, GatewayId: null, GatewayPoolId: null,
+                PasswordRequirements: method == "UpdateDefinitionAsync" ? new(Length: 32, Lowercase: 8, Uppercase: 8, Digits: 8, Symbols: 8, "!") : new(Length: 24, Lowercase: 6, Uppercase: 6, Digits: 6, Symbols: 6, "!"),
+                BaselinePasswordRequirements: new(Length: 24, Lowercase: 6, Uppercase: 6, Digits: 6, Symbols: 6, "!")),
+            DefaultSeconds: 60, MaximumSeconds: 300, TtlSeconds: 120, null, [], AllowedActions: ["select"], DeniedActions: ["write"]), Options)!.AsObject();
 
     private static async Task<NativeCaseResult> RunAsync(PasswordWire wire, string method,
         string variant = "passwordRequirements.value", string boundary = "independent-effect",
@@ -158,7 +158,14 @@ public sealed class InfisicalSqlPasswordWitnessTests
     {
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a =>
             a.Operation == "i.runtime.InfisicalDynamicClient." + method);
-        var row = new NativeCaseDefinition(new("Infisical", admission.Operation, variant, "offline", boundary),
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = variant,
+            Scope = "offline",
+            Case = boundary
+        },
             admission.Member);
         var families = new JsonObject
         {
@@ -306,13 +313,13 @@ public sealed class InfisicalSqlPasswordWitnessTests
                     string id = Guid.NewGuid().ToString("D");
                     folders[id] = (body.GetProperty("name").GetString()!,
                         body.GetProperty("path").GetString()!.TrimEnd('/') + "/" + body.GetProperty("name").GetString());
-                    return (200, new { folder = Folder(id, "change") });
+                    return (200, new { folder = Folder(id, shape: "change") });
                 }
-                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(id => Folder(id, "list")).ToArray() });
+                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(id => Folder(id, shape: "list")).ToArray() });
                 string selector = Uri.UnescapeDataString(path.Split('/').Last());
                 string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
-                object folder = Folder(found, method == "DELETE" ? "metadata" : "get");
+                object folder = Folder(id: found, shape: method == "DELETE" ? "metadata" : "get");
                 if (method == "DELETE") folders.Remove(found);
                 return (200, new { folder });
             }
@@ -323,10 +330,16 @@ public sealed class InfisicalSqlPasswordWitnessTests
                 if (method == "GET") return (200, new { dynamicSecrets = definitions.Values.Select(DefinitionJson).ToArray() });
                 string name = body.GetProperty("name").GetString()!;
                 var inputs = body.GetProperty("provider").GetProperty("inputs");
-                definitions[name] = new(Guid.NewGuid(), name,
-                    folders.Single(f => f.Value.Path == body.GetProperty("path").GetString()).Key,
-                    body.GetProperty("defaultTTL").GetString()!, body.GetProperty("maxTTL").GetString()!,
-                    PolicyLength(inputs), 1);
+                definitions[name] = new()
+                {
+                    Id = Guid.NewGuid(),
+                    Name = name,
+                    FolderId = folders.Single(f => f.Value.Path == body.GetProperty("path").GetString()).Key,
+                    DefaultTtl = body.GetProperty("defaultTTL").GetString()!,
+                    MaximumTtl = body.GetProperty("maxTTL").GetString()!,
+                    Length = PolicyLength(inputs),
+                    Version = 1
+                };
                 return (200, new { dynamicSecret = DefinitionJson(definitions[name]) });
             }
             if (path == "/api/v1/dynamic-secrets/leases")
@@ -337,7 +350,7 @@ public sealed class InfisicalSqlPasswordWitnessTests
                 if (mode == "wrong-shape" || mode == "update-wrong-shape" && definition.Length == 32)
                     password = "zzzzzzzzzzzzzzzzzzzzzzzz";
                 if (mode == "wrong-symbol") password = "aaaaaaAAAAAA111111??????";
-                var lease = new Lease(id, definition.Id, "user-" + id.ToString("N"), password);
+                var lease = new Lease(id, DefinitionId: definition.Id, User: "user-" + id.ToString("N"), password);
                 leases[id] = lease;
                 credentials[lease.User] = lease;
                 IssuedPasswords.Add(password);
@@ -446,8 +459,8 @@ public sealed class InfisicalSqlPasswordWitnessTests
                     mode == "wrong-coordinate" && accepted ? coordinate with { Database = "other" } : coordinate,
                     mode == "unavailable" && accepted ? BackendAuthentication.Unavailable :
                         accepted && !reject ? BackendAuthentication.Accepted : BackendAuthentication.Rejected,
-                    accepted ? mode == "wrong-actions" ? ["insert"] : ["select"] : [],
-                    accepted ? ["write"] : [],
+                    AllowedActions: accepted ? mode == "wrong-actions" ? ["insert"] : ["select"] : [],
+                    DeniedActions: accepted ? ["write"] : [],
                     accepted ? Epoch.AddSeconds(mode == "wrong-expiry" ? 122 : 121) : null));
             }
         }
@@ -461,8 +474,16 @@ public sealed class InfisicalSqlPasswordWitnessTests
             shutdown.Dispose();
         }
 
-        private sealed record Definition(Guid Id, string Name, string FolderId, string DefaultTtl,
-            string MaximumTtl, int Length, int Version);
+        private sealed record Definition
+        {
+            public required Guid Id { get; init; }
+            public required string Name { get; init; }
+            public required string FolderId { get; init; }
+            public required string DefaultTtl { get; init; }
+            public required string MaximumTtl { get; init; }
+            public required int Length { get; init; }
+            public required int Version { get; init; }
+        }
         private sealed record Lease(Guid Id, Guid DefinitionId, string User, string Password);
     }
 }

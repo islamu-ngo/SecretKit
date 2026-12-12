@@ -399,8 +399,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         RoleFixtureJournal.Snapshot? candidate = null;
         while (offset < history.Length)
         {
-            int length = BinaryPrimitives.ReadInt32LittleEndian(history.AsSpan(offset, 4));
-            var payload = history.AsMemory(offset + 4, length);
+            int length = BinaryPrimitives.ReadInt32LittleEndian(history.AsSpan(start: offset, length: 4));
+            var payload = history.AsMemory(start: offset + 4, length);
             using var frame = JsonDocument.Parse(payload);
             var state = frame.RootElement.GetProperty("state").Deserialize<RoleFixtureJournal.Snapshot>(ManagementAdmission.Json)!;
             var marker = state.Resources.Single(r => r.Id == f.Plan().DeletedId);
@@ -509,7 +509,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var started = await f.Start(lease);
         using var observation = new CancellationTokenSource();
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://purge-observer.example/operation/observe");
-        request.Headers.Authorization = new("Bearer", "private-purge-service-capability");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "private-purge-service-capability");
         request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new ObserveLease(lease.Facts.LeaseId,
             lease.Facts.Nonce, "selected-state", f.Armed!.SubscriptionId),
             new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
@@ -543,8 +543,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         long sequence = 0;
         while (offset < history.Length)
         {
-            int size = BinaryPrimitives.ReadInt32LittleEndian(history.AsSpan(offset, 4));
-            last = history.AsSpan(offset + 4, size).ToArray();
+            int size = BinaryPrimitives.ReadInt32LittleEndian(history.AsSpan(start: offset, length: 4));
+            last = history.AsSpan(start: offset + 4, length: size).ToArray();
             using var frame = JsonDocument.Parse(last);
             sequence = frame.RootElement.GetProperty("sequence").GetInt64();
             offset += size + 36;

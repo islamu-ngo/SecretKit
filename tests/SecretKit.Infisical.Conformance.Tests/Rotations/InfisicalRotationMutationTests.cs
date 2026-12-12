@@ -25,16 +25,23 @@ public sealed class InfisicalRotationMutationTests
     internal static NativeCaseDefinition Row(string method, string variant, string boundary)
     {
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a => a.Operation == RotationMutationEffects.Prefix + method);
-        return new(new("Infisical", admission.Operation, variant, "controlled-mutation", boundary), admission.Member);
+        return new(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = variant,
+            Scope = "controlled-mutation",
+            Case = boundary
+        }, admission.Member);
     }
 
     internal static NativeEnvironment Environment(NativeCaseDefinition row, RotationMutationInput input)
     {
         var m = input.Material;
         var legacy = new InfisicalRotationClientEffects.RotationInput(
-            new(m.ProjectId, "project", m.Environment, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "/borrowed"),
+            new(m.ProjectId, ProjectSlug: "project", m.Environment, EnvironmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", Parent: "/borrowed"),
             "organization", m.Profile, "dddddddd-dddd-dddd-dddd-dddddddddddd",
-            new(m.Profile, "backend.invalid", 5432, "database", "account"), "account-a", "account-b",
+            new(m.Profile, "backend.invalid", 5432, Database: "database", Account: "account"), Username1: "account-a", Username2: "account-b",
             null, 1, input.Enabled, m.MaximumItems, m.AllowedActions, m.DeniedActions);
         var node = JsonSerializer.SerializeToNode(legacy, InfisicalRotationMutationFixture.Json)!.AsObject();
         node[RotationMutationEffects.Selection] = JsonSerializer.SerializeToNode(input, InfisicalRotationMutationFixture.Json);
@@ -91,13 +98,13 @@ public sealed class InfisicalRotationMutationTests
     {
         await using var fixture = new InfisicalRotationMutationFixture(profile);
         var input = fixture.Input(enabled);
-        var row = Row(method, "profile." + profile, "independent-effect");
+        var row = Row(method, variant: "profile." + profile, boundary: "independent-effect");
         using var environment = Environment(row, input);
         var m = input.Material;
         var action = method == "RotateSecretsAsync" ? InfisicalRotationAction.RotateSecrets :
             enabled ? InfisicalRotationAction.EnableAutomaticRotation : InfisicalRotationAction.DisableAutomaticRotation;
-        var root = new RotationMutationRoot(new(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
+        var root = new RotationMutationRoot(new(Id: Guid.NewGuid().ToString("D"), Nonce: Guid.NewGuid().ToString("N"),
+            CaseIdentity: row.Key.Identity, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
             m.ProjectId, m.Environment, m.Folder, m.RotationId, m.Profile, m.Kind, m.Generation),
             Guid.NewGuid().ToString("N"), action, InfisicalRotationPrecondition.None);
         var source = fixture.Source.Client();
@@ -122,7 +129,7 @@ public sealed class InfisicalRotationMutationTests
             var authority = clientConnection.Authority;
             var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, m.ProjectId));
             var target = new SecretReference(authority, new InfisicalRotationAddress(m.ProjectId,
-                m.Environment, m.Folder, profile, m.RotationId));
+                m.Environment, path: m.Folder, profile, m.RotationId));
             var receipt = live = new InfisicalRotationReceipt(target, action);
             var result = method == "RotateSecretsAsync" ?
                 await client.RotateSecretsAsync(target, receipt, cancellationToken: deadline.Token) :
@@ -156,7 +163,7 @@ public sealed class InfisicalRotationMutationTests
             }
             var finalInput = m with { Generation = settlement.Generation, Fields = settlement.Fields };
             await using var consumer = fixture.Consumer(environment, NativeIdentityRole.Runtime);
-            using var actual = await RotationMaterialPacket.ReadAsync(consumer, finalInput, false, deadline.Token);
+            using var actual = await RotationMaterialPacket.ReadAsync(consumer, finalInput, denied: false, deadline.Token);
             using var wrong = actual.Wrong();
             var auth = await source.AuthenticateAsync(arm, actual, wrong, deadline.Token);
             await Assert.That(auth.ExactSuppliedMaterial && auth.CoherentGeneration && auth.FreshSessions &&
@@ -215,7 +222,7 @@ public sealed class InfisicalRotationMutationTests
     public async Task LateOriginalDeliveryCannotAuthorizeRotationRemoval()
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials, "late-work");
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect"));
 
         await Assert.That(fixture.SelectedSends).IsEqualTo(1);
         await Assert.That(fixture.OriginalDeliveries).IsEqualTo(2);
@@ -235,7 +242,7 @@ public sealed class InfisicalRotationMutationTests
         {
             if (route == "recover") facts["completeInventory"] = false;
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect"));
 
         await Assert.That(fixture.SelectedSends).IsEqualTo(1);
         await Assert.That(fixture.RequestJournal.Single().Attempt).IsEqualTo(fixture.Source.OriginalRoot!.AttemptId);
@@ -265,7 +272,7 @@ public sealed class InfisicalRotationMutationTests
             if (!contradict || route != "recover") return;
             facts["requests"] = sends == 0 ? new JsonArray(JsonValue.Create(fixture.Source.OriginalRoot!.AttemptId)) : new JsonArray();
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo(originalReason);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(contradict);
         await Assert.That(fixture.SelectedSends).IsEqualTo(sends);
@@ -309,7 +316,7 @@ public sealed class InfisicalRotationMutationTests
                 case "scheduler": facts["enabled"] = !facts["enabled"]!.GetValue<bool>(); break;
             }
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
@@ -338,11 +345,11 @@ public sealed class InfisicalRotationMutationTests
             previous["accepted"] = false;
             if (fault == "missing-retirement") return;
             var row = new RotationMutationRetirement(fault == "foreign-retirement" ? "other-attempt" :
-                fixture.Source.OriginalRoot!.AttemptId, facts["generation"]!.GetValue<long>(), false,
+                fixture.Source.OriginalRoot!.AttemptId, facts["generation"]!.GetValue<long>(), Queued: false,
                 previous["generation"]!.GetValue<long>(), RotationMutationObject.Identity, identity);
             facts["retirements"]!.AsArray().Add(JsonSerializer.SerializeToNode(row, InfisicalRotationMutationFixture.Json));
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "lost-response-no-replay"));
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(fixture.SelectedSends).IsEqualTo(1);
@@ -356,7 +363,7 @@ public sealed class InfisicalRotationMutationTests
     public async Task LostSettleCanReleaseAfterJournaledIdentityAndResourceRetirement()
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.RedisCredentials, "lost-settle");
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "lost-response-no-replay"));
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.CleanupIncomplete).IsFalse();
         var retired = fixture.Source.Settlement!.Ownership.Retirements;
@@ -382,7 +389,7 @@ public sealed class InfisicalRotationMutationTests
                 priorIds.UnionWith(prior.Select(id => id!.GetValue<string>()));
             if (route == "recover") recovered = facts[inventory]!.AsArray().Select(id => id!.GetValue<string>()).ToArray();
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(recovered.Length).IsEqualTo(inventory == "ownedIdentities" ? 2 : 1);
         await Assert.That(priorIds.SetEquals(recovered)).IsTrue();
@@ -399,7 +406,7 @@ public sealed class InfisicalRotationMutationTests
         {
             if (route == "recover") measured = facts.Deserialize<RotationMutationRecovery>(InfisicalRotationMutationFixture.Json)!.Fingerprint();
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect"));
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
         await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
@@ -409,7 +416,7 @@ public sealed class InfisicalRotationMutationTests
         using var handler = new HttpMessageInvoker(fixture.Source, disposeHandler: false);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://source.invalid/private/rotation-mutation/release")
         { Content = new StringContent(JsonSerializer.Serialize(new { fence = fixture.Source.RecoveredStamp!, censusHash = measured }, InfisicalRotationMutationFixture.Json)) };
-        request.Headers.Authorization = new("Bearer", "mutation-source-token");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "mutation-source-token");
         using var refused = await handler.SendAsync(request, CancellationToken.None);
         await Assert.That(refused.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Conflict);
         await Assert.That(fixture.Source.RecoveryFence).IsNull();
@@ -431,7 +438,7 @@ public sealed class InfisicalRotationMutationTests
             // appears in its live journal. Do not alter the eligible wire reply.
             fixture.RequestJournal.Add(fixture.RequestJournal.Single());
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect"));
         await Assert.That(granted).IsTrue();
         await Assert.That(fixture.RequestJournal.Count).IsEqualTo(2);
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
@@ -472,7 +479,7 @@ public sealed class InfisicalRotationMutationTests
         {
             if (route == "recover") census = facts.Deserialize<RotationMutationRecovery>(InfisicalRotationMutationFixture.Json);
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "lost-response-no-replay"));
         var recovery = census ?? throw new InvalidOperationException("missing-recovery");
         await Assert.That(fixture.Source.Settlement!.Receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseUnknown);
         await Assert.That(recovery.Requests.Single()).IsEqualTo(recovery.Stamp.Root.AttemptId);
@@ -493,9 +500,9 @@ public sealed class InfisicalRotationMutationTests
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials);
         var input = fixture.Input();
         var m = input.Material;
-        var row = Row("RotateSecretsAsync", "precondition.None", "independent-effect");
-        var root = new RotationMutationRoot(new(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
+        var row = Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect");
+        var root = new RotationMutationRoot(new(Id: Guid.NewGuid().ToString("D"), Nonce: Guid.NewGuid().ToString("N"),
+            CaseIdentity: row.Key.Identity, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
             m.ProjectId, m.Environment, m.Folder, m.RotationId, m.Profile, m.Kind, m.Generation),
             Guid.NewGuid().ToString("N"), InfisicalRotationAction.RotateSecrets, InfisicalRotationPrecondition.None);
         using var baseline = new RotationMaterialPacket(m.Profile, m.Kind, m.Generation, m.Fields);
@@ -505,13 +512,13 @@ public sealed class InfisicalRotationMutationTests
         using var service = new HttpMessageInvoker(fixture.Source, disposeHandler: false);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://source.invalid/private/rotation-mutation/close")
         { Content = new StringContent(JsonSerializer.Serialize(new { root }, InfisicalRotationMutationFixture.Json)) };
-        request.Headers.Authorization = new("Bearer", "mutation-source-token");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "mutation-source-token");
         using var reply = await service.SendAsync(request, CancellationToken.None);
         await Assert.That(reply.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Gone);
         await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
         await Assert.That(fixture.Source.Registrations).IsEqualTo(1);
         var recovered = await source.RecoverAsync(root, CancellationToken.None);
-        await source.ReleaseAsync(RotationMutationRelease.Admit(root, input, recovered, null, null, binding), CancellationToken.None);
+        await source.ReleaseAsync(RotationMutationRelease.Admit(root, input, recovered, local: null, accepted: null, binding), CancellationToken.None);
         await Assert.That(fixture.Residual).IsEqualTo(0);
     }
 
@@ -523,7 +530,7 @@ public sealed class InfisicalRotationMutationTests
         {
             if (route == "release") facts["capturedSetsRetired"] = false;
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect"));
         await Assert.That((fixture.Source.Opens, fixture.Source.Arms, fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 0, 1, 1));
         await Assert.That(fixture.Source.OriginalRoot is not null && fixture.Source.OriginalRoot == fixture.Source.RecoveredStamp!.Root).IsTrue();
         await Assert.That((fixture.SelectedSends, fixture.OriginalCommits, fixture.OriginalDeliveries,
@@ -564,8 +571,8 @@ public sealed class InfisicalRotationMutationTests
     public async Task IndependentJournalsRejectConcreteFaults(string method, string mode, string code)
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials, mode);
-        var result = await Run(fixture, Row(method, method == "RotateSecretsAsync" ?
-            "precondition.None" : "enabled.true", "independent-effect"));
+        var result = await Run(fixture, Row(method, variant: method == "RotateSecretsAsync" ?
+            "precondition.None" : "enabled.true", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(code);
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
@@ -586,7 +593,7 @@ public sealed class InfisicalRotationMutationTests
     public async Task UnknownReceiptRemainsUnknownAcrossOriginalTerminalOutcomes(string mode, int outcome)
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.CloudflareApiToken, mode);
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "lost-response-no-replay"));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         var settlement = fixture.Source.Settlement!;
         await Assert.That(settlement.Outcome).IsEqualTo((RotationMutationOutcome)outcome);
@@ -602,7 +609,7 @@ public sealed class InfisicalRotationMutationTests
     public async Task DisabledSettingDoesNotDrainPreviouslyQueuedWork()
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.RedisCredentials, "queued-after-disable");
-        var result = await Run(fixture, Row("SetAutomaticRotationAsync", "enabled.false", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "SetAutomaticRotationAsync", variant: "enabled.false", boundary: "lost-response-no-replay"));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         var settlement = fixture.Source.Settlement!;
         await Assert.That(settlement.Enabled).IsFalse();
@@ -629,7 +636,7 @@ public sealed class InfisicalRotationMutationTests
             node["opportunityBaselineGeneration"] = opportunityBaseline;
         };
 
-        var result = await Run(fixture, Row("SetAutomaticRotationAsync", variant, "independent-effect"));
+        var result = await Run(fixture, Row(method: "SetAutomaticRotationAsync", variant, boundary: "independent-effect"));
 
         await Assert.That(fixture.SchedulerJournal.Count).IsEqualTo(1);
         await Assert.That(result.Passed).IsFalse();
@@ -644,7 +651,7 @@ public sealed class InfisicalRotationMutationTests
     public async Task DisabledSettingAloneCannotQualifyScheduledAbsence(string mode)
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.Auth0ClientSecret, mode);
-        var result = await Run(fixture, Row("SetAutomaticRotationAsync", "enabled.false", "independent-effect"));
+        var result = await Run(fixture, Row(method: "SetAutomaticRotationAsync", variant: "enabled.false", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(fixture.Residual).IsEqualTo(0);
@@ -660,7 +667,7 @@ public sealed class InfisicalRotationMutationTests
             if (route == "settle") node["queuedBackendDeliveries"] = 2;
             if (route == "authenticate") authenticated = true;
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "lost-response-no-replay"));
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(authenticated).IsFalse();
         await Assert.That(fixture.RequestJournal.Count).IsEqualTo(1);
@@ -672,7 +679,7 @@ public sealed class InfisicalRotationMutationTests
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.AwsIamUserSecret, "unknown-partial");
         fixture.Source.Change = (route, node) => { if (route == "settle") node["eventAttemptId"] = "unrelated-attempt"; };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "lost-response-no-replay"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(fixture.RequestJournal.Count).IsEqualTo(1);
@@ -697,7 +704,7 @@ public sealed class InfisicalRotationMutationTests
             }
             else node[fault] = value;
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "lost-response-no-replay"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(code);
         await Assert.That(fixture.Residual).IsEqualTo(0);
@@ -707,7 +714,7 @@ public sealed class InfisicalRotationMutationTests
     public async Task UnknownNonAppliedOriginalSeparatelyAccountsForPreexistingQueuedChange()
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.RedisCredentials, "unknown-nonapplied-queued");
-        var result = await Run(fixture, Row("SetAutomaticRotationAsync", "enabled.false", "lost-response-no-replay"));
+        var result = await Run(fixture, Row(method: "SetAutomaticRotationAsync", variant: "enabled.false", boundary: "lost-response-no-replay"));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         var settlement = fixture.Source.Settlement!;
         await Assert.That(settlement.Outcome).IsEqualTo(RotationMutationOutcome.NonApplied);
@@ -725,7 +732,7 @@ public sealed class InfisicalRotationMutationTests
     public async Task CompleteGcpKeyCannotSilentlyChangeTheSelectedTargetEmail()
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.GcpServiceAccountKey, "changed-target");
-        var result = await Run(fixture, Row("RotateSecretsAsync", "profile.GcpServiceAccountKey", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "profile.GcpServiceAccountKey", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(fixture.NativeFields).IsEquivalentTo(new[] { "serviceAccountKey" });
@@ -742,10 +749,10 @@ public sealed class InfisicalRotationMutationTests
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.OpenaiServiceAccount, "deferred-original");
         var input = fixture.Input();
         var m = input.Material;
-        var row = Row("RotateSecretsAsync", "precondition.None", "independent-effect");
+        var row = Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "independent-effect");
         using var environment = Environment(row, input);
-        var root = new RotationMutationRoot(new(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
+        var root = new RotationMutationRoot(new(Id: Guid.NewGuid().ToString("D"), Nonce: Guid.NewGuid().ToString("N"),
+            CaseIdentity: row.Key.Identity, ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
             m.ProjectId, m.Environment, m.Folder, m.RotationId, m.Profile, m.Kind, m.Generation),
             Guid.NewGuid().ToString("N"), InfisicalRotationAction.RotateSecrets, InfisicalRotationPrecondition.None);
         var source = fixture.Source.Client();
@@ -766,14 +773,14 @@ public sealed class InfisicalRotationMutationTests
         {
             var binding = opened = await source.OpenAsync(root, packet, capability, deadline.Token);
             var arm = await source.ArmAsync(binding, deadline.Token);
-            using var transport = new RotationMutationEffects.BoundaryTransport(boundary == "canceled", boundary == "lost", fixture.Transport);
+            using var transport = new RotationMutationEffects.BoundaryTransport(cancel: boundary == "canceled", lose: boundary == "lost", fixture.Transport);
             using var http = new HttpClient(transport);
 
             var clientTokens = environment.Tokens(NativeIdentityRole.Runtime);
             await using var clientConnection = new InfisicalConnection(environment.Origin, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
             var authority = clientConnection.Authority;
             var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, m.ProjectId));
-            var target = new SecretReference(authority, new InfisicalRotationAddress(m.ProjectId, m.Environment, m.Folder, m.Profile, m.RotationId));
+            var target = new SecretReference(authority, new InfisicalRotationAddress(m.ProjectId, m.Environment, path: m.Folder, m.Profile, m.RotationId));
             var receipt = live = new InfisicalRotationReceipt(target, root.Action);
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
             bool beforeSend = boundary == "before-send";
@@ -827,7 +834,7 @@ public sealed class InfisicalRotationMutationTests
     public async Task DeferredOriginalBackendWorkSettlesWithoutRedispatch(string boundary)
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.GcpServiceAccountKey, "deferred-original");
-        var result = await Run(fixture, Row("RotateSecretsAsync", "profile.GcpServiceAccountKey", boundary));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "profile.GcpServiceAccountKey", boundary));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(fixture.Source.Settlement!.OriginalRequests).IsEqualTo(1);
         await Assert.That(fixture.Source.Settlement.OriginalBackendDeliveries).IsEqualTo(1);
@@ -870,7 +877,7 @@ public sealed class InfisicalRotationMutationTests
                 case "event": stamp["eventId"] = "mutation-event-1"; break;
             }
         };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "profile.LdapPassword", "independent-effect"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "profile.LdapPassword", boundary: "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1));
@@ -893,7 +900,7 @@ public sealed class InfisicalRotationMutationTests
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.SnowflakeUserKeyPair);
         fixture.Source.Change = (route, node) => { if (route == stage) node.Remove(field); };
-        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "selected-contract"));
+        var result = await Run(fixture, Row(method: "RotateSecretsAsync", variant: "precondition.None", boundary: "selected-contract"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(stage is "recover" or "release" ? "cleanup-incomplete" : "observer-unavailable");
         if (stage == "recover")

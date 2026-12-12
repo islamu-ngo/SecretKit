@@ -9,9 +9,9 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 public sealed class AzureRoleFixtureReleaseTests
 {
     private const string Owned = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/owned";
-    private static FixtureSelector Selector() => new(Guid.NewGuid(), "scope", "operation", "variant", "case");
+    private static FixtureSelector Selector() => new(Guid.NewGuid(), Scope: "scope", Operation: "operation", Variant: "variant", Case: "case");
     private static RoleFixtureRelease.Measurement Complete(FixtureSelector selector) =>
-        new(selector, true, 0, [Owned], [], [Owned], []);
+        new(selector, Closing: true, 0, OwnedResourceIds: [Owned], BorrowedResourceIds: [], AbsentResourceIds: [Owned], RemainingResourceIds: []);
 
     [Test]
     [Arguments(24, 0, true)]
@@ -23,11 +23,11 @@ public sealed class AzureRoleFixtureReleaseTests
     public async Task ReleaseBoundsCombinedOwnedAndBorrowedResources(int ownedCount, int borrowedCount, bool accepted)
     {
         var selector = Selector();
-        string[] owned = Enumerable.Range(0, ownedCount).Select(i => Owned + "/owned-" + i).ToArray();
-        string[] borrowed = Enumerable.Range(0, borrowedCount).Select(i => Owned + "/borrowed-" + i).ToArray();
-        var measured = new RoleFixtureRelease.Measurement(selector, true, 0, owned, borrowed, owned.ToArray(), []);
-        var known = new LeaseFacts(selector.Nonce, Guid.NewGuid(), "observer", "https://management.azure.com",
-            "2022-04-01", DateTimeOffset.UnixEpoch, owned);
+        string[] owned = Enumerable.Range(start: 0, count: ownedCount).Select(i => Owned + "/owned-" + i).ToArray();
+        string[] borrowed = Enumerable.Range(start: 0, count: borrowedCount).Select(i => Owned + "/borrowed-" + i).ToArray();
+        var measured = new RoleFixtureRelease.Measurement(selector, Closing: true, 0, OwnedResourceIds: owned, BorrowedResourceIds: borrowed, AbsentResourceIds: owned.ToArray(), RemainingResourceIds: []);
+        var known = new LeaseFacts(selector.Nonce, LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com",
+            ApiRevision: "2022-04-01", DateTimeOffset.UnixEpoch, owned);
         if (accepted)
         {
             RoleFixtureRelease.Validate(measured, selector, null);
@@ -47,10 +47,10 @@ public sealed class AzureRoleFixtureReleaseTests
     public async Task ExpandedReleaseCapacityStillRequiresExactKnownOwnershipAndCompleteDrain(string fault)
     {
         var selector = Selector();
-        string[] owned = Enumerable.Range(0, 24).Select(i => Owned + "/owned-" + i).ToArray();
-        var measured = new RoleFixtureRelease.Measurement(selector, true, 0, owned, [], owned.ToArray(), []);
-        var known = new LeaseFacts(fault == "known-nonce" ? Guid.NewGuid() : selector.Nonce,
-            Guid.NewGuid(), "observer", "https://management.azure.com", "2022-04-01", DateTimeOffset.UnixEpoch,
+        string[] owned = Enumerable.Range(start: 0, count: 24).Select(i => Owned + "/owned-" + i).ToArray();
+        var measured = new RoleFixtureRelease.Measurement(selector, Closing: true, 0, OwnedResourceIds: owned, BorrowedResourceIds: [], AbsentResourceIds: owned.ToArray(), RemainingResourceIds: []);
+        var known = new LeaseFacts(Nonce: fault == "known-nonce" ? Guid.NewGuid() : selector.Nonce,
+            LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com", ApiRevision: "2022-04-01", DateTimeOffset.UnixEpoch,
             fault == "known-owner" ? [.. owned[..23], Owned + "/foreign"] : owned);
         measured = fault switch
         {
@@ -135,15 +135,22 @@ public sealed class AzureRoleFixtureReleaseTests
                 {
                     ["RoleAdministration"] = new RoleAdministrationEffects.Input(
                         new(new("https://fixture.invalid/"), "offline", TimeSpan.FromSeconds(5)),
-                        new(ArmToken("setup"), ArmToken("administrative"), ArmToken("denied"), ArmToken("observer")),
-                        Guid.NewGuid(), "owned", "eastus", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-                        10, 100, TimeSpan.FromSeconds(5))
+                        new(Setup: ArmToken("setup"), Administrative: ArmToken("administrative"), Denied: ArmToken("denied"), Observer: ArmToken("observer")),
+                        Guid.NewGuid(), ResourceGroup: "owned", Location: "eastus", TenantId: Guid.NewGuid(), RoleDefinitionId: Guid.NewGuid(), IntendedPrincipalId: Guid.NewGuid(),
+                        MaximumPages: 10, MaximumItems: 100, TimeSpan.FromSeconds(5))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using OwnedAzureEnvironment env = OwnedAzureEnvironment.Create(settings.RootElement);
             var member = RoleAdministrationEffects.Members.Single(m => m.Operation.EndsWith(".GetRoleDefinitionAsync", StringComparison.Ordinal));
             var definition = new NativeCaseDefinition(
-                new("AzureKeyVault", member.Operation, "selector.exact", "offline", "selected-contract"), member.Member);
+                new()
+                {
+                    Provider = "AzureKeyVault",
+                    Operation = member.Operation,
+                    Variant = "selector.exact",
+                    Scope = "offline",
+                    Case = "selected-contract"
+                }, member.Member);
             var registry = new NativeCaseRegistry();
             RoleAdministrationEffects.Register(registry, env, [definition], endpoint =>
                 new(endpoint, new Backend(async (request, token) =>
@@ -152,13 +159,13 @@ public sealed class AzureRoleFixtureReleaseTests
                     if (request.RequestUri!.AbsolutePath == "/role/prepare")
                     {
                         requested = body.RootElement.GetProperty("selection").Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
-                        journal.Prepare("authenticated-owner", requested, [new(Owned, false)]);
+                        journal.Prepare("authenticated-owner", requested, [new(Owned, Borrowed: false)]);
                         if (fault == "lost") throw new HttpRequestException("offline-response-withheld");
                         if (fault == "malformed") return Json("{}");
-                        var facts = new LeaseFacts(Guid.NewGuid(), Guid.NewGuid(), "observer", "https://management.azure.com",
-                            "2022-04-01", DateTimeOffset.UtcNow, [Owned]);
+                        var facts = new LeaseFacts(Nonce: Guid.NewGuid(), LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com",
+                            ApiRevision: "2022-04-01", DateTimeOffset.UtcNow, [Owned]);
                         return Json(JsonSerializer.Serialize(new RoleAdministrationEffects.Lease(facts, "owned",
-                            Guid.NewGuid(), "canary", new string('1', 32), new string('0', 64),
+                            Guid.NewGuid(), RuntimeSecretName: "canary", RuntimeSecretVersion: new string('1', 32), RuntimeSecretSha256: new string('0', 64),
                             ObservedCall.Accepted), ManagementAdmission.Json));
                     }
                     FixtureSelector release = body.RootElement.Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
@@ -202,15 +209,22 @@ public sealed class AzureRoleFixtureReleaseTests
                 {
                     ["RoleAdministration"] = new RoleAdministrationEffects.Input(
                         new(new("https://fixture.invalid/"), "offline", TimeSpan.FromSeconds(5)),
-                        new(ArmToken("setup"), ArmToken("administrative"), ArmToken("denied"), ArmToken("observer")),
-                        Guid.NewGuid(), "owned", "eastus", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-                        10, 100, TimeSpan.FromSeconds(5))
+                        new(Setup: ArmToken("setup"), Administrative: ArmToken("administrative"), Denied: ArmToken("denied"), Observer: ArmToken("observer")),
+                        Guid.NewGuid(), ResourceGroup: "owned", Location: "eastus", TenantId: Guid.NewGuid(), RoleDefinitionId: Guid.NewGuid(), IntendedPrincipalId: Guid.NewGuid(),
+                        MaximumPages: 10, MaximumItems: 100, TimeSpan.FromSeconds(5))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using OwnedAzureEnvironment env = OwnedAzureEnvironment.Create(settings.RootElement);
             var member = RoleAdministrationEffects.Members.Single(m => m.Operation.EndsWith(".GetRoleDefinitionAsync", StringComparison.Ordinal));
             var definition = new NativeCaseDefinition(
-                new("AzureKeyVault", member.Operation, "selector.exact", "offline", "selected-contract"), member.Member);
+                new()
+                {
+                    Provider = "AzureKeyVault",
+                    Operation = member.Operation,
+                    Variant = "selector.exact",
+                    Scope = "offline",
+                    Case = "selected-contract"
+                }, member.Member);
             var registry = new NativeCaseRegistry();
             RoleAdministrationEffects.Register(registry, env, [definition], endpoint =>
                 new(endpoint, new Backend(async (request, token) =>
@@ -219,13 +233,13 @@ public sealed class AzureRoleFixtureReleaseTests
                     if (request.RequestUri!.AbsolutePath == "/role/prepare")
                     {
                         requested = body.RootElement.GetProperty("selection").Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
-                        journal.Prepare("authenticated-owner", requested, [new(Owned, false)]);
+                        journal.Prepare("authenticated-owner", requested, [new(Owned, Borrowed: false)]);
                         if (fault == "lost") throw new HttpRequestException("offline-response-withheld");
                         if (fault == "malformed") return Json("{}");
-                        var facts = new LeaseFacts(Guid.NewGuid(), Guid.NewGuid(), "observer", "https://management.azure.com",
-                            "2022-04-01", DateTimeOffset.UtcNow, [Owned]);
+                        var facts = new LeaseFacts(Nonce: Guid.NewGuid(), LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com",
+                            ApiRevision: "2022-04-01", DateTimeOffset.UtcNow, [Owned]);
                         return Json(JsonSerializer.Serialize(new RoleAdministrationEffects.Lease(facts, "owned",
-                            Guid.NewGuid(), "canary", new string('1', 32), new string('0', 64),
+                            Guid.NewGuid(), RuntimeSecretName: "canary", RuntimeSecretVersion: new string('1', 32), RuntimeSecretSha256: new string('0', 64),
                             ObservedCall.Accepted), ManagementAdmission.Json));
                     }
                     FixtureSelector release = body.RootElement.Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
@@ -238,7 +252,7 @@ public sealed class AzureRoleFixtureReleaseTests
             await Assert.That(result.Passed).IsFalse();
             await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
             await Assert.That(result.CleanupIncomplete).IsTrue();
-            await Assert.That(env.PrerequisiteResults([new("AzureKeyVault", "offline", "approved-sandbox-cleanup")])
+            await Assert.That(env.PrerequisiteResults([new(Provider: "AzureKeyVault", Scope: "offline", Prerequisite: "approved-sandbox-cleanup")])
                 .Single().Confirmed).IsFalse();
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -246,7 +260,7 @@ public sealed class AzureRoleFixtureReleaseTests
 
     private static object Credential(string role) => new { token = role + "-offline", expiresAt = "2099-01-01T00:00:00Z" };
     private static AudienceToken ArmToken(string role) => new(role + "-arm-offline",
-        new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), "https://management.azure.com/.default");
+        new DateTimeOffset(year: 2099, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero), "https://management.azure.com/.default");
     private static HttpResponseMessage Json(string value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(value, Encoding.UTF8, "application/json") };
     private sealed class Backend(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

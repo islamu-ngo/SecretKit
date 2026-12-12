@@ -11,8 +11,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
 {
     private static readonly Uri WebhookEndpoint = new("https://observer.example/notification/0123456789abcdef0123456789abcdef");
     private static Webhook Receiver(NotificationCaptureScope f) => new(f.Fixture.Journal, Owner,
-        WebhookEndpoint, new(4096, 16, 16, 128, 8, 16, 4096, TimeSpan.FromSeconds(10)), f.Clock);
-    private static Webhook.Binding WebhookBinding(NotificationCaptureScope f) => new(f.Binding, "owned-notification", "selected-correlation");
+        WebhookEndpoint, new(MaximumBodyBytes: 4096, MaximumRequests: 16, MaximumEvents: 16, MaximumNodes: 128, MaximumDepth: 8, MaximumHeaders: 16, MaximumHeaderBytes: 4096, TimeSpan.FromSeconds(10)), f.Clock);
+    private static Webhook.Binding WebhookBinding(NotificationCaptureScope f) => new(f.Binding, NotificationName: "owned-notification", Correlation: "selected-correlation");
     private static HttpRequestMessage Packet(NotificationCaptureScope f, string fault = "", DateTimeOffset? eventTime = null)
     {
         string vault = $"/subscriptions/{Subscription:D}/resourceGroups/fixture-group/providers/Microsoft.KeyVault/vaults/{f.Binding.VaultName}";
@@ -37,16 +37,16 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         });
         string json = body.ToJsonString();
         if (fault == "duplicate-property")
-            json = json.Replace("\"id\":\"native-event-id\"",
-                "\"id\":\"native-event-id\",\"\\u0069d\":\"substituted-event-id\"", StringComparison.Ordinal);
+            json = json.Replace(oldValue: "\"id\":\"native-event-id\"",
+                newValue: "\"id\":\"native-event-id\",\"\\u0069d\":\"substituted-event-id\"", StringComparison.Ordinal);
         var request = new HttpRequestMessage(HttpMethod.Post,
             fault == "endpoint" ? new Uri(WebhookEndpoint.AbsoluteUri + "-foreign") : WebhookEndpoint)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        request.Headers.Add("aeg-event-type", "Notification");
-        request.Headers.Add("aeg-subscription-name", fault == "subscription" ? "foreign" : "owned-notification");
-        request.Headers.Add("x-correlation", "selected-correlation");
+        request.Headers.Add(name: "aeg-event-type", value: "Notification");
+        request.Headers.Add(name: "aeg-subscription-name", value: fault == "subscription" ? "foreign" : "owned-notification");
+        request.Headers.Add(name: "x-correlation", value: "selected-correlation");
         return request;
     }
     private static async Task<NotificationRuntimeTriggerCapture.Window> Trigger(NotificationCaptureScope f)
@@ -176,7 +176,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);
         await using var receiver = new Webhook(f.Fixture.Journal, Owner, WebhookEndpoint,
-            new(4096, 16, 2, 128, 8, 16, 4096, TimeSpan.FromSeconds(10)), f.Clock);
+            new(MaximumBodyBytes: 4096, MaximumRequests: 16, MaximumEvents: 2, MaximumNodes: 128, MaximumDepth: 8, MaximumHeaders: 16, MaximumHeaderBytes: 4096, TimeSpan.FromSeconds(10)), f.Clock);
         var binding = WebhookBinding(f);
         var window = receiver.Arm(binding, []);
         receiver.AttachCapture(window, f.Source, await Trigger(f));
@@ -221,7 +221,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var timeout = TimeSpan.FromSeconds(10);
         bool reached = false;
         await using var receiver = new Webhook(f.Fixture.Journal, Owner, WebhookEndpoint,
-            new(4096, 16, 16, 128, 8, 16, 4096, timeout), clock, beforePublication: () =>
+            new(MaximumBodyBytes: 4096, MaximumRequests: 16, MaximumEvents: 16, MaximumNodes: 128, MaximumDepth: 8, MaximumHeaders: 16, MaximumHeaderBytes: 4096, timeout), clock, beforePublication: () =>
             {
                 reached = true;
                 if (cancellation == "caller") caller.Cancel();
@@ -322,7 +322,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);
         await using var receiver = new Webhook(f.Fixture.Journal, Owner, WebhookEndpoint,
-            new(4096, 16, 16, 128, 8, 16, 4096, TimeSpan.FromSeconds(10)), new WebhookFailingTimer());
+            new(MaximumBodyBytes: 4096, MaximumRequests: 16, MaximumEvents: 16, MaximumNodes: 128, MaximumDepth: 8, MaximumHeaders: 16, MaximumHeaderBytes: 4096, TimeSpan.FromSeconds(10)), new WebhookFailingTimer());
         var binding = WebhookBinding(f);
         var window = receiver.Arm(binding, []);
         using var request = Packet(f);
@@ -351,8 +351,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         receiver.AttachCapture(window, f.Source, await Trigger(f));
         using var request = Packet(f);
         if (many)
-            for (int i = 0; i < 17; i++) request.Content!.Headers.Add("X-Content-" + i, "value");
-        else request.Content!.Headers.Add("X-Content-Large", new string('x', 4097));
+            for (int i = 0; i < 17; i++) request.Content!.Headers.Add(name: "X-Content-" + i, value: "value");
+        else request.Content!.Headers.Add(name: "X-Content-Large", value: new string('x', 4097));
         using var response = await receiver.ReceiveAsync(window, request, default);
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         var measured = await receiver.CloseAsync(window, binding, default);

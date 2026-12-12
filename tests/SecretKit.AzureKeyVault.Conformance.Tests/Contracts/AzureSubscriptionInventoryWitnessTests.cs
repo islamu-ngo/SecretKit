@@ -45,18 +45,24 @@ public sealed class AzureSubscriptionInventoryWitnessTests
     public async Task OnlyBoundedOriginalSdkEvidenceAndIndependentVisibilityCanPass(
         string @case, string fault, string reason)
     {
-        var definition = new NativeCaseDefinition(new("AzureKeyVault", SubscriptionInventoryEffects.Operation,
-            "collection.bounded", "offline", @case), SubscriptionInventoryEffects.Member.Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = SubscriptionInventoryEffects.Operation,
+            Variant = "collection.bounded",
+            Scope = "offline",
+            Case = @case
+        }, SubscriptionInventoryEffects.Member.Member);
         var selectedRows = new[] { Row(First, "first"), Row(Second, "second") };
         var observerRows = new[] { Row(Second, "second"), Row(First, "first") };
         var receipts = new List<SubscriptionInventoryEffects.Receipt>();
         SubscriptionInventoryEffects.Armed? arm = null;
-        var now = new DateTimeOffset(2098, 7, 1, 0, 0, 0, TimeSpan.Zero);
+        var now = new DateTimeOffset(year: 2098, month: 7, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         var clock = new Clock(now);
-        var enrollment = new SubscriptionInventoryEffects.Enrollment(Tenant, Admin, Denied, Reader);
+        var enrollment = new SubscriptionInventoryEffects.Enrollment(Tenant, Administrative: Admin, Denied, Observer: Reader);
         AudienceToken Identity(string label) =>
             new($"offline-{label}", now.AddYears(1), SelectedAudienceCredential.ArmEnrollmentAudience);
-        var identities = new ManagementIdentities(Identity("setup"), Identity("admin"), Identity("denied"), Identity("observer"));
+        var identities = new ManagementIdentities(Setup: Identity("setup"), Administrative: Identity("admin"), Denied: Identity("denied"), Observer: Identity("observer"));
         using var armHttp = new HttpClient(new Wire((request, _) =>
         {
             if (arm is null || request.RequestUri is not { Host: "management.azure.com", AbsolutePath: "/subscriptions" })
@@ -99,7 +105,7 @@ public sealed class AzureSubscriptionInventoryWitnessTests
             if (fault != "missing-receipt")
             {
                 string id = fault == "duplicate-receipt" && nextPage ? receipts[0].RequestId : Guid.NewGuid().ToString("D");
-                response.Headers.Add("x-ms-request-id", id);
+                response.Headers.Add(name: "x-ms-request-id", value: id);
                 receipts.Add(new(id, nativeStatus));
             }
             clock.UtcNow = now.AddSeconds(1);
@@ -112,7 +118,7 @@ public sealed class AzureSubscriptionInventoryWitnessTests
             {
                 var plan = await request.Content!.ReadFromJsonAsync<SubscriptionInventoryEffects.Plan>(
                     ManagementAdmission.Json, token) ?? throw new InvalidOperationException("missing-plan");
-                arm = new(plan, Guid.NewGuid(), fault == "stale-arm" ? now.AddMinutes(-3) : now, true, observerRows);
+                arm = new(plan, Guid.NewGuid(), fault == "stale-arm" ? now.AddMinutes(-3) : now, Complete: true, observerRows);
                 return Json(200, arm);
             }
             if (arm is null || receipts.Count == 0)
@@ -134,7 +140,7 @@ public sealed class AzureSubscriptionInventoryWitnessTests
         }));
         var registry = new NativeCaseRegistry();
         SubscriptionInventoryEffects.Register(registry, null!, [definition], new(enrollment, identities,
-            new(fault is "two-pages" or "duplicate-receipt" ? 2 : 1, fault == "item-limit" ? 2 : 5,
+            new(maximumPages: fault is "two-pages" or "duplicate-receipt" ? 2 : 1, maximumItems: fault == "item-limit" ? 2 : 5,
                 TimeSpan.FromSeconds(20)), witness, new HttpClientTransport(armHttp), clock));
 
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
@@ -155,8 +161,14 @@ public sealed class AzureSubscriptionInventoryWitnessTests
              "families":{"subscriptionInventory":{}}}
             """);
         using var env = OwnedAzureEnvironment.Create(settings.RootElement);
-        var definition = new NativeCaseDefinition(new("AzureKeyVault", SubscriptionInventoryEffects.Operation,
-            "collection.bounded", "offline", "selected-contract"), SubscriptionInventoryEffects.Member.Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = SubscriptionInventoryEffects.Operation,
+            Variant = "collection.bounded",
+            Scope = "offline",
+            Case = "selected-contract"
+        }, SubscriptionInventoryEffects.Member.Member);
         var registry = new NativeCaseRegistry();
         AzureManagementFamilies.Register(registry, env, [definition]);
 
@@ -167,7 +179,7 @@ public sealed class AzureSubscriptionInventoryWitnessTests
     }
 
     private static SubscriptionInventoryEffects.Row Row(Guid id, string name) =>
-        new($"/subscriptions/{id:D}", id, name, "Enabled", Tenant);
+        new($"/subscriptions/{id:D}", id, DisplayName: name, State: "Enabled", Tenant);
 
     private static HttpResponseMessage Json<T>(int status, T body) => new((HttpStatusCode)status)
     {

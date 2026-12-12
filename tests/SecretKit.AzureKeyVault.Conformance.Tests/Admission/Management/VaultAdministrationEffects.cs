@@ -61,8 +61,11 @@ internal static class VaultAdministrationEffects
         [property: JsonRequired] bool PurgeProtection, [property: JsonRequired] int RetentionDays,
         [property: JsonRequired] bool PublicNetworkAccess, [property: JsonRequired] Policy[] Policies)
     {
-        internal VaultConfiguration Build() => new(Location, TenantId, Sku, Rbac, PurgeProtection,
-            RetentionDays, PublicNetworkAccess, Policies.Select(p => p.Build()));
+        internal VaultConfiguration Build() => new(Location, TenantId, Sku,
+            Rbac ? VaultAuthorization.Rbac : VaultAuthorization.AccessPolicies,
+            PurgeProtection ? VaultPurgeProtection.Enabled : VaultPurgeProtection.Disabled,
+            RetentionDays, PublicNetworkAccess ? VaultPublicNetworkAccess.Enabled : VaultPublicNetworkAccess.Disabled,
+            Policies.Select(p => p.Build()));
         public override string ToString() => "[VaultConfigurationInput]";
     }
     internal sealed record Input(ObserverEndpoint Observer, ManagementIdentities Arm, Guid SubscriptionId,
@@ -674,15 +677,15 @@ internal static class VaultAdministrationEffects
 
     internal static VaultSettingsPatch Patch(string variant) => variant switch
     {
-        "rbac.omitted" => new(publicNetworkAccess: true),
-        "rbac.false" => new(enableRbacAuthorization: false),
-        "rbac.true" => new(enableRbacAuthorization: true),
-        "purgeProtection.omitted" => new(enableRbacAuthorization: true),
-        "purgeProtection.true" => new(enablePurgeProtection: true),
-        "purgeProtection.false.rejected" => new(enablePurgeProtection: false),
-        "publicNetworkAccess.omitted" => new(enableRbacAuthorization: true),
-        "publicNetworkAccess.false" => new(publicNetworkAccess: false),
-        "publicNetworkAccess.true" => new(publicNetworkAccess: true),
+        "rbac.omitted" => new(publicNetworkAccess: VaultPublicNetworkAccess.Enabled),
+        "rbac.false" => new(authorization: VaultAuthorization.AccessPolicies),
+        "rbac.true" => new(authorization: VaultAuthorization.Rbac),
+        "purgeProtection.omitted" => new(authorization: VaultAuthorization.Rbac),
+        "purgeProtection.true" => new(purgeProtection: VaultPurgeProtection.Enabled),
+        "purgeProtection.false.rejected" => new(purgeProtection: VaultPurgeProtection.Disabled),
+        "publicNetworkAccess.omitted" => new(authorization: VaultAuthorization.Rbac),
+        "publicNetworkAccess.false" => new(publicNetworkAccess: VaultPublicNetworkAccess.Disabled),
+        "publicNetworkAccess.true" => new(publicNetworkAccess: VaultPublicNetworkAccess.Enabled),
         _ => throw new NativeCaseFailureException("missing-input")
     };
 

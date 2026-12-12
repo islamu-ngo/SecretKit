@@ -16,8 +16,14 @@ public sealed class InfisicalIntegrationPermissionOriginalTests
         await using var provider = new InfisicalIntegrationPermissionFixture();
         var action = InfisicalIntegrationPermissionGateTests.Action(variant);
         using var env = provider.Environment(operation, action);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalIntegrationPermissionGateTests.Execute,
-            "factory." + operation, "local", boundary), InfisicalGovernanceFamilies.Bindings[InfisicalIntegrationPermissionGateTests.Execute].Member) :
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalIntegrationPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        }, InfisicalGovernanceFamilies.Bindings[InfisicalIntegrationPermissionGateTests.Execute].Member) :
             InfisicalIntegrationPermissionGateTests.Definition(operation, variant, boundary);
         if (generic) await Assert.That(ManagementClientEffects.Resolve(definition, env)?.Key.Variant).IsEqualTo(variant);
         var registry = new NativeCaseRegistry();
@@ -44,9 +50,15 @@ public sealed class InfisicalIntegrationPermissionOriginalTests
     {
         await using var provider = new InfisicalIntegrationPermissionFixture(fault);
         using var env = provider.Environment(operation, IntegrationPermissionAction.Read);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalIntegrationPermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"), InfisicalGovernanceFamilies.Bindings[InfisicalIntegrationPermissionGateTests.Execute].Member) :
-            InfisicalIntegrationPermissionGateTests.Definition(operation, "permission.Integrations.read", "independent-effect");
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalIntegrationPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        }, InfisicalGovernanceFamilies.Bindings[InfisicalIntegrationPermissionGateTests.Execute].Member) :
+            InfisicalIntegrationPermissionGateTests.Definition(operation, variant: "permission.Integrations.read", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic) InfisicalGovernanceFamilies.Register(registry, env, [definition],
             new GovernanceObservers { IntegrationPermissions = provider.Source.CreateClient() });

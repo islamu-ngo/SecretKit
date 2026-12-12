@@ -29,14 +29,20 @@ public sealed class InfisicalRotationCancellationAdmissionTests
             variant.EndsWith("MssqlCredentials", StringComparison.Ordinal) ?
                 InfisicalRotationProfile.MssqlCredentials : InfisicalRotationProfile.PostgresCredentials;
         var input = new InfisicalRotationClientEffects.RotationInput(
-            new("project", "project-slug", "env", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "/owned"),
+            new(ProjectId: "project", ProjectSlug: "project-slug", Environment: "env", EnvironmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", Parent: "/owned"),
             "organization", profile, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-            new(profile, "backend.invalid", 5432, "database", "account"),
-            "account-a", "account-b", null, 1, false, 128, ["select"], ["write"]);
+            new(profile, "backend.invalid", 5432, Database: "database", Account: "account"),
+            Username1: "account-a", Username2: "account-b", null, 1, Enabled: false, 128, AllowedActions: ["select"], DeniedActions: ["write"]);
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a =>
             a.Operation == "i.runtime.InfisicalRotationClient." + method);
-        var row = new NativeCaseDefinition(new("Infisical", admission.Operation, variant,
-            "owned-cancellation", boundary), admission.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = variant,
+            Scope = "owned-cancellation",
+            Case = boundary
+        }, admission.Member);
         var options = new JsonSerializerOptions(InfisicalLifecycleFamilies.Options)
         {
             IgnoreReadOnlyProperties = false

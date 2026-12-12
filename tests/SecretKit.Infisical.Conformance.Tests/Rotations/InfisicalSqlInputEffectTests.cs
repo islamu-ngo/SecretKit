@@ -128,7 +128,7 @@ public sealed class InfisicalSqlInputEffectTests
             else if (observation == "changed") stored["committedInputs"]!["creationStatement"] = "different";
             return stored;
         };
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "inputs.omitted", boundary);
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "inputs.omitted", boundary);
         await Assert.That(reads).IsEqualTo(2);
         await Assert.That(fixture.ResidualCount).IsEqualTo(0);
         await Assert.That(result.CleanupIncomplete).IsFalse();
@@ -147,18 +147,34 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "lost-open-incomplete-close");
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a => a.Operation == "i.runtime.InfisicalDynamicClient.UpdateDefinitionAsync");
-        var row = new NativeCaseDefinition(new("Infisical", admission.Operation, "sql.ca.value", "offline", "independent-effect"), admission.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = "sql.ca.value",
+            Scope = "offline",
+            Case = "independent-effect"
+        }, admission.Member);
         var input = fixture.Input();
         input["sqlInputWitness"]!["sourceProfile"] = "sql-profile";
-        var scope = new NativeProviderScope(mode == "other-scope" ? "other" : "offline", "Infisical",
-            mode == "other-deployment" ? "other" : "controlled-sql", mode == "stale" ? "v0.166.3" : "v0.167.14",
-            "runtime", "observer", "setup", "denied", "administrative");
+        var scope = new NativeProviderScope
+        {
+            Label = mode == "other-scope" ? "other" : "offline",
+            Provider = "Infisical",
+            Deployment = mode == "other-deployment" ? "other" : "controlled-sql",
+            ApiVersion = mode == "stale" ? "v0.166.3" : "v0.167.14",
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         var families = new JsonObject
         {
             [InfisicalDynamicClientEffects.Family] = new JsonObject
             {
                 ["observer"] = JsonSerializer.SerializeToNode(new InfisicalLifecycleObservers.Settings(
-                    new("https://controlled.invalid/private/"), "controlled-source-token", "sql-source", 15), Options),
+                    new("https://controlled.invalid/private/"), Token: "controlled-source-token", Identity: "sql-source", 15), Options),
                 ["scopes"] = new JsonObject
                 {
                     [row.Key.Scope] = new JsonObject
@@ -186,7 +202,7 @@ public sealed class InfisicalSqlInputEffectTests
     public async Task RejectedSqlCloseDoesNotMaskLostOpen()
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "lost-open-incomplete-close");
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value", boundary: "independent-effect");
         await Assert.That((fixture.Source.Opens, fixture.Source.Arms, fixture.Source.Recoveries, fixture.Source.Releases))
             .IsEqualTo((1, 0, 1, 0));
         await Assert.That(fixture.Source.RecoveredOriginalRoot).IsTrue();
@@ -213,8 +229,8 @@ public sealed class InfisicalSqlInputEffectTests
     public async Task IndependentSourceFaultsCannotBeCertified(string mode, string reason)
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value",
-            mode == "unsettled" ? "lost-response-no-replay" : "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value",
+            boundary: mode == "unsettled" ? "lost-response-no-replay" : "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         if (mode is "borrowed-root-damage" or "unsettled" or "replay" or "cleanup-orphan")
@@ -234,7 +250,7 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
 
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value", boundary: "independent-effect");
 
         var seed = fixture.Mutations.Single();
         await Assert.That(seed.Applied).IsTrue();
@@ -255,7 +271,7 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "unsettled-update");
 
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", boundary);
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value", boundary);
 
         var update = fixture.Mutations.Single(m => m.Role == "runtime");
         await Assert.That(update.Applied).IsTrue();
@@ -277,7 +293,7 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "contradictory-applied-absent");
 
-        var result = await RunAsync(fixture, method, "sql.ca.value", "independent-effect");
+        var result = await RunAsync(fixture, method, variant: "sql.ca.value", boundary: "independent-effect");
 
         var selected = fixture.Mutations.Single(m => m.Role == "runtime");
         await Assert.That(selected.Applied).IsTrue();
@@ -294,7 +310,7 @@ public sealed class InfisicalSqlInputEffectTests
     public async Task SqlCleanupRefusesAnInventoryContainingAnUnownedLease()
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "cleanup-unowned-lease");
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value", boundary: "independent-effect");
 
         var selected = fixture.Mutations.Single(m => m.Role == "runtime");
         await Assert.That(selected.Applied && result.EffectObserved).IsTrue();
@@ -302,7 +318,7 @@ public sealed class InfisicalSqlInputEffectTests
             fixture.Issuances.All(issued => issued.Id != fixture.UnownedLeaseId)).IsTrue();
         await Assert.That((fixture.LeaseDeleteRequests, fixture.DefinitionDeleteRequests,
             fixture.FolderDeleteRequests)).IsEqualTo((0, 0, 0));
-        await Assert.That(fixture.OwnsLease(Guid.Parse(selected.Definition), fixture.UnownedLeaseId!.Value)).IsTrue();
+        await Assert.That(fixture.OwnsLease(definition: Guid.Parse(selected.Definition), lease: fixture.UnownedLeaseId!.Value)).IsTrue();
         await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
         await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
         await Assert.That(result.CleanupIncomplete).IsTrue();
@@ -313,7 +329,7 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "cleanup-replacement");
 
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value", boundary: "independent-effect");
 
         var update = fixture.Mutations.Single(m => m.Role == "runtime");
         await Assert.That(update.Applied && result.EffectObserved).IsTrue();
@@ -322,7 +338,7 @@ public sealed class InfisicalSqlInputEffectTests
         await Assert.That((fixture.LeaseDeleteRequests, fixture.DefinitionDeleteRequests,
             fixture.FolderDeleteRequests)).IsEqualTo((0, 0, 0));
         await Assert.That(fixture.CleanupReplacementLeaseId is { } lease &&
-            fixture.OwnsLease(fixture.CleanupReplacementId!.Value, lease)).IsTrue();
+            fixture.OwnsLease(definition: fixture.CleanupReplacementId!.Value, lease)).IsTrue();
         await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
         await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
         await Assert.That(result.CleanupIncomplete).IsTrue();
@@ -335,7 +351,7 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
 
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value", boundary: "independent-effect");
 
         await Assert.That(result.EffectObserved).IsTrue();
         await Assert.That((fixture.LeaseDeleteRequests, fixture.DefinitionDeleteRequests,
@@ -354,7 +370,7 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
 
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value", boundary: "independent-effect");
 
         await Assert.That(result.EffectObserved).IsTrue();
         await Assert.That(fixture.LeaseDeleteRequests).IsEqualTo(2);
@@ -372,8 +388,8 @@ public sealed class InfisicalSqlInputEffectTests
         // Given correct stored policy and administrative sessions but an unconstrained issuer.
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "password-policy-ignored");
         // When the selected update supplies password requirements through the public SDK.
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync",
-            "NativeSqlDefinitionProfile.passwordRequirements.value", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync",
+            variant: "NativeSqlDefinitionProfile.passwordRequirements.value", boundary: "independent-effect");
         // Then storage alone cannot certify the policy's credential effect.
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
@@ -384,8 +400,8 @@ public sealed class InfisicalSqlInputEffectTests
     public async Task MissingWitnessRetainsUnavailableGate()
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres);
-        var result = await RunAsync(fixture, "CreateDefinitionAsync", "sql.ca.value",
-            "independent-effect", fixture.Input(witness: false));
+        var result = await RunAsync(fixture, method: "CreateDefinitionAsync", variant: "sql.ca.value",
+            boundary: "independent-effect", fixture.Input(witness: false));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(fixture.ResidualCount).IsEqualTo(0);
@@ -399,8 +415,8 @@ public sealed class InfisicalSqlInputEffectTests
     public async Task IneligibleSqlRecoveryCannotRemoveRootOrDropRegistration(string mode)
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value",
-            mode == "unsettled" ? "lost-response-no-replay" : "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value",
+            boundary: mode == "unsettled" ? "lost-response-no-replay" : "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.ReasonCode).IsEqualTo(mode == "unsettled" ? "observer-unavailable" : "cleanup-incomplete");
@@ -416,7 +432,7 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
         fixture.Source.SecondaryFault = "recover-pending";
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
@@ -431,13 +447,13 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres);
         var observer = fixture.Source.CreateObserver();
-        var root = new SqlInputRootAttempt(Guid.NewGuid().ToString("D"), "direct-close",
-            NativeEnvironment.AdmittedRuntimeRelease, "controlled-sql", "controlled-fixture",
-            Guid.NewGuid().ToString("N"), NativeSqlEngine.Postgres,
-            InfisicalSqlInputEffectFixture.ProjectId, "env", "/borrowed/direct-close",
+        var root = new SqlInputRootAttempt(Id: Guid.NewGuid().ToString("D"), CaseIdentity: "direct-close",
+            ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, DeploymentId: "controlled-sql", SourceProfile: "controlled-fixture",
+            RootNonce: Guid.NewGuid().ToString("N"), NativeSqlEngine.Postgres,
+            InfisicalSqlInputEffectFixture.ProjectId, Environment: "env", Folder: "/borrowed/direct-close",
             SqlInputSource.ControlledFixture);
         using var profiles = new SqlInputPrivateProfiles(fixture.Baseline, fixture.Selected,
-            "UpdateDefinitionAsync", "sql.ca.value");
+            operation: "UpdateDefinitionAsync", variant: "sql.ca.value");
         await observer.OpenAsync(root, profiles, CancellationToken.None);
 
         using var client = new HttpClient(fixture.Source, disposeHandler: false);
@@ -460,13 +476,13 @@ public sealed class InfisicalSqlInputEffectTests
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres);
         var observer = fixture.Source.CreateObserver();
-        var root = new SqlInputRootAttempt(Guid.NewGuid().ToString("D"), "direct-boundaries",
-            NativeEnvironment.AdmittedRuntimeRelease, "controlled-sql", "controlled-fixture",
-            Guid.NewGuid().ToString("N"), NativeSqlEngine.Postgres,
-            InfisicalSqlInputEffectFixture.ProjectId, "env", "/borrowed/direct-boundaries",
+        var root = new SqlInputRootAttempt(Id: Guid.NewGuid().ToString("D"), CaseIdentity: "direct-boundaries",
+            ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, DeploymentId: "controlled-sql", SourceProfile: "controlled-fixture",
+            RootNonce: Guid.NewGuid().ToString("N"), NativeSqlEngine.Postgres,
+            InfisicalSqlInputEffectFixture.ProjectId, Environment: "env", Folder: "/borrowed/direct-boundaries",
             SqlInputSource.ControlledFixture);
         using var profiles = new SqlInputPrivateProfiles(fixture.Baseline, fixture.Selected,
-            "UpdateDefinitionAsync", "sql.ca.value");
+            operation: "UpdateDefinitionAsync", variant: "sql.ca.value");
         await observer.OpenAsync(root, profiles, CancellationToken.None);
 
         using var client = new HttpClient(fixture.Source, disposeHandler: false);
@@ -529,7 +545,7 @@ public sealed class InfisicalSqlInputEffectTests
             if (drift == "pending-delivery") fixture.Source.RecordPendingDelivery();
             else fixture.Source.RecordBorrowedDamage();
         };
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "sql.ca.value", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
@@ -546,7 +562,14 @@ public sealed class InfisicalSqlInputEffectTests
     {
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a =>
             a.Operation == "i.runtime.InfisicalDynamicClient." + method);
-        var row = new NativeCaseDefinition(new("Infisical", admission.Operation, variant, "offline", boundary),
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = variant,
+            Scope = "offline",
+            Case = boundary
+        },
             admission.Member);
         var families = new JsonObject
         {
@@ -595,28 +618,28 @@ public sealed class InfisicalSqlInputEffectTests
         var nativePolicy = new InfisicalPolicyClient(native);
         string name = "calibration-" + Guid.NewGuid().ToString("N");
         InfisicalSqlInputObserver? sourceObserver = patchVariant == "full" ? fixture.Source.CreateObserver() : null;
-        var root = new SqlInputRootAttempt(Guid.NewGuid().ToString(), "calibration", NativeEnvironment.AdmittedRuntimeRelease,
-            "controlled-sql", "controlled-fixture", Guid.NewGuid().ToString(), fixture.Engine,
-            InfisicalSqlInputEffectFixture.ProjectId, "env", "/borrowed/" + name, SqlInputSource.ControlledFixture);
+        var root = new SqlInputRootAttempt(Id: Guid.NewGuid().ToString(), CaseIdentity: "calibration", ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease,
+            DeploymentId: "controlled-sql", SourceProfile: "controlled-fixture", RootNonce: Guid.NewGuid().ToString(), fixture.Engine,
+            InfisicalSqlInputEffectFixture.ProjectId, Environment: "env", Folder: "/borrowed/" + name, SqlInputSource.ControlledFixture);
         SqlInputBinding? binding = null;
         SqlInputArm? baselineArm = null;
         if (sourceObserver is not null)
         {
             using var profiles = new SqlInputPrivateProfiles(fixture.Baseline, fixture.Selected,
-                "UpdateDefinitionAsync", "full");
+                operation: "UpdateDefinitionAsync", variant: "full");
             binding = await sourceObserver.OpenAsync(root, profiles, token);
-            baselineArm = await sourceObserver.ArmAsync(new(binding, Guid.NewGuid().ToString(), name, null,
-                "CreateDefinitionAsync", "seed", "selected-contract", SqlInputConfiguration.Baseline), token);
+            baselineArm = await sourceObserver.ArmAsync(new(binding, Id: Guid.NewGuid().ToString(), OriginalName: name, null,
+                Operation: "CreateDefinitionAsync", Variant: "seed", Case: "selected-contract", SqlInputConfiguration.Baseline), token);
         }
         var folderTarget = new SecretReference(native.Authority,
-            new InfisicalFolderAddress(InfisicalSqlInputEffectFixture.ProjectId, "env", InfisicalSqlInputEffectFixture.EnvironmentId,
-                "/borrowed", name: name));
+            new InfisicalFolderAddress(InfisicalSqlInputEffectFixture.ProjectId, environment: "env", InfisicalSqlInputEffectFixture.EnvironmentId,
+                parentPath: "/borrowed", name: name));
         var folder = await nativePolicy.CreateFolderAsync(folderTarget,
             new InfisicalNativeAuthority(native.Authority, environment.Tokens(NativeIdentityRole.Setup),
                 InfisicalSqlInputEffectFixture.ProjectId),
             native.CreateReceipt(folderTarget), cancellationToken: token);
         await Assert.That(folder.IsSuccess).IsTrue();
-        var scope = new InfisicalDynamicScope("project-slug", "env", "/borrowed/" + name, Guid.Parse(folder.Value.Id));
+        var scope = new InfisicalDynamicScope(projectSlug: "project-slug", environmentSlug: "env", path: "/borrowed/" + name, Guid.Parse(folder.Value.Id));
         await using var clientConnection = new InfisicalConnection(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup), new() { AllowLoopbackDevelopmentHttp = true });
         await using var client = new InfisicalDynamicClient(clientConnection, scope);
         var target = client.Definition(name);
@@ -625,8 +648,8 @@ public sealed class InfisicalSqlInputEffectTests
             fixture.Baseline.CreationStatement, fixture.Baseline.RevocationStatement, fixture.Baseline.RenewalStatement,
             fixture.Baseline.Ca, fixture.Baseline.SslEnabled, fixture.Baseline.GatewayId, fixture.Baseline.GatewayPoolId);
         var createReceipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
-        var created = await client.CreateDefinitionAsync(target, baseline, new(TimeSpan.FromSeconds(60)),
-            new(TimeSpan.FromSeconds(300)), createReceipt, cancellationToken: token);
+        var created = await client.CreateDefinitionAsync(target, baseline, defaultTtl: new(TimeSpan.FromSeconds(60)),
+            maximumTtl: new(TimeSpan.FromSeconds(300)), createReceipt, cancellationToken: token);
         await Assert.That(created.IsSuccess).IsTrue();
         if (sourceObserver is not null)
             await sourceObserver.CompleteAsync(baselineArm!, createReceipt.Evidence, token);
@@ -639,16 +662,15 @@ public sealed class InfisicalSqlInputEffectTests
             using var selected = new NativeSqlDefinitionProfile(fixture.Engine, fixture.Selected.Host,
                 fixture.Selected.Port, fixture.Selected.Username, fixture.Selected.Password, fixture.Selected.Database,
                 fixture.Selected.CreationStatement, fixture.Selected.RevocationStatement,
-                patchVariant == "sql.renewStatement.omitted" ? null : fixture.Selected.RenewalStatement,
-                patchVariant == "sql.ca.omitted" ? null : fixture.Selected.Ca,
+                renewalStatement: patchVariant == "sql.renewStatement.omitted" ? null : fixture.Selected.RenewalStatement,
+                ca: patchVariant == "sql.ca.omitted" ? null : fixture.Selected.Ca,
                 patchVariant == "sql.sslEnabled.omitted" ? null : fixture.Selected.SslEnabled,
-                patchVariant.StartsWith("gatewayId.", StringComparison.Ordinal) ? null : fixture.Selected.GatewayId,
-                patchVariant.StartsWith("gatewayPoolId.", StringComparison.Ordinal) ? null : fixture.Selected.GatewayPoolId,
-                clearGatewayId: patchVariant == "gatewayId.null",
-                clearGatewayPoolId: patchVariant == "gatewayPoolId.null");
+                gatewayId: patchVariant.StartsWith("gatewayId.", StringComparison.Ordinal) ? null : fixture.Selected.GatewayId,
+                gatewayPoolId: patchVariant.StartsWith("gatewayPoolId.", StringComparison.Ordinal) ? null : fixture.Selected.GatewayPoolId,
+                clear: new() { GatewayId = patchVariant == "gatewayId.null", GatewayPoolId = patchVariant == "gatewayPoolId.null" });
             SqlInputArm? selectedArm = sourceObserver is null ? null : await sourceObserver.ArmAsync(
-                new(binding!, Guid.NewGuid().ToString(), name, created.Value.Id, "UpdateDefinitionAsync", "full",
-                    "independent-effect", SqlInputConfiguration.Selected), token);
+                new(binding!, Id: Guid.NewGuid().ToString(), OriginalName: name, created.Value.Id, Operation: "UpdateDefinitionAsync", Variant: "full",
+                    Case: "independent-effect", SqlInputConfiguration.Selected), token);
             var updateReceipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.UpdateDefinition);
             var updated = await client.UpdateDefinitionAsync(created.Value,
                 new(inputs: patchVariant == "inputs.omitted" ? null : selected),
@@ -689,8 +711,8 @@ public sealed class InfisicalSqlInputEffectTests
             await Assert.That(fixture.AdminAccepted(fixture.Selected, "wrong")).IsFalse();
             await Assert.That(fixture.TrustAccepted(fixture.Baseline.Host, fixture.Baseline.Ca!)).IsTrue();
             await Assert.That(fixture.TrustAccepted(fixture.Selected.Host, fixture.Selected.Ca!)).IsTrue();
-            await Assert.That(fixture.TrustAccepted(fixture.Baseline.Host, "invalid-trust")).IsFalse();
-            await Assert.That(fixture.TrustAccepted(fixture.Selected.Host, "invalid-trust")).IsFalse();
+            await Assert.That(fixture.TrustAccepted(fixture.Baseline.Host, chain: "invalid-trust")).IsFalse();
+            await Assert.That(fixture.TrustAccepted(fixture.Selected.Host, chain: "invalid-trust")).IsFalse();
         }
         finally
         {
@@ -706,9 +728,9 @@ public sealed class InfisicalSqlInputEffectTests
             }
             foreach (var captured in retained)
             {
-                var absent = await fixture.MeasureAsync(captured.Coordinate, captured.User, captured.Password, token);
+                var absent = await fixture.MeasureAsync(captured.Coordinate, username: captured.User, captured.Password, token);
                 await Assert.That(absent.Authentication).IsEqualTo(BackendAuthentication.Rejected);
-                await Assert.That(await fixture.QueryAsync(captured.Coordinate, captured.User, captured.Password,
+                await Assert.That(await fixture.QueryAsync(captured.Coordinate, username: captured.User, captured.Password,
                     "select", token)).IsEqualTo(SecretErrorCategory.Denied);
                 captured.User.Dispose();
                 captured.Password.Dispose();
@@ -742,25 +764,25 @@ public sealed class InfisicalSqlInputEffectTests
             using var lease = acquired.Value;
             using var credentials = lease.CopyCredentials().Value;
             var coordinate = new DynamicBackendCoordinate(fixture.Engine, profile.Host, profile.Port,
-                profile.Database, definition.Id, lease.Reference.Id);
+                profile.Database, DefinitionId: definition.Id, LeaseId: lease.Reference.Id);
             var user = credentials.UseUsernameUtf8(SecretMaterial.FromUtf8);
             var password = credentials.UsePasswordUtf8(SecretMaterial.FromUtf8);
             retained.Add((coordinate, user, password));
-            await Assert.That(await fixture.QueryAsync(coordinate, user, password, "select", token))
+            await Assert.That(await fixture.QueryAsync(coordinate, username: user, password, "select", token))
                 .IsNull();
-            await Assert.That(await fixture.QueryAsync(coordinate, user, password, "write", token))
+            await Assert.That(await fixture.QueryAsync(coordinate, username: user, password, "write", token))
                 .IsEqualTo(SecretErrorCategory.Denied);
-            var measured = await fixture.MeasureAsync(coordinate, user, password, token);
+            var measured = await fixture.MeasureAsync(coordinate, username: user, password, token);
             await Assert.That(measured.Authentication).IsEqualTo(BackendAuthentication.Accepted);
             await Assert.That(measured.AllowedActions).IsEquivalentTo(new[] { "select" });
             await Assert.That(measured.DeniedActions).IsEquivalentTo(new[] { "write" });
             await Assert.That(measured.ExpiresAt).IsEqualTo(lease.Observation.ExpiresAt);
             using var wrong = SecretMaterial.FromText("wrong-issued-password");
-            await Assert.That(await fixture.QueryAsync(coordinate, user, wrong, "select", token))
+            await Assert.That(await fixture.QueryAsync(coordinate, username: user, password: wrong, "select", token))
                 .IsEqualTo(SecretErrorCategory.Denied);
-            var rejected = await fixture.MeasureAsync(coordinate, user, wrong, token);
+            var rejected = await fixture.MeasureAsync(coordinate, username: user, password: wrong, token);
             await Assert.That(rejected.Authentication).IsEqualTo(BackendAuthentication.Rejected);
-            var acceptedAgain = await fixture.MeasureAsync(coordinate, user, password, token);
+            var acceptedAgain = await fixture.MeasureAsync(coordinate, username: user, password, token);
             await Assert.That(acceptedAgain.Authentication).IsEqualTo(BackendAuthentication.Accepted);
         }
     }

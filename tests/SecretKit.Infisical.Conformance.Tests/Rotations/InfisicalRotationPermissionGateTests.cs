@@ -18,7 +18,7 @@ public sealed class InfisicalRotationPermissionGateTests
     internal static RotationPermissionAction Action(string variant) =>
         Enum.GetValues<RotationPermissionAction>().Single(a => RotationPermissionContract.Variant(a) == variant);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary),
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary },
             InfisicalPermissionFamilies.Bindings.TryGetValue(operation, out var p) ? p.Member :
                 InfisicalProjectFamilies.Bindings[operation].Member);
     [Test]
@@ -63,7 +63,14 @@ public sealed class InfisicalRotationPermissionGateTests
     {
         await using var fixture = new InfisicalRotationPermissionFixture();
         using var env = fixture.Environment((RotationPermissionAction)action);
-        var d = new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", boundary),
+        var d = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[Execute].Member);
         var selected = ManagementClientEffects.Resolve(d, env);
         // Fail before an unrelated baseline factory can provision anything.
@@ -94,9 +101,16 @@ public sealed class InfisicalRotationPermissionGateTests
         using var env = fixture.Environment(RotationPermissionAction.Edit);
         const string operation = "i.management.RoleChangeOperations.UpdateProjectRole";
         var d = generic ?
-            new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", "independent-effect"),
+            new NativeCaseDefinition(new()
+            {
+                Provider = "Infisical",
+                Operation = Execute,
+                Variant = "factory." + operation,
+                Scope = "local",
+                Case = "independent-effect"
+            },
                 InfisicalGovernanceFamilies.Bindings[Execute].Member) :
-            Definition(operation, RotationPermissionContract.Variant(RotationPermissionAction.Edit), "independent-effect");
+            Definition(operation, variant: RotationPermissionContract.Variant(RotationPermissionAction.Edit), boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         var source = fixture.Source.CreateClient();
         if (generic)

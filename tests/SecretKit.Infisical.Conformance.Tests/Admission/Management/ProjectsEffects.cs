@@ -46,7 +46,14 @@ internal static class ProjectsEffects
         }
         var ownership = c.OwnProjectCreate(slug, NativeIdentityRole.Administrative);
         Func<ManagementRequest<ProjectSummary>> request = () => ProjectOperations.CreateProject(c.OrganizationId,
-            slug, slug, description, protection, defaults, template, kms);
+            new ProjectCreation(name: slug, slug)
+            {
+                Description = description,
+                DeleteProtection = protection,
+                CreateDefaultEnvironments = defaults,
+                Template = template,
+                KmsKeyId = kms
+            });
         bool Match(ProjectSummary p) => p.Slug == slug && p.Name == slug &&
             (p.Description is { IsPresent: true, IsNull: false } text ? text.Value : null) == description &&
             Field(p.HasDeleteProtection, protection) && (kms is null || Field(p.KmsSecretManagerKeyId, kms));
@@ -157,7 +164,20 @@ internal static class ProjectsEffects
         bool? snapshots = BooleanVariant(v, "showLegacySnapshots");
         string[]? ignores = v == "secretDetectionIgnoreValues.value" ? [ProjectFamilyContext.FreshName()] : null;
         Func<ManagementRequest<ProjectSummary>> request = () => ProjectOperations.UpdateProject(c.OrganizationId, c.ProjectId,
-            name, slug, description, protection, retention, sharing, caps, encrypted, versions, snapshots, ignores);
+            new ProjectUpdate
+            {
+                Name = name,
+                Slug = slug,
+                Description = description,
+                DeleteProtection = protection,
+                AuditRetentionDays = retention,
+                SecretSharing = sharing,
+                AutoCapitalization = caps,
+                EncryptedMetadata = encrypted,
+                PointInTimeVersionLimit = versions,
+                ShowLegacySnapshots = snapshots,
+                SecretDetectionIgnoreValues = ignores
+            });
         bool Match(ProjectSummary p, bool changed) => p.Id == before.Id &&
             p.Name == (changed ? name ?? before.Name : before.Name) &&
             p.Slug == (changed ? slug ?? before.Slug : before.Slug) &&

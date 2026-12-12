@@ -41,7 +41,7 @@ public sealed class InfisicalAuthTemplatePermissionOriginalTests
     public async Task OriginalRoutesRejectAuthorityStateAndRecoveryFaults(string operation, int action, string fault)
     {
         await using var fixture = new InfisicalAuthTemplatePermissionFixture(fault);
-        var result = await ConfiguredAsync(fixture, operation, (AuthTemplatePermissionAction)action, "independent-effect", true);
+        var result = await ConfiguredAsync(fixture, operation, (AuthTemplatePermissionAction)action, "independent-effect", generic: true);
         await Assert.That(result.Passed).IsFalse().Because(fault);
         await Assert.That(fixture.Recoveries).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change")
@@ -66,8 +66,14 @@ public sealed class InfisicalAuthTemplatePermissionOriginalTests
     {
         using var env = fixture.Environment(operation, action);
         var selected = InfisicalAuthTemplatePermissionEffectTests.Definition(operation, action, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalAuthTemplatePermissionEffectTests.Execute,
-            "factory." + operation, "local", boundary),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalAuthTemplatePermissionEffectTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalAuthTemplatePermissionEffectTests.Execute].Member) : selected;
         var registry = new NativeCaseRegistry();
         var source = fixture.Source.CreateClient();
@@ -83,10 +89,16 @@ public sealed class InfisicalAuthTemplatePermissionOriginalTests
     public async Task OriginalUnconfiguredEntrypointsCannotCertifyTemplatePermissions(string operation, int action, string boundary, bool generic)
     {
         await using var fixture = new InfisicalAuthTemplatePermissionFixture();
-        using var env = fixture.Environment(operation, (AuthTemplatePermissionAction)action, false);
+        using var env = fixture.Environment(operation, (AuthTemplatePermissionAction)action, configured: false);
         var selected = InfisicalAuthTemplatePermissionEffectTests.Definition(operation, (AuthTemplatePermissionAction)action, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalAuthTemplatePermissionEffectTests.Execute,
-            "factory." + operation, "local", boundary), InfisicalGovernanceFamilies.Bindings[InfisicalAuthTemplatePermissionEffectTests.Execute].Member) : selected;
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalAuthTemplatePermissionEffectTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        }, InfisicalGovernanceFamilies.Bindings[InfisicalAuthTemplatePermissionEffectTests.Execute].Member) : selected;
         var registry = new NativeCaseRegistry();
         if (generic) InfisicalGovernanceFamilies.Register(registry, env, [definition]);
         else InfisicalPermissionFamilies.Register(registry, env, [definition]);
@@ -102,7 +114,7 @@ public sealed class InfisicalAuthTemplatePermissionOriginalTests
     public async Task LocalUnitMissingConfigurationDoesNotEnrollAnySource(string operation, int action, string boundary, bool generic)
     {
         await using var fixture = new InfisicalAuthTemplatePermissionFixture();
-        var result = await InfisicalAuthTemplatePermissionEffectTests.RunAsync(fixture, operation, (AuthTemplatePermissionAction)action, boundary, generic, false);
+        var result = await InfisicalAuthTemplatePermissionEffectTests.RunAsync(fixture, operation, (AuthTemplatePermissionAction)action, boundary, generic, configured: false);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(fixture.Opens).IsEqualTo(0);
@@ -137,14 +149,14 @@ public sealed class InfisicalAuthTemplatePermissionOriginalTests
         try
         {
             var trial = await AuthTemplatePermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             var receipt = await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued,
                 deadline.Token, trial.AttachOriginalReceipt);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome);
             await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();
             await Assert.That(receipt.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await AuthTemplatePermissionEffects.WitnessAsync(env, trial, true, deadline.Token);
+            if (outcome == 0) await AuthTemplatePermissionEffects.WitnessAsync(env, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(fixture.Originals).IsEqualTo(1);

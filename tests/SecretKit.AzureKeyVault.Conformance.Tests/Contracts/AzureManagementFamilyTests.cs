@@ -42,7 +42,7 @@ public sealed class AzureManagementFamilyTests
     [Test]
     public async Task ExactInventoryRegistersAllManagementCasesButMissingInputsNeverPass()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllBytesAsync(
             Path.Combine(root, "docs/internal/releases/admission/azure-key-vault.json")));
         var definitions = new List<NativeCaseDefinition>();
@@ -52,7 +52,14 @@ public sealed class AzureManagementFamilyTests
             if (!id.StartsWith("a.management.", StringComparison.Ordinal)) continue;
             foreach (JsonElement variant in operation.GetProperty("variants").EnumerateArray())
                 foreach (JsonElement @case in operation.GetProperty("requiredCases").EnumerateArray())
-                    definitions.Add(new(new("AzureKeyVault", id, variant.GetString()!, "offline-scope", @case.GetString()!),
+                    definitions.Add(new(new()
+                    {
+                        Provider = "AzureKeyVault",
+                        Operation = id,
+                        Variant = variant.GetString()!,
+                        Scope = "offline-scope",
+                        Case = @case.GetString()!
+                    },
                         operation.GetProperty("member").GetString()!));
         }
         using JsonDocument settings = JsonDocument.Parse("""
@@ -90,8 +97,14 @@ public sealed class AzureManagementFamilyTests
     [Test]
     public async Task MismatchedMemberAndUnknownVariantAreRejectedBeforeExecution()
     {
-        var expected = new NativeCaseDefinition(new("AzureKeyVault", "a.management.ManagementOperation.CheckStatusAsync",
-            "status.Succeeded", "offline", "selected-contract"), "wrong-member");
+        var expected = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = "a.management.ManagementOperation.CheckStatusAsync",
+            Variant = "status.Succeeded",
+            Scope = "offline",
+            Case = "selected-contract"
+        }, "wrong-member");
         await Assert.That(() => ManagementAdmission.Register(new(), null!, [expected], ManagementOperationEffects.Members,
             (_, _, _) => throw new InvalidOperationException())).Throws<InvalidOperationException>();
         expected = expected with
@@ -129,7 +142,7 @@ public sealed class AzureManagementFamilyTests
         ManagementReceipt receipt = client.PrepareReceipt(scope, ManagementMutation.UpdateVault);
         SecretOutcome<VaultObservation>? outcome = null;
         bool canceled = false;
-        try { outcome = await client.UpdateSettingsAsync(scope, new(enableRbacAuthorization: true), receipt, cancellation.Token); }
+        try { outcome = await client.UpdateSettingsAsync(scope, new(authorization: VaultAuthorization.Rbac), receipt, cancellation.Token); }
         catch (OperationCanceledException) { canceled = true; }
         await subscribed.WaitAsync(TimeSpan.FromSeconds(5));
         if (@case == "lost-response-no-replay")
@@ -141,7 +154,7 @@ public sealed class AzureManagementFamilyTests
         SecretOutcome<VaultObservation> measured = await observer.GetVaultAsync(Vault());
         await Assert.That(measured.IsSuccess).IsTrue();
         await Assert.That(measured.Value.EnableRbacAuthorization).IsTrue();
-        await Assert.That((await client.UpdateSettingsAsync(scope, new(enableRbacAuthorization: true), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.UpdateSettingsAsync(scope, new(authorization: VaultAuthorization.Rbac), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -159,7 +172,7 @@ public sealed class AzureManagementFamilyTests
         var client = new VaultAdministration(new OfflineCredential("denied"), transport);
         VaultScope scope = Vault();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.UpdateVault);
-        var result = await client.UpdateSettingsAsync(scope, new(enableRbacAuthorization: true), receipt);
+        var result = await client.UpdateSettingsAsync(scope, new(authorization: VaultAuthorization.Rbac), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
         var observed = await new VaultAdministration(new OfflineCredential(), transport).GetVaultAsync(Vault());
@@ -179,12 +192,12 @@ public sealed class AzureManagementFamilyTests
     [Test]
     public async Task EmptyCollectionsAndSubstitutedPoliciesCannotProveEffects()
     {
-        await Assert.That(() => VaultAdministrationEffects.MatchCollection([], ["owned"], 10, true))
+        await Assert.That(() => VaultAdministrationEffects.MatchCollection(selected: [], observed: ["owned"], 10, complete: true))
             .Throws<NativeCaseFailureException>();
-        var selected = new VaultAdministrationEffects.Policy(Guid.Parse(Tenant), Guid.Parse(Subscription),
+        var selected = new VaultAdministrationEffects.Policy(TenantId: Guid.Parse(Tenant), PrincipalId: Guid.Parse(Subscription),
             [SecretPermission.Get], null);
         var substituted = selected with { Permissions = [SecretPermission.Set] };
-        await Assert.That(VaultAdministrationEffects.SamePolicies([selected], [substituted])).IsFalse();
+        await Assert.That(VaultAdministrationEffects.SamePolicies(a: [selected], b: [substituted])).IsFalse();
         await Assert.That(() => VaultAdministrationEffects.Patch("purgeProtection.false.rejected"))
             .Throws<ArgumentException>();
     }
@@ -194,7 +207,7 @@ public sealed class AzureManagementFamilyTests
     [Arguments(true)]
     public async Task ActualAuditSdkScopeAndPartialRowsRemainExplicit(bool partial)
     {
-        DateTimeOffset start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        DateTimeOffset start = new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         string error = partial ? ""","error":{"code":"PartialError","message":"withheld","details":[{"code":"LimitsExceeded","message":"withheld"}]}""" : "";
         string body = $$$"""{"tables":[{"name":"PrimaryResult","columns":[{"name":"TimeGenerated","type":"datetime"},{"name":"OperationName","type":"string"},{"name":"ResultType","type":"string"},{"name":"_ResourceId","type":"string"},{"name":"Category","type":"string"}],"rows":[["2026-01-01T00:00:00Z","SecretGet","Success","{{{Vault().ExportResourceId()}}}","AuditEvent"]]}]{{{error}}}}""";
         using var backend = new Backend((_, _) => Task.FromResult(Json(200, body)));
@@ -202,7 +215,7 @@ public sealed class AzureManagementFamilyTests
         using var credential = new SelectedAudienceCredential(new("offline-monitoring", DateTimeOffset.MaxValue,
             AuditDiagnosticsEffects.PublicMonitoringScope));
         var result = await new AuditDiagnostics(credential, new HttpClientTransport(http))
-            .QueryAsync(new(Vault(), start, start.AddHours(1)));
+            .QueryAsync(new(Vault(), start, end: start.AddHours(1)));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Events.Count).IsEqualTo(1);
         AuditDiagnosticsEffects.ValidateResult(result, partial ? "result.partial-failure" : "result.complete");
@@ -224,7 +237,7 @@ public sealed class AzureManagementFamilyTests
         var result = await client.GetRoleAssignmentAsync(new(Vault(), assignmentId));
         await Assert.That(result.IsSuccess).IsTrue();
         var observed = new RoleAdministrationEffects.Assignment(assignmentId, id, definitionId, principalId,
-            "ServicePrincipal", null, null, null);
+            PrincipalType: "ServicePrincipal", Description: null, Condition: null, ConditionVersion: null);
         RoleAdministrationEffects.MatchAssignment(result.Value, [observed]);
         await Assert.That(() => RoleAdministrationEffects.MatchAssignment(result.Value,
             [observed with { PrincipalId = Guid.Parse(Tenant) }])).Throws<NativeCaseFailureException>();
@@ -235,30 +248,30 @@ public sealed class AzureManagementFamilyTests
     [Test]
     public async Task WebhookAcknowledgementsCannotReplaceCorrelatedDelivery()
     {
-        var facts = new LeaseFacts(Guid.NewGuid(), Guid.NewGuid(), "observer", "https://management.azure.com",
-            "2025-02-15", DateTimeOffset.UtcNow, [Vault().ExportResourceId()]);
+        var facts = new LeaseFacts(Nonce: Guid.NewGuid(), LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com",
+            ApiRevision: "2025-02-15", DateTimeOffset.UtcNow, [Vault().ExportResourceId()]);
         var configuration = new NotificationAdministrationEffects.Configuration("https://observer.invalid/hook",
             [VaultNotificationEvent.SecretNewVersionCreated], []);
-        var lease = new NotificationAdministrationEffects.Lease(facts, "owned-vault", "owned-notification",
-            configuration, NotificationDestinationKind.WebHook, "selected", "wrong", "owned-secret");
-        var measured = new NotificationAdministrationEffects.Measurement(facts.LeaseId, facts.Nonce, Guid.NewGuid(),
-            "observer", facts.PreparedAt, facts.PreparedAt, [], [], [], ["wrong"], ["selected-native", "wrong-native"], [],
-            [new("excluded-event", "wrong", "owned-notification", Vault().ExportResourceId(),
+        var lease = new NotificationAdministrationEffects.Lease(facts, VaultName: "owned-vault", NotificationName: "owned-notification",
+            configuration, NotificationDestinationKind.WebHook, EventCorrelation: "selected", WrongEventCorrelation: "wrong", RuntimeSecretName: "owned-secret");
+        var measured = new NotificationAdministrationEffects.Measurement(facts.LeaseId, facts.Nonce, SubscriptionId: Guid.NewGuid(),
+            "observer", ObservedAt: facts.PreparedAt, FilterWindowClosedAt: facts.PreparedAt, [], [], [], RejectedCorrelations: ["wrong"], NativeTriggerRequestIds: ["selected-native", "wrong-native"], [],
+            [new(EventId: "excluded-event", Correlation: "wrong", SubscriptionName: "owned-notification", VaultResourceId: Vault().ExportResourceId(),
                 VaultNotificationEvent.SecretExpired, "wrong-native", facts.PreparedAt,
                 NotificationAdministrationEffects.ExclusionKind.FilterNotMatched)]);
         var attempts = new Dictionary<string, NotificationAdministrationEffects.TriggerAttempt>(StringComparer.Ordinal)
         {
-            ["wrong-native"] = new("wrong-native", "wrong", VaultNotificationEvent.SecretExpired),
-            ["selected-native"] = new("selected-native", "selected", VaultNotificationEvent.SecretNewVersionCreated)
+            ["wrong-native"] = new(NativeRequestId: "wrong-native", Correlation: "wrong", VaultNotificationEvent.SecretExpired),
+            ["selected-native"] = new(NativeRequestId: "selected-native", Correlation: "selected", VaultNotificationEvent.SecretNewVersionCreated)
         };
         await Assert.That(() => NotificationAdministrationEffects.ValidateDeliveries(measured, lease, Vault(),
-            configuration, attempts, facts.PreparedAt, null, false)).Throws<NativeCaseFailureException>();
-        var wrong = new NotificationAdministrationEffects.Delivery("native-event", "foreign", "owned-notification", Vault().ExportResourceId(),
+            configuration, attempts, facts.PreparedAt, null, deleted: false)).Throws<NativeCaseFailureException>();
+        var wrong = new NotificationAdministrationEffects.Delivery(EventId: "native-event", Correlation: "foreign", SubscriptionName: "owned-notification", VaultResourceId: Vault().ExportResourceId(),
             VaultNotificationEvent.SecretNewVersionCreated, facts.PreparedAt, []);
         await Assert.That(() => NotificationAdministrationEffects.ValidateDeliveries(measured with { Deliveries = [wrong] },
-            lease, Vault(), configuration, attempts, facts.PreparedAt, null, false)).Throws<NativeCaseFailureException>();
+            lease, Vault(), configuration, attempts, facts.PreparedAt, null, deleted: false)).Throws<NativeCaseFailureException>();
         NotificationAdministrationEffects.ValidateDeliveries(measured with { Deliveries = [wrong with { Correlation = "selected" }] },
-            lease, Vault(), configuration, attempts, facts.PreparedAt, null, false);
+            lease, Vault(), configuration, attempts, facts.PreparedAt, null, deleted: false);
     }
 
     [Test]
@@ -269,29 +282,29 @@ public sealed class AzureManagementFamilyTests
     {
         var vault = Vault();
         string vaultId = vault.ExportResourceId();
-        var armed = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        var facts = new LeaseFacts(Guid.NewGuid(), Guid.NewGuid(), "observer", "https://management.azure.com",
-            "2025-02-15", armed, [vaultId]);
+        var armed = new DateTimeOffset(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
+        var facts = new LeaseFacts(Nonce: Guid.NewGuid(), LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com",
+            ApiRevision: "2025-02-15", armed, [vaultId]);
         var configuration = new Notification.Configuration("https://observer.invalid/hook",
             [VaultNotificationEvent.SecretNewVersionCreated, VaultNotificationEvent.SecretNearExpiry], []);
-        var lease = new Notification.Lease(facts, "owned-vault", "owned-notification",
-            configuration, NotificationDestinationKind.WebHook, "selected", "wrong", "owned-secret");
+        var lease = new Notification.Lease(facts, VaultName: "owned-vault", NotificationName: "owned-notification",
+            configuration, NotificationDestinationKind.WebHook, EventCorrelation: "selected", WrongEventCorrelation: "wrong", RuntimeSecretName: "owned-secret");
         var attempts = new Dictionary<string, Notification.TriggerAttempt>(StringComparer.Ordinal)
         {
-            ["create-native"] = new("create-native", "selected", VaultNotificationEvent.SecretNewVersionCreated),
-            ["expiry-native"] = new("expiry-native", "selected", VaultNotificationEvent.SecretNearExpiry),
-            ["wrong-native"] = new("wrong-native", "wrong", VaultNotificationEvent.SecretExpired)
+            ["create-native"] = new(NativeRequestId: "create-native", Correlation: "selected", VaultNotificationEvent.SecretNewVersionCreated),
+            ["expiry-native"] = new(NativeRequestId: "expiry-native", Correlation: "selected", VaultNotificationEvent.SecretNearExpiry),
+            ["wrong-native"] = new(NativeRequestId: "wrong-native", Correlation: "wrong", VaultNotificationEvent.SecretExpired)
         };
-        var created = new Notification.Delivery("created", "selected", lease.NotificationName, vaultId,
+        var created = new Notification.Delivery(EventId: "created", Correlation: "selected", SubscriptionName: lease.NotificationName, VaultResourceId: vaultId,
             VaultNotificationEvent.SecretNewVersionCreated, armed.AddSeconds(1), []);
-        var expiry = new Notification.Delivery(identity == "conflicting-types" ? created.EventId : "near-expiry",
-            "selected", lease.NotificationName, vaultId, VaultNotificationEvent.SecretNearExpiry, armed.AddSeconds(2), []);
+        var expiry = new Notification.Delivery(EventId: identity == "conflicting-types" ? created.EventId : "near-expiry",
+            Correlation: "selected", SubscriptionName: lease.NotificationName, VaultResourceId: vaultId, VaultNotificationEvent.SecretNearExpiry, armed.AddSeconds(2), []);
         Notification.Delivery[] deliveries = identity == "retry"
             ? [created, created with { ReceivedAt = armed.AddSeconds(3) }, expiry]
             : [created, expiry];
-        var measured = new Notification.Measurement(facts.LeaseId, facts.Nonce, Guid.NewGuid(), "observer",
-            armed.AddSeconds(4), armed.AddSeconds(4), [], [], deliveries, ["wrong"], [.. attempts.Keys], [],
-            [new("filtered", "wrong", lease.NotificationName, vaultId,
+        var measured = new Notification.Measurement(facts.LeaseId, facts.Nonce, SubscriptionId: Guid.NewGuid(), "observer",
+            ObservedAt: armed.AddSeconds(4), FilterWindowClosedAt: armed.AddSeconds(4), [], [], deliveries, RejectedCorrelations: ["wrong"], NativeTriggerRequestIds: [.. attempts.Keys], [],
+            [new(EventId: "filtered", Correlation: "wrong", SubscriptionName: lease.NotificationName, VaultResourceId: vaultId,
                 VaultNotificationEvent.SecretExpired, "wrong-native", armed.AddSeconds(1),
                 Notification.ExclusionKind.FilterNotMatched)]);
 
@@ -304,7 +317,7 @@ public sealed class AzureManagementFamilyTests
         }
 
         void Validate() =>
-            Notification.ValidateDeliveries(measured, lease, vault, configuration, attempts, armed, null, false);
+            Notification.ValidateDeliveries(measured, lease, vault, configuration, attempts, armed, null, deleted: false);
     }
 
     [Test]
@@ -312,53 +325,60 @@ public sealed class AzureManagementFamilyTests
     {
         var vault = Vault();
         var now = DateTimeOffset.UtcNow;
-        var facts = new LeaseFacts(Guid.NewGuid(), Guid.NewGuid(), "observer", "https://management.azure.com",
-            "2025-02-15", now, [vault.ExportResourceId()]);
+        var facts = new LeaseFacts(Nonce: Guid.NewGuid(), LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com",
+            ApiRevision: "2025-02-15", now, [vault.ExportResourceId()]);
         var configuration = new NotificationAdministrationEffects.Configuration("https://observer.invalid/hook",
             [VaultNotificationEvent.SecretNewVersionCreated, VaultNotificationEvent.SecretNearExpiry], []);
-        var lease = new NotificationAdministrationEffects.Lease(facts, "owned-vault", "owned-notification",
-            configuration, NotificationDestinationKind.WebHook, "selected", "wrong", "owned-secret");
+        var lease = new NotificationAdministrationEffects.Lease(facts, VaultName: "owned-vault", NotificationName: "owned-notification",
+            configuration, NotificationDestinationKind.WebHook, EventCorrelation: "selected", WrongEventCorrelation: "wrong", RuntimeSecretName: "owned-secret");
         var attempts = new Dictionary<string, NotificationAdministrationEffects.TriggerAttempt>(StringComparer.Ordinal)
         {
-            ["wrong-native"] = new("wrong-native", "wrong", VaultNotificationEvent.SecretExpired),
-            ["create-native"] = new("create-native", "selected", VaultNotificationEvent.SecretNewVersionCreated),
-            ["expiry-native"] = new("expiry-native", "selected", VaultNotificationEvent.SecretNearExpiry)
+            ["wrong-native"] = new(NativeRequestId: "wrong-native", Correlation: "wrong", VaultNotificationEvent.SecretExpired),
+            ["create-native"] = new(NativeRequestId: "create-native", Correlation: "selected", VaultNotificationEvent.SecretNewVersionCreated),
+            ["expiry-native"] = new(NativeRequestId: "expiry-native", Correlation: "selected", VaultNotificationEvent.SecretNearExpiry)
         };
-        var firstRemoval = Exclusion("created", "create-native", NotificationAdministrationEffects.ExclusionKind.SubscriptionRemoved);
-        var secondRemoval = Exclusion("expiry", "expiry-native", NotificationAdministrationEffects.ExclusionKind.SubscriptionRemoved);
-        var measured = new NotificationAdministrationEffects.Measurement(facts.LeaseId, facts.Nonce, Guid.NewGuid(),
-            "observer", now, now, [], [], [], ["wrong", "selected"], [.. attempts.Keys], [],
-            [Exclusion("filtered", "wrong-native", NotificationAdministrationEffects.ExclusionKind.FilterNotMatched), firstRemoval]);
+        var firstRemoval = Exclusion(id: "created", requestId: "create-native", NotificationAdministrationEffects.ExclusionKind.SubscriptionRemoved);
+        var secondRemoval = Exclusion(id: "expiry", requestId: "expiry-native", NotificationAdministrationEffects.ExclusionKind.SubscriptionRemoved);
+        var measured = new NotificationAdministrationEffects.Measurement(facts.LeaseId, facts.Nonce, SubscriptionId: Guid.NewGuid(),
+            "observer", ObservedAt: now, FilterWindowClosedAt: now, [], [], [], RejectedCorrelations: ["wrong", "selected"], NativeTriggerRequestIds: [.. attempts.Keys], [],
+            [Exclusion(id: "filtered", requestId: "wrong-native", NotificationAdministrationEffects.ExclusionKind.FilterNotMatched), firstRemoval]);
 
         await Assert.That(() => Validate(measured)).Throws<NativeCaseFailureException>();
         Validate(measured with { Exclusions = [.. measured.Exclusions, secondRemoval] });
 
         void Validate(NotificationAdministrationEffects.Measurement value) =>
-            NotificationAdministrationEffects.ValidateDeliveries(value, lease, vault, configuration, attempts, now, null, true);
+            NotificationAdministrationEffects.ValidateDeliveries(value, lease, vault, configuration, attempts, now, null, deleted: true);
 
         NotificationAdministrationEffects.ExcludedDelivery Exclusion(string id, string requestId, NotificationAdministrationEffects.ExclusionKind kind)
         {
             var attempt = attempts[requestId];
-            return new(id, attempt.Correlation, lease.NotificationName, vault.ExportResourceId(), attempt.EventType, requestId, now, kind);
+            return new(EventId: id, attempt.Correlation, SubscriptionName: lease.NotificationName, VaultResourceId: vault.ExportResourceId(), attempt.EventType, requestId, now, kind);
         }
     }
 
     [Test]
     public async Task CleanupRequiresEveryOwnedResourceIndependentlyAbsent()
     {
-        var facts = new LeaseFacts(Guid.NewGuid(), Guid.NewGuid(), "observer", "https://management.azure.com",
-            "2026-02-01", DateTimeOffset.UtcNow, [Vault().ExportResourceId()]);
+        var facts = new LeaseFacts(Nonce: Guid.NewGuid(), LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com",
+            ApiRevision: "2026-02-01", DateTimeOffset.UtcNow, [Vault().ExportResourceId()]);
         var measurement = new CleanupMeasurement(facts.LeaseId, facts.Nonce, facts.PreparedAt,
-            facts.ObserverIdentity, [], facts.OwnedResourceIds);
+            facts.ObserverIdentity, AbsentResourceIds: [], RemainingResourceIds: facts.OwnedResourceIds);
         using var backend = new Backend((_, _) => Task.FromResult(Json(200,
             JsonSerializer.Serialize(measurement, ManagementAdmission.Json))));
         using var observer = new OwnedManagementObserver(new(new("https://observer.invalid/"), "offline",
             TimeSpan.FromSeconds(5)), backend);
         var probe = new NativeCaseProbe();
-        probe.Contract(true, NativeFailure.ContractMismatch);
+        probe.Contract(matched: true, NativeFailure.ContractMismatch);
         probe.Effect(NativeObservation.Matched);
         await Assert.That(async () => await observer.CleanupAsync(facts, probe)).Throws<NativeCaseFailureException>();
-        await Assert.That(probe.Result(new("AzureKeyVault", "operation", "variant", "offline", "independent-effect")).ReasonCode)
+        await Assert.That(probe.Result(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = "operation",
+            Variant = "variant",
+            Scope = "offline",
+            Case = "independent-effect"
+        }).ReasonCode)
             .IsEqualTo("cleanup-incomplete");
     }
 
@@ -383,9 +403,9 @@ public sealed class AzureManagementFamilyTests
     [Arguments("origin")]
     public async Task ClaimedLeaseCanBeReleasedAfterFullContractValidationFails(string mode)
     {
-        var selector = new FixtureSelector(Guid.NewGuid(), "offline", "operation", "variant", "selected-contract");
-        var facts = new LeaseFacts(selector.Nonce, Guid.NewGuid(), "observer", "https://management.azure.com",
-            "2026-02-01", DateTimeOffset.UtcNow, [Vault().ExportResourceId()]);
+        var selector = new FixtureSelector(Guid.NewGuid(), Scope: "offline", Operation: "operation", Variant: "variant", Case: "selected-contract");
+        var facts = new LeaseFacts(selector.Nonce, LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com",
+            ApiRevision: "2026-02-01", DateTimeOffset.UtcNow, [Vault().ExportResourceId()]);
         facts = mode switch
         {
             "revision" => facts with { ApiRevision = "wrong" },
@@ -401,7 +421,7 @@ public sealed class AzureManagementFamilyTests
             await Assert.That(body.RootElement.GetProperty("nonce").GetGuid()).IsEqualTo(selector.Nonce);
             released = true;
             return Json(200, JsonSerializer.Serialize(new CleanupMeasurement(facts.LeaseId, facts.Nonce,
-                DateTimeOffset.UtcNow, facts.ObserverIdentity, facts.OwnedResourceIds, []), ManagementAdmission.Json));
+                DateTimeOffset.UtcNow, facts.ObserverIdentity, AbsentResourceIds: facts.OwnedResourceIds, RemainingResourceIds: []), ManagementAdmission.Json));
         });
         using var observer = new OwnedManagementObserver(new(new("https://observer.invalid/"), "offline",
             TimeSpan.FromSeconds(5)), backend);
@@ -415,9 +435,9 @@ public sealed class AzureManagementFamilyTests
     [Test]
     public async Task UnboundLeaseCannotAcquireCleanupAuthority()
     {
-        var selector = new FixtureSelector(Guid.NewGuid(), "offline", "operation", "variant", "selected-contract");
-        var facts = new LeaseFacts(Guid.NewGuid(), Guid.NewGuid(), "observer", "https://management.azure.com",
-            "2026-02-01", DateTimeOffset.UtcNow, [Vault().ExportResourceId()]);
+        var selector = new FixtureSelector(Guid.NewGuid(), Scope: "offline", Operation: "operation", Variant: "variant", Case: "selected-contract");
+        var facts = new LeaseFacts(Nonce: Guid.NewGuid(), LeaseId: Guid.NewGuid(), ObserverIdentity: "observer", Origin: "https://management.azure.com",
+            ApiRevision: "2026-02-01", DateTimeOffset.UtcNow, [Vault().ExportResourceId()]);
         await Assert.That(() => facts.Claim(selector)).Throws<NativeCaseFailureException>();
         await Assert.That(() => (facts with { Nonce = selector.Nonce, LeaseId = Guid.Empty }).Claim(selector))
             .Throws<NativeCaseFailureException>();

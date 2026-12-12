@@ -90,11 +90,11 @@ internal sealed class InfisicalProjectTemplatePermissionWriter : IDisposable
     private long sequence;
     internal ProjectTemplatePermissionPin Pin { get; }
     internal InfisicalProjectTemplatePermissionWriter(ProjectTemplatePermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "project-template-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "project-template-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal ProjectTemplatePermissionSigned<T> Sign<T>(ProjectTemplatePermissionRoot root, ProjectTemplatePermissionStep step, T value)
     {
         var payload = new ProjectTemplatePermissionPayload<T>(new(ProjectTemplatePermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, ProjectTemplatePermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: ProjectTemplatePermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = ProjectTemplatePermissionContract.Bytes(payload);
         try
         {

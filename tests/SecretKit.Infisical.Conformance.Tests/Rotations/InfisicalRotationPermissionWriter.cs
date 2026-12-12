@@ -8,12 +8,12 @@ internal sealed class RotationPermissionWriter : IDisposable
     private long sequence;
     internal RotationPermissionPin Pin { get; }
     internal RotationPermissionWriter(RotationPermissionJournal journal, string writer) =>
-        Pin = new(journal, writer, writer + "-channel", "rotation-permission-v1",
-            Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, writer, Channel: writer + "-channel", Schema: "rotation-permission-v1",
+            Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal RotationPermissionSigned<T> Sign<T>(RotationPermissionRoot root, string window, T value)
     {
         var payload = new RotationPermissionPayload<T>(new(RotationPermissionContract.Hash(root), Pin.Journal,
-            Pin.Writer, Pin.Channel, Pin.Schema, Guid.NewGuid().ToString("N"), ++sequence, window), value);
+            Pin.Writer, Pin.Channel, Pin.Schema, Event: Guid.NewGuid().ToString("N"), ++sequence, window), value);
         byte[] bytes = RotationPermissionContract.Bytes(payload);
         try
         {

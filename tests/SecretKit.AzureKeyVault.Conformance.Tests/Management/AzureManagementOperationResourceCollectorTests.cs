@@ -65,8 +65,8 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     private const string Origin = "https://management.azure.com";
     private const string Endpoint = "/subscriptions/" + Subscription +
         "/resourceGroups/network-group/providers/Microsoft.Network/privateEndpoints/generated-endpoint";
-    private static readonly DateTimeOffset Now = new(2026, 10, 15, 0, 0, 0, TimeSpan.Zero);
-    private static readonly C.Limits Bounds = new(65536, 32768, 4096, 256, 16, TimeSpan.FromSeconds(20));
+    private static readonly DateTimeOffset Now = new(year: 2026, month: 10, day: 15, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
+    private static readonly C.Limits Bounds = new(MaximumResponseBytes: 65536, MaximumRowBytes: 32768, MaximumNodes: 4096, MaximumRows: 256, MaximumDepth: 16, TimeSpan.FromSeconds(20));
 
     [Test]
     [Arguments("UpdatePrivateConnection")]
@@ -118,11 +118,11 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         {
             "null-id" => null,
             "empty-id" => "",
-            "wrong-kind" => Endpoint.Replace("privateEndpoints", "networkInterfaces", StringComparison.Ordinal),
+            "wrong-kind" => Endpoint.Replace(oldValue: "privateEndpoints", newValue: "networkInterfaces", StringComparison.Ordinal),
             "url" => Origin + Endpoint,
             "subresource" => Endpoint + "/children/foreign",
-            "encoded" => Endpoint.Replace("generated-endpoint", "generated%2Fendpoint", StringComparison.Ordinal),
-            _ => Endpoint.Replace(Subscription, "not-a-guid", StringComparison.Ordinal)
+            "encoded" => Endpoint.Replace(oldValue: "generated-endpoint", newValue: "generated%2Fendpoint", StringComparison.Ordinal),
+            _ => Endpoint.Replace(oldValue: Subscription, newValue: "not-a-guid", StringComparison.Ordinal)
         };
         f.Body = body.ToJsonString();
         using var measured = await f.Read();
@@ -137,8 +137,8 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     public async Task DifferentEndpointIsAnObservedFactNotOwnershipOrSelection()
     {
         using var f = new Fixture("UpdatePrivateConnection");
-        string foreign = Endpoint.Replace(Subscription, Tenant, StringComparison.Ordinal);
-        f.Body = f.Body.Replace(Endpoint, foreign, StringComparison.Ordinal);
+        string foreign = Endpoint.Replace(oldValue: Subscription, newValue: Tenant, StringComparison.Ordinal);
+        f.Body = f.Body.Replace(oldValue: Endpoint, newValue: foreign, StringComparison.Ordinal);
         using var measured = await f.Read();
         await Assert.That(measured.PrivateEndpointId).IsEqualTo(foreign);
         await Assert.That(measured.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
@@ -198,7 +198,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     public async Task RequestedStatusVariantDoesNotProjectIntoResourceState(string variant)
     {
         using var f = new Fixture(variant: variant);
-        f.Body = f.Body.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        f.Body = f.Body.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         using var result = await f.Read();
         await Assert.That(result.NativeState).IsEqualTo("Updating");
         await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
@@ -298,7 +298,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     public async Task PrivateConnectionStateIsExactAndUnknownStaysIneligible(string state)
     {
         using var f = new Fixture("UpdatePrivateConnection");
-        f.Body = f.Body.Replace("\"Approved\"", JsonSerializer.Serialize(state), StringComparison.Ordinal);
+        f.Body = f.Body.Replace(oldValue: "\"Approved\"", newValue: JsonSerializer.Serialize(state), StringComparison.Ordinal);
         using var result = await f.Read();
         await Assert.That(result.ConnectionState).IsEqualTo(state == "new-status" ? null : Enum.Parse<PrivateConnectionState>(state));
         await Assert.That(result.PersistedStateEligible).IsEqualTo(state != "new-status");
@@ -329,12 +329,12 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         using var f = new Fixture("CreateOrUpdateNotification");
         f.Body = change switch
         {
-            "event" => f.Body.Replace("Microsoft.KeyVault.SecretNewVersionCreated", "Microsoft.KeyVault.CertificateNewVersionCreated", StringComparison.Ordinal),
-            "filter" => f.Body.Replace("\"advancedFilters\":[]", "\"advancedFilters\":[{\"operatorType\":\"StringIn\",\"key\":\"data.name\",\"values\":[\"selected\"]}]", StringComparison.Ordinal),
-            "hidden" => f.Body.Replace("\"endpointUrl\"", "\"endpointBaseUrl\"", StringComparison.Ordinal),
-            "masked" => f.Body.Replace("https://delivery.invalid/" + Protected, "https://delivery.invalid/*****", StringComparison.Ordinal),
-            "attributes-omitted" => f.Body.Replace(",\"deliveryAttributeMappings\":[]", "", StringComparison.Ordinal),
-            _ => f.Body.Replace("\"WebHook\"", "\"FutureDestination\"", StringComparison.Ordinal)
+            "event" => f.Body.Replace(oldValue: "Microsoft.KeyVault.SecretNewVersionCreated", newValue: "Microsoft.KeyVault.CertificateNewVersionCreated", StringComparison.Ordinal),
+            "filter" => f.Body.Replace(oldValue: "\"advancedFilters\":[]", newValue: "\"advancedFilters\":[{\"operatorType\":\"StringIn\",\"key\":\"data.name\",\"values\":[\"selected\"]}]", StringComparison.Ordinal),
+            "hidden" => f.Body.Replace(oldValue: "\"endpointUrl\"", newValue: "\"endpointBaseUrl\"", StringComparison.Ordinal),
+            "masked" => f.Body.Replace(oldValue: "https://delivery.invalid/" + Protected, newValue: "https://delivery.invalid/*****", StringComparison.Ordinal),
+            "attributes-omitted" => f.Body.Replace(oldValue: ",\"deliveryAttributeMappings\":[]", newValue: "", StringComparison.Ordinal),
+            _ => f.Body.Replace(oldValue: "\"WebHook\"", newValue: "\"FutureDestination\"", StringComparison.Ordinal)
         };
         using var result = await f.Read();
         await Assert.That(result.NotificationConfiguration).IsNull();
@@ -410,16 +410,16 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         using var f = new Fixture(operation);
         f.Body = field switch
         {
-            "id" => f.Body.Replace("\"id\":\"" + f.Path + "\"", "\"id\":\"" + f.Path + "-foreign\"", StringComparison.Ordinal),
-            "original" => f.Body.Replace("\"vaultId\":\"" + Vault + "\"", "\"vaultId\":\"" + Vault + "-foreign\"", StringComparison.Ordinal),
-            "region" => f.Body.Replace("\"location\":\"eastus\"", "\"location\":\"westus\"", StringComparison.Ordinal),
-            "type" => f.Body.Replace("\"type\":\"Microsoft.KeyVault/vaults/privateEndpointConnections\"", "\"type\":\"Microsoft.KeyVault/vaults\"", StringComparison.Ordinal),
-            "scope" => f.Body.Replace("\"scope\":\"" + Vault + "\"", "\"scope\":\"" + Vault + "-foreign\"", StringComparison.Ordinal),
-            "definition" => f.Body.Replace("\"roleDefinitionId\":\"/subscriptions/" + Subscription,
-                "\"roleDefinitionId\":\"/subscriptions/" + Tenant, StringComparison.Ordinal),
-            "principal" => f.Body.Replace("\"principalId\":\"" + Tenant + "\"", "\"principalId\":\"00000000-0000-0000-0000-000000000000\"", StringComparison.Ordinal),
-            "topic" => f.Body.Replace("\"topic\":\"" + Vault + "\"", "\"topic\":\"" + Vault + "-foreign\"", StringComparison.Ordinal),
-            _ => f.Body.Replace("\"name\":\"resource-notification\"", "\"name\":\"foreign\"", StringComparison.Ordinal)
+            "id" => f.Body.Replace(oldValue: "\"id\":\"" + f.Path + "\"", newValue: "\"id\":\"" + f.Path + "-foreign\"", StringComparison.Ordinal),
+            "original" => f.Body.Replace(oldValue: "\"vaultId\":\"" + Vault + "\"", newValue: "\"vaultId\":\"" + Vault + "-foreign\"", StringComparison.Ordinal),
+            "region" => f.Body.Replace(oldValue: "\"location\":\"eastus\"", newValue: "\"location\":\"westus\"", StringComparison.Ordinal),
+            "type" => f.Body.Replace(oldValue: "\"type\":\"Microsoft.KeyVault/vaults/privateEndpointConnections\"", newValue: "\"type\":\"Microsoft.KeyVault/vaults\"", StringComparison.Ordinal),
+            "scope" => f.Body.Replace(oldValue: "\"scope\":\"" + Vault + "\"", newValue: "\"scope\":\"" + Vault + "-foreign\"", StringComparison.Ordinal),
+            "definition" => f.Body.Replace(oldValue: "\"roleDefinitionId\":\"/subscriptions/" + Subscription,
+                newValue: "\"roleDefinitionId\":\"/subscriptions/" + Tenant, StringComparison.Ordinal),
+            "principal" => f.Body.Replace(oldValue: "\"principalId\":\"" + Tenant + "\"", newValue: "\"principalId\":\"00000000-0000-0000-0000-000000000000\"", StringComparison.Ordinal),
+            "topic" => f.Body.Replace(oldValue: "\"topic\":\"" + Vault + "\"", newValue: "\"topic\":\"" + Vault + "-foreign\"", StringComparison.Ordinal),
+            _ => f.Body.Replace(oldValue: "\"name\":\"resource-notification\"", newValue: "\"name\":\"foreign\"", StringComparison.Ordinal)
         };
         using var result = await f.Read();
         await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
@@ -443,7 +443,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             _ => Vault
         };
         var binding = f.Binding with { Resource = new RoleAssignmentScope(parent, Guid.Parse(Assignment)) };
-        f.Body = f.Body.Replace(Vault, parentId, StringComparison.Ordinal);
+        f.Body = f.Body.Replace(oldValue: Vault, newValue: parentId, StringComparison.Ordinal);
         using var result = await f.Collector.CollectAsync(f.Collector.Arm(binding), binding);
         await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.RoleAssignment!.Scope).IsEqualTo(parentId);
@@ -483,8 +483,8 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             _ => "\"secrets\":[\"get\"]"
         };
         string policyTenant = change == "foreign-tenant" ? Assignment : Tenant;
-        f.Body = f.Body.Replace("\"accessPolicies\":[]",
-            "\"accessPolicies\":[{\"tenantId\":\"" + policyTenant + "\",\"objectId\":\"" + Assignment +
+        f.Body = f.Body.Replace(oldValue: "\"accessPolicies\":[]",
+            newValue: "\"accessPolicies\":[{\"tenantId\":\"" + policyTenant + "\",\"objectId\":\"" + Assignment +
             "\",\"permissions\":{" + permissions + "}}]", StringComparison.Ordinal);
         using var result = await f.Read();
         await Assert.That(result.VaultConfiguration).IsNull();
@@ -501,8 +501,8 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         string properties = kind == "Static"
             ? "\"value\":\"" + Protected + "\",\"isSecret\":" + (secret ? "true" : "false")
             : "\"sourceField\":\"data.name\"";
-        f.Body = f.Body.Replace("\"deliveryAttributeMappings\":[]",
-            "\"deliveryAttributeMappings\":[{\"name\":\"x-resource\",\"type\":\"" + kind + "\",\"properties\":{" + properties + "}}]",
+        f.Body = f.Body.Replace(oldValue: "\"deliveryAttributeMappings\":[]",
+            newValue: "\"deliveryAttributeMappings\":[{\"name\":\"x-resource\",\"type\":\"" + kind + "\",\"properties\":{" + properties + "}}]",
             StringComparison.Ordinal);
         using var result = await f.Read();
         var attribute = result.NotificationConfiguration!.Attributes.Single();
@@ -533,8 +533,8 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             "omitted-flag" => "\"value\":\"" + Protected + "\"",
             _ => "\"value\":\"" + Protected + "\",\"isSecret\":true"
         };
-        f.Body = f.Body.Replace("\"deliveryAttributeMappings\":[]",
-            "\"deliveryAttributeMappings\":[{\"name\":\"x-resource\",\"type\":\"" + (change == "unknown-kind" ? "Future" : "Static") +
+        f.Body = f.Body.Replace(oldValue: "\"deliveryAttributeMappings\":[]",
+            newValue: "\"deliveryAttributeMappings\":[{\"name\":\"x-resource\",\"type\":\"" + (change == "unknown-kind" ? "Future" : "Static") +
             "\",\"properties\":{" + properties + "}}]", StringComparison.Ordinal);
         using var result = await f.Read();
         await Assert.That(result.NotificationConfiguration).IsNull();
@@ -576,12 +576,12 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             case "error-200": f.Body = """{"error":{"code":"Denied"}}"""; break;
             case "partial": f.Body = f.Body.Insert(1, "\"partial\":true,"); break;
             case "duplicate": f.Body = f.Body.Insert(1, "\"ID\":\"" + Vault + "\","); break;
-            case "case": f.Body = f.Body.Replace("\"tenantId\"", "\"TenantId\"", StringComparison.Ordinal); break;
-            case "id": f.Body = f.Body.Replace(Vault, Vault + "-foreign", StringComparison.Ordinal); break;
-            case "name": f.Body = f.Body.Replace("\"name\":\"resource-vault\"", "\"name\":\"foreign\"", StringComparison.Ordinal); break;
-            case "type": f.Body = f.Body.Replace("\"type\":\"Microsoft.KeyVault/vaults\"", "\"type\":\"Microsoft.KeyVault/other\"", StringComparison.Ordinal); break;
-            case "tenant": f.Body = f.Body.Replace(Tenant, Assignment, StringComparison.Ordinal); break;
-            case "region": f.Body = f.Body.Replace("eastus", "westus", StringComparison.Ordinal); break;
+            case "case": f.Body = f.Body.Replace(oldValue: "\"tenantId\"", newValue: "\"TenantId\"", StringComparison.Ordinal); break;
+            case "id": f.Body = f.Body.Replace(oldValue: Vault, newValue: Vault + "-foreign", StringComparison.Ordinal); break;
+            case "name": f.Body = f.Body.Replace(oldValue: "\"name\":\"resource-vault\"", newValue: "\"name\":\"foreign\"", StringComparison.Ordinal); break;
+            case "type": f.Body = f.Body.Replace(oldValue: "\"type\":\"Microsoft.KeyVault/vaults\"", newValue: "\"type\":\"Microsoft.KeyVault/other\"", StringComparison.Ordinal); break;
+            case "tenant": f.Body = f.Body.Replace(oldValue: Tenant, newValue: Assignment, StringComparison.Ordinal); break;
+            case "region": f.Body = f.Body.Replace(oldValue: "eastus", newValue: "westus", StringComparison.Ordinal); break;
             case "range": f.Headers.Add(("Content-Range", "bytes 0-10/20")); break;
             case "encoding": f.Headers.Add(("Content-Encoding", "gzip")); break;
             case "length": f.Headers.Add(("Content-Length", "1")); break;
@@ -762,8 +762,8 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             var request = f.Backend.LastRequest ?? throw new InvalidOperationException("test-no-request");
             switch (change)
             {
-                case "host": request.Headers.SetValue("Host", "foreign.invalid"); break;
-                case "headers": request.Headers.SetValue("x-private", new string('x', 4097)); break;
+                case "host": request.Headers.SetValue(name: "Host", value: "foreign.invalid"); break;
+                case "headers": request.Headers.SetValue(name: "x-private", value: new string('x', 4097)); break;
                 case "body": request.Content = RequestContent.Create(Encoding.UTF8.GetBytes("{}")); break;
                 case "uri": request.Uri.Reset(new Uri("https://foreign.invalid/" + Protected)); break;
             }
@@ -915,7 +915,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             var vault = new VaultScope(new(new(Guid.Parse(Subscription)), "resource-group"), "resource-vault");
             ManagementScope scope = mutation switch
             {
-                ManagementMutation.PurgeDeletedVault => new DeletedVaultScope(vault.ResourceGroup.Subscription, "eastus", vault.VaultName),
+                ManagementMutation.PurgeDeletedVault => new DeletedVaultScope(vault.ResourceGroup.Subscription, location: "eastus", vault.VaultName),
                 ManagementMutation.UpdatePrivateConnection or ManagementMutation.DeletePrivateConnection => new PrivateConnectionScope(vault, "resource-connection"),
                 ManagementMutation.DeleteRoleAssignment => new RoleAssignmentScope(vault, Guid.Parse(Assignment)),
                 ManagementMutation.CreateOrUpdateNotification or ManagementMutation.UpdateNotification or ManagementMutation.DeleteNotification =>
@@ -930,9 +930,9 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
                 NotificationScope => Vault + "/providers/Microsoft.EventGrid/eventSubscriptions/resource-notification",
                 _ => Vault
             };
-            Binding = new(new(Guid.NewGuid(), "original-controlled-scope", ManagementOperationEffects.Members[0].Operation,
-                variant ?? "operation." + operation, boundary), Guid.NewGuid(), scope, mutation, "eastus",
-                scope is NotificationScope ? "2025-02-15" : scope is RoleAssignmentScope ? "2022-04-01" : "2026-02-01");
+            Binding = new(new(Guid.NewGuid(), Scope: "original-controlled-scope", ManagementOperationEffects.Members[0].Operation,
+                Variant: variant ?? "operation." + operation, Case: boundary), Guid.NewGuid(), scope, mutation, Location: "eastus",
+                ApiRevision: scope is NotificationScope ? "2025-02-15" : scope is RoleAssignmentScope ? "2022-04-01" : "2026-02-01");
             Body = scope switch
             {
                 DeletedVaultScope => JsonSerializer.Serialize(new
@@ -1065,7 +1065,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
                     Content = new StreamContent(new BodyStream(Encoding.UTF8.GetBytes(f.Body), this, f, token))
                 };
                 response.Content.Headers.ContentType = new("application/json");
-                response.Headers.TryAddWithoutValidation("x-ms-request-id", "resource-reader");
+                response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: "resource-reader");
                 foreach (var (name, value) in f.Headers)
                     if (name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase)) response.Content.Headers.TryAddWithoutValidation(name, value);
                     else response.Headers.TryAddWithoutValidation(name, value);
@@ -1088,7 +1088,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     // special optimized paths cannot bypass the exact ingress barrier.
     private sealed class BodyStream(byte[] bytes, Backend backend, Fixture f, CancellationToken actualToken) : Stream
     {
-        private readonly MemoryStream input = new(bytes, false);
+        private readonly MemoryStream input = new(bytes, writable: false);
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
@@ -1100,7 +1100,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+            ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer, out var segment) && segment.Array is { } storage)

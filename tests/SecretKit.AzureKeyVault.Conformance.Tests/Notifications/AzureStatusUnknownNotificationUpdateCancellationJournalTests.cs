@@ -24,17 +24,17 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             for (int position = 0; position < original.Length;)
             {
                 last = position;
-                position += BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(position, 4)) + 36;
+                position += BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: position, length: 4)) + 36;
             }
-            int length = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(last, 4));
-            var frame = JsonNode.Parse(original.AsSpan(last + 4, length))!;
+            int length = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: last, length: 4));
+            var frame = JsonNode.Parse(original.AsSpan(start: last + 4, length))!;
             if (fault == "selector") frame["state"]!.AsObject().Remove("selector");
             else if (fault == "marker") frame["state"]!["purgeDeletedVault"] = new JsonObject();
             else frame["state"]!["resources"]![1]!["activeDispatch"] = Guid.Empty;
             byte[] payload = JsonSerializer.SerializeToUtf8Bytes(frame, ManagementAdmission.Json);
             byte[] corrupt = new byte[last + payload.Length + 36];
-            original.AsSpan(0, last).CopyTo(corrupt);
-            BinaryPrimitives.WriteInt32LittleEndian(corrupt.AsSpan(last, 4), payload.Length);
+            original.AsSpan(start: 0, length: last).CopyTo(corrupt);
+            BinaryPrimitives.WriteInt32LittleEndian(corrupt.AsSpan(start: last, length: 4), payload.Length);
             payload.CopyTo(corrupt, last + 4);
             SHA256.HashData(payload).CopyTo(corrupt, last + 4 + payload.Length);
             Exception? observed = null;
@@ -83,21 +83,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             {
                 preceding = last;
                 last = position;
-                position += BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(position, 4)) + 36;
+                position += BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: position, length: 4)) + 36;
             }
-            byte[] altered = original.AsMemory(0, last).ToArray();
+            byte[] altered = original.AsMemory(start: 0, length: last).ToArray();
             if (fork)
             {
-                int length = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(last, 4));
-                int priorLength = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(preceding, 4));
-                var frame = JsonNode.Parse(original.AsSpan(last + 4, length))!;
-                var priorFrame = JsonNode.Parse(original.AsSpan(preceding + 4, priorLength))!;
+                int length = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: last, length: 4));
+                int priorLength = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: preceding, length: 4));
+                var frame = JsonNode.Parse(original.AsSpan(start: last + 4, length))!;
+                var priorFrame = JsonNode.Parse(original.AsSpan(start: preceding + 4, length: priorLength))!;
                 frame["state"] = priorFrame["state"]!.DeepClone();
                 frame["state"]!["closing"] = true;
                 byte[] payload = JsonSerializer.SerializeToUtf8Bytes(frame, ManagementAdmission.Json);
                 altered = new byte[last + payload.Length + 36];
-                original.AsSpan(0, last).CopyTo(altered);
-                BinaryPrimitives.WriteInt32LittleEndian(altered.AsSpan(last, 4), payload.Length);
+                original.AsSpan(start: 0, length: last).CopyTo(altered);
+                BinaryPrimitives.WriteInt32LittleEndian(altered.AsSpan(start: last, length: 4), payload.Length);
                 payload.CopyTo(altered, last + 4);
                 SHA256.HashData(payload).CopyTo(altered, last + 4 + payload.Length);
             }

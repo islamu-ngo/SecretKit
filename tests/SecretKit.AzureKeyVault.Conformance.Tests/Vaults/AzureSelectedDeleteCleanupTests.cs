@@ -374,8 +374,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             using var applied = await fixture.Wire.Respond(request, "selected-arm", token);
             var response = new HttpResponseMessage(HttpStatusCode.OK)
             { Content = new StringContent("{\"status\":\"InProgress\"}", Encoding.UTF8, "application/json") };
-            response.Headers.Add("Azure-AsyncOperation", "https://management.azure.com" + statusPath + "?api-version=2026-02-01");
-            response.Headers.Add("Location", "https://management.azure.com" + statusPath + "?api-version=2026-02-01");
+            response.Headers.Add(name: "Azure-AsyncOperation", value: "https://management.azure.com" + statusPath + "?api-version=2026-02-01");
+            response.Headers.Add(name: "Location", value: "https://management.azure.com" + statusPath + "?api-version=2026-02-01");
             return response;
         }));
         using var credential = SelectedAudienceCredential.ForArm(new("selected-arm", DateTimeOffset.MaxValue,
@@ -397,7 +397,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         fixture.Wire.NativeStatus = "Succeeded";
         using var independent = new HttpClient(new VaultForwarder((request, token) =>
             fixture.Wire.Respond(request, "read-arm", token)));
-        independent.DefaultRequestHeaders.Authorization = new("Bearer", "read-arm");
+        independent.DefaultRequestHeaders.Authorization = new(scheme: "Bearer", parameter: "read-arm");
         using var status = await independent.GetAsync("https://management.azure.com" + statusPath + "?api-version=2026-02-01");
         await Assert.That(status.StatusCode).IsEqualTo(HttpStatusCode.OK);
         using var body = JsonDocument.Parse(await status.Content.ReadAsByteArrayAsync());

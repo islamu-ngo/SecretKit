@@ -246,7 +246,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             Inventory = inventory;
             Links = links;
-            OriginalLimits = limits ?? new(2, 32, TimeSpan.FromSeconds(20));
+            OriginalLimits = limits ?? new(maximumPages: 2, maximumItems: 32, TimeSpan.FromSeconds(20));
             Native.Selector = Native.Selector with
             {
                 Operation = Effects.Members.Single(m => m.Operation.EndsWith(links ? ".ListPrivateLinkResourcesAsync" :
@@ -255,11 +255,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 Case = boundary
             };
             baseline = Native.Baseline with { PublicNetworkAccess = true };
-            provisioner = new(Native.Journal, new(Subscription, "fixture-group", "eastus", Tenant, true, true), baseline,
-                new("setup-arm", CredentialFor("setup-arm"), Transport("setup-arm")),
-                new("setup-secret", CredentialFor("setup-secret"), Transport("setup-secret")),
-                new("read-arm", CredentialFor("read-arm"), Transport("read-arm")),
-                new("read-secret", CredentialFor("read-secret"), Transport("read-secret")),
+            provisioner = new(Native.Journal, new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), baseline,
+                setupArm: new("setup-arm", CredentialFor("setup-arm"), Transport("setup-arm")),
+                setupSecret: new("setup-secret", CredentialFor("setup-secret"), Transport("setup-secret")),
+                readArm: new("read-arm", CredentialFor("read-arm"), Transport("read-arm")),
+                readSecret: new("read-secret", CredentialFor("read-secret"), Transport("read-secret")),
                 new(65536, TimeSpan.FromSeconds(20)));
             Source = Reopen();
             Observer = ObserverFor(Source);
@@ -274,30 +274,30 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             transports.Add(role, transport);
             return transport;
         }
-        internal PrivateReadSource Reopen(bool omitPrivate = false) => new(Origin, Owner, "private-read-source", capability,
-            new(Subscription, "fixture-group", "eastus", Tenant, true, true), provisioner,
+        internal PrivateReadSource Reopen(bool omitPrivate = false) => new(Origin, Owner, observerIdentity: "private-read-source", capability,
+            new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), provisioner,
             new("child-metadata", CredentialFor("metadata-arm"), Transport("metadata-arm")),
             Transport("selected-arm"),
-            new(2, 32, 65536, 8192, TimeSpan.FromSeconds(20)),
-            new(65536, 65536, TimeSpan.FromSeconds(20)), null,
+            new(MaximumPages: 2, MaximumItems: 32, MaximumResponseBytes: 65536, MaximumRowBytes: 8192, TimeSpan.FromSeconds(20)),
+            new(MaximumRequestBytes: 65536, MaximumBodyBytes: 65536, TimeSpan.FromSeconds(20)), null,
             omitPrivate ? null : new(DeclaredSubnet,
-                new("endpoint-setup", CredentialFor("endpoint-setup-arm"), Transport("endpoint-setup-arm")),
-                new("endpoint-reader", CredentialFor("endpoint-reader-arm"), Transport("endpoint-reader-arm")),
+                EndpointSetup: new("endpoint-setup", CredentialFor("endpoint-setup-arm"), Transport("endpoint-setup-arm")),
+                EndpointReader: new("endpoint-reader", CredentialFor("endpoint-reader-arm"), Transport("endpoint-reader-arm")),
                 new("connection-reader", CredentialFor("connection-reader-arm"), Transport("connection-reader-arm")),
-                new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                new(2, 32, 65536, 8192, TimeSpan.FromSeconds(20)),
-                new("private-runtime", CredentialFor("private-runtime-secret"), Transport("private-runtime-secret")),
-                new("public-runtime", CredentialFor("public-runtime-secret"), Transport("public-runtime-secret")),
-                new(65536, 8192, 4096, 4, 16, TimeSpan.FromSeconds(20))));
+                new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                new(MaximumPages: 2, MaximumItems: 32, MaximumResponseBytes: 65536, MaximumRowBytes: 8192, TimeSpan.FromSeconds(20)),
+                PrivateRuntime: new("private-runtime", CredentialFor("private-runtime-secret"), Transport("private-runtime-secret")),
+                PublicRuntime: new("public-runtime", CredentialFor("public-runtime-secret"), Transport("public-runtime-secret")),
+                new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 4, MaximumDepth: 16, TimeSpan.FromSeconds(20))));
         internal static OwnedManagementObserver ObserverFor(PrivateReadSource source) =>
             new(new(Origin, Capability, TimeSpan.FromSeconds(20)), new VaultForwarder(source.DispatchAsync));
         internal Effects.Prepare PrepareRequest() => new(Native.Selector, Subscription, "fixture-group",
-            baseline, [new(Tenant, Principal, [SecretPermission.Get], null)], Guid.Empty);
+            baseline, [new(TenantId: Tenant, PrincipalId: Principal, [SecretPermission.Get], null)], Guid.Empty);
         internal async Task<Effects.Lease> PrepareAndBaseline()
         {
             var lease = await Observer.PostAsync<Effects.Prepare, Effects.Lease>("vault/prepare", PrepareRequest(), default);
             subscription = await Observer.SubscribeAsync("vault", lease.Facts, default);
-            await Observe(lease, true);
+            await Observe(lease, before: true);
             return lease;
         }
         internal ValueTask<Effects.Measurement> Observe(Effects.Lease lease, bool before = false) =>
@@ -340,15 +340,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new Effects.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                        new(Arm("setup-arm"), Arm("selected-arm"), Arm("denied-arm"), Arm("observer-arm")),
+                        new(Setup: Arm("setup-arm"), Administrative: Arm("selected-arm"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
                         Subscription, "fixture-group", baseline, PrepareRequest().IntendedPolicies,
                         Guid.Empty, OriginalLimits.MaximumPages, OriginalLimits.MaximumItems, TimeSpan.FromSeconds(20))
                 }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
             var member = Effects.Members.Single(m => m.Operation == Native.Selector.Operation);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), member.Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = member.Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, member.Member);
             var registry = new NativeCaseRegistry();
             Effects.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
@@ -386,11 +392,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 {
                     LinkQueries++;
                     if (selected) SelectedReads++;
-                    await Block(role == "connection-reader-arm" ? "link-reader-arm" : role, "transport");
+                    await Block(role: role == "connection-reader-arm" ? "link-reader-arm" : role, stage: "transport");
                     if (selected && Fault == "denial-without-response")
                         throw new Azure.RequestFailedException(403, "controlled-no-response");
                     if (request.Headers.Authorization?.Parameter == "denied-arm")
-                        return Reply(403, """{"error":{"code":"Forbidden"}}""", role);
+                        return Reply(403, payload: """{"error":{"code":"Forbidden"}}""", role);
                     string? fault = selected ? Fault?.StartsWith("selected-", StringComparison.Ordinal) == true ? Fault[9..] : null :
                         Fault?.StartsWith("baseline-", StringComparison.Ordinal) == true ? Fault[9..] :
                         SelectedReads > 0 && Fault?.StartsWith("post-", StringComparison.Ordinal) == true ? Fault[5..] : null;
@@ -423,7 +429,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     if (fault == "missing-zones") properties.AsObject().Remove("requiredZoneNames");
                     if (fault == "numeric-member") properties["requiredMembers"] = new JsonArray(JsonValue.Create(1));
                     if (fault == "too-many-members") properties["requiredMembers"] = new JsonArray(
-                        Enumerable.Range(0, 257).Select(i => (JsonNode?)JsonValue.Create("member-" + i)).ToArray());
+                        Enumerable.Range(start: 0, count: 257).Select(i => (JsonNode?)JsonValue.Create("member-" + i)).ToArray());
                     if (fault == "case-property") properties["GroupId"] = "vault";
                     var rows = new JsonArray(row);
                     if (fault == "empty") rows.Clear();
@@ -450,11 +456,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 {
                     CollectionQueries++;
                     if (selected) SelectedReads++;
-                    await Block(role, "transport");
+                    await Block(role, stage: "transport");
                     if (selected && Fault == "denial-without-response")
                         throw new Azure.RequestFailedException(403, "controlled-no-response");
                     if (request.Headers.Authorization?.Parameter == "denied-arm")
-                        return Reply(403, """{"error":{"code":"Forbidden"}}""", role);
+                        return Reply(403, payload: """{"error":{"code":"Forbidden"}}""", role);
                     var row = Endpoint.ConnectionData();
                     row.Remove("location");
                     string? fault = selected ? Fault?.StartsWith("selected-", StringComparison.Ordinal) == true ? Fault[9..] : null :
@@ -497,10 +503,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (selected && path == Endpoint.ConnectionId)
                 {
                     SelectedReads++;
-                    await Block(role, "transport");
+                    await Block(role, stage: "transport");
                     if (Fault == "denial-without-response") throw new Azure.RequestFailedException(403, "controlled-no-response");
                     if (request.Headers.Authorization?.Parameter == "denied-arm")
-                        return Reply(403, """{"error":{"code":"Forbidden"}}""", role);
+                        return Reply(403, payload: """{"error":{"code":"Forbidden"}}""", role);
                 }
                 if (path == Endpoint.ConnectionId && request.Method == HttpMethod.Get && Endpoint.EndpointExists)
                 {
@@ -523,7 +529,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                         selected && Fault == "selected-oversized" ? "{\"padding\":\"" + new string('x', 70000) + "\"}" :
                         body.ToJsonString();
                     var reply = Reply(200, payload, role);
-                    await Block(role, "transport");
+                    await Block(role, stage: "transport");
                     if (Barrier == role + "-body")
                     {
                         reply.Content!.Dispose();
@@ -532,16 +538,16 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     }
                     return reply;
                 }
-                await Block(role, "transport");
+                await Block(role, stage: "transport");
                 return await Body(await Endpoint.Respond(request, token), role);
             }
             if (role is "private-runtime-secret" or "public-runtime-secret")
             {
                 if (request.Headers.Authorization is null)
                 {
-                    var challenge = Reply(401, "{}", role);
-                    challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                        $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
+                    var challenge = Reply(401, payload: "{}", role);
+                    challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                        value: $"Bearer authorization=\"https://login.microsoftonline.com/{Tenant:D}\", resource=\"https://vault.azure.net\"");
                     return challenge;
                 }
                 if (request.Method != HttpMethod.Get || request.Headers.Authorization.Parameter != role ||
@@ -550,11 +556,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     throw new InvalidOperationException("private-read-runtime-boundary");
                 bool privateRead = role == "private-runtime-secret";
                 if (privateRead) PrivateReads++; else PublicReads++;
-                await Block(role, "transport");
+                await Block(role, stage: "transport");
                 if (privateRead && Fault == "private-unavailable") throw new IOException("controlled-network-unavailable");
                 if (privateRead && Fault != "private-success" || !privateRead && Fault == "public-denied")
                     return await Body(Reply(privateRead && Fault == "private-absent" ? 404 : 403,
-                        privateRead && Fault == "private-absent" ? """{"error":{"code":"SecretNotFound"}}""" :
+                        payload: privateRead && Fault == "private-absent" ? """{"error":{"code":"SecretNotFound"}}""" :
                         """{"error":{"code":"Forbidden"}}""", role, Fault != "private-no-request-id"), role);
                 string payload = JsonSerializer.Serialize(new
                 {
@@ -564,7 +570,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 });
                 return await Body(Reply(200, payload, role), role);
             }
-            await Block(role, "transport");
+            await Block(role, stage: "transport");
             return await Body(await Native.Wire.Respond(request, role, token), role);
         }
         private async Task<HttpResponseMessage> Body(HttpResponseMessage response, string role)
@@ -588,7 +594,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var response = new HttpResponseMessage((HttpStatusCode)status)
             { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
-            if (requestId) response.Headers.Add("x-ms-request-id", "controlled-private-read-" + role + "-" + Guid.NewGuid().ToString("N"));
+            if (requestId) response.Headers.Add(name: "x-ms-request-id", value: "controlled-private-read-" + role + "-" + Guid.NewGuid().ToString("N"));
             return response;
         }
         public async ValueTask DisposeAsync()
@@ -618,7 +624,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             string audience = expectedScope ?? (role.EndsWith("arm", StringComparison.Ordinal)
                 ? SelectedAudienceCredential.ArmEnrollmentAudience : "https://vault.azure.net/.default");
             if (context.Scopes.Length != 1 || context.Scopes[0] != audience) throw new InvalidOperationException("controlled-audience");
-            await fixture.Block(fixture.BarrierRole(role, fixture.CurrentConnectionRequest), "credential");
+            await fixture.Block(role: fixture.BarrierRole(role, fixture.CurrentConnectionRequest), stage: "credential");
             return new(role, DateTimeOffset.MaxValue);
         }
     }
@@ -634,8 +640,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         public override async ValueTask ProcessAsync(HttpMessage message)
         {
             await inner.ProcessAsync(message);
-            if (message.Request.Headers.TryGetValue("Authorization", out _))
-                await fixture.Block(fixture.BarrierRole(role, message.Request), "sdk");
+            if (message.Request.Headers.TryGetValue(name: "Authorization", value: out _))
+                await fixture.Block(role: fixture.BarrierRole(role, message.Request), stage: "sdk");
         }
     }
     private sealed class PrivateReadBody(byte[] bytes, PrivateReadFixture fixture) : MemoryStream(bytes)

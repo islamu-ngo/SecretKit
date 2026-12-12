@@ -9,7 +9,7 @@ public sealed class InfisicalProjectTypeCalibrationTests
 {
     public static IEnumerable<(string Variant, string Boundary)> Cases()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         // Artifacts-isolated runs provide the same checkout path explicitly.
         root = System.Environment.GetEnvironmentVariable("SECRETKIT_PROJECT_TYPE_CHECKOUT") ?? root;
         using var inventory = JsonDocument.Parse(File.ReadAllText(
@@ -21,11 +21,18 @@ public sealed class InfisicalProjectTypeCalibrationTests
                 yield return (variant.GetString()!, boundary.GetString()!);
     }
     internal static NativeCaseDefinition Definition(string variant, string boundary) =>
-        new(new("Infisical", ProjectTypeContract.Operation, variant, "local", boundary),
+        new(new()
+        {
+            Provider = "Infisical",
+            Operation = ProjectTypeContract.Operation,
+            Variant = variant,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalProjectFamilies.Bindings[ProjectTypeContract.Operation].Member);
     internal static ProjectTypeInput Input() => new(new(new("https://project-source.invalid/"),
-        "source-capability-token", "controlled-project-type-source", 15),
-        "private-project-type-capability", "controlled-deployment", "controlled-epoch", "controlled-project-v1", 15);
+        Token: "source-capability-token", Identity: "controlled-project-type-source", 15),
+        Capability: "private-project-type-capability", Deployment: "controlled-deployment", Epoch: "controlled-epoch", ProviderRevision: "controlled-project-v1", 15);
     internal static object Families() => new Dictionary<string, object>
     {
         ["C08-IM-Projects"] = Scope(),
@@ -48,9 +55,9 @@ public sealed class InfisicalProjectTypeCalibrationTests
         }
     };
     internal static ProjectTypeRoot Root(NativeEnvironment env, string variant, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), env.Origin.AbsoluteUri,
-            InfisicalProjectTypeFixture.Org, ProjectTypeContract.Operation, variant, boundary, "local",
-            "controlled-project-v1", "controlled-deployment", "controlled-epoch", "controlled-project-type-source",
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: env.Origin.AbsoluteUri,
+            OrganizationId: InfisicalProjectTypeFixture.Org, ProjectTypeContract.Operation, variant, Case: boundary, Scope: "local",
+            ProviderRevision: "controlled-project-v1", Deployment: "controlled-deployment", Epoch: "controlled-epoch", SourceIdentity: "controlled-project-type-source",
             ProjectTypeSourceKind.ControlledFixture, InfisicalProjectTypeFixture.Authorities, ProjectTypeContract.Query(variant));
 
     [Test]
@@ -146,11 +153,11 @@ public sealed class InfisicalProjectTypeCalibrationTests
             {
                 await trial.BeginAsync(phase, CancellationToken.None);
                 var access = new List<ProjectTypeAccess>();
-                var all = await Read(NativeIdentityRole.Observer, new(null, true), true);
-                var selected = await Read(NativeIdentityRole.Observer, root.Query, true);
-                var runtime = await Read(NativeIdentityRole.Runtime, root.Query, true);
-                _ = await Read(NativeIdentityRole.Denied, root.Query, false);
-                var recheck = await Read(NativeIdentityRole.Observer, root.Query, true);
+                var all = await Read(NativeIdentityRole.Observer, new(null, IncludeRoles: true), allowed: true);
+                var selected = await Read(NativeIdentityRole.Observer, root.Query, allowed: true);
+                var runtime = await Read(NativeIdentityRole.Runtime, root.Query, allowed: true);
+                _ = await Read(NativeIdentityRole.Denied, root.Query, allowed: false);
+                var recheck = await Read(NativeIdentityRole.Observer, root.Query, allowed: true);
                 await trial.ObserveAsync(phase, all!, [selected!, runtime!, recheck!], access.ToArray(), CancellationToken.None);
                 async Task<ManagementPage<ProjectSummary>?> Read(NativeIdentityRole role, ProjectTypeQuery query, bool allowed)
                 {
@@ -166,7 +173,7 @@ public sealed class InfisicalProjectTypeCalibrationTests
                         NativeIdentityRole.Runtime => root.Authorities.Runtime,
                         _ => root.Authorities.Denied
                     };
-                    access.Add(new("", actor, root.OrganizationId, query, allowed));
+                    access.Add(new(RequestId: "", actor, root.OrganizationId, query, allowed));
                     return result.IsSuccess ? result.Value : null;
                 }
             }

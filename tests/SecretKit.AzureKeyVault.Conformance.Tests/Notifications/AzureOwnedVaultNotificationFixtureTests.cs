@@ -59,10 +59,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         using var f = new Fixture();
         using var material = SecretMaterial.FromText("owned-budget-material");
-        var children = Enumerable.Range(0, secrets).Select(i =>
+        var children = Enumerable.Range(start: 0, count: secrets).Select(i =>
             new Provisioner.PolicyChildSpecification("secret-" + i, Provisioner.Preparation.Active, material)).ToArray();
-        string[] names = Enumerable.Range(0, notifications).Select(i => "notification-" + i).ToArray();
-        string[] dependencies = Enumerable.Range(0, borrowed).Select(i => Group + "/providers/Example/items/item-" + i).ToArray();
+        string[] names = Enumerable.Range(start: 0, count: notifications).Select(i => "notification-" + i).ToArray();
+        string[] dependencies = Enumerable.Range(start: 0, count: borrowed).Select(i => Group + "/providers/Example/items/item-" + i).ToArray();
         var parent = f.Plan(seedCanary: false, children: children, notifications: names, borrowed: dependencies);
         await using var n = new OwnedNotifications(f, parent);
         long declaredBytes = new FileInfo(f.JournalPath).Length;
@@ -81,11 +81,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         using var f = new Fixture();
         using var material = SecretMaterial.FromText("owned-budget-material");
-        var children = Enumerable.Range(0, secrets).Select(i =>
+        var children = Enumerable.Range(start: 0, count: secrets).Select(i =>
             new Provisioner.PolicyChildSpecification("secret-" + i, Provisioner.Preparation.Active, material)).ToArray();
         await Assert.That(() => f.Plan(seedCanary: false, children: children,
-            notifications: Enumerable.Range(0, notifications).Select(i => "notification-" + i).ToArray(),
-            borrowed: Enumerable.Range(0, borrowed).Select(i => Group + "/providers/Example/items/item-" + i).ToArray()))
+            notifications: Enumerable.Range(start: 0, count: notifications).Select(i => "notification-" + i).ToArray(),
+            borrowed: Enumerable.Range(start: 0, count: borrowed).Select(i => Group + "/providers/Example/items/item-" + i).ToArray()))
             .Throws<InvalidOperationException>();
         await Assert.That(File.Exists(f.JournalPath)).IsFalse();
         await Assert.That(f.Writes).IsEqualTo(0);
@@ -108,9 +108,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         using var f = new Fixture();
         await Assert.That(() => f.Plan(notifications: ["one-child", "ONE-child"])).Throws<InvalidOperationException>();
-        await Assert.That(() => f.Plan(Provisioner.Preparation.Absent, false, notifications: ["one-child"]))
+        await Assert.That(() => f.Plan(Provisioner.Preparation.Absent, seedCanary: false, notifications: ["one-child"]))
             .Throws<InvalidOperationException>();
-        await Assert.That(() => f.Plan(Provisioner.Preparation.Deleted, false, notifications: ["one-child"]))
+        await Assert.That(() => f.Plan(Provisioner.Preparation.Deleted, seedCanary: false, notifications: ["one-child"]))
             .Throws<InvalidOperationException>();
         await Assert.That(File.Exists(f.JournalPath)).IsFalse();
     }
@@ -130,15 +130,15 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         string notification = vault + Provisioner.NotificationPrefix + "one-child";
         RoleFixtureJournal.Resource extra = fault switch
         {
-            "nested-secret" => new RoleFixtureJournal.Resource(vault + "/secrets/child/versions/foreign", false),
-            "nested-notification" => new(notification + "/providers/foreign/type", false),
-            "foreign-owned" => new(vault + "/providers/Microsoft.Authorization/roleAssignments/foreign", false),
-            "cleanup-notification" => new(notification, false, CleanupOnly: true),
-            "borrowed-notification" => new(notification, true),
-            _ => new(vault + "/secrets/child", true)
+            "nested-secret" => new RoleFixtureJournal.Resource(vault + "/secrets/child/versions/foreign", Borrowed: false),
+            "nested-notification" => new(notification + "/providers/foreign/type", Borrowed: false),
+            "foreign-owned" => new(vault + "/providers/Microsoft.Authorization/roleAssignments/foreign", Borrowed: false),
+            "cleanup-notification" => new(notification, Borrowed: false, CleanupOnly: true),
+            "borrowed-notification" => new(notification, Borrowed: true),
+            _ => new(vault + "/secrets/child", Borrowed: true)
         };
         f.Journal.Prepare(Owner, f.Selector,
-            [new(vault, false), new(vault + "/secrets/canary", false), new(deleted, false, CleanupOnly: true), extra]);
+            [new(vault, Borrowed: false), new(vault + "/secrets/canary", Borrowed: false), new(deleted, Borrowed: false, CleanupOnly: true), extra]);
         long bytes = new FileInfo(f.JournalPath).Length;
         await using var cleanup = f.Cleanup();
         await Assert.That(() => cleanup.OpenCleanupPlan(Owner, f.Selector)).Throws<InvalidOperationException>();
@@ -430,7 +430,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var parent = f.Plan(seedCanary: false, notifications: ["one-child"]);
         await using var n = new OwnedNotifications(f, parent);
         var child = n.Source.PlanDeclaredSubscription(parent, "one-child", Notification.Preparation.Present);
-        Guid dispatch = f.Journal.BeginDispatch(Owner, f.Selector, parent.VaultId, false);
+        Guid dispatch = f.Journal.BeginDispatch(Owner, f.Selector, parent.VaultId, delete: false);
         f.Journal.EndDispatch(Owner, f.Selector, parent.VaultId, dispatch);
         f.Wire.Seed(parent, f.Baseline, f.Selector.Nonce);
         parent.History.Add(new(Provisioner.Action.CreateVault, parent.VaultId)
@@ -787,7 +787,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         private readonly HttpClientTransport[] transports;
         private readonly OwnedNotificationCredential[] credentials;
         private readonly NotificationConfiguration configuration;
-        private readonly Notification.Limits limits = new(65536, 65536, 65536, 16, 32, 8192, OwnedBound);
+        private readonly Notification.Limits limits = new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, OwnedBound);
         internal readonly Notification Source;
         internal readonly Dictionary<string, JsonObject> Resources = new(StringComparer.Ordinal);
         internal readonly List<OwnedNotificationRequest> Requests = [];
@@ -807,9 +807,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             configuration = new(Endpoint, events ?? [VaultNotificationEvent.SecretNewVersionCreated]);
             credentials =
             [
-                new(this, "notification-setup", SelectedAudienceCredential.ArmEnrollmentAudience),
-                new(this, "notification-observer", SelectedAudienceCredential.ArmEnrollmentAudience),
-                new(this, "notification-selected", ArmEnvironment.AzurePublicCloud.DefaultScope)
+                new(this, role: "notification-setup", scope: SelectedAudienceCredential.ArmEnrollmentAudience),
+                new(this, role: "notification-observer", scope: SelectedAudienceCredential.ArmEnrollmentAudience),
+                new(this, role: "notification-selected", scope: ArmEnvironment.AzurePublicCloud.DefaultScope)
             ];
             clients = new[] { "notification-setup", "notification-observer", "notification-selected" }
                 .Select(role => new HttpClient(new OwnedNotificationBackend(this, role))).ToArray();
@@ -818,15 +818,15 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         }
 
         internal Notification Construct(RoleFixtureJournal journal, VaultScope? vault = null) =>
-            new(journal, new(vault ?? fixture.Source.Scope(parent), true, true), configuration,
-                new(credentials[0], transports[0]), new(credentials[1], transports[1]), limits, Clock, fixture.Source);
+            new(journal, new(vault ?? fixture.Source.Scope(parent), ExclusiveFixtureVault: true, HttpsWebhookReady: true), configuration,
+                setup: new(credentials[0], transports[0]), observer: new(credentials[1], transports[1]), limits, Clock, fixture.Source);
 
         internal Notification Cleanup(Provisioner source) => Notification.ForOwnedCleanup(source, Owner, fixture.Selector,
-            new(credentials[0], transports[0]), new(credentials[1], transports[1]), limits, Clock);
+            setup: new(credentials[0], transports[0]), observer: new(credentials[1], transports[1]), limits, Clock);
 
         internal Notification ConstructFor(Provisioner source, Provisioner.Plan plan) =>
-            new(source.Journal, new(source.Scope(plan), true, true), configuration,
-                new(credentials[0], transports[0]), new(credentials[1], transports[1]), limits, Clock, source);
+            new(source.Journal, new(source.Scope(plan), ExclusiveFixtureVault: true, HttpsWebhookReady: true), configuration,
+                setup: new(credentials[0], transports[0]), observer: new(credentials[1], transports[1]), limits, Clock, source);
 
         internal void Seed(Notification.Plan plan)
         {
@@ -882,7 +882,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     Resources[id]["properties"]!["destination"]!["properties"]!["deliveryAttributeMappings"] = attributes;
                 Resources[id]["properties"]!["provisioningState"] = "Updating";
                 var response = Json(201, Resources[id].ToJsonString());
-                response.Headers.TryAddWithoutValidation("Location", "https://management.azure.com" + id + "?api-version=2025-02-15");
+                response.Headers.TryAddWithoutValidation(name: "Location", value: "https://management.azure.com" + id + "?api-version=2025-02-15");
                 return response;
             }
             if (request.Method == HttpMethod.Put)
@@ -897,7 +897,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 await Pause("transport");
                 if (CreateFault == "lost") throw new IOException("controlled-notification-response-loss");
                 var response = Json(201, resource.ToJsonString());
-                response.Headers.TryAddWithoutValidation("Location", "https://management.azure.com" + id + "?api-version=2025-02-15");
+                response.Headers.TryAddWithoutValidation(name: "Location", value: "https://management.azure.com" + id + "?api-version=2025-02-15");
                 if (Barrier == "parser" || CreateFault == "dispose")
                 {
                     response.Content.Dispose();
@@ -983,7 +983,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 return base.Read(buffer.Span);
             }
             public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-                ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+                ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
             protected override void Dispose(bool disposing)
             {
                 base.Dispose(disposing);
@@ -1009,7 +1009,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     private sealed class OwnedNotificationClock : TimeProvider
     {
         internal bool ThrowOnCreate;
-        private DateTimeOffset now = new(2026, 10, 16, 0, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset now = new(year: 2026, month: 10, day: 16, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         private readonly List<OwnedTimer> timers = [];
         public override DateTimeOffset GetUtcNow() => now;
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)

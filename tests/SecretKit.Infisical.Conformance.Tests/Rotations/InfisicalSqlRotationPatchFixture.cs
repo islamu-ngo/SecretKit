@@ -69,7 +69,14 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
     internal static NativeCaseDefinition Definition(string profile, string variant, string boundary = "independent-effect")
     {
         string operation = $"i.management.{profile}SecretRotationOperations.Update";
-        return new(new("Infisical", operation, variant, "local", boundary),
+        return new(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = variant,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalDatabaseFamilies.Bindings[operation].Member);
     }
 
@@ -171,13 +178,13 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
             ProjectDeletionAttempts++;
         if (role == "denied") return (403, new JsonObject());
         var query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
+            .Select(p => p.Split('=', 2)).ToDictionary(keySelector: p => p[0], elementSelector: p => Uri.UnescapeDataString(p[1]));
         if (path[2] == "projects")
         {
             if (path.Length == 3 && method == "GET")
             {
                 var projects = Projects.Values.Where(project =>
-                    !query.TryGetValue("type", out string? type) || Text(project, "type") == type).ToArray();
+                    !query.TryGetValue(key: "type", value: out string? type) || Text(project, "type") == type).ToArray();
                 return (200, new JsonObject
                 {
                     ["projects"] = new JsonArray(projects.Select(project => project.DeepClone()).ToArray()),
@@ -282,7 +289,7 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
             row["folderId"] = lease.FolderId;
             row["folder"] = new JsonObject { ["id"] = lease.FolderId, ["path"] = lease.SourcePath };
             row.Remove("secretPath");
-            row["connection"] = new JsonObject { ["id"] = lease.ConnectionId, ["app"] = path[3].Replace("-credentials", "", StringComparison.Ordinal), ["name"] = "Owned" };
+            row["connection"] = new JsonObject { ["id"] = lease.ConnectionId, ["app"] = path[3].Replace(oldValue: "-credentials", newValue: "", StringComparison.Ordinal), ["name"] = "Owned" };
             row["createdAt"] = Date; row["updatedAt"] = Date; row["lastRotatedAt"] = Date;
             row["lastRotationAttemptedAt"] = Date; row["rotationStatus"] = "success"; row["activeIndex"] = 0;
             row["isAutoRotationEnabled"] ??= false;
@@ -325,7 +332,7 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
                 if (Mode is "ignored-patch" or "echo-only") continue;
                 if (Mode == "deep-merge" && value is JsonObject nested && rotation[key] is JsonObject existing)
                 {
-                    if (key == "parameters" && Statements.TryGetValue(path[4], out string? retained))
+                    if (key == "parameters" && Statements.TryGetValue(key: path[4], value: out string? retained))
                         existing["rotationStatement"] = retained;
                     foreach (var (child, supplied) in nested)
                     {
@@ -384,7 +391,7 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
     internal JsonObject Projection(string id)
     {
         var row = (JsonObject)Configurations[id].DeepClone();
-        if (Statements.TryGetValue(id, out string? statement)) row["parameters"]!["rotationStatement"] = statement;
+        if (Statements.TryGetValue(key: id, value: out string? statement)) row["parameters"]!["rotationStatement"] = statement;
         return row;
     }
 
@@ -417,9 +424,9 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
         {
             Owner = owner; Project = project; Name = name; Definition = definition;
             Source = new(this);
-            var binding = new SqlRotationPatchBinding(definition, Guid.NewGuid().ToString("N"),
-                Organization, project, name, SourcePath, BackendCoordinate,
-                "v0.166.3", "offline-deployment", "committed-journals", "injected-clock", 7);
+            var binding = new SqlRotationPatchBinding(definition, Nonce: Guid.NewGuid().ToString("N"),
+                OrganizationId: Organization, ProjectId: project, OwnedName: name, SourcePath, BackendCoordinate,
+                Version: "v0.166.3", Deployment: "offline-deployment", SourceId: "committed-journals", ClockId: "injected-clock", 7);
             SqlRotationPatch = owner.Mode == "source-absent" ? null : new(binding, Source);
         }
         public SqlRotationPatchTrial? SqlRotationPatch { get; internal set; }
@@ -442,8 +449,8 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
         public string[] AllowedActions => ["select"];
         public string[] DeniedActions => ["write"];
         public string PrimaryShapeRevision => "offline-v0.166.3";
-        public DatabaseConfiguration CreationDefaults => new(Name, ConnectionId, Environment, SourcePath,
-            Username1, Username2, UsernameKey, PasswordKey, 2, 0, 0, false, true, null, null);
+        public DatabaseConfiguration CreationDefaults => new(Name, ConnectionId, Environment, Path: SourcePath,
+            Username1, Username2, UsernameKey, PasswordKey, Interval: 2, Hours: 0, Minutes: 0, Enabled: false, HasDescription: true, Description: null, PasswordRequirements: null);
         public DatabaseConfiguration ExpectedPatchConfiguration => CreationDefaults;
         public SecretMaterial? ExpectedPatchStatement => RotationStatement;
         public bool? DefaultDeleteSecrets => true;
@@ -452,9 +459,9 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
         public DatabaseBackendCoordinate BackendCoordinate => new(
             Definition.Key.Operation.Contains("Postgres", StringComparison.Ordinal) ? InfisicalRotationProfile.PostgresCredentials :
             Definition.Key.Operation.Contains("MySql", StringComparison.Ordinal) ? InfisicalRotationProfile.MysqlCredentials :
-                InfisicalRotationProfile.MssqlCredentials, "database.invalid", 5432, "owned", ConnectionId);
+                InfisicalRotationProfile.MssqlCredentials, "database.invalid", 5432, Database: "owned", ConnectionId);
         private DatabaseAuthenticationMeasurement Measure(DatabaseAuthentication selected) =>
-            new(BackendCoordinate, selected, DatabaseAuthentication.Rejected, AllowedActions, DeniedActions,
+            new(BackendCoordinate, selected, Denied: DatabaseAuthentication.Rejected, AllowedActions, DeniedActions,
                 DateTimeOffset.Parse(Date));
         public ValueTask<DatabaseAuthenticationMeasurement> MeasureAuthorityAsync(CancellationToken token) =>
             ValueTask.FromResult(Measure(DatabaseAuthentication.Accepted));
@@ -462,7 +469,7 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
             CancellationToken token)
         {
             string user = username.Reveal();
-            return ValueTask.FromResult(Measure(Owner.Accounts.TryGetValue(user, out string? expected) &&
+            return ValueTask.FromResult(Measure(Owner.Accounts.TryGetValue(key: user, value: out string? expected) &&
                 password.Reveal() == expected ? DatabaseAuthentication.Accepted : DatabaseAuthentication.Rejected));
         }
         public ValueTask<IDatabaseRejectionSubscription> SubscribeRejectionAsync(SecretMaterial username,
@@ -486,7 +493,7 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
             return ValueTask.CompletedTask;
         }
         public ValueTask<DatabaseCleanupMeasurement> ObserveCleanupAsync(CancellationToken token) =>
-            ValueTask.FromResult(new DatabaseCleanupMeasurement(Owner.Accounts.Count, Owner.Mappings.Count, Owner.Configurations.Count));
+            ValueTask.FromResult(new DatabaseCleanupMeasurement(RemainingAccounts: Owner.Accounts.Count, RemainingMappings: Owner.Mappings.Count, RemainingRotations: Owner.Configurations.Count));
         public ValueTask DisposeAsync()
         {
             RotationStatement.Dispose(); UpdatedRotationStatement.Dispose();

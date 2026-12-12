@@ -19,13 +19,13 @@ public sealed class RuntimeHardeningProfileTests
             string records = RequiredPath("SECRETKIT_LOCAL_RECORD");
             string reportPath = RequiredPath("SECRETKIT_RUNTIME_HARDENING_REPORT");
             NativeWorkflow.Require(!File.Exists(reportPath) && !Directory.Exists(reportPath));
-            LocalNativeBinding archives = LocalProfileConformance.Freeze(root, originals, records);
-            LocalQualificationRecord freeze = LocalQualification.Check(root, originals, records);
+            LocalNativeBinding archives = LocalProfileConformance.Freeze(root, originals, recordDirectory: records);
+            LocalQualificationRecord freeze = LocalQualification.Check(source: root, originals, directory: records);
             using var admissionDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var sdk = await OwnedProcess.RunAsync("dotnet", ["--version"], root, cancellationToken: admissionDeadline.Token);
             NativeWorkflow.Require(sdk.ExitCode == 0);
             RuntimeHardeningBinding binding = RuntimeHardeningProfile.CurrentBinding(archives,
-                freeze.SourceCommit, sdk.Output.Trim());
+                revision: freeze.SourceCommit, sdk: sdk.Output.Trim());
             byte[] selectionBytes = LocalProfileConformance.ReadProtectedInput(
                 RequiredPath("SECRETKIT_RUNTIME_HARDENING_SELECTION"));
             RuntimeHardeningSelection selected;
@@ -47,8 +47,8 @@ public sealed class RuntimeHardeningProfileTests
                 await CompleteAttemptAsync(reportPath, childReport, selected, report, async () =>
                 {
                     var installation = await LocalProfileConformance.InstallAsync(root, originals, records, output, deadline.Token);
-                    NativeWorkflow.Require(LocalProfileConformance.SameBinding(archives,
-                        LocalProfileConformance.Freeze(root, originals, records)));
+                    NativeWorkflow.Require(LocalProfileConformance.SameBinding(left: archives,
+                        right: LocalProfileConformance.Freeze(root, originals, recordDirectory: records)));
                     byte[] envelope = JsonSerializer.SerializeToUtf8Bytes(new
                     {
                         schemaVersion = 1,
@@ -60,12 +60,12 @@ public sealed class RuntimeHardeningProfileTests
                     try
                     {
                         NativeWorkflow.Require(envelope.Length <= 131072);
-                        return await LaunchAsync(root, Path.Combine(installation.Binary,
-                            "Release/net10.0/SecretKit.InfisicalConsumer.dll"), childReport, envelope, runId, deadline.Token);
+                        return await LaunchAsync(root, binary: Path.Combine(installation.Binary,
+                            "Release/net10.0/SecretKit.InfisicalConsumer.dll"), reportPath: childReport, envelope, runId, deadline.Token);
                     }
                     finally { Array.Clear(envelope); }
-                }, () => NativeWorkflow.Require(LocalProfileConformance.SameBinding(archives,
-                    LocalProfileConformance.Freeze(root, originals, records))));
+                }, () => NativeWorkflow.Require(LocalProfileConformance.SameBinding(left: archives,
+                    right: LocalProfileConformance.Freeze(root, originals, recordDirectory: records))));
             }
             finally { Array.Clear(inputBytes); }
         }
@@ -175,11 +175,11 @@ public sealed class RuntimeHardeningProfileTests
         char[] buffer = new char[8193];
         int length = 0, lines = 0;
         bool terminal = false;
-        while (await reader.ReadAsync(buffer.AsMemory(length, 1), token) != 0)
+        while (await reader.ReadAsync(buffer.AsMemory(start: length, length: 1), token) != 0)
         {
             NativeWorkflow.Require(length < 8192);
             if (buffer[length] != '\n') { length++; continue; }
-            using var document = JsonDocument.Parse(new string(buffer, 0, length));
+            using var document = JsonDocument.Parse(new string(buffer, startIndex: 0, length));
             JsonElement record = document.RootElement;
             string? kind = record.GetProperty("record").GetString();
             NativeWorkflow.Require(!terminal && ++lines <= 10 && record.GetProperty("schemaVersion").GetInt32() == 1 &&

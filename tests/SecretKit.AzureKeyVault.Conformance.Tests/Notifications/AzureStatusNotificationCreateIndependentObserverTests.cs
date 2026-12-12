@@ -65,7 +65,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         f.Armed = await f.Observer.SubscribeAsync("operation", lease.Facts, default);
         using var caller = new CancellationTokenSource();
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://purge-observer.example/operation/observe");
-        request.Headers.Authorization = new("Bearer", "private-purge-service-capability");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "private-purge-service-capability");
         request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(
             new ObserveLease(lease.Facts.LeaseId, lease.Facts.Nonce, "baseline-before-dispatch", f.Armed.SubscriptionId),
             new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
@@ -127,7 +127,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var started = await f.Start(lease);
         using var observation = new CancellationTokenSource();
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://purge-observer.example/operation/observe");
-        request.Headers.Authorization = new("Bearer", "private-purge-service-capability");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "private-purge-service-capability");
         request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(
             new ObserveLease(lease.Facts.LeaseId, lease.Facts.Nonce, "selected-state", f.Armed!.SubscriptionId),
             new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
@@ -323,9 +323,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var child = f.Native.Read().Resources.Single(r => r.SelectedAttempted);
         var forged = new Service.StatusNotificationCreateIndependentSettlement(f.Source);
         await Assert.That(() => f.Native.Journal.CompleteStatusNotificationCreateIndependentRead(Owner,
-            f.Native.Selector, lease.Facts.LeaseId, child.ActiveDispatch, forged)).Throws<InvalidOperationException>();
+            f.Native.Selector, lease.Facts.LeaseId, dispatch: child.ActiveDispatch, forged)).Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.EndDispatch(Owner, f.Native.Selector, child.Id,
-            child.ActiveDispatch, true)).Throws<InvalidOperationException>();
+            child.ActiveDispatch, nativeSettled: true)).Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.SettleDispatch(Owner, f.Native.Selector, child.Id,
             child.ActiveDispatch)).Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().Resources.Single(r => r.Id == child.Id).ActiveDispatch).IsEqualTo(child.ActiveDispatch);
@@ -493,7 +493,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         using var caller = new CancellationTokenSource();
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://purge-observer.example/operation/" +
             (cleanup ? "release" : "prepare"));
-        request.Headers.Authorization = new("Bearer", "private-purge-service-capability");
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: "private-purge-service-capability");
         var json = new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false };
         request.Content = new ByteArrayContent(cleanup
             ? JsonSerializer.SerializeToUtf8Bytes(f.Native.Selector, json)

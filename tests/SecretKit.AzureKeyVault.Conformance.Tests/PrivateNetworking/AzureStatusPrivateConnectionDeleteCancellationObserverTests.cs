@@ -142,9 +142,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var child = f.Native.Read().PrivateEndpoint!.Connection!;
         var settlement = new Service.StatusPrivateConnectionDeleteCancellationSettlement(f.Source, child.ActiveDispatch);
         await Assert.That(() => f.Native.Journal.CompleteStatusPrivateConnectionDeleteCancellationRead(Owner,
-            f.Native.Selector, lease.Facts.LeaseId, child.ActiveDispatch, settlement)).Throws<InvalidOperationException>();
+            f.Native.Selector, lease.Facts.LeaseId, dispatch: child.ActiveDispatch, settlement)).Throws<InvalidOperationException>();
         await Assert.That(() => f.Native.Journal.EndDispatch(Owner, f.Native.Selector, child.Id,
-            child.ActiveDispatch, true)).Throws<InvalidOperationException>();
+            child.ActiveDispatch, nativeSettled: true)).Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().PrivateEndpoint!.Connection!.ActiveDispatch).IsEqualTo(child.ActiveDispatch);
         await FinishPrivateDeleteCancellation(f, started.Value!);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);

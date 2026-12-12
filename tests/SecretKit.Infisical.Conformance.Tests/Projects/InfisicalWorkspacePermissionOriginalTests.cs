@@ -32,7 +32,14 @@ public sealed class InfisicalWorkspacePermissionOriginalTests
     public async Task OriginalGenericRetainsConfiguredScopeLegalAction(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalWorkspacePermissionFixture(); using var env = provider.Environment(operation, (WorkspacePermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalWorkspacePermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalWorkspacePermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalWorkspacePermissionGateTests.Execute].Member);
         await Assert.That(ManagementClientEffects.Resolve(definition, env)?.Key.Variant).IsEqualTo(WorkspacePermissionContract.Variant((WorkspacePermissionAction)action));
         var registry = new NativeCaseRegistry(); InfisicalGovernanceFamilies.Register(registry, env, [definition],
@@ -60,11 +67,17 @@ public sealed class InfisicalWorkspacePermissionOriginalTests
     {
         await using var provider = new InfisicalWorkspacePermissionFixture(fault);
         using var env = provider.Environment(operation, (WorkspacePermissionAction)action);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalWorkspacePermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalWorkspacePermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalWorkspacePermissionGateTests.Execute].Member) :
             InfisicalWorkspacePermissionGateTests.Definition(operation,
-                WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), "independent-effect");
+                variant: WorkspacePermissionContract.Variant((WorkspacePermissionAction)action), boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, env, [definition],

@@ -24,10 +24,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new PurgeServiceFixture(boundary);
         NativePrerequisiteResult[] prerequisites = [];
         var result = await f.RunOriginal(observeReport: environment => prerequisites = environment.PrerequisiteResults(
-            [new("AzureKeyVault", "controlled", "selected-administrative-identity"),
-             new("AzureKeyVault", "controlled", "scoped-administrative-rights"),
-             new("AzureKeyVault", "controlled", "azure-arm-public-cloud-rights"),
-             new("AzureKeyVault", "controlled", "approved-sandbox-cleanup")]));
+            [new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "selected-administrative-identity"),
+             new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "scoped-administrative-rights"),
+             new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "azure-arm-public-cloud-rights"),
+             new(Provider: "AzureKeyVault", Scope: "controlled", Prerequisite: "approved-sandbox-cleanup")]));
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(f.SelectedPurges).IsEqualTo(1);
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);
@@ -271,8 +271,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         if (fault == "unknown") json = json[..^1] + ",\"callerStatus\":\"Succeeded\"}";
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://purge-observer.example/operation/prepare")
         { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-        request.Headers.Authorization = new("Bearer", fault == "capability" ? "foreign" : "private-purge-service-capability");
-        if (fault == "oversized-header") request.Content.Headers.Add("X-Large", new string('x', 17000));
+        request.Headers.Authorization = new(scheme: "Bearer", parameter: fault == "capability" ? "foreign" : "private-purge-service-capability");
+        if (fault == "oversized-header") request.Content.Headers.Add(name: "X-Large", value: new string('x', 17000));
         using var response = await f.Source.DispatchAsync(request, default);
         await Assert.That(response.StatusCode).IsEqualTo(fault == "capability" ? HttpStatusCode.Unauthorized : HttpStatusCode.ServiceUnavailable);
         await Assert.That(File.Exists(f.Native.JournalPath)).IsFalse();
@@ -479,150 +479,150 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             statusCredential = new("status-arm", this, SelectedAudienceCredential.ArmEnrollmentAudience);
             if (statusDeniedVaultRecover)
                 provisioner = VaultFixtureProvisioner.ForStatusDeniedVaultRecover(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("resource-reader", deniedVaultReadCredential, resourceTransport), new(65536, TimeSpan.FromSeconds(20)));
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    readArm: new("resource-reader", deniedVaultReadCredential, resourceTransport), new(65536, TimeSpan.FromSeconds(20)));
             else if (statusDeniedVaultUpdate)
                 provisioner = VaultFixtureProvisioner.ForStatusDeniedVaultUpdate(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("resource-reader", deniedVaultReadCredential, resourceTransport), new(65536, TimeSpan.FromSeconds(20)));
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    readArm: new("resource-reader", deniedVaultReadCredential, resourceTransport), new(65536, TimeSpan.FromSeconds(20)));
             else if (statusDeniedPrivateConnectionDelete)
                 provisioner = VaultFixtureProvisioner.ForStatusDeniedPrivateConnectionDelete(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    readArm: new("read-arm", pendingReadCredential, read),
+                    readSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusDeniedNotificationDelete)
                 provisioner = VaultFixtureProvisioner.ForStatusDeniedNotificationDelete(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    readArm: new("read-arm", pendingReadCredential, read),
+                    readSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusDeniedNotificationUpdate && operation == ManagementMutation.CreateOrUpdateNotification)
                 provisioner = VaultFixtureProvisioner.ForStatusDeniedNotificationPut(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    readArm: new("read-arm", pendingReadCredential, read),
+                    readSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusDeniedPurge && statusDeniedVariant is { } declaredDenied)
                 provisioner = VaultFixtureProvisioner.ForStatusDeniedPurgeStatus(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)), declaredDenied);
             else if (statusDeniedPurge)
                 provisioner = VaultFixtureProvisioner.ForStatusDeniedPurge(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusCanceledPurgeCancellation)
                 provisioner = VaultFixtureProvisioner.ForStatusCanceledPurgeCancellation(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusCanceledPurgeIndependent)
                 provisioner = VaultFixtureProvisioner.ForStatusCanceledPurgeIndependent(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusCanceledPurge)
                 provisioner = VaultFixtureProvisioner.ForStatusCanceledPurge(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusFailedPurgeCancellation)
                 provisioner = VaultFixtureProvisioner.ForStatusFailedPurgeCancellation(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusFailedPurgeIndependent)
                 provisioner = VaultFixtureProvisioner.ForStatusFailedPurgeIndependent(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusFailedPurge)
                 provisioner = VaultFixtureProvisioner.ForStatusFailedPurge(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusPendingPurgeCancellation)
                 provisioner = VaultFixtureProvisioner.ForStatusPendingPurgeCancellation(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusPendingPurgeIndependent)
                 provisioner = VaultFixtureProvisioner.ForStatusPendingPurgeIndependent(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusPendingPurge)
                 provisioner = VaultFixtureProvisioner.ForStatusPendingPurge(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", pendingReadCredential, read),
-                    new("read-secret", new Credential("read-secret"), secretRead),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    observerArm: new("read-arm", pendingReadCredential, read),
+                    observerSecret: new("read-secret", new Credential("read-secret"), secretRead),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusSucceededDeleteVaultCancellation)
                 provisioner = VaultFixtureProvisioner.ForStatusSucceededDeleteVaultCancellation(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("resource-reader", statusSucceededResourceCredential, resourceTransport),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    readArm: new("resource-reader", statusSucceededResourceCredential, resourceTransport),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusSucceededDeleteVaultIndependent)
                 provisioner = VaultFixtureProvisioner.ForStatusSucceededDeleteVaultIndependent(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("resource-reader", statusSucceededResourceCredential, resourceTransport),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    readArm: new("resource-reader", statusSucceededResourceCredential, resourceTransport),
                     new(65536, TimeSpan.FromSeconds(20)));
             else if (statusSucceededDeleteVault)
                 provisioner = VaultFixtureProvisioner.ForStatusSucceededDeleteVault(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), setup),
-                    new("resource-reader", statusSucceededResourceCredential, resourceTransport),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    readArm: new("resource-reader", statusSucceededResourceCredential, resourceTransport),
                     new(65536, TimeSpan.FromSeconds(20)));
             else
-                provisioner = new(Native.Journal, new(Subscription, "fixture-group", "eastus", Tenant, true, true),
-                    Baseline, new("setup-arm", new Credential("setup-arm"), setup),
-                    new("setup-secret", new Credential("setup-secret"), secretSetup),
-                    new("read-arm", new Credential("read-arm"), read),
-                    new("read-secret", new Credential("read-secret"), secretRead), new(65536, TimeSpan.FromSeconds(20)));
+                provisioner = new(Native.Journal, new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true),
+                    Baseline, setupArm: new("setup-arm", new Credential("setup-arm"), setup),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), secretSetup),
+                    readArm: new("read-arm", new Credential("read-arm"), read),
+                    readSecret: new("read-secret", new Credential("read-secret"), secretRead), new(65536, TimeSpan.FromSeconds(20)));
             notificationSetup = Wire("notification-setup-arm");
             notificationObserver = Wire("notification-observer-arm");
             endpointSetup = Wire("endpoint-setup-arm");
@@ -632,8 +632,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             Observer = NewObserver(Source);
             AudienceToken Arm(string value) => new(value, DateTimeOffset.MaxValue, "https://management.azure.com/.default");
             input = new(new(Origin, Capability, TimeSpan.FromSeconds(20)),
-                new(Arm("setup-arm"), Arm("selected-arm"), Arm("denied-arm"), Arm("observer-arm")),
-                Subscription, "fixture-group", "eastus", Tenant, VaultSku.Premium, 23,
+                new(Setup: Arm("setup-arm"), Administrative: Arm("selected-arm"), Denied: Arm("denied-arm"), Observer: Arm("observer-arm")),
+                Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, VaultSku.Premium, 23,
                 operation, "https://unused.example/webhook", Guid.Empty);
         }
         internal OpService NewSource(TimeProvider? time = null, VaultFixtureProvisioner.HostScope? declaredScope = null,
@@ -645,427 +645,427 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             OpService.PrivateConnectionSource? endpoint = Operation is ManagementMutation.UpdatePrivateConnection or ManagementMutation.DeletePrivateConnection &&
                 !omitPrivateConnectionSource
                 ? new(DeclaredSubnet,
-                    new("endpoint-setup", statusDeniedPrivateConnectionDelete
+                    EndpointSetup: new("endpoint-setup", statusDeniedPrivateConnectionDelete
                         ? new PrivateDeniedEndpointCredential(this) : new Credential("endpoint-setup-arm"), endpointSetup),
-                    new("endpoint-reader", new Credential("endpoint-reader-arm"), endpointRead),
+                    EndpointReader: new("endpoint-reader", new Credential("endpoint-reader-arm"), endpointRead),
                     new("endpoint-vault-reader", new Credential("endpoint-vault-reader-arm"), endpointVaultRead),
-                    new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                    new(1, 4, 65536, 8192, TimeSpan.FromSeconds(20)))
+                    new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                    new(MaximumPages: 1, MaximumItems: 4, MaximumResponseBytes: 65536, MaximumRowBytes: 8192, TimeSpan.FromSeconds(20)))
                 : null;
 
             if (statusDeniedPurge && (deniedStatusOverride ?? statusDeniedVariant) is { } declaredDenied)
                 return cleanupOnly
-                    ? OpService.ForStatusDeniedPurgeStatusCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), declaredDenied, time)
-                    : OpService.ForStatusDeniedPurgeStatus(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusDeniedPurgeStatusCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), declaredDenied, time)
+                    : OpService.ForStatusDeniedPurgeStatus(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), declaredDenied, time);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), declaredDenied, time);
             if (statusDeniedPurge)
                 return cleanupOnly
-                    ? OpService.ForStatusDeniedPurgeCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusDeniedPurge(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusDeniedPurgeCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusDeniedPurge(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System);
             if (statusCanceledPurgeCancellation)
                 return cleanupOnly
-                    ? OpService.ForStatusCanceledPurgeCancellationCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusCanceledPurgeCancellation(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusCanceledPurgeCancellationCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusCanceledPurgeCancellation(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)),
-                        new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)),
+                        new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
             if (statusCanceledPurgeIndependent)
                 return cleanupOnly
-                    ? OpService.ForStatusCanceledPurgeIndependentCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusCanceledPurgeIndependent(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusCanceledPurgeIndependentCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusCanceledPurgeIndependent(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)),
-                        new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)),
+                        new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
             if (statusCanceledPurge)
                 return cleanupOnly
-                    ? OpService.ForStatusCanceledPurgeCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusCanceledPurge(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusCanceledPurgeCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusCanceledPurge(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)),
-                        new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)),
+                        new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
             if (statusFailedPurgeCancellation)
                 return cleanupOnly
-                    ? OpService.ForStatusFailedPurgeCancellationCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusFailedPurgeCancellation(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusFailedPurgeCancellationCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusFailedPurgeCancellation(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)),
-                        new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)),
+                        new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
             if (statusFailedPurgeIndependent)
                 return cleanupOnly
-                    ? OpService.ForStatusFailedPurgeIndependentCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusFailedPurgeIndependent(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusFailedPurgeIndependentCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusFailedPurgeIndependent(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)),
-                        new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)),
+                        new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
             if (statusFailedPurge)
                 return cleanupOnly
-                    ? OpService.ForStatusFailedPurgeCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusFailedPurge(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusFailedPurgeCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusFailedPurge(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)),
-                        new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)),
+                        new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
             if (statusPendingPurgeCancellation)
                 return cleanupOnly
-                    ? OpService.ForStatusPendingPurgeCancellationCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusPendingPurgeCancellation(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusPendingPurgeCancellationCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusPendingPurgeCancellation(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)),
-                        new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)),
+                        new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
             if (statusPendingPurgeIndependent)
                 return cleanupOnly
-                    ? OpService.ForStatusPendingPurgeIndependentCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusPendingPurgeIndependent(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusPendingPurgeIndependentCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusPendingPurgeIndependent(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)),
-                        new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)),
+                        new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
             if (statusPendingPurge)
                 return cleanupOnly
-                    ? OpService.ForStatusPendingPurgeCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusPendingPurge(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusPendingPurgeCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusPendingPurge(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("read-arm", pendingReadCredential, pendingReadTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)),
-                        new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)),
+                        new(MaxForwardUtcDeviation: TimeSpan.FromSeconds(1), MaxAuthorizationDelay: TimeSpan.FromSeconds(30)), time ?? TimeProvider.System);
             if (statusPrivateUpdateIndependent)
                 return cleanupOnly
-                    ? OpService.ForStatusPrivateConnectionUpdateIndependentCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        endpoint!, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusPrivateConnectionUpdateIndependent(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusPrivateConnectionUpdateIndependentCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        endpoint!, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusPrivateConnectionUpdateIndependent(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, endpoint!);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, endpoint!);
             if (statusNotificationCreateIndependent)
             {
                 var notification = new OpService.NotificationSource(
-                    new(notificationSetupCredential, notificationSetup), new(notificationObserverCredential, notificationObserver),
-                    new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)),
+                    Setup: new(notificationSetupCredential, notificationSetup), Observer: new(notificationObserverCredential, notificationObserver),
+                    new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)),
                     cleanupOnly ? null : notificationBaseline, !cleanupOnly);
                 return cleanupOnly
-                    ? OpService.ForStatusNotificationCreateIndependentCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        notification, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusNotificationCreateIndependent(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusNotificationCreateIndependentCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        notification, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusNotificationCreateIndependent(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification);
             }
             if (statusDeniedNotificationDelete)
             {
                 var notification = new OpService.NotificationSource(
-                    new(notificationSetupCredential, notificationSetup), new(notificationObserverCredential, notificationObserver),
-                    new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)),
+                    Setup: new(notificationSetupCredential, notificationSetup), Observer: new(notificationObserverCredential, notificationObserver),
+                    new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)),
                     cleanupOnly ? null : notificationBaseline, !cleanupOnly);
                 return cleanupOnly
-                    ? OpService.ForStatusDeniedNotificationDeleteCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        notification, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusDeniedNotificationDelete(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusDeniedNotificationDeleteCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        notification, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusDeniedNotificationDelete(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
                         UnknownExclusion ? new OpService.StatusDeniedNotificationDeleteWriterExclusion(
-                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, UnknownNoOlderInflight,
-                            UnknownNoNameReuse, UnknownContinuity.Token) : null!);
+                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, noOlderInflightInvocations: UnknownNoOlderInflight,
+                            noNameReuse: UnknownNoNameReuse, UnknownContinuity.Token) : null!);
             }
             if (statusDeniedNotificationUpdate && Operation == ManagementMutation.CreateOrUpdateNotification)
             {
                 var notification = new OpService.NotificationSource(
-                    new(notificationSetupCredential, notificationSetup), new(notificationObserverCredential, notificationObserver),
-                    new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)),
+                    Setup: new(notificationSetupCredential, notificationSetup), Observer: new(notificationObserverCredential, notificationObserver),
+                    new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)),
                     cleanupOnly ? null : notificationBaseline, !cleanupOnly);
                 return cleanupOnly
-                    ? OpService.ForStatusDeniedNotificationPutCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        notification, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusDeniedNotificationPut(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusDeniedNotificationPutCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        notification, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusDeniedNotificationPut(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
                         UnknownExclusion ? new OpService.StatusDeniedNotificationUpdateWriterExclusion(
-                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, UnknownNoOlderInflight,
-                            UnknownNoNameReuse, UnknownNeverApplied, UnknownContinuity.Token) : null!);
+                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, noOlderInflightInvocations: UnknownNoOlderInflight,
+                            noNameReuse: UnknownNoNameReuse, selectedNeverPreviouslyApplied: UnknownNeverApplied, UnknownContinuity.Token) : null!);
             }
             if (statusDeniedNotificationUpdate)
             {
                 var notification = new OpService.NotificationSource(
-                    new(notificationSetupCredential, notificationSetup), new(notificationObserverCredential, notificationObserver),
-                    new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)),
+                    Setup: new(notificationSetupCredential, notificationSetup), Observer: new(notificationObserverCredential, notificationObserver),
+                    new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)),
                     cleanupOnly ? null : notificationBaseline, !cleanupOnly);
                 return cleanupOnly
-                    ? OpService.ForStatusDeniedNotificationUpdateCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        notification, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusDeniedNotificationUpdate(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusDeniedNotificationUpdateCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        notification, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusDeniedNotificationUpdate(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
                         UnknownExclusion ? new OpService.StatusDeniedNotificationUpdateWriterExclusion(
-                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, UnknownNoOlderInflight,
-                            UnknownNoNameReuse, UnknownNeverApplied, UnknownContinuity.Token) : null!);
+                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, noOlderInflightInvocations: UnknownNoOlderInflight,
+                            noNameReuse: UnknownNoNameReuse, selectedNeverPreviouslyApplied: UnknownNeverApplied, UnknownContinuity.Token) : null!);
             }
             if (statusUnknownNotificationUpdateCancellation)
             {
                 var notification = new OpService.NotificationSource(
-                    new(notificationSetupCredential, notificationSetup), new(notificationObserverCredential, notificationObserver),
-                    new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)),
+                    Setup: new(notificationSetupCredential, notificationSetup), Observer: new(notificationObserverCredential, notificationObserver),
+                    new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)),
                     cleanupOnly ? null : notificationBaseline, !cleanupOnly);
                 return cleanupOnly
-                    ? OpService.ForStatusUnknownNotificationUpdateCancellationCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        notification, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusUnknownNotificationUpdateCancellation(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusUnknownNotificationUpdateCancellationCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        notification, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusUnknownNotificationUpdateCancellation(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
-                        UnknownExclusion ? new OpService.StatusUnknownNotificationUpdateCancellationWriterExclusion(notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, UnknownNoOlderInflight, UnknownNoNameReuse, UnknownNeverApplied, UnknownContinuity.Token) : null!);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
+                        UnknownExclusion ? new OpService.StatusUnknownNotificationUpdateCancellationWriterExclusion(notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, noOlderInflightInvocations: UnknownNoOlderInflight, noNameReuse: UnknownNoNameReuse, selectedNeverPreviouslyApplied: UnknownNeverApplied, UnknownContinuity.Token) : null!);
             }
             if (statusUnknownNotificationUpdateIndependent)
             {
                 var notification = new OpService.NotificationSource(
-                    new(notificationSetupCredential, notificationSetup), new(notificationObserverCredential, notificationObserver),
-                    new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)),
+                    Setup: new(notificationSetupCredential, notificationSetup), Observer: new(notificationObserverCredential, notificationObserver),
+                    new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)),
                     cleanupOnly ? null : notificationBaseline, !cleanupOnly);
                 return cleanupOnly
-                    ? OpService.ForStatusUnknownNotificationUpdateIndependentCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        notification, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusUnknownNotificationUpdateIndependent(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusUnknownNotificationUpdateIndependentCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        notification, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusUnknownNotificationUpdateIndependent(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
-                        UnknownExclusion ? new OpService.StatusUnknownNotificationUpdateIndependentWriterExclusion(notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, UnknownNoOlderInflight, UnknownNoNameReuse, UnknownNeverApplied, UnknownContinuity.Token) : null!);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
+                        UnknownExclusion ? new OpService.StatusUnknownNotificationUpdateIndependentWriterExclusion(notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, noOlderInflightInvocations: UnknownNoOlderInflight, noNameReuse: UnknownNoNameReuse, selectedNeverPreviouslyApplied: UnknownNeverApplied, UnknownContinuity.Token) : null!);
             }
             if (statusUnknownNotificationUpdate)
             {
                 var notification = new OpService.NotificationSource(
-                    new(notificationSetupCredential, notificationSetup), new(notificationObserverCredential, notificationObserver),
-                    new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)),
+                    Setup: new(notificationSetupCredential, notificationSetup), Observer: new(notificationObserverCredential, notificationObserver),
+                    new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)),
                     cleanupOnly ? null : notificationBaseline, !cleanupOnly);
                 return cleanupOnly
-                    ? OpService.ForStatusUnknownNotificationUpdateCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        notification, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusUnknownNotificationUpdate(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusUnknownNotificationUpdateCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        notification, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusUnknownNotificationUpdate(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
-                        UnknownExclusion ? new OpService.StatusUnknownNotificationUpdateWriterExclusion(notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, UnknownNoOlderInflight, UnknownNoNameReuse, UnknownNeverApplied, UnknownContinuity.Token) : null!);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification,
+                        UnknownExclusion ? new OpService.StatusUnknownNotificationUpdateWriterExclusion(notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, noOlderInflightInvocations: UnknownNoOlderInflight, noNameReuse: UnknownNoNameReuse, selectedNeverPreviouslyApplied: UnknownNeverApplied, UnknownContinuity.Token) : null!);
             }
             if (statusNotificationUpdateIndependent)
             {
                 var notification = new OpService.NotificationSource(
-                    new(notificationSetupCredential, notificationSetup), new(notificationObserverCredential, notificationObserver),
-                    new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)),
+                    Setup: new(notificationSetupCredential, notificationSetup), Observer: new(notificationObserverCredential, notificationObserver),
+                    new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)),
                     cleanupOnly ? null : notificationBaseline, !cleanupOnly);
                 return cleanupOnly
-                    ? OpService.ForStatusNotificationUpdateIndependentCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        notification, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusNotificationUpdateIndependent(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusNotificationUpdateIndependentCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        notification, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusNotificationUpdateIndependent(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification);
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, notification);
             }
             if (statusDeniedVaultRecover)
                 return cleanupOnly
-                    ? OpService.ForStatusDeniedVaultRecoverCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusDeniedVaultRecover(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusDeniedVaultRecoverCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusDeniedVaultRecover(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", deniedVaultReadCredential, resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System,
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System,
                         UnknownExclusion ? new OpService.StatusDeniedVaultRecoverWriterExclusion(
-                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, UnknownNoOlderInflight,
-                            UnknownNoNameReuse, UnknownNeverApplied, UnknownContinuity.Token) : null!);
+                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, noOlderInflightInvocations: UnknownNoOlderInflight,
+                            noNameReuse: UnknownNoNameReuse, noPriorRecoverSinceDeletedBaseline: UnknownNeverApplied, UnknownContinuity.Token) : null!);
             if (statusDeniedVaultUpdate)
                 return cleanupOnly
-                    ? OpService.ForStatusDeniedVaultUpdateCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusDeniedVaultUpdate(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusDeniedVaultUpdateCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusDeniedVaultUpdate(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", deniedVaultReadCredential, resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System,
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System,
                         UnknownExclusion ? new OpService.StatusDeniedVaultUpdateWriterExclusion(
-                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, UnknownNoOlderInflight,
-                            UnknownNoNameReuse, UnknownNeverApplied, UnknownContinuity.Token) : null!);
+                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, noOlderInflightInvocations: UnknownNoOlderInflight,
+                            noNameReuse: UnknownNoNameReuse, selectedNeverPreviouslyApplied: UnknownNeverApplied, UnknownContinuity.Token) : null!);
             if (statusDeniedPrivateConnectionDelete)
                 return cleanupOnly
-                    ? OpService.ForStatusDeniedPrivateConnectionDeleteCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        endpoint!, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusDeniedPrivateConnectionDelete(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusDeniedPrivateConnectionDeleteCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        endpoint!, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusDeniedPrivateConnectionDelete(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, endpoint!,
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, endpoint!,
                         UnknownExclusion ? new OpService.StatusDeniedPrivateConnectionDeleteWriterExclusion(
-                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, UnknownNoOlderInflight,
-                            UnknownNoNameReuse, UnknownContinuity.Token) : null!);
+                            notificationEpoch ?? UnknownEpoch, continuousWriterExclusion, noOlderInflightInvocations: UnknownNoOlderInflight,
+                            noNameReuse: UnknownNoNameReuse, UnknownContinuity.Token) : null!);
             return statusPrivateDeleteIndependent
                 ? cleanupOnly
-                    ? OpService.ForStatusPrivateConnectionDeleteIndependentCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        endpoint!, new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusPrivateConnectionDeleteIndependent(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusPrivateConnectionDeleteIndependentCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        endpoint!, new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusPrivateConnectionDeleteIndependent(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, endpoint!)
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System, endpoint!)
                 : statusSucceededDeleteVaultCancellation
                 ? cleanupOnly
-                    ? OpService.ForStatusSucceededDeleteVaultCancellationCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusSucceededDeleteVaultCancellation(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusSucceededDeleteVaultCancellationCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusSucceededDeleteVaultCancellation(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", statusSucceededResourceCredential, resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
                 : statusSucceededDeleteVaultIndependent
                 ? cleanupOnly
-                    ? OpService.ForStatusSucceededDeleteVaultIndependentCleanup(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                    : OpService.ForStatusSucceededDeleteVaultIndependent(Origin, Owner, "purge-source", capability,
-                        declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    ? OpService.ForStatusSucceededDeleteVaultIndependentCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                    : OpService.ForStatusSucceededDeleteVaultIndependent(Origin, Owner, observerIdentity: "purge-source", capability,
+                        declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                         new("status-reader", statusCredential, statusTransport),
                         new("resource-reader", statusSucceededResourceCredential, resourceTransport), selectedTransport,
-                        new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                        new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                        new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                        new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                        new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
                 : statusSucceededDeleteVault
             ? cleanupOnly
-                ? OpService.ForStatusSucceededDeleteVaultCleanup(Origin, Owner, "purge-source", capability,
-                    declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
-                    new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-                : OpService.ForStatusSucceededDeleteVault(Origin, Owner, "purge-source", capability,
-                    declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                ? OpService.ForStatusSucceededDeleteVaultCleanup(Origin, Owner, observerIdentity: "purge-source", capability,
+                    declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
+                    new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+                : OpService.ForStatusSucceededDeleteVault(Origin, Owner, observerIdentity: "purge-source", capability,
+                    declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
                     new("status-reader", statusCredential, statusTransport),
                     new("resource-reader", statusSucceededResourceCredential, resourceTransport), selectedTransport,
-                    new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-                    new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-                    new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
-            : new(Origin, Owner, "purge-source", capability,
-            declaredScope ?? new(Subscription, "fixture-group", "eastus", Tenant, true, true), parent ?? provisioner,
+                    new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+                    new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+                    new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System)
+            : new(Origin, Owner, observerIdentity: "purge-source", capability,
+            declaredScope ?? new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), parent ?? provisioner,
             new("status-reader", statusCredential, statusTransport),
             new("resource-reader", new Credential("resource-arm"), resourceTransport), selectedTransport,
-            new(65536, 8192, 512, TimeSpan.FromSeconds(20)),
-            new(65536, 8192, 4096, 32, 16, TimeSpan.FromSeconds(20)),
-            new(65536, 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System,
+            new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumRows: 512, TimeSpan.FromSeconds(20)),
+            new(MaximumResponseBytes: 65536, MaximumRowBytes: 8192, MaximumNodes: 4096, MaximumRows: 32, MaximumDepth: 16, TimeSpan.FromSeconds(20)),
+            new(MaximumBodyBytes: 65536, MaximumReplyBytes: 65536, TimeSpan.FromSeconds(20)), time ?? TimeProvider.System,
             Operation is ManagementMutation.UpdateNotification or ManagementMutation.CreateOrUpdateNotification or ManagementMutation.DeleteNotification &&
                 !omitNotificationSource
-                ? new(new(notificationSetupCredential, notificationSetup), new(notificationObserverCredential, notificationObserver),
-                    new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)),
+                ? new(Setup: new(notificationSetupCredential, notificationSetup), Observer: new(notificationObserverCredential, notificationObserver),
+                    new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)),
                     cleanupOnly ? null : notificationBaseline, !cleanupOnly,
                     exclusiveNotificationCreation && !omitExclusiveCreation
                         ? new(notificationEpoch ?? NotificationNamespaceEpoch, continuousWriterExclusion) : null)
@@ -1082,9 +1082,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             }));
         internal NotificationFixtureProvisioner NewNotificationCleanup(VaultFixtureProvisioner parent) =>
             NotificationFixtureProvisioner.ForOwnedCleanup(parent, Owner, Native.Selector,
-                new(notificationSetupCredential, notificationSetup),
-                new(notificationObserverCredential, notificationObserver),
-                new(65536, 65536, 65536, 16, 32, 8192, TimeSpan.FromSeconds(20)));
+                setup: new(notificationSetupCredential, notificationSetup),
+                observer: new(notificationObserverCredential, notificationObserver),
+                new(MaximumResponseBytes: 65536, MaximumRequestBytes: 65536, MaximumRowBytes: 65536, MaximumDepth: 16, MaximumHeaders: 32, MaximumHeaderBytes: 8192, TimeSpan.FromSeconds(20)));
         private VaultFixtureProvisioner.Plan? wireGeometry;
         internal VaultFixtureProvisioner.Plan Plan()
         {
@@ -1097,33 +1097,33 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             if (statusDeniedVaultRecover)
                 return VaultFixtureProvisioner.ForStatusDeniedVaultRecoverCleanup(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true),
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true),
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    readArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusDeniedVaultUpdate)
                 return VaultFixtureProvisioner.ForStatusDeniedVaultUpdateCleanup(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true),
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true),
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    readArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusDeniedPrivateConnectionDelete)
                 return VaultFixtureProvisioner.ForStatusDeniedPrivateConnectionDeleteCleanup(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true),
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true),
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    readArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusDeniedNotificationDelete)
                 return VaultFixtureProvisioner.ForStatusDeniedNotificationDeleteCleanup(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true),
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true),
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    readArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusDeniedNotificationUpdate && Operation == ManagementMutation.CreateOrUpdateNotification)
                 return VaultFixtureProvisioner.ForStatusDeniedNotificationPutCleanup(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true),
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true),
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    readArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
                     new(65536, TimeSpan.FromSeconds(20)));
             HttpPipelineTransport Wire(string role)
             {
@@ -1133,106 +1133,106 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             }
             if (statusDeniedPurge && (deniedStatusOverride ?? statusDeniedVariant) is { } declaredDenied)
                 return VaultFixtureProvisioner.ForStatusDeniedPurgeStatus(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)), declaredDenied);
             if (statusDeniedPurge)
                 return VaultFixtureProvisioner.ForStatusDeniedPurge(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusCanceledPurgeCancellation)
                 return VaultFixtureProvisioner.ForStatusCanceledPurgeCancellation(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusCanceledPurgeIndependent)
                 return VaultFixtureProvisioner.ForStatusCanceledPurgeIndependent(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusCanceledPurge)
                 return VaultFixtureProvisioner.ForStatusCanceledPurge(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusFailedPurgeCancellation)
                 return VaultFixtureProvisioner.ForStatusFailedPurgeCancellation(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusFailedPurgeIndependent)
                 return VaultFixtureProvisioner.ForStatusFailedPurgeIndependent(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusFailedPurge)
                 return VaultFixtureProvisioner.ForStatusFailedPurge(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusPendingPurgeCancellation)
                 return VaultFixtureProvisioner.ForStatusPendingPurgeCancellation(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusPendingPurgeIndependent)
                 return VaultFixtureProvisioner.ForStatusPendingPurgeIndependent(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (statusPendingPurge)
                 return VaultFixtureProvisioner.ForStatusPendingPurge(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                    new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                    new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true), Baseline,
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                    observerArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                    observerSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                     new(65536, TimeSpan.FromSeconds(20)));
             if (succeededDeleteVaultWire)
                 return VaultFixtureProvisioner.ForCleanup(Native.Journal,
-                    new(Subscription, "fixture-group", "eastus", Tenant, true, true),
-                    new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                    new("resource-reader", statusSucceededResourceCredential, resourceTransport),
+                    new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true),
+                    setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                    readArm: new("resource-reader", statusSucceededResourceCredential, resourceTransport),
                     new(65536, TimeSpan.FromSeconds(20)));
-            return new(Native.Journal, new(Subscription, "fixture-group", "eastus", Tenant, true, true),
-                Baseline, new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
-                new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
-                new("read-arm", new Credential("read-arm"), Wire("read-arm")),
-                new("read-secret", new Credential("read-secret"), Wire("read-secret")),
+            return new(Native.Journal, new(Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant, ExclusiveFixtureNamespace: true, AllowPurge: true),
+                Baseline, setupArm: new("setup-arm", new Credential("setup-arm"), Wire("setup-arm")),
+                setupSecret: new("setup-secret", new Credential("setup-secret"), Wire("setup-secret")),
+                readArm: new("read-arm", new Credential("read-arm"), Wire("read-arm")),
+                readSecret: new("read-secret", new Credential("read-secret"), Wire("read-secret")),
                 new(65536, TimeSpan.FromSeconds(20)));
         }
-        internal Op.Prepare PrepareRequest() => new(Native.Selector, Subscription, "fixture-group", "eastus", Tenant,
+        internal Op.Prepare PrepareRequest() => new(Native.Selector, Subscription, ResourceGroup: "fixture-group", Location: "eastus", Tenant,
             VaultSku.Premium, 23, Operation, input.WebhookUrl, Guid.Empty);
         internal async Task<Op.Lease> PrepareAndBaseline()
         {
@@ -1255,7 +1255,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 : Operation is ManagementMutation.UpdatePrivateConnection or ManagementMutation.DeletePrivateConnection
                 ? new PrivateConnectionScope(new(new(new(Subscription), "fixture-group"), lease.VaultName), lease.PrivateConnectionName!)
                 : Operation == ManagementMutation.PurgeDeletedVault
-                ? new DeletedVaultScope(new(Subscription), "eastus", lease.VaultName)
+                ? new DeletedVaultScope(new(Subscription), location: "eastus", lease.VaultName)
                 : new VaultScope(new(new(Subscription), "fixture-group"), lease.VaultName);
             var receipt = client.PrepareReceipt(scope, Operation);
             OriginalReceipt = receipt;
@@ -1295,8 +1295,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 families = new Dictionary<string, object> { ["ManagementOperation"] = input }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(json.RootElement);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", Op.Members[0].Operation, Native.Selector.Variant,
-                "controlled", Native.Selector.Case), Op.Members[0].Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = Op.Members[0].Operation,
+                Variant = Native.Selector.Variant,
+                Scope = "controlled",
+                Case = Native.Selector.Case
+            }, Op.Members[0].Member);
             var registry = new NativeCaseRegistry();
             DateTimeOffset armedAt = default;
             Op.Register(registry, environment, [definition], endpoint => new(endpoint,
@@ -1403,10 +1409,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                         Fault == "private-delete-empty" ? "" : row.ToJsonString());
                     if (statusDeniedPrivateConnectionDelete && Fault != "no-target")
                     {
-                        response.Headers.TryAddWithoutValidation("Location",
-                            "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
-                        response.Headers.TryAddWithoutValidation("Azure-AsyncOperation",
-                            "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
+                        response.Headers.TryAddWithoutValidation(name: "Location",
+                            value: "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
+                        response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation",
+                            value: "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
                     }
                     if (Barrier == "private-start-body") await Body(response, "private-start-body");
                     return response;
@@ -1655,8 +1661,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 var response = Reply(Fault == "synchronous" ? 200 : 201,
                     Fault == "selected-malformed" ? "{" : payload.ToJsonString());
                 if (Fault is not ("no-target" or "synchronous"))
-                    response.Headers.TryAddWithoutValidation("Azure-AsyncOperation",
-                        "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
+                    response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation",
+                        value: "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
                 if (Barrier == "selected-body") await Body(response, "selected-body");
                 return response;
             }
@@ -1689,9 +1695,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     ? "{" : Fault == "synchronous" ? "{\"status\":\"Succeeded\"}" : "{\"status\":\"InProgress\"}");
                 if (Fault is not ("no-target" or "synchronous"))
                 {
-                    response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
+                    response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
                     if (!succeededDeleteVaultWire)
-                        response.Headers.TryAddWithoutValidation("Location", "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
+                        response.Headers.TryAddWithoutValidation(name: "Location", value: "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
                 }
                 if (Barrier == "selected-body") await Body(response, "selected-body");
                 return response;
@@ -1771,8 +1777,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (cleanup && fault == "challenge")
                 {
                     response.StatusCode = HttpStatusCode.Unauthorized;
-                    response.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                        "Bearer authorization_uri=\"https://login.microsoftonline.com/common\", error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
+                    response.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                        value: "Bearer authorization_uri=\"https://login.microsoftonline.com/common\", error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
                     Native.Wire.Deleted = true;
                 }
                 if (Barrier == (cleanup ? "pending-cleanup-body" : "original-poll-body"))
@@ -1992,8 +1998,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     _ => "{\"status\":\"Succeeded\"}"
                 });
                 if (fault is "async" or "continuation")
-                    response.Headers.TryAddWithoutValidation("Azure-AsyncOperation",
-                        "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
+                    response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation",
+                        value: "https://management.azure.com" + StatusPath + "?api-version=2026-02-01");
                 if (Barrier == "failed-cleanup-body") await Body(response, "failed-cleanup-body");
                 return response;
             }
@@ -2062,7 +2068,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 await Pause("notification-setup");
                 var response = Reply(201, NotificationRow.ToJsonString());
                 if (!statusDeniedNotificationDelete)
-                    response.Headers.TryAddWithoutValidation("Location", request.RequestUri.AbsoluteUri);
+                    response.Headers.TryAddWithoutValidation(name: "Location", value: request.RequestUri.AbsoluteUri);
                 return response;
             }
             if ((request.Method == HttpMethod.Patch || request.Method == HttpMethod.Put) && role == "selected-arm")
@@ -2107,7 +2113,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 await Pause("selected-send");
                 if (Fault == "lost") throw new IOException("controlled-notification-update-loss");
                 var response = Reply(201, responseBody.ToJsonString());
-                response.Headers.TryAddWithoutValidation("Location", request.RequestUri.AbsoluteUri);
+                response.Headers.TryAddWithoutValidation(name: "Location", value: request.RequestUri.AbsoluteUri);
                 if (Barrier == "selected-body") await Body(response, "selected-body");
                 return response;
             }
@@ -2133,15 +2139,15 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (statusDeniedNotificationDelete)
                 {
                     if (Fault != "missing-aao")
-                        response.Headers.TryAddWithoutValidation("Azure-AsyncOperation",
-                            "https://management.azure.com" + NotificationDeleteAsyncPath + "?api-version=2025-02-15");
+                        response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation",
+                            value: "https://management.azure.com" + NotificationDeleteAsyncPath + "?api-version=2025-02-15");
                     if (!NotificationDeleteAaoOnly)
-                        response.Headers.TryAddWithoutValidation("Location",
-                            "https://management.azure.com" + NotificationDeleteLocationPath + "?api-version=2025-02-15");
+                        response.Headers.TryAddWithoutValidation(name: "Location",
+                            value: "https://management.azure.com" + NotificationDeleteLocationPath + "?api-version=2025-02-15");
                 }
                 if (Fault == "continuation")
-                    response.Headers.TryAddWithoutValidation("Location", request.RequestUri.AbsoluteUri);
-                if (Fault == "retry") response.Headers.TryAddWithoutValidation("Retry-After", "1");
+                    response.Headers.TryAddWithoutValidation(name: "Location", value: request.RequestUri.AbsoluteUri);
+                if (Fault == "retry") response.Headers.TryAddWithoutValidation(name: "Retry-After", value: "1");
                 if (Barrier == "selected-body") await Body(response, "selected-body");
                 return response;
             }
@@ -2331,7 +2337,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var response = new HttpResponseMessage((HttpStatusCode)status)
             { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            response.Headers.Add("x-ms-request-id", "native-purge-" + Guid.NewGuid().ToString("N"));
+            response.Headers.Add(name: "x-ms-request-id", value: "native-purge-" + Guid.NewGuid().ToString("N"));
             return response;
         }
         public async ValueTask DisposeAsync()
@@ -2413,10 +2419,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 byte[] bytes = Encoding.UTF8.GetBytes(row.ToJsonString());
                 if (fixture.NotificationParserReplacement == "response")
                     message.Response = new OwnedArmResponse(message.Response.Status,
-                        message.Response.ReasonPhrase, message.Response.ClientRequestId,
-                        message.Response.Headers.ToArray(), new MemoryStream(bytes, false));
+                        reason: message.Response.ReasonPhrase, message.Response.ClientRequestId,
+                        message.Response.Headers.ToArray(), new MemoryStream(bytes, writable: false));
                 else message.Response.ContentStream = fixture.NotificationParserReplacement == "stream"
-                    ? new MemoryStream(bytes, false) : null;
+                    ? new MemoryStream(bytes, writable: false) : null;
             }
             await fixture.Pause("selected-sdk");
         }

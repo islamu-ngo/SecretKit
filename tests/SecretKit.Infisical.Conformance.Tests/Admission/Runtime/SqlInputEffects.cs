@@ -143,9 +143,8 @@ internal static class SqlInputEffects
                         status = (await client.UpdateDefinitionAsync(control, new(
                             variant == "defaultTtl.omitted" ? null : new(TimeSpan.FromSeconds(input.DefaultSeconds + 1)),
                             variant is "maximumTtl.omitted" or "maximumTtl.null" ? null : new(TimeSpan.FromSeconds(input.MaximumSeconds)),
-                            clearMaximumTtl: variant == "maximumTtl.null",
                             inputs: variant == "inputs.omitted" ? null : changed, newName: renamed,
-                            options: options, clearUsernameTemplate: variant == "usernameTemplate.null"),
+                            options: options, clear: new() { MaximumTtl = variant == "maximumTtl.null", UsernameTemplate = variant == "usernameTemplate.null" }),
                             receipt, cancellation.Token)).Error?.Category;
                 }
                 catch (OperationCanceledException) when (cancel && boundary.IsCompletedSuccessfully && !token.IsCancellationRequested)

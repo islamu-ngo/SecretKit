@@ -8,13 +8,13 @@ internal sealed class FolderPermissionWriter : IDisposable
     private long sequence;
     internal FolderPermissionPin Pin { get; }
     internal FolderPermissionWriter(FolderPermissionJournal journal, string writer) =>
-        Pin = new(journal, writer, writer + "-channel", "folder-permission-v1",
-            Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, writer, Channel: writer + "-channel", Schema: "folder-permission-v1",
+            Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal FolderPermissionSigned<T> Sign<T>(FolderPermissionRoot root, string window, T value)
     {
         var header = new FolderPermissionHeader(FolderPermissionContract.Hash(root), Pin.Journal, Pin.Writer,
-            Pin.Channel, Pin.Schema, FolderPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()),
-            Guid.NewGuid().ToString("N"), ++sequence, window);
+            Pin.Channel, Pin.Schema, KeyHash: FolderPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()),
+            Event: Guid.NewGuid().ToString("N"), ++sequence, window);
         var payload = new FolderPermissionPayload<T>(header, value);
         byte[] bytes = FolderPermissionContract.Bytes(payload);
         try

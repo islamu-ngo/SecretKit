@@ -90,11 +90,11 @@ internal sealed class InfisicalEnvironmentPermissionWriter : IDisposable
     private long sequence;
     internal EnvironmentPermissionPin Pin { get; }
     internal InfisicalEnvironmentPermissionWriter(EnvironmentPermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "environment-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "environment-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal EnvironmentPermissionSigned<T> Sign<T>(EnvironmentPermissionRoot root, EnvironmentPermissionStep step, T value)
     {
         var payload = new EnvironmentPermissionPayload<T>(new(EnvironmentPermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, EnvironmentPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: EnvironmentPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = EnvironmentPermissionContract.Bytes(payload);
         try
         {

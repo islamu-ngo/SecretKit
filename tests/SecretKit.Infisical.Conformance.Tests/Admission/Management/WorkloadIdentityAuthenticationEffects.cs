@@ -154,7 +154,7 @@ internal static class WorkloadIdentityAuthenticationEffects
                 tokenReviewMode: !before && v.EndsWith("tokenReviewMode.omitted", StringComparison.Ordinal) ? null :
                     (before ? initialGateway : gateway) ? KubernetesTokenReviewMode.Gateway : KubernetesTokenReviewMode.Api,
                 verifyTlsCertificate: !before && v.EndsWith("verifyTlsCertificate.omitted", StringComparison.Ordinal) ?
-                    null : before ? initialVerifyTls : verifyTls,
+                    null : (before ? initialVerifyTls : verifyTls) ? KubernetesCertificateVerification.Required : KubernetesCertificateVerification.Disabled,
                 policy: before ? c.Policy(true) : selected);
             using KubernetesAuthConfigurationInput initial = Input(seed), update = Input(false);
             bool Field(ProjectField<string> field, string name, bool changed) =>
@@ -170,7 +170,7 @@ internal static class WorkloadIdentityAuthenticationEffects
                     Field(config.GatewayId, "gatewayId", changed) && Field(config.GatewayPoolId, "gatewayPoolId", changed) &&
                     config.TokenReviewMode == ((input.TokenReviewMode ?? initial.TokenReviewMode) ==
                         KubernetesTokenReviewMode.Gateway ? "gateway" : "api") &&
-                    config.VerifyTlsCertificate == (input.VerifyTlsCertificate ?? true) &&
+                    config.VerifyTlsCertificate == (input.VerifyTlsCertificate != KubernetesCertificateVerification.Disabled) &&
                     (config.CaCert is null && !v.EndsWith("caCert.value", StringComparison.Ordinal) ||
                         config.CaCert == c.ExpectedText("caCert", input.CaCert));
             }

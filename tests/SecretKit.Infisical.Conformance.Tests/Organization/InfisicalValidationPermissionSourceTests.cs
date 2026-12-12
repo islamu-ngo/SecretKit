@@ -19,8 +19,8 @@ public sealed class InfisicalValidationPermissionSourceTests
         try
         {
             var trial = await ValidationPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await trial.BeginAsync(false, deadline.Token);
-            var attempts = await ValidationPermissionClient.WritesAsync(env, root, trial.Issued, trial.Rows(false)[0], false, deadline.Token);
+            await trial.BeginAsync(after: false, deadline.Token);
+            var attempts = await ValidationPermissionClient.WritesAsync(env, root, trial.Issued, trial.Rows(false)[0], after: false, deadline.Token);
             await Assert.That(attempts.Length).IsEqualTo(8);
             // Real accepted sockets, not mock calls: seven writer probes, one
             // policy-actor probe and eight readbacks must share their clients.
@@ -191,13 +191,13 @@ public sealed class InfisicalValidationPermissionSourceTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         ValidationPermissionTrial? retained = null;
         var trial = await ValidationPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
-        var row = trial.Rows(false)[0]; var p = ValidationPermissionPlan.Probes(row, false)[0];
+        await trial.BeginAsync(after: false, deadline.Token);
+        var row = trial.Rows(false)[0]; var p = ValidationPermissionPlan.Probes(row, after: false)[0];
         using var tokens = new MemberPermissionTokens(trial.Issued.Actors[3].Credential);
         var barrier = beforeDispatch ? new ProjectTokenBarrier(tokens) : null;
         await using var client = new InfisicalConnection(env.Origin, barrier ?? (IInfisicalTokenSource)tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
         var clientSecrets = new InfisicalSecretClient(client);
-        var target = new SecretReference(client.Authority, new InfisicalSecretAddress(trial.Issued.Id(row.Project), p.Environment, p.Path, p.Name));
+        var target = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: trial.Issued.Id(row.Project), p.Environment, folder: p.Path, key: p.Name));
         var receipt = client.CreateReceipt(target); using var value = SecretMaterial.FromText(p.Value);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         using var loss = beforeDispatch ? null : new ProjectResponseBoundary(env.Origin, cancellation);
@@ -243,11 +243,11 @@ public sealed class InfisicalValidationPermissionSourceTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         ValidationPermissionTrial? retained = null;
         var trial = await ValidationPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
-        var row = trial.Rows(false)[0]; var p = ValidationPermissionPlan.Probes(row, false)[0];
+        await trial.BeginAsync(after: false, deadline.Token);
+        var row = trial.Rows(false)[0]; var p = ValidationPermissionPlan.Probes(row, after: false)[0];
         using var tokens = new MemberPermissionTokens(trial.Issued.Actors[3].Credential);
         await using var client = new InfisicalConnection(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-        var target = new SecretReference(client.Authority, new InfisicalSecretAddress(trial.Issued.Id(row.Project), p.Environment, p.Path, p.Name));
+        var target = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: trial.Issued.Id(row.Project), p.Environment, folder: p.Path, key: p.Name));
         var receipt = client.CreateReceipt(target); using var value = SecretMaterial.FromText(p.Value);
         Task entered = provider.PipelineEntered.Task, closing = provider.CloseEntered.Task;
         var write = new InfisicalSecretClient(client).CreateAsync(target, value, receipt, deadline.Token).AsTask();

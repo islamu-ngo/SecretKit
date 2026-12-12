@@ -17,7 +17,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(403, true)]
     public async Task StatusDeniedNotificationDeleteOwnsOriginalIssuedAaoAndActualDeniedTask(int denial, bool aaoOnly)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
         if (aaoOnly) f.Backend.Targets.RemoveAll(h => h.Name == "Location");
         Task? start = null, check = null;
@@ -68,7 +68,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusDeniedNotificationDeleteRejectsDisplacedDenialResponse(string change)
     {
         NotificationUpdateSubstitution? substitution = null;
-        using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true,
             decorate: inner => substitution = new(inner, 2, change));
         f.Backend.StatusStatus = 403;
@@ -95,7 +95,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("operation-location")]
     public async Task StatusDeniedNotificationDeleteCannotMintStartFromAnotherWireShape(string fault)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
         if (fault == "missing-aao") f.Backend.Targets.RemoveAll(h => h.Name == "Azure-AsyncOperation");
         if (fault is "selected-child-aao" or "wrong-query")
@@ -126,7 +126,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(403, "{")]
     public async Task StatusDeniedNotificationDeleteRequiresActualWellFramedDenial(int code, string body)
     {
-        using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
+        using var f = new Fixture(name: "DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
         Task? start = null, check = null;
         await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);

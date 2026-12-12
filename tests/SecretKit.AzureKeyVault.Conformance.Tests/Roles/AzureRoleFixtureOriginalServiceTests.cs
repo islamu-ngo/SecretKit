@@ -26,7 +26,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     [Test]
     [MethodDataSource(nameof(UnadmittedReadReplayCases))]
     public async Task UnadmittedReadReplayCasesRemainRejectedBeforeEnrollment(string operation, string variant) =>
-        await Assert.That(async () => await OriginalService(operation, variant, "lost-response-no-replay"))
+        await Assert.That(async () => await OriginalService(operation, variant, boundary: "lost-response-no-replay"))
             .Throws<InvalidOperationException>();
 
     [Test]
@@ -43,7 +43,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     {
         string operation = RoleAdministrationEffects.Members.Single(m =>
             m.Operation.EndsWith(".CreateRoleAssignmentAsync", StringComparison.Ordinal)).Operation;
-        var result = await OriginalService(operation, "scope.vault", "independent-effect", noOp: true);
+        var result = await OriginalService(operation, variant: "scope.vault", boundary: "independent-effect", noOp: true);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
     }
@@ -55,7 +55,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     {
         string operation = RoleAdministrationEffects.Members.Single(m =>
             m.Operation.EndsWith(".CreateRoleAssignmentAsync", StringComparison.Ordinal)).Operation;
-        var result = await OriginalService(operation, "scope.vault", "independent-effect",
+        var result = await OriginalService(operation, variant: "scope.vault", boundary: "independent-effect",
             afterStartOffsetTicks: startOffsetTicks);
         bool matches = startOffsetTicks == 0;
         await Assert.That(result.ReasonCode).IsEqualTo(matches ? "observed" : "observer-unavailable");
@@ -73,15 +73,15 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         string operation = RoleAdministrationEffects.Members.Single(m =>
             m.Operation.EndsWith("." + method, StringComparison.Ordinal)).Operation;
         NativePrerequisiteResult[] prerequisites = [];
-        var result = await OriginalService(operation, "scope.vault", boundary, observeReport: environment =>
+        var result = await OriginalService(operation, variant: "scope.vault", boundary, observeReport: environment =>
             prerequisites = environment.PrerequisiteResults(
-                [new("AzureKeyVault", "owned-source", "selected-runtime-identity"),
-                 new("AzureKeyVault", "owned-source", "selected-administrative-identity"),
-                 new("AzureKeyVault", "owned-source", "scoped-administrative-rights"),
-                 new("AzureKeyVault", "owned-source", "azure-arm-public-cloud-rights"),
-                 new("AzureKeyVault", "owned-source", "azure-role-assignment-rights"),
-                 new("AzureKeyVault", "owned-source", "intended-principal-permission-observer"),
-                 new("AzureKeyVault", "owned-source", "approved-sandbox-cleanup")]));
+                [new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "selected-runtime-identity"),
+                 new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "selected-administrative-identity"),
+                 new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "scoped-administrative-rights"),
+                 new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "azure-arm-public-cloud-rights"),
+                 new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "azure-role-assignment-rights"),
+                 new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "intended-principal-permission-observer"),
+                 new(Provider: "AzureKeyVault", Scope: "owned-source", Prerequisite: "approved-sandbox-cleanup")]));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(prerequisites.Where(row => row.Confirmed).Select(row => row.Prerequisite))
             .IsEquivalentTo(["intended-principal-permission-observer", "approved-sandbox-cleanup"]);
@@ -106,15 +106,22 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             {
                 ["RoleAdministration"] = new RoleAdministrationEffects.Input(
                     new(new("https://fixture.invalid/"), "private-owner-capability", TimeSpan.FromSeconds(10)),
-                    new(ServiceArm("setup-arm"), ServiceArm("administrative-arm"), ServiceArm("denied-arm"), ServiceArm("observer-arm")),
-                    Subscription, "fixture-group", "eastus", Tenant, DefinitionId, PrincipalId, 10, 100, TimeSpan.FromSeconds(10))
+                    new(Setup: ServiceArm("setup-arm"), Administrative: ServiceArm("administrative-arm"), Denied: ServiceArm("denied-arm"), Observer: ServiceArm("observer-arm")),
+                    Subscription, ResourceGroup: "fixture-group", Location: "eastus", TenantId: Tenant, RoleDefinitionId: DefinitionId, IntendedPrincipalId: PrincipalId, MaximumPages: 10, MaximumItems: 100, TimeSpan.FromSeconds(10))
             }
         }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
         using var environment = OwnedAzureEnvironment.Create(settings.RootElement);
         using var secretBackend = new OriginalNativeBackend(fixture.Native.State, secret: true);
         using var secretHttp = new HttpClient(secretBackend);
         var member = RoleAdministrationEffects.Members.Single(m => m.Operation == operation);
-        var definition = new NativeCaseDefinition(new("AzureKeyVault", operation, variant, "owned-source", boundary), member.Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = operation,
+            Variant = variant,
+            Scope = "owned-source",
+            Case = boundary
+        }, member.Member);
         var registry = new NativeCaseRegistry();
         RoleAdministrationEffects.Register(registry, environment, [definition], endpoint =>
             new(endpoint, new SourceForwarder(async (request, token) =>
@@ -144,7 +151,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                         Content = fixture.Content(measurement with { StartedAt = end.AddTicks(offset) })
                     };
                 }
-            })), fixture.SelectedTransport, new HttpClientTransport(secretHttp));
+            })), managementTransport: fixture.SelectedTransport, runtimeTransport: new HttpClientTransport(secretHttp));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
         await Assert.That(fixture.Native.Read().Released).IsTrue();
@@ -161,7 +168,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
 
     private static object ServiceCredential(string token) => new { token, expiresAt = "2099-01-01T00:00:00Z" };
     private static AudienceToken ServiceArm(string token) =>
-        new(token, new(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), "https://management.azure.com/.default");
+        new(token, new(year: 2099, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero), "https://management.azure.com/.default");
 
     private sealed class SourceForwarder(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {

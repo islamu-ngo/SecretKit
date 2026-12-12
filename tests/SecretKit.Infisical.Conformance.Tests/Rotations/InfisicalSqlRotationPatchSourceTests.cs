@@ -10,16 +10,16 @@ namespace SecretKit.Infisical.Conformance.Tests;
 public sealed class InfisicalSqlRotationPatchSourceTests
 {
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://sql-patch-source.invalid/private/"), "service-token", "sql-patch-source", 30);
+        new(new("https://sql-patch-source.invalid/private/"), Token: "service-token", Identity: "sql-patch-source", 30);
 
     [Test]
     public async Task OptionalSettingsLeaveExistingFactoryInputsValidAndBindExplicitTrial()
     {
         await using var store = new InfisicalSqlRotationPatchFixture();
         using var environment = store.Environment();
-        var definition = InfisicalSqlRotationPatchFixture.Definition("Postgres", "patch.empty");
+        var definition = InfisicalSqlRotationPatchFixture.Definition(profile: "Postgres", variant: "patch.empty");
         await using var fixture = new InfisicalSqlRotationPatchFixture.Lease(store,
-            "00000000-0000-0000-0000-000000000002", ProjectFamilyContext.FreshName(), definition);
+            project: "00000000-0000-0000-0000-000000000002", name: ProjectFamilyContext.FreshName(), definition);
         using var service = new SourceService(fixture.SqlRotationPatch!.Binding);
         var channel = new InfisicalLifecycleObservers(Settings, service);
         await Assert.That(SqlRotationPatchSource.FromInput(JsonSerializer.SerializeToElement(new { }),
@@ -45,15 +45,15 @@ public sealed class InfisicalSqlRotationPatchSourceTests
     {
         await using var store = new InfisicalSqlRotationPatchFixture();
         using var environment = store.Environment();
-        var definition = InfisicalSqlRotationPatchFixture.Definition("Postgres", "patch.empty");
+        var definition = InfisicalSqlRotationPatchFixture.Definition(profile: "Postgres", variant: "patch.empty");
         await using var fixture = new InfisicalSqlRotationPatchFixture.Lease(store,
-            "00000000-0000-0000-0000-000000000002", ProjectFamilyContext.FreshName(), definition);
+            project: "00000000-0000-0000-0000-000000000002", name: ProjectFamilyContext.FreshName(), definition);
         var binding = fixture.SqlRotationPatch!.Binding;
         using var service = new SourceService(binding);
         var source = new SqlRotationPatchSource(new(Settings, service), environment);
         await source.OpenAsync(binding, CancellationToken.None);
         var seed = await source.CompleteSeedAsync(binding, DispatchEvidence.Applied, CancellationToken.None);
-        await Assert.That(seed).IsEqualTo(new SqlRotationSeedSettlement(binding, service.Rotation, 1, 1, 0, 0, true));
+        await Assert.That(seed).IsEqualTo(new SqlRotationSeedSettlement(binding, service.Rotation, MatchedCreates: 1, TerminalCommits: 1, Pending: 0, Locks: 0, ExcludesLateApplication: true));
         await Assert.That(JsonSerializer.Serialize(seed)).IsEqualTo("{}");
         using var read = await source.ReadAsync(binding, seed.CommittedRotationId, CancellationToken.None);
         await Assert.That(read.Configuration.Username1).IsEqualTo("stored-user-a");
@@ -79,16 +79,16 @@ public sealed class InfisicalSqlRotationPatchSourceTests
     {
         await using var store = new InfisicalSqlRotationPatchFixture();
         using var environment = store.Environment();
-        var definition = InfisicalSqlRotationPatchFixture.Definition("MySql", "patch.empty");
+        var definition = InfisicalSqlRotationPatchFixture.Definition(profile: "MySql", variant: "patch.empty");
         await using var lease = new InfisicalSqlRotationPatchFixture.Lease(store,
-            "00000000-0000-0000-0000-000000000002", ProjectFamilyContext.FreshName(), definition);
+            project: "00000000-0000-0000-0000-000000000002", name: ProjectFamilyContext.FreshName(), definition);
         var binding = lease.SqlRotationPatch!.Binding;
         using var service = new SourceService(binding);
         var source = new SqlRotationPatchSource(new(Settings, service), environment);
         await source.OpenAsync(binding, CancellationToken.None);
         service.Fault = "open-seed-journal";
         var seed = await source.CompleteSeedAsync(binding, DispatchEvidence.Applied, CancellationToken.None);
-        await Assert.That(seed).IsEqualTo(new SqlRotationSeedSettlement(binding, service.Rotation, 4, 1, 3, 2, false));
+        await Assert.That(seed).IsEqualTo(new SqlRotationSeedSettlement(binding, service.Rotation, MatchedCreates: 4, TerminalCommits: 1, Pending: 3, Locks: 2, ExcludesLateApplication: false));
     }
 
     [Test]
@@ -109,9 +109,9 @@ public sealed class InfisicalSqlRotationPatchSourceTests
     {
         await using var store = new InfisicalSqlRotationPatchFixture();
         using var environment = store.Environment();
-        var definition = InfisicalSqlRotationPatchFixture.Definition("Postgres", "patch.empty");
+        var definition = InfisicalSqlRotationPatchFixture.Definition(profile: "Postgres", variant: "patch.empty");
         await using var lease = new InfisicalSqlRotationPatchFixture.Lease(store,
-            "00000000-0000-0000-0000-000000000002", ProjectFamilyContext.FreshName(), definition);
+            project: "00000000-0000-0000-0000-000000000002", name: ProjectFamilyContext.FreshName(), definition);
         var binding = lease.SqlRotationPatch!.Binding;
         using var service = new SourceService(binding) { SeedRecovery = RecoveryFacts(settled, excludesLate, matched, terminal) };
         var source = new SqlRotationPatchSource(new(Settings, service), environment);
@@ -142,12 +142,12 @@ public sealed class InfisicalSqlRotationPatchSourceTests
                 {
                     SeedJournal = lease.Source,
                     ForwardExcludesLateApplication = false,
-                    SeedRecovery = missing ? new JsonObject() : RecoveryFacts(false, false, 1, 0)
+                    SeedRecovery = missing ? new JsonObject() : RecoveryFacts(settled: false, excludesLate: false, matched: 1, terminal: 0)
                 };
                 return new SqlRotationPatchSource(new(Settings, selected), environment);
             }
         };
-        var result = await store.RunAsync(InfisicalSqlRotationPatchFixture.Definition(profile, "patch.empty"));
+        var result = await store.RunAsync(InfisicalSqlRotationPatchFixture.Definition(profile, variant: "patch.empty"));
         using var service = selected ?? throw new InvalidOperationException("wire-source-not-selected");
         var journal = store.Sources.Single();
         string rotation = journal.SeedCommits.Single();
@@ -173,9 +173,9 @@ public sealed class InfisicalSqlRotationPatchSourceTests
     {
         await using var store = new InfisicalSqlRotationPatchFixture();
         using var environment = store.Environment();
-        var definition = InfisicalSqlRotationPatchFixture.Definition("Postgres", "patch.empty");
+        var definition = InfisicalSqlRotationPatchFixture.Definition(profile: "Postgres", variant: "patch.empty");
         await using var fixture = new InfisicalSqlRotationPatchFixture.Lease(store,
-            "00000000-0000-0000-0000-000000000002", ProjectFamilyContext.FreshName(), definition);
+            project: "00000000-0000-0000-0000-000000000002", name: ProjectFamilyContext.FreshName(), definition);
         var binding = fixture.SqlRotationPatch!.Binding;
         using var service = new SourceService(binding);
         var source = new SqlRotationPatchSource(new(Settings, service), environment);
@@ -214,9 +214,9 @@ public sealed class InfisicalSqlRotationPatchSourceTests
     {
         await using var store = new InfisicalSqlRotationPatchFixture();
         using var environment = store.Environment();
-        var definition = InfisicalSqlRotationPatchFixture.Definition("Postgres", "patch.empty");
+        var definition = InfisicalSqlRotationPatchFixture.Definition(profile: "Postgres", variant: "patch.empty");
         await using var fixture = new InfisicalSqlRotationPatchFixture.Lease(store,
-            "00000000-0000-0000-0000-000000000002", ProjectFamilyContext.FreshName(), definition);
+            project: "00000000-0000-0000-0000-000000000002", name: ProjectFamilyContext.FreshName(), definition);
         var binding = fixture.SqlRotationPatch!.Binding;
         using var service = new SourceService(binding, field);
         var source = new SqlRotationPatchSource(new(Settings, service), environment);
@@ -276,7 +276,7 @@ public sealed class InfisicalSqlRotationPatchSourceTests
             if (action == "recover")
             {
                 if (sent["rotationId"] is not null || sent.ContainsKey("committedRotationId") ||
-                    sent.ContainsKey("receipt") || Identity().Any(field => !JsonNode.DeepEquals(sent[field.Key], field.Value)))
+                    sent.ContainsKey("receipt") || Identity().Any(field => !JsonNode.DeepEquals(node1: sent[field.Key], node2: field.Value)))
                     return new(HttpStatusCode.BadRequest);
                 foreach (var (name, value) in SeedRecovery) reply[name] = value?.DeepClone();
             }
@@ -296,7 +296,7 @@ public sealed class InfisicalSqlRotationPatchSourceTests
             {
                 if (sent.ContainsKey("rotationId") || sent.ContainsKey("committedRotationId") ||
                     sent["receipt"]!.GetValue<int>() != (int)DispatchEvidence.Applied ||
-                    Identity().Any(field => !JsonNode.DeepEquals(sent[field.Key], field.Value)))
+                    Identity().Any(field => !JsonNode.DeepEquals(node1: sent[field.Key], node2: field.Value)))
                     return new(HttpStatusCode.BadRequest);
                 ForwardCommit = SeedJournal is null ? Rotation : SeedJournal.SeedCommits.Single();
                 reply["committedRotationId"] = ForwardCommit;

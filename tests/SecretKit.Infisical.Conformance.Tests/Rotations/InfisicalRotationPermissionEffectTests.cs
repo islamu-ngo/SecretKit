@@ -60,8 +60,8 @@ public sealed class InfisicalRotationPermissionEffectTests
     public async Task IndependentFaultsCannotQualifyEffects(string fault)
     {
         await using var fixture = new InfisicalRotationPermissionFixture(fault);
-        var result = await RunAsync(fixture, "i.management.RoleChangeOperations.UpdateProjectRole",
-            "permission.SecretRotation.edit", "independent-effect");
+        var result = await RunAsync(fixture, operation: "i.management.RoleChangeOperations.UpdateProjectRole",
+            variant: "permission.SecretRotation.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await CleanAsync(fixture);
     }
@@ -73,8 +73,8 @@ public sealed class InfisicalRotationPermissionEffectTests
     public async Task CleanupInventoriesAndBorrowedStateAreMandatory(string fault)
     {
         await using var fixture = new InfisicalRotationPermissionFixture(fault);
-        var result = await RunAsync(fixture, "i.management.RoleChangeOperations.UpdateProjectRole",
-            "permission.SecretRotation.edit", "independent-effect");
+        var result = await RunAsync(fixture, operation: "i.management.RoleChangeOperations.UpdateProjectRole",
+            variant: "permission.SecretRotation.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
     }
@@ -91,7 +91,7 @@ public sealed class InfisicalRotationPermissionEffectTests
         try
         {
             var trial = await RotationPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability, t => retained = t, CancellationToken.None);
-            await RotationPermissionEffects.WitnessAsync(env, root, trial, false, CancellationToken.None, fixture.Runtime);
+            await RotationPermissionEffects.WitnessAsync(env, root, trial, after: false, CancellationToken.None, fixture.Runtime);
             await trial.ArmAsync(CancellationToken.None);
             var original = await RotationPermissionEffects.DispatchAsync(env, root, trial.Issued, CancellationToken.None);
             await trial.SettleAsync(original, CancellationToken.None);

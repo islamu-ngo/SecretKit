@@ -11,7 +11,7 @@ public sealed class ProxyPatchDeclarationTests
     private const string Deployment = "proxy-declaration-fixture";
     private const string Projects = "/api/v1/projects";
     private static readonly InfisicalLifecycleObservers.Settings Channel =
-        new(new("https://proxy-observer.invalid/"), "fixture-channel", "proxy-effect-observer", 15);
+        new(new("https://proxy-observer.invalid/"), Token: "fixture-channel", Identity: "proxy-effect-observer", 15);
     private static JsonSerializerOptions Json => InfisicalProxyPatchEffectTests.Options;
 
     public static IEnumerable<(bool Generic, string Declaration)> Cases() =>
@@ -26,16 +26,31 @@ public sealed class ProxyPatchDeclarationTests
         string release = await ManagementRelease();
         const string boundary = "independent-effect";
         const string execute = "i.management.ManagementClient.ExecuteAsync";
-        var row = generic ? new NativeCaseDefinition(new("Infisical", execute,
-            "factory." + InfisicalProxyPatchEffectTests.Operation, "local", boundary),
-            InfisicalGovernanceFamilies.Bindings[execute].Member) : InfisicalProxyPatchEffectTests.Definition("patch.empty", boundary);
-        var scope = new NativeProviderScope(declaration == "other-scope" ? "other" : row.Key.Scope, "Infisical",
-            declaration == "other-deployment" ? "other" : Deployment, declaration == "stale" ? "v0.166.3" : release,
-            "runtime", "observer", "setup", "denied", "administrative");
+        var row = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = execute,
+            Variant = "factory." + InfisicalProxyPatchEffectTests.Operation,
+            Scope = "local",
+            Case = boundary
+        },
+            InfisicalGovernanceFamilies.Bindings[execute].Member) : InfisicalProxyPatchEffectTests.Definition(variant: "patch.empty", boundary);
+        var scope = new NativeProviderScope
+        {
+            Label = declaration == "other-scope" ? "other" : row.Key.Scope,
+            Provider = "Infisical",
+            Deployment = declaration == "other-deployment" ? "other" : Deployment,
+            ApiVersion = declaration == "stale" ? "v0.166.3" : release,
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         await using var fixture = new InfisicalProxyPatchEffectFixture();
         var input = fixture.Input();
         input["proxyPatchWitness"] = JsonSerializer.SerializeToNode(
-            new ProxyPatchWitnessInput(Deployment, "native-provider", "fixture-root", 15), Json);
+            new ProxyPatchWitnessInput(DeploymentId: Deployment, SourceProfile: "native-provider", RootNonce: "fixture-root", 15), Json);
         var family = new JsonObject
         {
             ["observer"] = JsonSerializer.SerializeToNode(Channel, Json),
@@ -124,7 +139,7 @@ public sealed class ProxyPatchDeclarationTests
                     nonce = body.RootElement.GetProperty("nonce").GetString(),
                     observerIdentity = Channel.Identity,
                     observedAt = DateTimeOffset.UtcNow,
-                    facts = new ProxyPatchCleanup(original, true, true, true, true, true, true, true, true, 0, 0)
+                    facts = new ProxyPatchCleanup(original, Closed: true, OwnedRootRemoved: true, OwnedReferencesRemoved: true, ServicesAbsent: true, BorrowedStatePreserved: true, PrivateCopiesDestroyed: true, OriginalAttemptsSettled: true, LateCreationFenced: true, RemainingRegistrations: 0, PendingDeliveries: 0)
                 }, options: Json)
             };
         }

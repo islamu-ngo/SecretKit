@@ -56,7 +56,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusPrivateDeleteIndependentRawInstrumentationCannotIssueTypedStart()
     {
         using var body = new Fixture("DeletePrivateConnection", statusPrivateDeleteIndependent: true, boundary: "independent-effect");
-        using var raw = new Fixture("DeletePrivateConnection", boundary: "independent-effect");
+        using var raw = new Fixture(name: "DeletePrivateConnection", boundary: "independent-effect");
         raw.Backend.StartStatus = 200;
         raw.Backend.StartBody = body.Backend.StartBody;
         await Assert.That(await raw.Start()).IsEqualTo(ObservedCall.Accepted);
@@ -87,12 +87,12 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusPrivateDeleteIndependentCaptureRequiresOriginalFullResource200(string fault)
     {
         using var f = new Fixture("DeletePrivateConnection", statusPrivateDeleteIndependent: true, boundary: "independent-effect");
-        if (fault == "pending") f.Backend.StartBody = f.Backend.StartBody.Replace("Disconnected", "Pending", StringComparison.Ordinal);
-        if (fault == "updating") f.Backend.StartBody = f.Backend.StartBody.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        if (fault == "pending") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Disconnected", newValue: "Pending", StringComparison.Ordinal);
+        if (fault == "updating") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         if (fault is "201" or "202" or "204" or "403") f.Backend.StartStatus = int.Parse(fault);
         if (fault == "empty") f.Backend.StartBody = "";
         if (fault == "endpoint") f.Backend.StartBody = f.Backend.StartBody.Replace(
-            "Microsoft.Network/privateEndpoints", "Microsoft.Network/foreignEndpoints", StringComparison.Ordinal);
+            oldValue: "Microsoft.Network/privateEndpoints", newValue: "Microsoft.Network/foreignEndpoints", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStart = true;
         await f.Start();
         if (f.Handle is not null)

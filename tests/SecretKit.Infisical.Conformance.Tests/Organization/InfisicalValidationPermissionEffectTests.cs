@@ -21,7 +21,7 @@ public sealed class InfisicalValidationPermissionEffectTests
     public async Task ConfiguredActionEffectsRetainGenericFactoryLabel(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalValidationPermissionFixture();
-        var result = await RunAsync(provider, operation, ValidationPermissionContract.Variant((ValidationPermissionAction)action), boundary, true);
+        var result = await RunAsync(provider, operation, variant: ValidationPermissionContract.Variant((ValidationPermissionAction)action), boundary, generic: true);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode + ";" + provider.Progress); await Assert.That(result.Variant).IsEqualTo("factory." + operation); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, bool Generic)> Faults() =>
@@ -41,7 +41,7 @@ public sealed class InfisicalValidationPermissionEffectTests
     public async Task ForgedOrIncompleteEvidenceCannotCertifyEffectsOrCleanup(string operation, string fault, bool generic)
     {
         await using var provider = new InfisicalValidationPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.SecretValidationRules.read", "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: "permission.SecretValidationRules.read", boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Assert.That(provider.Closes).IsEqualTo(1).Because(result.ReasonCode + ";" + provider.Progress);
         if (fault is "cleanup" or "borrowed-change" or "borrowed-backend-change") await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete"); else await Clean(provider);
     }
@@ -56,7 +56,7 @@ public sealed class InfisicalValidationPermissionEffectTests
     public async Task FullPersistedRuleCannotBeReplacedByMetadataEcho(string operation, int action, string fault, bool generic)
     {
         await using var provider = new InfisicalValidationPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, ValidationPermissionContract.Variant((ValidationPermissionAction)action), "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: ValidationPermissionContract.Variant((ValidationPermissionAction)action), boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, int Outcome)> Lost() =>
@@ -72,12 +72,12 @@ public sealed class InfisicalValidationPermissionEffectTests
         try
         {
             var trial = await ValidationPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await ValidationPermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await ValidationPermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             var receipt = await ValidationPermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome); await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();
             await Assert.That(receipt.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await ValidationPermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+            if (outcome == 0) await ValidationPermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1); await Clean(provider);
@@ -91,7 +91,7 @@ public sealed class InfisicalValidationPermissionEffectTests
     public async Task SelectedTemplateConfigurationMustCopyIntoIndependentStorage(string operation, string fault)
     {
         await using var provider = new InfisicalValidationPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.SecretValidationRules.read", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.SecretValidationRules.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse(); await Clean(provider);
     }
     internal static async Task<NativeCaseResult> RunAsync(InfisicalValidationPermissionFixture provider, string operation, string variant, string boundary, bool generic = false)
@@ -99,7 +99,14 @@ public sealed class InfisicalValidationPermissionEffectTests
         using var env = provider.Environment(operation, InfisicalValidationPermissionGateTests.Action(variant));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var selected = InfisicalValidationPermissionGateTests.Definition(operation, variant, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalValidationPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalValidationPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalValidationPermissionGateTests.Execute].Member) : selected;
         var registry = new NativeCaseRegistry(); registry.Add(new(definition, async (probe, token) =>
         {

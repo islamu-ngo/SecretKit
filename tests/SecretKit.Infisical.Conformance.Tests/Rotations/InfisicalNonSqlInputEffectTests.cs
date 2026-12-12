@@ -160,7 +160,7 @@ public sealed class InfisicalNonSqlInputEffectTests
         InfisicalDynamicProvider provider, string mode, string code)
     {
         // Given an independently controlled faulty native save, before handler integration.
-        await using var fixture = new InfisicalNonSqlInputEffectFixture(provider, "profile." + provider, mode);
+        await using var fixture = new InfisicalNonSqlInputEffectFixture(provider, variant: "profile." + provider, mode);
         string? observed = null;
         // When real public SDK receipts/metadata are reconciled with the source.
         try { await CalibrateAsync(fixture); }
@@ -209,36 +209,36 @@ public sealed class InfisicalNonSqlInputEffectTests
         var nativePolicy = new InfisicalPolicyClient(native);
         string name = "rejected-" + Guid.NewGuid().ToString("N");
         var folderTarget = new SecretReference(native.Authority, new InfisicalFolderAddress(
-            InfisicalNonSqlInputEffectFixture.ProjectId, "env", InfisicalNonSqlInputEffectFixture.EnvironmentId, "/borrowed", name: name));
+            InfisicalNonSqlInputEffectFixture.ProjectId, environment: "env", InfisicalNonSqlInputEffectFixture.EnvironmentId, parentPath: "/borrowed", name: name));
         var authority = new InfisicalNativeAuthority(native.Authority, environment.Tokens(NativeIdentityRole.Setup),
             InfisicalNonSqlInputEffectFixture.ProjectId);
         var source = fixture.Source.CreateObserver();
         var input = fixture.PrivateInput();
         using var profiles = new NonSqlInputPrivateProfiles(fixture.Provider, input.NonSqlInputWitness!,
-            fixture.Selected, null, null, "CreateDefinitionAsync", fixture.Variant, input);
-        var root = new NonSqlInputRootAttempt(Guid.NewGuid().ToString(), "rejected-calibration", NativeEnvironment.AdmittedRuntimeRelease,
-            "controlled-nonsql", "controlled-fixture", Guid.NewGuid().ToString(), fixture.Provider,
+            fixture.Selected, alternative: null, alternativeVariant: null, operation: "CreateDefinitionAsync", fixture.Variant, input);
+        var root = new NonSqlInputRootAttempt(Id: Guid.NewGuid().ToString(), CaseIdentity: "rejected-calibration", ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease,
+            DeploymentId: "controlled-nonsql", SourceProfile: "controlled-fixture", RootNonce: Guid.NewGuid().ToString(), fixture.Provider,
             NonSqlValidationKind.AdministrativeConnection, InfisicalNonSqlInputEffectFixture.ProjectId,
-            "env", "/borrowed/" + name, NonSqlInputSource.ControlledFixture);
+            Environment: "env", Folder: "/borrowed/" + name, NonSqlInputSource.ControlledFixture);
         var binding = await source.OpenAsync(root, profiles, token);
         var folder = await nativePolicy.CreateFolderAsync(folderTarget, authority, native.CreateReceipt(folderTarget), cancellationToken: token);
         await Assert.That(folder.IsSuccess).IsTrue();
         await using var clientConnection = new InfisicalConnection(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup), new() { AllowLoopbackDevelopmentHttp = true });
-        var scope = new InfisicalDynamicScope("project-slug", "env", "/borrowed/" + name, Guid.Parse(folder.Value.Id));
+        var scope = new InfisicalDynamicScope(projectSlug: "project-slug", environmentSlug: "env", path: "/borrowed/" + name, Guid.Parse(folder.Value.Id));
         await using var client = new InfisicalDynamicClient(clientConnection, scope);
         await using var observerConnection = environment.CreateClient(NativeIdentityRole.Observer);
         await using var observer = new InfisicalDynamicClient(observerConnection, scope);
         var target = client.Definition(name);
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
-        var arm = await source.ArmAsync(new(binding, Guid.NewGuid().ToString(), name, null,
-            "CreateDefinitionAsync", fixture.Variant, "independent-effect", NonSqlInputConfiguration.Selected), token);
+        var arm = await source.ArmAsync(new(binding, Id: Guid.NewGuid().ToString(), OriginalName: name, null,
+            Operation: "CreateDefinitionAsync", fixture.Variant, Case: "independent-effect", NonSqlInputConfiguration.Selected), token);
         var bad = fixture.Selected! with { Clickhouse = fixture.Selected.Clickhouse! with { Password = "wrong-admin" } };
         using var profile = InfisicalDynamicProfileInputs.Create(fixture.Provider, bad);
         try
         {
             // When actual backend administrative authentication rejects the save.
-            var created = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(60)),
-                new(TimeSpan.FromSeconds(300)), receipt, cancellationToken: token);
+            var created = await client.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromSeconds(60)),
+                maximumTtl: new(TimeSpan.FromSeconds(300)), receipt, cancellationToken: token);
             // Then independent state, not a submitted-body echo, proves no commit.
             await Assert.That(created.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
@@ -309,7 +309,7 @@ public sealed class InfisicalNonSqlInputEffectTests
         string variant = mode == "ignored-options" ? "metadata.value" : "profile.Clickhouse";
         await using var fixture = new InfisicalNonSqlInputEffectFixture(InfisicalDynamicProvider.Clickhouse, variant, mode);
         // When the admitted update attempts independent verification.
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant, boundary: "independent-effect");
         // Then the exact defect code, not a weakened unavailable expectation, is required.
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(code);
@@ -337,9 +337,9 @@ public sealed class InfisicalNonSqlInputEffectTests
     public async Task UpdateWithoutTerminalSettlementRetainsOwnedDefinition(string variant, bool renamed, string boundary)
     {
         await using var fixture = new InfisicalNonSqlInputEffectFixture(
-            InfisicalDynamicProvider.Clickhouse, variant, "unsettled-update");
+            InfisicalDynamicProvider.Clickhouse, variant, mode: "unsettled-update");
 
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, boundary);
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant, boundary);
 
         var update = fixture.Requests.Single(request => request.Method == "PATCH");
         await Assert.That(update.Applied).IsTrue();
@@ -365,13 +365,22 @@ public sealed class InfisicalNonSqlInputEffectTests
     {
         const string variant = "profile.Clickhouse";
         await using var fixture = new InfisicalNonSqlInputEffectFixture(
-            InfisicalDynamicProvider.Clickhouse, variant, "lost-open-incomplete-close");
+            InfisicalDynamicProvider.Clickhouse, variant, mode: "lost-open-incomplete-close");
         var input = fixture.Input();
         input["nonSqlInputWitness"]!["sourceProfile"] = "native-profile";
-        var scope = new NativeProviderScope(mode == "other-scope" ? "other" : "offline", "Infisical",
-            mode == "other-deployment" ? "other" : "controlled-nonsql", mode == "stale" ? "v0.166.3" : "v0.167.14",
-            "runtime", "observer", "setup", "denied", "administrative");
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, "independent-effect", input,
+        var scope = new NativeProviderScope
+        {
+            Label = mode == "other-scope" ? "other" : "offline",
+            Provider = "Infisical",
+            Deployment = mode == "other-deployment" ? "other" : "controlled-nonsql",
+            ApiVersion = mode == "stale" ? "v0.166.3" : "v0.167.14",
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant, boundary: "independent-effect", input,
             mode == "missing" ? [] : [scope]);
         bool matching = mode == "matching";
         await Assert.That((fixture.Source.Requests, fixture.Source.Opens, fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo(
@@ -390,8 +399,8 @@ public sealed class InfisicalNonSqlInputEffectTests
     {
         const string variant = "profile.Clickhouse";
         await using var fixture = new InfisicalNonSqlInputEffectFixture(
-            InfisicalDynamicProvider.Clickhouse, variant, "lost-open-incomplete-close");
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, "independent-effect");
+            InfisicalDynamicProvider.Clickhouse, variant, mode: "lost-open-incomplete-close");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant, boundary: "independent-effect");
         await Assert.That((fixture.Source.Opens, fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1, 0));
         await Assert.That(fixture.Source.RecoveredOriginalRoot).IsTrue();
         await Assert.That(fixture.Source.ClosedOriginalRoot).IsFalse();
@@ -411,8 +420,8 @@ public sealed class InfisicalNonSqlInputEffectTests
     {
         const string variant = "profile.Clickhouse";
         await using var fixture = new InfisicalNonSqlInputEffectFixture(
-            InfisicalDynamicProvider.Clickhouse, variant, "nonempty-leases-" + reader);
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, "independent-effect");
+            InfisicalDynamicProvider.Clickhouse, variant, mode: "nonempty-leases-" + reader);
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant, boundary: "independent-effect");
 
         var update = fixture.Requests.Single(request => request.Method == "PATCH");
         await Assert.That(update.Applied).IsTrue();
@@ -435,7 +444,7 @@ public sealed class InfisicalNonSqlInputEffectTests
         using var environment = Environment(fixture, new());
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var sandbox = fixture.PrivateInput().Sandbox;
-        var scope = new InfisicalDynamicScope(sandbox.ProjectSlug, sandbox.Environment, path!, Guid.Parse(retained.FolderId));
+        var scope = new InfisicalDynamicScope(sandbox.ProjectSlug, environmentSlug: sandbox.Environment, path!, Guid.Parse(retained.FolderId));
         foreach (var (role, label) in new[] { (NativeIdentityRole.Administrative, "administrative"), (NativeIdentityRole.Observer, "observer") })
         {
             await using var connection = environment.CreateClient(role);
@@ -456,9 +465,9 @@ public sealed class InfisicalNonSqlInputEffectTests
     {
         const string variant = "profile.Clickhouse";
         await using var fixture = new InfisicalNonSqlInputEffectFixture(
-            InfisicalDynamicProvider.Clickhouse, variant, "cleanup-replacement");
+            InfisicalDynamicProvider.Clickhouse, variant, mode: "cleanup-replacement");
 
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant, boundary: "independent-effect");
 
         var update = fixture.Requests.Single(request => request.Method == "PATCH");
         await Assert.That(update.Applied).IsTrue();
@@ -478,9 +487,9 @@ public sealed class InfisicalNonSqlInputEffectTests
     {
         const string variant = "profile.Clickhouse";
         await using var fixture = new InfisicalNonSqlInputEffectFixture(
-            InfisicalDynamicProvider.Clickhouse, variant, "unsettled-seed");
+            InfisicalDynamicProvider.Clickhouse, variant, mode: "unsettled-seed");
 
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant, boundary: "independent-effect");
 
         var seed = fixture.Requests.Single(request => request.Method == "POST");
         await Assert.That(seed.Applied && fixture.Requests.All(request => request.Method != "PATCH")).IsTrue();
@@ -525,9 +534,9 @@ public sealed class InfisicalNonSqlInputEffectTests
     {
         // Given local-only validation with its transformation disabled.
         string variant = "profile." + provider;
-        await using var fixture = new InfisicalNonSqlInputEffectFixture(provider, variant, "ignored-local");
+        await using var fixture = new InfisicalNonSqlInputEffectFixture(provider, variant, mode: "ignored-local");
         // When the actual public definition operation runs.
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant, boundary: "independent-effect");
         // Then remote administrative evidence cannot substitute for local lineage.
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
@@ -540,9 +549,9 @@ public sealed class InfisicalNonSqlInputEffectTests
         InfisicalDynamicProvider provider, string mode)
     {
         // Given a save-time artifact independent of the definition inventory.
-        await using var fixture = new InfisicalNonSqlInputEffectFixture(provider, "profile." + provider, mode);
+        await using var fixture = new InfisicalNonSqlInputEffectFixture(provider, variant: "profile." + provider, mode);
         // When definitions are removed but the original artifact remains.
-        var result = await RunAsync(fixture, "CreateDefinitionAsync", "profile." + provider, "independent-effect");
+        var result = await RunAsync(fixture, method: "CreateDefinitionAsync", variant: "profile." + provider, boundary: "independent-effect");
         // Then source cleanup must report incomplete, without forced disposal.
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
@@ -556,9 +565,9 @@ public sealed class InfisicalNonSqlInputEffectTests
     {
         const string variant = "profile.Github";
         await using var fixture = new InfisicalNonSqlInputEffectFixture(
-            InfisicalDynamicProvider.Github, variant, "pending-admin");
+            InfisicalDynamicProvider.Github, variant, mode: "pending-admin");
 
-        var result = await RunAsync(fixture, "CreateDefinitionAsync", variant, "independent-effect");
+        var result = await RunAsync(fixture, method: "CreateDefinitionAsync", variant, boundary: "independent-effect");
 
         var seed = fixture.Requests.Single(request => request.Method == "POST");
         await Assert.That(seed.Applied).IsTrue();
@@ -582,7 +591,7 @@ public sealed class InfisicalNonSqlInputEffectTests
         var input = fixture.Input();
         input["optionProvider"] = provider.ToString();
         // When selection is attempted before any owned folder or source root.
-        var result = await RunAsync(fixture, "CreateDefinitionAsync", variant, "selected-contract", input);
+        var result = await RunAsync(fixture, method: "CreateDefinitionAsync", variant, boundary: "selected-contract", input);
         // Then it stays missing input and has zero native/source side effects.
         await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
         await Assert.That(fixture.Requests.Count).IsEqualTo(0);
@@ -596,8 +605,8 @@ public sealed class InfisicalNonSqlInputEffectTests
         // Given no independently configured source witness.
         await using var fixture = new InfisicalNonSqlInputEffectFixture(InfisicalDynamicProvider.Clickhouse, "profile.Clickhouse");
         // When the public create definition operation returns valid metadata.
-        var result = await RunAsync(fixture, "CreateDefinitionAsync", "profile.Clickhouse",
-            "independent-effect", fixture.Input(witness: false));
+        var result = await RunAsync(fixture, method: "CreateDefinitionAsync", variant: "profile.Clickhouse",
+            boundary: "independent-effect", fixture.Input(witness: false));
         // Then metadata-only success remains unavailable.
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
@@ -615,7 +624,7 @@ public sealed class InfisicalNonSqlInputEffectTests
         string variant = "profile." + provider;
         string method = provider == InfisicalDynamicProvider.Clickhouse ? "UpdateDefinitionAsync" : "CreateDefinitionAsync";
         await using var fixture = new InfisicalNonSqlInputEffectFixture(provider, variant, mode);
-        var result = await RunAsync(fixture, method, variant, "independent-effect");
+        var result = await RunAsync(fixture, method, variant, boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.ReasonCode).IsEqualTo(mode == "late-commit" ? "observer-unavailable" : "cleanup-incomplete");
@@ -630,9 +639,9 @@ public sealed class InfisicalNonSqlInputEffectTests
     public async Task RejectedNonSqlRecoveryAfterObserveFailureRetainsPrimaryDiagnosisAndRoot(string mode)
     {
         await using var fixture = new InfisicalNonSqlInputEffectFixture(
-            InfisicalDynamicProvider.Clickhouse, "profile.Clickhouse", mode);
+            InfisicalDynamicProvider.Clickhouse, variant: "profile.Clickhouse", mode);
         fixture.Source.SecondaryFault = "recover-pending";
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "profile.Clickhouse", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "profile.Clickhouse", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
@@ -649,13 +658,13 @@ public sealed class InfisicalNonSqlInputEffectTests
             InfisicalDynamicProvider.Clickhouse, "profile.Clickhouse");
         var observer = fixture.Source.CreateObserver();
         var privateInput = fixture.PrivateInput();
-        var root = new NonSqlInputRootAttempt(Guid.NewGuid().ToString("D"), "direct-close",
-            NativeEnvironment.AdmittedRuntimeRelease, "controlled-nonsql", "controlled-fixture",
-            Guid.NewGuid().ToString("N"), fixture.Provider, NonSqlValidationKind.AdministrativeConnection,
-            InfisicalNonSqlInputEffectFixture.ProjectId, "env", "/borrowed/direct-close",
+        var root = new NonSqlInputRootAttempt(Id: Guid.NewGuid().ToString("D"), CaseIdentity: "direct-close",
+            ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, DeploymentId: "controlled-nonsql", SourceProfile: "controlled-fixture",
+            RootNonce: Guid.NewGuid().ToString("N"), fixture.Provider, NonSqlValidationKind.AdministrativeConnection,
+            InfisicalNonSqlInputEffectFixture.ProjectId, Environment: "env", Folder: "/borrowed/direct-close",
             NonSqlInputSource.ControlledFixture);
         using var profiles = new NonSqlInputPrivateProfiles(fixture.Provider, privateInput.NonSqlInputWitness!,
-            fixture.Selected, null, null, "UpdateDefinitionAsync", fixture.Variant, privateInput);
+            fixture.Selected, alternative: null, alternativeVariant: null, operation: "UpdateDefinitionAsync", fixture.Variant, privateInput);
         await observer.OpenAsync(root, profiles, CancellationToken.None);
 
         using var client = new HttpClient(fixture.Source, disposeHandler: false);
@@ -682,13 +691,13 @@ public sealed class InfisicalNonSqlInputEffectTests
             InfisicalDynamicProvider.Clickhouse, "profile.Clickhouse");
         var observer = fixture.Source.CreateObserver();
         var privateInput = fixture.PrivateInput();
-        var root = new NonSqlInputRootAttempt(Guid.NewGuid().ToString("D"), "direct-boundaries",
-            NativeEnvironment.AdmittedRuntimeRelease, "controlled-nonsql", "controlled-fixture",
-            Guid.NewGuid().ToString("N"), fixture.Provider, NonSqlValidationKind.AdministrativeConnection,
-            InfisicalNonSqlInputEffectFixture.ProjectId, "env", "/borrowed/direct-boundaries",
+        var root = new NonSqlInputRootAttempt(Id: Guid.NewGuid().ToString("D"), CaseIdentity: "direct-boundaries",
+            ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease, DeploymentId: "controlled-nonsql", SourceProfile: "controlled-fixture",
+            RootNonce: Guid.NewGuid().ToString("N"), fixture.Provider, NonSqlValidationKind.AdministrativeConnection,
+            InfisicalNonSqlInputEffectFixture.ProjectId, Environment: "env", Folder: "/borrowed/direct-boundaries",
             NonSqlInputSource.ControlledFixture);
         using var profiles = new NonSqlInputPrivateProfiles(fixture.Provider, privateInput.NonSqlInputWitness!,
-            fixture.Selected, null, null, "UpdateDefinitionAsync", fixture.Variant, privateInput);
+            fixture.Selected, alternative: null, alternativeVariant: null, operation: "UpdateDefinitionAsync", fixture.Variant, privateInput);
         await observer.OpenAsync(root, profiles, CancellationToken.None);
 
         using var client = new HttpClient(fixture.Source, disposeHandler: false);
@@ -756,7 +765,7 @@ public sealed class InfisicalNonSqlInputEffectTests
             if (drift == "pending-delivery") fixture.Source.RecordPendingDelivery();
             else fixture.Source.RecordBorrowedDamage();
         };
-        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "profile.Clickhouse", "independent-effect");
+        var result = await RunAsync(fixture, method: "UpdateDefinitionAsync", variant: "profile.Clickhouse", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
@@ -775,7 +784,14 @@ public sealed class InfisicalNonSqlInputEffectTests
         string method, string variant, string boundary, JsonObject? input = null, NativeProviderScope[]? nativeScopes = null)
     {
         var admission = Admission(method);
-        var row = new NativeCaseDefinition(new("Infisical", admission.Operation, variant, "offline", boundary), admission.Member);
+        var row = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = admission.Operation,
+            Variant = variant,
+            Scope = "offline",
+            Case = boundary
+        }, admission.Member);
         var families = new JsonObject
         {
             [InfisicalDynamicClientEffects.Family] = new JsonObject
@@ -794,7 +810,7 @@ public sealed class InfisicalNonSqlInputEffectTests
         };
         if (nativeScopes is not null)
             families[InfisicalDynamicClientEffects.Family]!["observer"] = JsonSerializer.SerializeToNode(
-                new InfisicalLifecycleObservers.Settings(new("https://controlled.invalid/private/"), "controlled-source-token", "nonsql-source", 15), Options);
+                new InfisicalLifecycleObservers.Settings(new("https://controlled.invalid/private/"), Token: "controlled-source-token", Identity: "nonsql-source", 15), Options);
         using var environment = Environment(fixture, families, nativeScopes);
         var registry = new NativeCaseRegistry();
         InfisicalDynamicClientEffects.Register(registry, environment, [row],
@@ -826,22 +842,22 @@ public sealed class InfisicalNonSqlInputEffectTests
         var nativePolicy = new InfisicalPolicyClient(native);
         string name = "calibration-" + Guid.NewGuid().ToString("N");
         var folderTarget = new SecretReference(native.Authority, new InfisicalFolderAddress(
-            InfisicalNonSqlInputEffectFixture.ProjectId, "env", InfisicalNonSqlInputEffectFixture.EnvironmentId, "/borrowed", name: name));
+            InfisicalNonSqlInputEffectFixture.ProjectId, environment: "env", InfisicalNonSqlInputEffectFixture.EnvironmentId, parentPath: "/borrowed", name: name));
         var source = fixture.Source.CreateObserver();
-        var root = new NonSqlInputRootAttempt(Guid.NewGuid().ToString(), "calibration", NativeEnvironment.AdmittedRuntimeRelease,
-            "controlled-nonsql", "controlled-fixture", Guid.NewGuid().ToString(), fixture.Provider,
+        var root = new NonSqlInputRootAttempt(Id: Guid.NewGuid().ToString(), CaseIdentity: "calibration", ProviderVersion: NativeEnvironment.AdmittedRuntimeRelease,
+            DeploymentId: "controlled-nonsql", SourceProfile: "controlled-fixture", RootNonce: Guid.NewGuid().ToString(), fixture.Provider,
             NonSqlInputPrivateProfiles.Kind(fixture.Provider), InfisicalNonSqlInputEffectFixture.ProjectId,
-            "env", "/borrowed/" + name, NonSqlInputSource.ControlledFixture);
+            Environment: "env", Folder: "/borrowed/" + name, NonSqlInputSource.ControlledFixture);
         var privateInput = fixture.PrivateInput();
         var selection = fixture.Selection();
         using var profiles = new NonSqlInputPrivateProfiles(fixture.Provider, privateInput.NonSqlInputWitness!,
-            selection.Profile, selection.Alternative, fixture.AlternativeVariant, "UpdateDefinitionAsync", fixture.Variant, privateInput);
+            selection.Profile, selection.Alternative, fixture.AlternativeVariant, operation: "UpdateDefinitionAsync", fixture.Variant, privateInput);
         var binding = await source.OpenAsync(root, profiles, token);
         var folder = await nativePolicy.CreateFolderAsync(folderTarget, new InfisicalNativeAuthority(native.Authority,
             environment.Tokens(NativeIdentityRole.Setup), InfisicalNonSqlInputEffectFixture.ProjectId),
             native.CreateReceipt(folderTarget), cancellationToken: token);
         await Assert.That(folder.IsSuccess).IsTrue();
-        var scope = new InfisicalDynamicScope("project-slug", "env", "/borrowed/" + name, Guid.Parse(folder.Value.Id));
+        var scope = new InfisicalDynamicScope(projectSlug: "project-slug", environmentSlug: "env", path: "/borrowed/" + name, Guid.Parse(folder.Value.Id));
         using var transport = new LifecycleTransport(cancelBoundary ? "cancellation-boundary" : "selected-contract");
         await using var clientConnection = new InfisicalConnection(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup), new()
         {
@@ -855,25 +871,25 @@ public sealed class InfisicalNonSqlInputEffectTests
         {
             var target = client.Definition(name);
             var createReceipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
-            var seedArm = await source.ArmAsync(new(binding, Guid.NewGuid().ToString(), name, null,
-                "CreateDefinitionAsync", "seed", "selected-contract", NonSqlInputConfiguration.Baseline), token);
+            var seedArm = await source.ArmAsync(new(binding, Id: Guid.NewGuid().ToString(), OriginalName: name, null,
+                Operation: "CreateDefinitionAsync", Variant: "seed", Case: "selected-contract", NonSqlInputConfiguration.Baseline), token);
             using var baseline = fixture.Create(false);
-            var created = await client.CreateDefinitionAsync(target, baseline, new(TimeSpan.FromSeconds(60)),
-                new(TimeSpan.FromSeconds(300)), createReceipt, cancellationToken: token);
+            var created = await client.CreateDefinitionAsync(target, baseline, defaultTtl: new(TimeSpan.FromSeconds(60)),
+                maximumTtl: new(TimeSpan.FromSeconds(300)), createReceipt, cancellationToken: token);
             await Assert.That(created.IsSuccess).IsTrue();
             await Assert.That(createReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             var seedFence = await source.CompleteAsync(seedArm, createReceipt.Evidence, token);
             await Assert.That(seedFence.DefinitionId).IsEqualTo(created.Value.Id);
             await source.ObserveAsync(binding, created.Value.Id, NonSqlInputConfiguration.Baseline, token);
-            var changedArm = await source.ArmAsync(new(binding, Guid.NewGuid().ToString(), name, created.Value.Id,
-                "UpdateDefinitionAsync", fixture.Variant, "independent-effect",
+            var changedArm = await source.ArmAsync(new(binding, Id: Guid.NewGuid().ToString(), OriginalName: name, created.Value.Id,
+                Operation: "UpdateDefinitionAsync", fixture.Variant, Case: "independent-effect",
                 cancelBoundary || fixture.Variant == "inputs.omitted" ? NonSqlInputConfiguration.Baseline : NonSqlInputConfiguration.Selected), token);
             using var selected = fixture.Create(true);
             var updateReceipt = new InfisicalDynamicMutationReceipt(created.Value.Target, InfisicalDynamicOperation.UpdateDefinition);
             var options = fixture.Variant == "options.omitted" ? null : new NativeDynamicDefinitionOptions(
                 fixture.Variant == "usernameTemplate.value" ? "owned-selected" : null,
                 fixture.Variant == "metadata.omitted" ? null : fixture.Variant == "metadata.value" ?
-                    [new("marker", "selected")] : []);
+                    [new(key: "marker", value: "selected")] : []);
             if (cancelBoundary)
             {
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -898,7 +914,7 @@ public sealed class InfisicalNonSqlInputEffectTests
             }
             var updated = await client.UpdateDefinitionAsync(created.Value, new(
                 inputs: fixture.Variant == "inputs.omitted" ? null : selected, options: options,
-                clearUsernameTemplate: fixture.Variant == "usernameTemplate.null"), updateReceipt, token);
+                clear: new() { UsernameTemplate = fixture.Variant == "usernameTemplate.null" }), updateReceipt, token);
             await Assert.That(updated.IsSuccess).IsTrue();
             await Assert.That(updated.Value.Id).IsEqualTo(created.Value.Id);
             await Assert.That(updateReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);

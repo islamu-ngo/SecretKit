@@ -13,7 +13,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // never from trial/effect expectations. This is not native qualification.
 internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
 {
-    internal static readonly DateTimeOffset Epoch = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    internal static readonly DateTimeOffset Epoch = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     internal static readonly JsonSerializerOptions Json = new(InfisicalLifecycleFamilies.Options)
     { IgnoreReadOnlyProperties = false };
     private readonly object gate = new();
@@ -71,10 +71,23 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
     internal string RequestId { get { lock (gate) return Requests.Count == 0 ? "" : Requests[0].RequestId; } }
     internal string Window { get { lock (gate) return window; } }
 
-    internal sealed record RequestEntry(string RequestId, string Window, string Nonce,
-        string Row, string Identity, string CredentialHandle);
-    internal sealed record CommitEntry(string RequestId, string Row, DateTimeOffset Before,
-        DateTimeOffset After, string CapturedRow);
+    internal sealed record RequestEntry
+    {
+        public required string RequestId { get; init; }
+        public required string Window { get; init; }
+        public required string Nonce { get; init; }
+        public required string Row { get; init; }
+        public required string Identity { get; init; }
+        public required string CredentialHandle { get; init; }
+    }
+    internal sealed record CommitEntry
+    {
+        public required string RequestId { get; init; }
+        public required string Row { get; init; }
+        public required DateTimeOffset Before { get; init; }
+        public required DateTimeOffset After { get; init; }
+        public required string CapturedRow { get; init; }
+    }
     internal sealed class Credential(string row, string identity, SecretMaterial material,
         PeriodicRenewalLifetime lifetime, bool canRead, bool owned) : IDisposable
     {
@@ -96,16 +109,16 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
         Variant = variant;
         Mode = mode;
         bool periodic = variant.StartsWith("lifetime.Periodic.", StringComparison.Ordinal);
-        Baseline = new(Epoch, Epoch.AddSeconds(60),
+        Baseline = new(OriginalIssuedAt: Epoch, ExpiresAt: Epoch.AddSeconds(60),
             variant == "lifetime.Unknown.recovery-required" ? InfisicalTokenLifetime.Unknown :
                 periodic ? InfisicalTokenLifetime.Periodic : InfisicalTokenLifetime.Finite,
             periodic ? TimeSpan.Zero : TimeSpan.FromSeconds(120),
             periodic ? TimeSpan.FromSeconds(60) : null,
             variant == "lifetime.Periodic.absolute-limit" ? Epoch.AddSeconds(120) : null);
-        credentials.Add("runtime", new("runtime-row", "borrowed-identity",
-            SecretMaterial.FromText("runtime"), Baseline, true, false));
-        credentials.Add("denied", new("denied-row", "denied-identity",
-            SecretMaterial.FromText("denied"), Baseline, false, false));
+        credentials.Add("runtime", new(row: "runtime-row", identity: "borrowed-identity",
+            SecretMaterial.FromText("runtime"), Baseline, canRead: true, owned: false));
+        credentials.Add("denied", new(row: "denied-row", identity: "denied-identity",
+            SecretMaterial.FromText("denied"), Baseline, canRead: false, owned: false));
         Source = new(this);
         listener.Start();
         Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
@@ -113,7 +126,7 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
     }
 
     internal InfisicalPeriodicTokenSessionEffects.SessionInput SessionInput() => new(
-        new("project", "project", "env", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "/borrowed"),
+        new(ProjectId: "project", ProjectSlug: "project", Environment: "env", EnvironmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", Parent: "/borrowed"),
         new()
         {
             OriginalIssuedAt = Baseline.OriginalIssuedAt,
@@ -122,12 +135,12 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
             ReportedMaximumTtl = Baseline.ReportedMaximumTtl,
             Period = Baseline.Period,
             AbsoluteLifetimeLimit = Baseline.AbsoluteLifetimeLimit
-        }, 10, 15, Variant == "session.recovery-required", "canary-value");
+        }, RenewBeforeSeconds: 10, RequestTimeoutSeconds: 15, Variant == "session.recovery-required", "canary-value");
 
-    internal PeriodicRenewalInput Input(bool denied = false) => new("controlled-deployment",
-        "periodic-original-source", "controlled-epoch", PeriodicRenewalSourceKind.ControlledFixture,
-        denied ? "denied-identity" : "borrowed-identity", denied ? "denied-row" : "runtime-row",
-        "private-capability", "allowed", "forbidden");
+    internal PeriodicRenewalInput Input(bool denied = false) => new(Deployment: "controlled-deployment",
+        SourceIdentity: "periodic-original-source", Epoch: "controlled-epoch", PeriodicRenewalSourceKind.ControlledFixture,
+        IdentityId: denied ? "denied-identity" : "borrowed-identity", TokenRow: denied ? "denied-row" : "runtime-row",
+        Capability: "private-capability", AllowedKey: "allowed", DeniedKey: "forbidden");
 
     internal Credential Open(PeriodicRenewalRoot value, string material, string capability)
     {
@@ -182,11 +195,11 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
             var outcome = Commits.Count == 0 ? PeriodicRenewalOutcome.NonApplied :
                 Mode == "partial" ? PeriodicRenewalOutcome.Partial : PeriodicRenewalOutcome.Applied;
             string reqId = Requests.Count == 0 ? "" : Requests[0].RequestId;
-            return new(createStamp(), arm, receipt, reqId, credentials[selected].Handle, outcome,
-                Requests.Count, Commits.Count, foreignRequests, PendingWorkLocked,
-                PendingDeliveries, OriginalTerminalLocked, ExcludesLateWorkLocked, InventoryComplete,
-                Requests.Count <= 1, BorrowedPreservedLocked, credentials[selected].Lifetime,
-                captured?.Lifetime, captured?.Row, captured?.Handle);
+            return new(createStamp(), arm, receipt, RequestId: reqId, CredentialHandle: credentials[selected].Handle, outcome,
+                OriginalRequests: Requests.Count, OriginalCommits: Commits.Count, foreignRequests, PendingWork: PendingWorkLocked,
+                PendingDeliveries, OriginalTerminal: OriginalTerminalLocked, ExcludesLateWork: ExcludesLateWorkLocked, CompleteInventory: InventoryComplete,
+                NoReplay: Requests.Count <= 1, BorrowedIdentityAndGrants: BorrowedPreservedLocked, OriginalLifetime: credentials[selected].Lifetime,
+                CapturedLifetime: captured?.Lifetime, CapturedTokenRow: captured?.Row, CapturedCredentialHandle: captured?.Handle);
         }
     }
 
@@ -195,7 +208,7 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
         lock (gate)
         {
             var credential = credentials.GetValueOrDefault(material);
-            return new(createStamp(), window, credential?.Row ?? "", credential?.Handle ?? "",
+            return new(createStamp(), window, TokenRow: credential?.Row ?? "", CredentialHandle: credential?.Handle ?? "",
                 credential?.Lifetime ?? Baseline, credential is not null);
         }
     }
@@ -221,14 +234,14 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
         var ownedCaptures = credentials.Values.Where(c => c.Owned)
             .OrderBy(c => c.Row, StringComparer.Ordinal)
             .ThenBy(c => c.Handle, StringComparer.Ordinal)
-            .Select(c => new PeriodicRenewalCapturedCredential(c.Row, c.Handle, c.Lifetime))
+            .Select(c => new PeriodicRenewalCapturedCredential(TokenRow: c.Row, CredentialHandle: c.Handle, c.Lifetime))
             .ToArray();
         string reqId = Requests.Count == 0 ? "" : Requests[0].RequestId;
-        return new(stamp, window, reqId, credentials[selected].Handle,
-            Requests.Count, Commits.Count, foreignRequests, PendingWorkLocked, PendingDeliveries, registrations,
-            OriginalTerminalLocked, ExcludesLateWorkLocked, InventoryComplete, Requests.Count <= 1,
-            BorrowedPreservedLocked, copyRetained, credentials[selected].Lifetime, captured?.Lifetime,
-            captured?.Row, captured?.Handle, ownedCaptures);
+        return new(stamp, window, RequestId: reqId, CredentialHandle: credentials[selected].Handle,
+            OriginalRequests: Requests.Count, OriginalCommits: Commits.Count, foreignRequests, PendingWork: PendingWorkLocked, PendingDeliveries, registrations,
+            OriginalTerminal: OriginalTerminalLocked, ExcludesLateWork: ExcludesLateWorkLocked, CompleteInventory: InventoryComplete, NoReplay: Requests.Count <= 1,
+            BorrowedIdentityAndGrants: BorrowedPreservedLocked, PrivateCopyRetained: copyRetained, OriginalLifetime: credentials[selected].Lifetime, CapturedLifetime: captured?.Lifetime,
+            CapturedTokenRow: captured?.Row, CapturedCredentialHandle: captured?.Handle, ownedCaptures);
     }
 
     internal PeriodicRenewalCleanup? Release(PeriodicRenewalStamp fence, string censusHash,
@@ -250,9 +263,9 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
             }
             captured = null;
             clearSource();
-            return new(fence.Root, OriginalTerminalLocked, ExcludesLateWorkLocked, InventoryComplete,
-                BorrowedPreservedLocked, credentials[selected].Lifetime == current.OriginalLifetime,
-                BorrowedPreservedLocked && CapturedResourcesLocked == 0, true, 0, PendingWorkLocked, PendingDeliveries);
+            return new(fence.Root, OriginalTerminal: OriginalTerminalLocked, ExcludesLateWork: ExcludesLateWorkLocked, CompleteInventory: InventoryComplete,
+                BorrowedIdentityAndGrants: BorrowedPreservedLocked, QualifiedLifetimePreserved: credentials[selected].Lifetime == current.OriginalLifetime,
+                OwnedCapturedResourcesAbsent: BorrowedPreservedLocked && CapturedResourcesLocked == 0, PrivateCopiesDestroyed: true, Registrations: 0, PendingWork: PendingWorkLocked, PendingDeliveries);
         }
     }
 
@@ -295,11 +308,11 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
                 int count = 0;
                 while (count < headers.Length)
                 {
-                    if (await stream.ReadAsync(headers.AsMemory(count, 1), shutdown.Token) == 0) return;
+                    if (await stream.ReadAsync(headers.AsMemory(start: count, length: 1), shutdown.Token) == 0) return;
                     count++;
-                    if (count >= 4 && headers.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
+                    if (count >= 4 && headers.AsSpan(start: count - 4, length: 4).SequenceEqual("\r\n\r\n"u8)) break;
                 }
-                string[] lines = Encoding.ASCII.GetString(headers, 0, count).Split("\r\n");
+                string[] lines = Encoding.ASCII.GetString(headers, index: 0, count).Split("\r\n");
                 string[] request = lines[0].Split(' ');
                 var uri = new Uri(Origin, request[1]);
                 bool renewalPost = request[0] == "POST" && uri.AbsolutePath == "/api/v1/auth/token/renew";
@@ -329,8 +342,15 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
                         else
                         {
                             original = true;
-                            Requests.Add(new(Guid.NewGuid().ToString("N"), window, root!.Nonce,
-                                credential!.Row, credential.Identity, credential.Handle));
+                            Requests.Add(new()
+                            {
+                                RequestId = Guid.NewGuid().ToString("N"),
+                                Window = window,
+                                Nonce = root!.Nonce,
+                                Row = credential!.Row,
+                                Identity = credential.Identity,
+                                CredentialHandle = credential.Handle
+                            });
                         }
                     }
                     if (!original) { status = 403; payload = new { }; }
@@ -353,13 +373,20 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
                                 if (credential.Lifetime.AbsoluteLifetimeLimit is { } limit && after > limit) after = limit;
                                 credential.Lifetime = credential.Lifetime with { ExpiresAt = after };
                                 var replacement = Mode == "same-credential" ? credential :
-                                    new Credential("replacement-row", credential.Identity,
+                                    new Credential(row: "replacement-row", credential.Identity,
                                         SecretMaterial.FromText("replacement-" + Guid.NewGuid().ToString("N")),
-                                        credential.Lifetime, Mode != "replacement-denied", true);
+                                        credential.Lifetime, canRead: Mode != "replacement-denied", owned: true);
                                 if (!ReferenceEquals(replacement, credential))
                                     credentials.Add(replacement.Material.Reveal(), replacement);
                                 captured = replacement;
-                                Commits.Add(new(RequestId, credential.Row, before, after, replacement.Row));
+                                Commits.Add(new()
+                                {
+                                    RequestId = RequestId,
+                                    Row = credential.Row,
+                                    Before = before,
+                                    After = after,
+                                    CapturedRow = replacement.Row
+                                });
                                 payload = Mode == "undecodable-renewal" ? new { } : new
                                 {
                                     accessToken = replacement.Material.Reveal(),
@@ -449,6 +476,6 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
     {
         private long ticks = now.UtcTicks;
         public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref ticks), TimeSpan.Zero);
-        internal void AdvanceTo(DateTimeOffset value) => Interlocked.Exchange(ref ticks, value.UtcTicks);
+        internal void AdvanceTo(DateTimeOffset value) => Interlocked.Exchange(location1: ref ticks, value: value.UtcTicks);
     }
 }

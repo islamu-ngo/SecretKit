@@ -175,7 +175,8 @@ internal sealed class ManagementOperationNativeCapture
             r.BeforeSend = beforeSend;
             r.Client = client;
             r.Scope = (VaultScope)scope;
-            r.Configuration = new(input!.Location, input.TenantId, input.Sku, true, false, input.RetentionDays, true);
+            r.Configuration = new(input!.Location, input.TenantId, input.Sku, VaultAuthorization.Rbac,
+                VaultPurgeProtection.Disabled, input.RetentionDays, VaultPublicNetworkAccess.Enabled);
             r.Receipt = receipt;
             r.Start = slot = new(token, token);
             window.Start = slot.Invocation;
@@ -763,7 +764,8 @@ internal sealed class ManagementOperationNativeCapture
             r.BeforeSend = beforeSend;
             r.Client = client;
             r.Scope = (VaultScope)scope;
-            r.Configuration = new(input!.Location, input.TenantId, input.Sku, true, false, input.RetentionDays, true);
+            r.Configuration = new(input!.Location, input.TenantId, input.Sku, VaultAuthorization.Rbac,
+                VaultPurgeProtection.Disabled, input.RetentionDays, VaultPublicNetworkAccess.Enabled);
             r.Receipt = receipt;
             r.Start = slot = new(token, token);
             window.Start = slot.Invocation;
@@ -14745,10 +14747,10 @@ internal sealed class ManagementOperationNativeCapture
                     statusDeletion.PrivateBeforeSend = privateApprovalBeforeSend;
                 if (VaultFixtureProvisioner.StatusVaultRecoverCancellationSelector(selector))
                     statusDeletion.RecoveryConfiguration = new(input!.Location, input.TenantId, input.Sku,
-                        true, false, input.RetentionDays, true);
+                        VaultAuthorization.Rbac, VaultPurgeProtection.Disabled, input.RetentionDays, VaultPublicNetworkAccess.Enabled);
                 if (VaultFixtureProvisioner.StatusVaultUpdateCancellationSelector(selector))
                     statusDeletion.UpdateConfiguration = new(input!.Location, input.TenantId, input.Sku,
-                        true, false, input.RetentionDays, true);
+                        VaultAuthorization.Rbac, VaultPurgeProtection.Disabled, input.RetentionDays, VaultPublicNetworkAccess.Enabled);
                 if (NotificationFixtureProvisioner.StatusNotificationUpdateCancellationSelector(selector) ||
                     NotificationFixtureProvisioner.StatusNotificationCreateCancellationSelector(selector))
                     statusDeletion.NotificationUpdateConfiguration = new(input!.WebhookUrl,

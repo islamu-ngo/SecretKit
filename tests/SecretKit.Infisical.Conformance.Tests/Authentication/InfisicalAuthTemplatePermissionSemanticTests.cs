@@ -30,12 +30,12 @@ public sealed class InfisicalAuthTemplatePermissionSemanticTests
         try
         {
             var trial = await AuthTemplatePermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, false, deadline.Token);
+            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, after: false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
             await trial.SettleAsync(await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued,
                 deadline.Token, trial.AttachOriginalReceipt), deadline.Token);
             await AuthTemplatePermissionEffects.ActivateAsync(env, trial, deadline.Token);
-            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, true, deadline.Token);
+            await AuthTemplatePermissionEffects.WitnessAsync(env, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         var packet = provider.ClosedPacket!;

@@ -41,7 +41,7 @@ internal sealed class InfisicalDynamicPermissionSqlBackend : IDisposable
             return 0;
         };
         Execute("SELECT (SELECT count(*) FROM credentials), (SELECT count(*) FROM protected_data);", capture);
-        return new(credentials, rows, leases.Count, leases.Keys.Order().ToArray());
+        return new(credentials, ProtectedRows: rows, Leases: leases.Count, leases.Keys.Order().ToArray());
     }
     internal DynamicPermissionSigned<DynamicPermissionSqlInventory> Snapshot(DynamicPermissionRoot root, string window) =>
         writer.Sign(root, window, Inventory());
@@ -64,7 +64,7 @@ internal sealed class InfisicalDynamicPermissionSqlBackend : IDisposable
         {
             result = Sqlite.Exec(database, action == DynamicPermissionSqlAction.Write ?
                 "UPDATE protected_data SET value='changed';" : "SELECT value FROM protected_data;",
-                capture, IntPtr.Zero, out var error);
+                capture, state: IntPtr.Zero, error: out var error);
             if (error != IntPtr.Zero) Sqlite.Free(error);
         }
         finally
@@ -72,8 +72,8 @@ internal sealed class InfisicalDynamicPermissionSqlBackend : IDisposable
             _ = Sqlite.SetAuthorizer(database, null, IntPtr.Zero);
             GC.KeepAlive(authorize); GC.KeepAlive(capture); GC.KeepAlive(match);
         }
-        return writer.Sign(root, window, new DynamicPermissionSql(lease, hash, owner.Principal, owner.Project,
-            action, authenticated, result == 0, result == 0 && read.Length != 0 ? DynamicPermissionContract.Hash(read) : ""));
+        return writer.Sign(root, window, new DynamicPermissionSql(lease, MaterialHash: hash, owner.Principal, owner.Project,
+            action, authenticated, Allowed: result == 0, result == 0 && read.Length != 0 ? DynamicPermissionContract.Hash(read) : ""));
     }
     internal void Clear()
     {
@@ -82,7 +82,7 @@ internal sealed class InfisicalDynamicPermissionSqlBackend : IDisposable
     }
     private void Execute(string sql, Sqlite.RowCallback? callback = null)
     {
-        int result = Sqlite.Exec(database, sql, callback, IntPtr.Zero, out var error);
+        int result = Sqlite.Exec(database, sql, callback, state: IntPtr.Zero, error: out var error);
         if (error != IntPtr.Zero) Sqlite.Free(error);
         GC.KeepAlive(callback);
         DynamicPermissionContract.Require(result == 0, "effect-mismatch");
@@ -117,13 +117,13 @@ internal sealed class DynamicPermissionWriter : IDisposable
     private long sequence;
     internal DynamicPermissionPin Pin { get; }
     internal DynamicPermissionWriter(DynamicPermissionJournal journal, string writer) =>
-        Pin = new(journal, writer, writer + "-channel", "dynamic-permission-v1",
-            Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, writer, Channel: writer + "-channel", Schema: "dynamic-permission-v1",
+            Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal DynamicPermissionSigned<T> Sign<T>(DynamicPermissionRoot root, string window, T value)
     {
         var header = new DynamicPermissionHeader(DynamicPermissionContract.Hash(root), Pin.Journal, Pin.Writer,
-            Pin.Channel, Pin.Schema, DynamicPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()),
-            Guid.NewGuid().ToString("N"), ++sequence, window);
+            Pin.Channel, Pin.Schema, KeyHash: DynamicPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()),
+            Event: Guid.NewGuid().ToString("N"), ++sequence, window);
         var payload = new DynamicPermissionPayload<T>(header, value);
         byte[] bytes = DynamicPermissionContract.Bytes(payload);
         try

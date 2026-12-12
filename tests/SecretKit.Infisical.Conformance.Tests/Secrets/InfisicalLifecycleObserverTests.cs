@@ -16,13 +16,13 @@ public sealed class InfisicalLifecycleObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new Uri("https://observer.invalid/owned/"), "fixture-observer", "independent-service", 30);
+        new(new Uri("https://observer.invalid/owned/"), Token: "fixture-observer", Identity: "independent-service", 30);
 
     private static DynamicBackendCoordinate Coordinate() =>
-        new(NativeSqlEngine.Postgres, "database.invalid", 5432, "owned", Guid.NewGuid(), Guid.NewGuid());
+        new(NativeSqlEngine.Postgres, "database.invalid", 5432, "owned", DefinitionId: Guid.NewGuid(), LeaseId: Guid.NewGuid());
 
     private static DynamicBackendFacts Facts(DynamicBackendCoordinate coordinate) =>
-        new(coordinate, BackendAuthentication.Accepted, ["select"], ["write"], DateTimeOffset.UtcNow.AddMinutes(1));
+        new(coordinate, BackendAuthentication.Accepted, AllowedActions: ["select"], DeniedActions: ["write"], DateTimeOffset.UtcNow.AddMinutes(1));
 
     [Test]
     [Arguments("pending")]
@@ -55,7 +55,7 @@ public sealed class InfisicalLifecycleObserverTests
                 if (mode != "pending") writer.Flush();
                 if (mode is "growth" or "allocation")
                 {
-                    writer.WriteString("padding", new string('x', 8192));
+                    writer.WriteString(propertyName: "padding", value: new string('x', 8192));
                     retiredCleared = buffers.Take(buffers.Count - 1).All(AllZero);
                 }
                 throw new InvalidOperationException();
@@ -173,8 +173,8 @@ public sealed class InfisicalLifecycleObserverTests
             if (mode == "binding") response["nonce"] = "other-request";
             if (mode == "duplicate") return new(HttpStatusCode.OK)
             {
-                Content = new StringContent(response.ToJsonString().Replace("\"schemaVersion\":1",
-                    "\"schemaVersion\":1,\"schemaVersion\":1", StringComparison.Ordinal))
+                Content = new StringContent(response.ToJsonString().Replace(oldValue: "\"schemaVersion\":1",
+                    newValue: "\"schemaVersion\":1,\"schemaVersion\":1", StringComparison.Ordinal))
             };
             return Reply(response);
         });
@@ -191,7 +191,7 @@ public sealed class InfisicalLifecycleObserverTests
             async Task<int> Send() => await observer.PostAsync<int>("private", writer =>
             {
                 writer.WriteBase64String("privateKey", key);
-                if (mode == "success-growth") writer.WriteString("padding", new string('x', 8192));
+                if (mode == "success-growth") writer.WriteString(propertyName: "padding", value: new string('x', 8192));
             }, cancellation.Token);
             if (mode is "success" or "success-growth") await Assert.That(await Send()).IsEqualTo(42);
             else if (mode is "cancel" or "pre-cancel")
@@ -217,7 +217,7 @@ public sealed class InfisicalLifecycleObserverTests
         Span<byte> encoded = stackalloc byte[44];
         try
         {
-            System.Buffers.Text.Base64.EncodeToUtf8(key, encoded, out _, out int written);
+            System.Buffers.Text.Base64.EncodeToUtf8(key, encoded, bytesConsumed: out _, bytesWritten: out int written);
             return buffer.AsSpan().IndexOf(encoded[..written]) >= 0;
         }
         finally { CryptographicOperations.ZeroMemory(encoded); }
@@ -368,7 +368,7 @@ public sealed class InfisicalLifecycleObserverTests
             await Assert.That(body["usernames"]!.AsArray().Select(item => item!.GetValue<string>()).ToArray())
                 .IsEquivalentTo(names);
             await Assert.That(body.ContainsKey("password")).IsFalse();
-            JsonObject response = Envelope(body, new DynamicUsernameFacts(coordinate, names, [names[0]], true));
+            JsonObject response = Envelope(body, new DynamicUsernameFacts(coordinate, RequestedUsernames: names, ExistingUsernames: [names[0]], IsComplete: true));
             JsonObject facts = response["facts"]!.AsObject();
             switch (mode)
             {
@@ -423,12 +423,12 @@ public sealed class InfisicalLifecycleObserverTests
     public async Task RotationMeasurementRequiresExplicitPreviousActiveCredentialField(string mode)
     {
         var coordinate = new RotationBackendCoordinate(InfisicalRotationProfile.PostgresCredentials,
-            "database.invalid", 5432, "owned", "owned-account");
+            "database.invalid", 5432, Database: "owned", Account: "owned-account");
         using var handler = new Handler(async (request, token) =>
         {
             JsonObject response = Envelope(await Body(request, token),
-                new RotationBackendFacts(coordinate, 1, BackendAuthentication.Accepted, BackendAuthentication.Accepted,
-                    ["select"], ["write"], RotationBackendEvent.ManualCredentialChange, DateTimeOffset.UtcNow));
+                new RotationBackendFacts(coordinate, 1, Authentication: BackendAuthentication.Accepted, PreviousActiveCredentialAuthentication: BackendAuthentication.Accepted,
+                    AllowedActions: ["select"], DeniedActions: ["write"], RotationBackendEvent.ManualCredentialChange, DateTimeOffset.UtcNow));
             if (mode != "bound")
                 response["facts"]!.AsObject().Remove("previousActiveCredentialAuthentication");
             if (mode == "legacy")
@@ -448,7 +448,7 @@ public sealed class InfisicalLifecycleObserverTests
     public async Task RotationSubscriptionIsArmedBeforeTriggerAndReleasedAfterObservation()
     {
         var coordinate = new RotationBackendCoordinate(InfisicalRotationProfile.PostgresCredentials,
-            "database.invalid", 5432, "owned", "owned-account");
+            "database.invalid", 5432, Database: "owned", Account: "owned-account");
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var trigger = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool armed = false;
@@ -466,8 +466,8 @@ public sealed class InfisicalLifecycleObserverTests
                 await Assert.That(armed).IsTrue();
                 entered.TrySetResult();
                 await trigger.Task.WaitAsync(token);
-                return Reply(Envelope(body, new RotationBackendFacts(coordinate, 2, BackendAuthentication.Accepted,
-                    BackendAuthentication.Accepted, ["select"], ["write"],
+                return Reply(Envelope(body, new RotationBackendFacts(coordinate, 2, Authentication: BackendAuthentication.Accepted,
+                    PreviousActiveCredentialAuthentication: BackendAuthentication.Accepted, AllowedActions: ["select"], DeniedActions: ["write"],
                     RotationBackendEvent.ManualCredentialChange, DateTimeOffset.UtcNow)));
             }
             await Assert.That(request.RequestUri.AbsolutePath.EndsWith("/disarm", StringComparison.Ordinal)).IsTrue();
@@ -498,7 +498,7 @@ public sealed class InfisicalLifecycleObserverTests
     public async Task FailedEventStillReleasesOwnedSubscription()
     {
         var coordinate = new RotationBackendCoordinate(InfisicalRotationProfile.PostgresCredentials,
-            "database.invalid", 5432, "owned", "owned-account");
+            "database.invalid", 5432, Database: "owned", Account: "owned-account");
         int disarmed = 0;
         using var handler = new Handler(async (request, token) =>
         {
@@ -526,7 +526,7 @@ public sealed class InfisicalLifecycleObserverTests
         using var handler = new Handler(async (request, token) => new(HttpStatusCode.OK)
         {
             Content = new StringContent(Envelope(await Body(request, token), Facts(coordinate)).ToJsonString()
-                .Replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"schemaVersion\":1", StringComparison.Ordinal))
+                .Replace(oldValue: "\"schemaVersion\":1", newValue: "\"schemaVersion\":1,\"schemaVersion\":1", StringComparison.Ordinal))
         });
         var observer = new InfisicalLifecycleObservers(Settings, handler);
         using var username = SecretMaterial.FromText("owned-user");

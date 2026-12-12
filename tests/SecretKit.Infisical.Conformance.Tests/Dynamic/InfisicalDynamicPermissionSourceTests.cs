@@ -9,7 +9,7 @@ public sealed class InfisicalDynamicPermissionSourceTests
     public async Task OneWaySelectionNeverReturnsSetupAfterSealingOrRetriesMeasuredToken()
     {
         var setup = new Tokens("setup"); var runtime = new Tokens("runtime");
-        using var source = new DynamicPermissionTokens(setup, runtime);
+        using var source = new DynamicPermissionTokens(setup, measured: runtime);
         using (var bootstrap = (await source.GetTokenAsync(CancellationToken.None)).Value)
             await Assert.That(bootstrap.Material.Reveal()).IsEqualTo("setup");
         source.Seal();
@@ -27,7 +27,7 @@ public sealed class InfisicalDynamicPermissionSourceTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var setup = new HeldTokens(entered, release);
         var runtime = new Tokens("runtime");
-        using var source = new DynamicPermissionTokens(setup, runtime);
+        using var source = new DynamicPermissionTokens(setup, measured: runtime);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         Task signal = entered.Task;
         var pending = source.GetTokenAsync(deadline.Token).AsTask();
@@ -48,7 +48,7 @@ public sealed class InfisicalDynamicPermissionSourceTests
     public async Task DeniedExercisingSourceDoesNotFallBackToSetup()
     {
         var setup = new Tokens("setup"); var denied = new Tokens("denied", SecretErrorCategory.Denied);
-        using var source = new DynamicPermissionTokens(setup, denied);
+        using var source = new DynamicPermissionTokens(setup, measured: denied);
         using (var bootstrap = (await source.GetTokenAsync(CancellationToken.None)).Value) { }
         source.Seal();
         await Assert.That((await source.GetTokenAsync(CancellationToken.None)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -60,7 +60,7 @@ public sealed class InfisicalDynamicPermissionSourceTests
     public async Task FailedBootstrapCannotBeSealedOrReused()
     {
         var setup = new Tokens("setup", SecretErrorCategory.Denied); var runtime = new Tokens("runtime");
-        using var source = new DynamicPermissionTokens(setup, runtime);
+        using var source = new DynamicPermissionTokens(setup, measured: runtime);
         await Assert.That((await source.GetTokenAsync(CancellationToken.None)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Rejected(() => { source.Seal(); return Task.CompletedTask; });
         await Rejected(() => source.GetTokenAsync(CancellationToken.None).AsTask());
@@ -70,7 +70,7 @@ public sealed class InfisicalDynamicPermissionSourceTests
     public async Task ReadAndCreateRequireSealingBeforeTheirOnlyMeasuredCredential()
     {
         var runtime = new Tokens("runtime");
-        using var source = new DynamicPermissionTokens(null, runtime);
+        using var source = new DynamicPermissionTokens(null, measured: runtime);
         await Rejected(() => source.GetTokenAsync(CancellationToken.None).AsTask());
         source.Seal();
         using var measured = (await source.GetTokenAsync(CancellationToken.None)).Value;

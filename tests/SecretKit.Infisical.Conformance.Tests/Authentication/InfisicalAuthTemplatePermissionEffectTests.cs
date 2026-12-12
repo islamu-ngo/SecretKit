@@ -141,14 +141,54 @@ public sealed class InfisicalAuthTemplatePermissionEffectTests
         var profile = fixture.Profile with { Deployment = "owned-local", Revision = NativeEnvironment.AdmittedManagementRelease };
         NativeProviderScope[] scopes = caseName switch
         {
-            "matching" => [new("local", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "stale" => [new("local", "Infisical", "owned-local", "v0.166.3",
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-deployment" => [new("local", "Infisical", "other-deployment", NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
-            "other-scope" => [new("other-scope", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
-                "runtime", "observer", "setup", "denied", "administrative")],
+            "matching" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "stale" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = "v0.166.3",
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-deployment" => [new()
+            {
+                Label = "local",
+                Provider = "Infisical",
+                Deployment = "other-deployment",
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
+            "other-scope" => [new()
+            {
+                Label = "other-scope",
+                Provider = "Infisical",
+                Deployment = "owned-local",
+                ApiVersion = NativeEnvironment.AdmittedManagementRelease,
+                RuntimeIdentity = "runtime",
+                ObserverIdentity = "observer",
+                SetupIdentity = "setup",
+                DeniedIdentity = "denied",
+                AdministrativeIdentity = "administrative"
+            }],
             _ => []
         };
         using var env = fixture.Environment(AuthTemplatePermissionContract.Operations[0],
@@ -269,7 +309,14 @@ public sealed class InfisicalAuthTemplatePermissionEffectTests
     }
 
     internal static NativeCaseDefinition Definition(string operation, AuthTemplatePermissionAction action, string boundary) =>
-        new(new("Infisical", operation, AuthTemplatePermissionContract.Variant(action), "local", boundary),
+        new(new()
+        {
+            Provider = "Infisical",
+            Operation = operation,
+            Variant = AuthTemplatePermissionContract.Variant(action),
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalPermissionFamilies.Bindings[operation].Member);
     internal static async Task<NativeCaseResult> RunAsync(InfisicalAuthTemplatePermissionFixture fixture, string operation,
         AuthTemplatePermissionAction action, string boundary, bool generic = false, bool configured = true)
@@ -277,7 +324,14 @@ public sealed class InfisicalAuthTemplatePermissionEffectTests
         using var env = fixture.Environment(operation, action, configured);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var selected = Definition(operation, action, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", Execute, "factory." + operation, "local", boundary),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[Execute].Member) : selected;
         var registry = new NativeCaseRegistry();
         registry.Add(new(definition, async (probe, token) =>

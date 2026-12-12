@@ -15,12 +15,12 @@ public sealed class InfisicalLdapLoginObserverTests
         IgnoreReadOnlyProperties = false
     };
     private static readonly InfisicalLifecycleObservers.Settings Settings =
-        new(new("https://observer.invalid/owned/"), "synthetic-service-token", "ldap-source-instance", 30);
+        new(new("https://observer.invalid/owned/"), Token: "synthetic-service-token", Identity: "ldap-source-instance", 30);
     private static readonly DateTimeOffset Clock = DateTimeOffset.UnixEpoch.AddDays(1);
     private const string Id = "00000000-0000-0000-0000-000000000001";
     private static LdapDirectoryAttempt Attempt() =>
-        new("directory", "case", NativeEnvironment.AdmittedManagementRelease, "deployment", Id, "owned-root", "ldaps://directory.invalid",
-            "cn=service,ou=owned-root", "ou=owned-root", "user", LdapLoginSource.ControlledFixture);
+        new(Id: "directory", CaseIdentity: "case", ProviderVersion: NativeEnvironment.AdmittedManagementRelease, DeploymentId: "deployment", OrganizationId: Id, RootNonce: "owned-root", Url: "ldaps://directory.invalid",
+            BindDn: "cn=service,ou=owned-root", SearchBase: "ou=owned-root", Username: "user", LdapLoginSource.ControlledFixture);
     private static LdapDirectoryCredentials Credentials()
     {
         using var original = SecretMaterial.FromText("original-private");
@@ -32,10 +32,10 @@ public sealed class InfisicalLdapLoginObserverTests
     }
     private static LdapLoginAttempt Login(LdapDirectoryBinding directory, string name = "login",
         LdapServiceCredential credential = LdapServiceCredential.Original, bool wrongUser = false) =>
-        new(directory, name, Id, Id, Id, credential, wrongUser);
+        new(directory, Id: name, IdentityId: Id, MembershipId: Id, TemplateId: Id, credential, wrongUser);
     private static LdapTemplateAttempt Template(LdapDirectoryBinding directory, bool existing = false) =>
-        new(directory, "template", "template.patch", "member", "bindPassword.value", "selected-contract",
-            "owned-root-template", existing ? Id : null, LdapServiceCredential.Rotated);
+        new(directory, Id: "template", Operation: "template.patch", Member: "member", Variant: "bindPassword.value", Case: "selected-contract",
+            TemplateName: "owned-root-template", TemplateId: existing ? Id : null, LdapServiceCredential.Rotated);
     private static async Task<LdapDirectoryBinding> Open(InfisicalLdapLoginObserver observer, LdapDirectoryAttempt attempt)
     {
         using var credentials = Credentials();
@@ -61,7 +61,7 @@ public sealed class InfisicalLdapLoginObserverTests
         var denied = await observer.CompleteAsync(old, DispatchEvidence.Rejected, SecretErrorCategory.Denied, CancellationToken.None);
         await Assert.That(denied.ServiceBindAccepted).IsFalse();
         await Assert.That(denied.UserBindAttempted).IsFalse();
-        var wrong = await observer.ArmAsync(Login(directory, "wrong", LdapServiceCredential.Rotated, true), CancellationToken.None);
+        var wrong = await observer.ArmAsync(Login(directory, "wrong", LdapServiceCredential.Rotated, wrongUser: true), CancellationToken.None);
         var userDenied = await observer.CompleteAsync(wrong, DispatchEvidence.Rejected, SecretErrorCategory.Denied, CancellationToken.None);
         await Assert.That(userDenied.ServiceBindAccepted && userDenied.UserBindAttempted && !userDenied.UserBindAccepted).IsTrue();
         var current = await observer.ArmAsync(Login(directory, "current", LdapServiceCredential.Rotated), CancellationToken.None);
@@ -457,8 +457,8 @@ public sealed class InfisicalLdapLoginObserverTests
                     "lastLoginAt" => JsonValue.Create(Clock),
                     "lastLoginAuthMethod" => JsonValue.Create("ldap-auth"),
                     "matchedIssuances" => JsonValue.Create(1),
-                    "serviceBindAccepted" => JsonValue.Create(false),
-                    _ => JsonValue.Create(true)
+                    "serviceBindAccepted" => JsonValue.Create(value: false),
+                    _ => JsonValue.Create(value: true)
                 };
             }
         };
@@ -750,17 +750,17 @@ public sealed class InfisicalLdapLoginObserverTests
                         }
                         await Assert.That(privateValues[0].AsSpan().SequenceEqual("original-private")).IsTrue();
                         RootExists = true;
-                        evidence = new LdapDirectoryBinding(attempt, "directory-registration", Settings.Identity,
-                            "provider-clock", "epoch", Clock, ++sequence, true, true, true, true, true, true);
+                        evidence = new LdapDirectoryBinding(attempt, RegistrationId: "directory-registration", SourceIdentity: Settings.Identity,
+                            ClockAuthority: "provider-clock", ClockEpoch: "epoch", Clock, ++sequence, OwnedRootCreated: true, RootInitiallyAbsent: true, ServiceBindAccepted: true, WrongServiceBindRejected: true, UserBindAccepted: true, WrongUserBindRejected: true);
                         break;
                     case "rotate":
                         var directory = body.GetProperty("directory").Deserialize<LdapDirectoryBinding>(Json)!;
                         activeCredential = LdapServiceCredential.Rotated;
-                        evidence = new LdapDirectoryRotation(directory, ++sequence, "rotation-event", true, true, true, true);
+                        evidence = new LdapDirectoryRotation(directory, ++sequence, "rotation-event", OriginalServiceRejected: true, RotatedServiceAccepted: true, UserCredentialUnchanged: true, OwnedRootOnly: true);
                         break;
                     case "arm":
                         var login = body.GetProperty("attempt").Deserialize<LdapLoginAttempt>(Json)!;
-                        evidence = new LdapLoginArm(login, "login-registration-" + sequence, ++sequence, time, true);
+                        evidence = new LdapLoginArm(login, "login-registration-" + sequence, ++sequence, time, CaptureArmed: true);
                         break;
                     case "complete":
                         var arm = body.GetProperty("arm").Deserialize<LdapLoginArm>(Json)!;
@@ -772,28 +772,28 @@ public sealed class InfisicalLdapLoginObserverTests
                         bool issued = userAccepted;
                         if (issued) time = time.AddSeconds(1);
                         if (dispatched) loginEvents++;
-                        evidence = new LdapLoginFence(arm, receipt, status, dispatched ? "login-request-" + sequence : "",
-                            "login-event-" + sequence, ++sequence, serviceAccepted, serviceAccepted, userAccepted,
-                            issued, issued ? Id : null, issued ? time : null, issued ? "ldap-auth" : null,
-                            dispatched ? 1 : 0, issued ? 1 : 0, true, true,
+                        evidence = new LdapLoginFence(arm, receipt, status, ProviderRequestId: dispatched ? "login-request-" + sequence : "",
+                            EventId: "login-event-" + sequence, ++sequence, ServiceBindAccepted: serviceAccepted, UserBindAttempted: serviceAccepted, UserBindAccepted: userAccepted,
+                            TokenIssued: issued, issued ? Id : null, issued ? time : null, issued ? "ldap-auth" : null,
+                            MatchedRequests: dispatched ? 1 : 0, MatchedIssuances: issued ? 1 : 0, ProviderClockObserved: true, ExcludesLateCommit: true,
                             issued ? Convert.ToBase64String(new byte[32]) : null);
                         break;
                     case "arm-template":
                         var template = body.GetProperty("attempt").Deserialize<LdapTemplateAttempt>(Json)!;
-                        evidence = new LdapTemplateArm(template, "template-registration-" + sequence, ++sequence, true);
+                        evidence = new LdapTemplateArm(template, "template-registration-" + sequence, ++sequence, CaptureArmed: true);
                         break;
                     case "complete-template":
                         var templateArm = body.GetProperty("arm").Deserialize<LdapTemplateArm>(Json)!;
                         var templateReceipt = body.GetProperty("receipt").Deserialize<DispatchEvidence>(Json);
                         bool mutation = templateReceipt != DispatchEvidence.NotDispatched;
                         evidence = new LdapTemplateFence(templateArm, templateReceipt,
-                            templateArm.Attempt.TemplateId ?? (TemplateApplied ? Id : null),
-                            mutation ? "template-request-" + sequence : null, ++sequence, mutation ? 1 : 0,
-                            TemplateApplied, true, true);
+                            TemplateId: templateArm.Attempt.TemplateId ?? (TemplateApplied ? Id : null),
+                            ProviderRequestId: mutation ? "template-request-" + sequence : null, ++sequence, mutation ? 1 : 0,
+                            Applied: TemplateApplied, ExcludesLateCommit: true, NoReplay: true);
                         break;
                     case "seal":
                         evidence = new LdapLoginVisibility(body.GetProperty("directory").Deserialize<LdapDirectoryBinding>(Json)!,
-                            ++sequence, "visibility", time, loginEvents, true, true, true);
+                            ++sequence, "visibility", time, loginEvents, Complete: true, NoFurtherLogins: true, SearchVisibilityEstablished: true);
                         break;
                     case "close":
                         ClosedAttempt = body.GetProperty("attempt").Deserialize<LdapDirectoryAttempt>(Json)!;
@@ -802,7 +802,7 @@ public sealed class InfisicalLdapLoginObserverTests
                         privateValues.Clear();
                         if (correlationKey is not null) CryptographicOperations.ZeroMemory(correlationKey);
                         correlationKey = null;
-                        evidence = new LdapDirectoryCleanup(ClosedAttempt, true, true, true, true, true, true, 0, 0);
+                        evidence = new LdapDirectoryCleanup(ClosedAttempt, Closed: true, OwnedRootRemoved: true, UnrelatedRootsPreserved: true, CredentialsDestroyed: true, MutationSettled: true, LateCreationFenced: true, RemainingRegistrations: 0, PendingDeliveries: 0);
                         break;
                     default: throw new InvalidOperationException("unexpected-route");
                 }

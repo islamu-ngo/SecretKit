@@ -9,7 +9,7 @@ public sealed class GatewayPatchDeclarationTests
 {
     private const string Deployment = "gateway-declaration-fixture";
     private static readonly InfisicalLifecycleObservers.Settings Channel =
-        new(new("https://gateway-observer.invalid/"), "fixture-channel", "gateway-effect-observer", 15);
+        new(new("https://gateway-observer.invalid/"), Token: "fixture-channel", Identity: "gateway-effect-observer", 15);
     private static JsonSerializerOptions Json => InfisicalGatewayPatchEffectTests.Options;
 
     public static IEnumerable<(bool Generic, string Declaration)> Cases() =>
@@ -25,12 +25,27 @@ public sealed class GatewayPatchDeclarationTests
         const string variant = "patch.persistence-unestablished";
         const string boundary = "independent-effect";
         const string execute = "i.management.ManagementClient.ExecuteAsync";
-        var row = generic ? new NativeCaseDefinition(new("Infisical", execute,
-            "factory." + GatewayPatchEffects.Operation, "local", boundary),
-            InfisicalGovernanceFamilies.Bindings[execute].Member) : InfisicalGatewayPatchEffectTests.Definition(variant, boundary);
-        var scope = new NativeProviderScope(declaration == "other-label" ? "other" : row.Key.Scope, "Infisical",
-            declaration == "other-deployment" ? "other" : Deployment, declaration == "stale" ? "v0.166.3" : release,
-            "runtime", "observer", "setup", "denied", "administrative");
+        var row = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = execute,
+            Variant = "factory." + GatewayPatchEffects.Operation,
+            Scope = "local",
+            Case = boundary
+        },
+            InfisicalGovernanceFamilies.Bindings[execute].Member) : InfisicalGatewayPatchEffectTests.Definition(v: variant, b: boundary);
+        var scope = new NativeProviderScope
+        {
+            Label = declaration == "other-label" ? "other" : row.Key.Scope,
+            Provider = "Infisical",
+            Deployment = declaration == "other-deployment" ? "other" : Deployment,
+            ApiVersion = declaration == "stale" ? "v0.166.3" : release,
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
         using var environment = NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
         {
             origin = "https://gateway-provider.invalid/",
@@ -49,9 +64,9 @@ public sealed class GatewayPatchDeclarationTests
                         [row.Key.Scope] = new
                         {
                             organizationId = InfisicalGatewayPatchEffectFixture.Organization,
-                            gatewayPatchWitness = new GatewayPatchWitnessInput(Deployment, "native-provider", "fixture-root", 15,
-                                InfisicalGatewayPatchEffectFixture.Baseline(variant),
-                                InfisicalGatewayPatchEffectFixture.Selected(variant))
+                            gatewayPatchWitness = new GatewayPatchWitnessInput(DeploymentId: Deployment, SourceProfile: "native-provider", RootNonce: "fixture-root", 15,
+                                Baseline: InfisicalGatewayPatchEffectFixture.Baseline(variant),
+                                Selected: InfisicalGatewayPatchEffectFixture.Selected(variant))
                         }
                     }
                 }
@@ -116,7 +131,7 @@ public sealed class GatewayPatchDeclarationTests
                     nonce = body.RootElement.GetProperty("nonce").GetString(),
                     observerIdentity = Channel.Identity,
                     observedAt = DateTimeOffset.UtcNow,
-                    facts = new GatewayPatchCleanup(original, true, true, true, true, true, true, true, true, 0, 0)
+                    facts = new GatewayPatchCleanup(original, Closed: true, OwnedRootRemoved: true, GatewaysAbsent: true, AgentsAndTokensAbsent: true, PrivateCopiesDestroyed: true, BorrowedAttachmentsPreserved: true, OriginalAttemptsSettled: true, LateCreationFenced: true, RemainingRegistrations: 0, PendingDeliveries: 0)
                 }, options: Json)
             };
         }

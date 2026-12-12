@@ -16,7 +16,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("denied-authority")]
     public async Task StatusPrivateUpdateIndependentHookRejectsOtherCasesBeforeDispatch(string boundary)
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: boundary, statusPrivateUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: boundary, statusPrivateUpdateIndependent: true);
         await Assert.That(async () => await f.Start()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
@@ -24,7 +24,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPrivateUpdateIndependentRawCaptureCannotIssueTypedStartProof()
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "independent-effect");
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "independent-effect");
         Task? start = null;
         await f.Start(retained: t => start = t);
         await Assert.That(f.Source.TryGetStatusPrivateConnectionUpdateIndependentStart(f.Window, f.Binding, f.Client,
@@ -35,7 +35,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPrivateUpdateIndependentForeignHandleCannotClaimCachedCheck()
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
         using var other = new Fixture("UpdatePrivateConnection");
         await f.Start();
         await other.Start();
@@ -52,7 +52,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPrivateUpdateIndependentCaptureRetainsActualCachedCheckAndAppliedReceipt()
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
         Task? start = null, check = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -88,9 +88,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusPrivateUpdateIndependentCaptureCannotReplaceOriginalWireProof(string fault)
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
-        if (fault == "pending") f.Backend.StartBody = f.Backend.StartBody.Replace("Approved", "Pending", StringComparison.Ordinal);
-        if (fault == "updating") f.Backend.StartBody = f.Backend.StartBody.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
+        if (fault == "pending") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Approved", newValue: "Pending", StringComparison.Ordinal);
+        if (fault == "updating") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         if (fault == "201") f.Backend.StartStatus = 201;
         if (fault == "202") f.Backend.StartStatus = 202;
         if (fault == "denied") f.Backend.StartStatus = 403;
@@ -119,7 +119,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusPrivateUpdateIndependentCaptureRejectsAsyncAndPartialHeaders(string header)
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" :
                 Origin + Connection + "?api-version=2026-02-01"));
@@ -138,7 +138,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusPrivateUpdateIndependentCaptureRejectsPhysicalParserSubstitution(string change)
     {
         PrivateCancellationSubstitution? substitution = null;
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true,
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true,
             decorate: inner => substitution = new(inner, change));
         substitution!.Bytes = Encoding.UTF8.GetBytes(f.Backend.StartBody);
         Task? start = null;
@@ -152,7 +152,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPrivateUpdateIndependentCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();
         Task? sealing = null;

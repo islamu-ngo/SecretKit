@@ -13,7 +13,7 @@ public sealed class InfisicalProjectTemplatePermissionGateTests
         from boundary in ProjectTemplatePermissionContract.Boundaries
         select (pair.Key, variant, boundary);
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary), InfisicalPermissionFamilies.Bindings[operation].Member);
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary }, InfisicalPermissionFamilies.Bindings[operation].Member);
     internal static ProjectTemplatePermissionAction Action(string variant) => Enum.GetValues<ProjectTemplatePermissionAction>().Single(a => ProjectTemplatePermissionContract.Variant(a) == variant);
     [Test]
     public async Task ExactEightPairsFortyNativeAndFortyGenericRowsRemainDistinct()
@@ -29,7 +29,7 @@ public sealed class InfisicalProjectTemplatePermissionGateTests
     [MethodDataSource(nameof(Cases))]
     public async Task SourceAbsentOriginalGateRemainsFailClosed(string operation, string variant, string boundary)
     {
-        await using var provider = new InfisicalProjectTemplatePermissionFixture(); using var env = provider.Environment(operation, Action(variant), false);
+        await using var provider = new InfisicalProjectTemplatePermissionFixture(); using var env = provider.Environment(operation, Action(variant), configured: false);
         var definition = Definition(operation, variant, boundary); var registry = new NativeCaseRegistry();
         InfisicalPermissionFamilies.Register(registry, env, [definition]);
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();

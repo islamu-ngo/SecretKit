@@ -40,7 +40,14 @@ public sealed class InfisicalOrganizationUserGateTests
         await using var provider = new InfisicalOrganizationUserFixture();
         using var env = provider.Environment(InfisicalOrganizationUserCalibrationTests.Families());
         const string execute = "i.management.ManagementClient.ExecuteAsync";
-        var definition = new NativeCaseDefinition(new("Infisical", execute, "factory." + operation, "local", boundary),
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[execute].Member);
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, env, [definition],
@@ -70,9 +77,16 @@ public sealed class InfisicalOrganizationUserGateTests
         const string operation = OrganizationUserContract.Prefix + "UpdateOrganizationMembership";
         const string execute = "i.management.ManagementClient.ExecuteAsync";
         var definition = generic ?
-            new NativeCaseDefinition(new("Infisical", execute, "factory." + operation, "local", "independent-effect"),
+            new NativeCaseDefinition(new()
+            {
+                Provider = "Infisical",
+                Operation = execute,
+                Variant = "factory." + operation,
+                Scope = "local",
+                Case = "independent-effect"
+            },
                 InfisicalGovernanceFamilies.Bindings[execute].Member) :
-            InfisicalOrganizationUserCalibrationTests.Definition(operation, "role.value", "independent-effect");
+            InfisicalOrganizationUserCalibrationTests.Definition(operation, variant: "role.value", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         var source = provider.Source.CreateClient();
         if (generic)

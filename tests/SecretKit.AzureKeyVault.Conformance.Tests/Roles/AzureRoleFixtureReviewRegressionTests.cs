@@ -84,7 +84,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         using var request = fixture.SelectedTransport.CreateRequest();
         request.Method = RequestMethod.Put;
         request.Uri.Reset(new Uri($"https://management.azure.com/subscriptions/{Subscription:D}/resourceGroups/fixture-group/providers/Microsoft.KeyVault/vaults/{lease.VaultName}/providers/Microsoft.Authorization/roleAssignments/{lease.AssignmentId:D}?api-version=2022-04-01"));
-        request.Headers.SetValue("Authorization", "Bearer administrative-arm");
+        request.Headers.SetValue(name: "Authorization", value: "Bearer administrative-arm");
         using var content = new ChangingGrantContent();
         request.Content = content;
         using var message = new HttpMessage(request, new ResponseClassifier());

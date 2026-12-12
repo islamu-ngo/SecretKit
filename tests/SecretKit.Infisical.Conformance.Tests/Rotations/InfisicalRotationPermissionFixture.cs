@@ -16,9 +16,9 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal const string Date = "2026-10-14T00:00:00Z";
     internal static RotationPermissionAuthorities Authorities { get; } = new(
-        "20000000-0000-0000-0000-000000000001", "20000000-0000-0000-0000-000000000002",
-        "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
-        "20000000-0000-0000-0000-000000000005");
+        Setup: "20000000-0000-0000-0000-000000000001", Runtime: "20000000-0000-0000-0000-000000000002",
+        Denied: "20000000-0000-0000-0000-000000000003", Administrative: "20000000-0000-0000-0000-000000000004",
+        Observer: "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
     private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<RotationPermissionJournal, RotationPermissionWriter> writers = [];
@@ -43,12 +43,20 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
     private readonly List<RotationPermissionSigned<RotationPermissionBackend>> backend = [];
     private readonly Dictionary<string, RotationPermissionPolicy> policyInventory = [];
     private readonly HashSet<Guid> measured = [];
-    private sealed record Policy(string Subject, string[] Actions, string Principal, string Environment, string Path, string Connection);
+    private sealed record Policy
+    {
+        public required string Subject { get; init; }
+        public required string[] Actions { get; init; }
+        public required string Principal { get; init; }
+        public required string Environment { get; init; }
+        public required string Path { get; init; }
+        public required string Connection { get; init; }
+    }
     private sealed class Pair(string username, string password) : IDisposable
     {
         internal SecretMaterial Username { get; } = SecretMaterial.FromText(username);
         internal SecretMaterial Password { get; } = SecretMaterial.FromText(password);
-        internal string Hash => RotationPermissionContract.MaterialHash(Username.Reveal(), Password.Reveal());
+        internal string Hash => RotationPermissionContract.MaterialHash(username: Username.Reveal(), password: Password.Reveal());
         public void Dispose() { Username.Dispose(); Password.Dispose(); }
     }
     private sealed class Stored(RotationPermissionRow row, JsonObject config) : IDisposable
@@ -83,7 +91,7 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
         Fault = fault; borrowed = Borrowed(); sql = new(fault);
         foreach (var j in Enum.GetValues<RotationPermissionJournal>().Where(j => j != RotationPermissionJournal.Backend))
             writers.Add(j, new(j, "rotation-" + j));
-        Profile = new("controlled-rotation", "controlled-epoch", "controlled-v1",
+        Profile = new(Deployment: "controlled-rotation", Epoch: "controlled-epoch", Revision: "controlled-v1",
             profile, writers.Values.Select(w => w.Pin).Append(sql.Pin).ToArray());
         Source = new(this);
         Runtime = new(new("https://rotation-controlled.invalid/"), new(new RuntimeTransport(this)));
@@ -93,7 +101,7 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal RotationPermissionInput Input(RotationPermissionAction action) =>
-        new(new(new("https://rotation-source.invalid/"), "coordinator-token", "rotation-coordinator", 30),
+        new(new(new("https://rotation-source.invalid/"), Token: "coordinator-token", Identity: "rotation-coordinator", 30),
             "rotation-capability", Profile, action, 60);
     internal NativeEnvironment Environment(RotationPermissionAction action, InfisicalRotationProfile? profile = null)
     {
@@ -133,8 +141,8 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
         }, RotationPermissionContract.Options));
     }
     internal RotationPermissionRoot Root(string operation, RotationPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            RotationPermissionContract.Variant(action), boundary, "local", "rotation-coordinator",
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: RotationPermissionContract.Variant(action), boundary, Scope: "local", Source: "rotation-coordinator",
             RotationPermissionSourceKind.ControlledFixture, action, Authorities, Profile);
     private RotationPermissionSigned<T> Sign<T>(RotationPermissionJournal j, string selectedWindow, T content) =>
         writers[j].Sign(root!, selectedWindow, content);
@@ -142,12 +150,12 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
         RotationPermissionSeal content) => j == RotationPermissionJournal.Backend ?
         sql.Seal(root!, selectedWindow, content) : Sign(j, selectedWindow, content);
     private RotationPermissionBorrowed[] Borrowed() => hostTokens.Select(p =>
-        new RotationPermissionBorrowed("host-token", p.Key, RotationPermissionContract.Hash(p.Value))).ToArray();
+        new RotationPermissionBorrowed(Kind: "host-token", Id: p.Key, Hash: RotationPermissionContract.Hash(p.Value))).ToArray();
     private void Enroll(string kind, string id)
     {
         RotationPermissionContract.Require(root is not null && !enrolled.Any(e => e.Kind == kind && e.Id == id) &&
             !borrowed.Any(b => b.Kind == kind && b.Id == id));
-        enrolled.Add(new(kind, id, root!.Id, root.Nonce));
+        enrolled.Add(new(kind, id, Root: root!.Id, root.Nonce));
     }
     private void Create(string kind, string id)
     {
@@ -170,35 +178,43 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
                 foreach (string principal in Authorities.All)
                     foreach (string control in principal == Authorities.Runtime ?
                         new[] { "selected", "project", "environment", "path", "connection" } : ["selected"])
-                        Add(action, principal, control, false);
+                        Add(action, principal, control, list: false);
             foreach (string principal in Authorities.All)
                 foreach (string control in principal == Authorities.Runtime ? new[] { "selected", "project" } : ["selected"])
-                    Add(RotationPermissionAction.Read, principal, control, true);
+                    Add(RotationPermissionAction.Read, principal, control, list: true);
             void Add(RotationPermissionAction action, string principal, string control, bool list)
             {
-                rows.Add(new(Guid.NewGuid(), control == "project" ? controlProject : phase == "copy" ? copyProject : project,
-                    control == "environment" ? "outside" : "witness", control == "path" ? "/outside" : "/owned",
-                    Guid.NewGuid(), Guid.NewGuid(), control == "connection" ? controlConnection : connection,
-                    "rotation-" + rows.Count, principal, control, phase, action, list,
+                rows.Add(new(Guid.NewGuid(), Project: control == "project" ? controlProject : phase == "copy" ? copyProject : project,
+                    Environment: control == "environment" ? "outside" : "witness", Path: control == "path" ? "/outside" : "/owned",
+                    EnvironmentId: Guid.NewGuid(), FolderId: Guid.NewGuid(), Connection: control == "connection" ? controlConnection : connection,
+                    Name: "rotation-" + rows.Count, principal, control, Window: phase, action, list,
                     Fault == "profile-mismatch" ? InfisicalRotationProfile.PostgresCredentials : Profile.SqlProfile));
             }
         }
-        issued = new(project, "project" + selected.Id, controlProject, copyProject, "copy" + selected.Id,
-            Guid.NewGuid().ToString(), "role" + selected.Id, Guid.NewGuid().ToString(), Guid.NewGuid().ToString(),
-            connection, controlConnection, revision, rows.ToArray());
-        foreach (string id in new[] { project, controlProject, copyProject }) Enroll("project", id);
-        foreach (string id in new[] { connection, controlConnection }) Enroll("connection", id);
+        issued = new(project, Slug: "project" + selected.Id, controlProject, copyProject, CopySlug: "copy" + selected.Id,
+            PolicyId: Guid.NewGuid().ToString(), PolicySlug: "role" + selected.Id, Membership: Guid.NewGuid().ToString(), TemplateId: Guid.NewGuid().ToString(),
+            connection, controlConnection, BaselineRevision: revision, rows.ToArray());
+        foreach (string id in new[] { project, controlProject, copyProject }) Enroll(kind: "project", id);
+        foreach (string id in new[] { connection, controlConnection }) Enroll(kind: "connection", id);
         foreach (var row in rows)
             foreach (string kind in new[] { "rotation", "material", "sql-account-a", "sql-account-b", "mapping" })
-                Enroll(kind, row.Id.ToString());
-        Enroll("policy", issued.PolicyId); Enroll("template", issued.TemplateId);
-        Enroll("membership", issued.Membership); Enroll("dispatch-work", selected.Id); Enroll("issuer-work", selected.Id);
-        Enroll("sql-protected-row", selected.Id);
+                Enroll(kind, id: row.Id.ToString());
+        Enroll(kind: "policy", id: issued.PolicyId); Enroll(kind: "template", id: issued.TemplateId);
+        Enroll(kind: "membership", id: issued.Membership); Enroll(kind: "dispatch-work", selected.Id); Enroll(kind: "issuer-work", selected.Id);
+        Enroll(kind: "sql-protected-row", selected.Id);
         if (!selected.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal))
         {
             string baseline = (((int)selected.Action + 1) % 6) switch
             { 0 => "read", 1 => "read-generated-credentials", 2 => "create", 3 => "edit", 4 => "delete", _ => "rotate-secrets" };
-            policy = new("secret-rotation", [baseline], Authorities.Runtime, "witness", "/owned", connection);
+            policy = new()
+            {
+                Subject = "secret-rotation",
+                Actions = [baseline],
+                Principal = Authorities.Runtime,
+                Environment = "witness",
+                Path = "/owned",
+                Connection = connection
+            };
             policyInventory.Add(issued.PolicyId, PolicyState(issued.PolicyId, policy, project, null));
             if (selected.Operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal))
             {
@@ -222,15 +238,15 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
             {
                 case RotationPermissionStep.Open:
                     Opens++;
-                    Create("sql-protected-row", root!.Id); sql.Bootstrap();
+                    Create(kind: "sql-protected-row", root!.Id); sql.Bootstrap();
                     foreach (var e in enrolled.Where(e => e.Kind is "project" or "connection" or "membership" or "dispatch-work" or "issuer-work")
                         .Where(e => e.Id != issued!.CopyProject))
                     {
                         Create(e.Kind, e.Id);
                         if (Fault == "partial-open") throw new NativeCaseFailureException("observer-unavailable");
                     }
-                    if (policy is not null) Create("policy", issued!.PolicyId);
-                    if (template is not null) Create("template", issued!.TemplateId);
+                    if (policy is not null) Create(kind: "policy", id: issued!.PolicyId);
+                    if (template is not null) Create(kind: "template", id: issued!.TemplateId);
                     foreach (var row in issued!.Rows.Where(r => r.Window != "copy" || r.Control == "project")) Bootstrap(row);
                     if (Fault == "lost-open") throw new NativeCaseFailureException("observer-unavailable");
                     break;
@@ -253,10 +269,10 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
             bool observe = step is RotationPermissionStep.ObserveBefore or RotationPermissionStep.ObserveAfter;
             string selectedWindow = step == RotationPermissionStep.Settle ? "original" :
                 step == RotationPermissionStep.ObserveBefore ? "before" : "after";
-            var owner = new RotationPermissionOwner(step, true, true, true,
-                sealedDispatch || step == RotationPermissionStep.Close, sql.Remaining < 0 ? 1 : 0, Registrations,
+            var owner = new RotationPermissionOwner(step, CollisionChecked: true, PreEnrolled: true, Exclusive: true,
+                Terminal: sealedDispatch || step == RotationPermissionStep.Close, Pending: sql.Remaining < 0 ? 1 : 0, Registrations,
                 step is RotationPermissionStep.Reserve or RotationPermissionStep.Close ? null : issued,
-                enrolled.ToArray(), resources.Values.ToArray(), Borrowed());
+                Enrolled: enrolled.ToArray(), Remaining: resources.Values.ToArray(), Borrowed());
             var packet = new RotationPermissionPacket(Sign(RotationPermissionJournal.Ownership, step.ToString(), owner),
                 step == RotationPermissionStep.Settle || observe ? ingress.Where(i => i.Payload.Header.Window == selectedWindow).ToArray() : [],
                 step is RotationPermissionStep.Settle or RotationPermissionStep.ObserveAfter ?
@@ -266,15 +282,15 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
                 Sign(RotationPermissionJournal.Policy, step.ToString(),
                     step == RotationPermissionStep.Reserve ? [] : policyInventory.Values.OrderBy(p => p.Resource).ToArray()),
                 Sign(RotationPermissionJournal.Resources, step.ToString(), definitions.Values.Select(State).OrderBy(s => s.Id).ToArray()),
-                Sign(RotationPermissionJournal.Issuance, step.ToString(), new RotationPermissionStoreInventory(
-                    definitions.Values.Sum(s => s.Pairs.Length), 0, 0, true)),
-                sql.Inventory(root!, step.ToString()), []);
+                IssuanceInventory: Sign(RotationPermissionJournal.Issuance, step.ToString(), new RotationPermissionStoreInventory(
+                    Count: definitions.Values.Sum(s => s.Pairs.Length), Pending: 0, Registrations: 0, BorrowedPreserved: true)),
+                BackendInventory: sql.Inventory(root!, step.ToString()), []);
             return packet with
             {
                 Seals = Enum.GetValues<RotationPermissionJournal>().Select(j =>
             {
                 var content = RotationPermissionContract.Contents(packet, j);
-                return Seal(j, step.ToString(), new(RotationPermissionContract.Hash(content), content.Length, true, 0));
+                return Seal(j, step.ToString(), new(RotationPermissionContract.Hash(content), content.Length, Terminal: true, 0));
             }).ToArray()
             };
         }
@@ -320,14 +336,14 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
     {
         var value = new Stored(row, body);
         definitions.Add(row.Id, value);
-        foreach (string kind in new[] { "rotation", "material", "sql-account-a", "sql-account-b", "mapping" }) Create(kind, row.Id.ToString());
+        foreach (string kind in new[] { "rotation", "material", "sql-account-a", "sql-account-b", "mapping" }) Create(kind, id: row.Id.ToString());
         Issue(value); return value;
     }
     private void Issue(Stored value)
     {
         foreach (var p in value.Pairs) p.Dispose();
-        var p1 = new Pair(Text(value.Configuration["parameters"]!, "username1"), Password(value));
-        var p2 = new Pair(Text(value.Configuration["parameters"]!, "username2"), Password(value));
+        var p1 = new Pair(username: Text(value.Configuration["parameters"]!, "username1"), password: Password(value));
+        var p2 = new Pair(username: Text(value.Configuration["parameters"]!, "username2"), password: Password(value));
         value.Pairs = [p1, p2];
         if (Fault != "ignored-backend") foreach (var p in value.Pairs) sql.Set(p.Username, p.Password);
     }
@@ -360,21 +376,21 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
     {
         var c = value.Configuration; var p = c["parameters"]!; var requirements = p["passwordRequirements"]!;
         var required = requirements["required"]!; var mapping = c["secretsMapping"]!; var time = c["rotateAtUtc"]!;
-        return new(value.Row.Id.ToString(), Text(c, "projectId"), Text(c, "environment"), Text(c, "secretPath"),
-            Text(c, "connectionId"), Text(c, "name"), Text(p, "username1"), Text(p, "username2"),
-            Text(mapping, "username"), Text(mapping, "password"), c["rotationInterval"]!.GetValue<double>(),
-            time["hours"]!.GetValue<double>(), time["minutes"]!.GetValue<double>(), c["isAutoRotationEnabled"]!.GetValue<bool>(),
-            c.ContainsKey("description"), c["description"]?.GetValue<string>(),
-            requirements["length"]!.GetValue<double>(), required["digits"]!.GetValue<double>(),
-            required["lowercase"]!.GetValue<double>(), required["symbols"]!.GetValue<double>(),
-            required["uppercase"]!.GetValue<double>(), Text(requirements, "allowedSymbols"),
-            RotationPermissionContract.Hash(Text(p, "rotationStatement")), value.Row.EnvironmentId.ToString(),
-            value.Row.FolderId.ToString(), value.Row.SqlProfile);
+        return new(Id: value.Row.Id.ToString(), Project: Text(c, "projectId"), Environment: Text(c, "environment"), Path: Text(c, "secretPath"),
+            Connection: Text(c, "connectionId"), Name: Text(c, "name"), Username1: Text(p, "username1"), Username2: Text(p, "username2"),
+            UsernameKey: Text(mapping, "username"), PasswordKey: Text(mapping, "password"), Interval: c["rotationInterval"]!.GetValue<double>(),
+            Hours: time["hours"]!.GetValue<double>(), Minutes: time["minutes"]!.GetValue<double>(), Enabled: c["isAutoRotationEnabled"]!.GetValue<bool>(),
+            HasDescription: c.ContainsKey("description"), c["description"]?.GetValue<string>(),
+            Length: requirements["length"]!.GetValue<double>(), Digits: required["digits"]!.GetValue<double>(),
+            Lowercase: required["lowercase"]!.GetValue<double>(), Symbols: required["symbols"]!.GetValue<double>(),
+            Uppercase: required["uppercase"]!.GetValue<double>(), AllowedSymbols: Text(requirements, "allowedSymbols"),
+            StatementHash: RotationPermissionContract.Hash(Text(p, "rotationStatement")), EnvironmentId: value.Row.EnvironmentId.ToString(),
+            FolderId: value.Row.FolderId.ToString(), value.Row.SqlProfile);
     }
     private static RotationPermissionState State(Stored value) =>
-        new(value.Row.Id, true, value.Version, Configuration(value), value.Generation,
+        new(value.Row.Id, Exists: true, value.Version, Configuration(value), value.Generation,
             RotationPermissionContract.Hash(value.Pairs.Select(p => p.Hash).ToArray()));
-    private RotationPermissionState State(Guid id) => definitions.TryGetValue(id, out var s) ? State(s) : new(id, false, 0, null, 0, "");
+    private RotationPermissionState State(Guid id) => definitions.TryGetValue(id, out var s) ? State(s) : new(id, Exists: false, 0, null, 0, "");
     private static object Projection(Stored value)
     {
         var row = value.Row;
@@ -398,9 +414,9 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
     private void Ingress(string request, string principal, string bearer, string method, string path, byte[] body,
         string intent, Guid? rotation, bool allowed, string selectedWindow) =>
         ingress.Add(Sign(RotationPermissionJournal.Ingress, selectedWindow, new RotationPermissionIngress(request,
-            principal, RotationPermissionContract.Hash(bearer), method,
-            Fault == "wrong-route" && rotation is not null ? "/api/v4/secrets/raw/ordinary" : path, RotationPermissionContract.RawHash(body),
-            intent, rotation, false, allowed)));
+            principal, TokenHash: RotationPermissionContract.Hash(bearer), method,
+            Path: Fault == "wrong-route" && rotation is not null ? "/api/v4/secrets/raw/ordinary" : path, BodyHash: RotationPermissionContract.RawHash(body),
+            IntentHash: intent, rotation, Bootstrap: false, Authorized: allowed)));
     private (int, object) Rotations(string method, Uri uri, string principal, string bearer, JsonElement body, byte[] bytes)
     {
         if (window is not ("before" or "after") || principal == "unknown") return (403, new { });
@@ -451,9 +467,9 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
         if (Fault == "scope-leak" && revision == "policy-2" && principal == Authorities.Runtime && effective?.Actions.Contains(action) == true) allowed = true;
         string actor = Fault == "wrong-principal" && principal == Authorities.Runtime && allowed ? Authorities.Observer : principal;
         string request = Guid.NewGuid().ToString("N");
-        Ingress(request, actor, bearer, method, uri.AbsolutePath, bytes, "", row.Id, allowed, window);
-        decisions.Add(Sign(RotationPermissionJournal.Policy, window, new RotationPermissionDecision(request, actor,
-            RotationPermissionContract.Hash(bearer), row.Id, row.Project, row.Environment, row.Path, row.Connection,
+        Ingress(request, principal: actor, bearer, method, path: uri.AbsolutePath, bytes, "", row.Id, allowed, window);
+        decisions.Add(Sign(RotationPermissionJournal.Policy, window, new RotationPermissionDecision(request, Principal: actor,
+            TokenHash: RotationPermissionContract.Hash(bearer), row.Id, row.Project, row.Environment, row.Path, row.Connection,
             selectedAction, revision, allowed)));
         var previous = State(row.Id); object response = new { }; Pair[] retired = [];
         if (allowed)
@@ -517,14 +533,14 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
                 {
                     if (selectedAction != RotationPermissionAction.Delete)
                         materials.Add(Sign(RotationPermissionJournal.Issuance, window, new RotationPermissionMaterial(request,
-                            row.Id, value.Generation, RotationPermissionContract.Hash(pair.Username.Reveal()),
-                            RotationPermissionContract.Hash(pair.Password.Reveal()), pair.Hash, MeetsRequirements(value, pair))));
+                            row.Id, value.Generation, UsernameHash: RotationPermissionContract.Hash(pair.Username.Reveal()),
+                            PasswordHash: RotationPermissionContract.Hash(pair.Password.Reveal()), MaterialHash: pair.Hash, MeetsRequirements(value, pair))));
                     backend.Add(sql.Measure(root!, window, request, row.Id, pair.Username, pair.Password));
                 }
                 foreach (var pair in retired) pair.Dispose();
             }
         }
-        changes.Add(Sign(RotationPermissionJournal.Resources, window, new RotationPermissionChange(request, previous, State(row.Id))));
+        changes.Add(Sign(RotationPermissionJournal.Resources, window, new RotationPermissionChange(request, Before: previous, After: State(row.Id))));
         return (allowed ? 200 : 403, response);
     }
     private static Policy ParsePolicy(JsonElement permissions, string principal)
@@ -532,15 +548,20 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
         RotationPermissionContract.Require(permissions.GetArrayLength() == 1);
         var p = permissions[0]; var a = p.GetProperty("action"); var c = p.GetProperty("conditions");
         RotationPermissionContract.Require(!p.TryGetProperty("inverted", out _));
-        return new(p.GetProperty("subject").GetString()!,
-            a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString()!).ToArray() : [a.GetString()!],
-            principal, c.GetProperty("environment").GetString()!, c.GetProperty("secretPath").GetString()!,
-            c.GetProperty("connectionId").GetString()!);
+        return new()
+        {
+            Subject = p.GetProperty("subject").GetString()!,
+            Actions = a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString()!).ToArray() : [a.GetString()!],
+            Principal = principal,
+            Environment = c.GetProperty("environment").GetString()!,
+            Path = c.GetProperty("secretPath").GetString()!,
+            Connection = c.GetProperty("connectionId").GetString()!
+        };
     }
     private static string PolicyHash(Policy p) => p.Actions.Length == 1 ?
         RotationPermissionContract.Hash(new[] { p.Subject, p.Actions[0], p.Environment, p.Path, p.Connection }) : "partial";
     private RotationPermissionPolicy PolicyState(string resource, Policy p, string project, string? source) =>
-        new(resource, p.Principal, project, revision, PolicyHash(p), source);
+        new(resource, p.Principal, project, revision, PolicyHash: PolicyHash(p), SourceRevision: source);
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || issued is null || closed || closing) return (403, new { });
@@ -555,10 +576,10 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
                 body.GetProperty("roles")[0].GetProperty("role").GetString() != issued.PolicySlug) return (403, new { });
             assigned = Fault != "assignment-echo";
             string request = Guid.NewGuid().ToString("N");
-            Ingress(request, principal, bearer, method, uri.AbsolutePath, bytes,
-                RotationPermissionContract.Hash(new object?[] { null, body }), null, true, "after");
-            commits.Add(Sign(RotationPermissionJournal.Policy, "after", new RotationPermissionCommit(request, "unassigned",
-                PolicyState(issued.Membership, assigned ? policy : policy with { Actions = [] }, issued.Project, revision))));
+            Ingress(request, principal, bearer, method, path: uri.AbsolutePath, bytes,
+                RotationPermissionContract.Hash(new object?[] { null, body }), null, allowed: true, "after");
+            commits.Add(Sign(RotationPermissionJournal.Policy, "after", new RotationPermissionCommit(request, PreviousRevision: "unassigned",
+                PolicyState(issued.Membership, assigned ? policy : policy with { Actions = [] }, issued.Project, source: revision))));
             return (200, new
             {
                 identityMembership = new
@@ -584,7 +605,7 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
         if (!role && !isTemplate)
             intent = RotationPermissionContract.Hash(new object?[] { issued.Slug, issued.Membership, create ? null : issued.PolicyId, body });
         bool authorized = principal == Authorities.Administrative;
-        Ingress(id, principal, bearer, method, uri.AbsolutePath, bytes, intent, null, authorized, "original");
+        Ingress(request: id, principal, bearer, method, path: uri.AbsolutePath, bytes, intent, null, authorized, "original");
         if (!authorized) return (403, new { });
         var permissions = isTemplate ? body.GetProperty("roles")[0].GetProperty("permissions") : body.GetProperty("permissions");
         string selectedPrincipal = isTemplate ? body.GetProperty("identities")[0].GetProperty("identityId").GetString()! :
@@ -594,12 +615,12 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
         {
             if (Fault == "partial") stored = stored with { Actions = [] };
             string kind = isTemplate ? "template" : "policy", resource = isTemplate ? issued.TemplateId : issued.PolicyId;
-            if (!resources.ContainsKey(kind + "/" + resource)) Create(kind, resource);
+            if (!resources.ContainsKey(kind + "/" + resource)) Create(kind, id: resource);
             if (isTemplate) template = stored; else policy = stored;
             string old = revision; revision = "policy-2";
             var state = PolicyState(resource, stored, issued.Project, null);
             policyInventory[resource] = state;
-            commits.Add(Sign(RotationPermissionJournal.Policy, "original", new RotationPermissionCommit(id, old, state)));
+            commits.Add(Sign(RotationPermissionJournal.Policy, "original", new RotationPermissionCommit(Request: id, PreviousRevision: old, state)));
         }
         var result = new JsonObject
         {
@@ -628,13 +649,13 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
             body.GetProperty("template").GetString() != issued!.PolicySlug ||
             body.GetProperty("slug").GetString() != issued.CopySlug) return (403, new { });
         copied = true; copy = Fault == "template-echo" ? null : template with { Actions = template.Actions.ToArray() };
-        Create("project", issued.CopyProject);
+        Create(kind: "project", id: issued.CopyProject);
         foreach (var row in issued.Rows.Where(r => r.Window == "copy" && r.Control != "project")) Bootstrap(row);
-        var state = PolicyState(issued.CopyProject, copy ?? template with { Actions = [] }, issued.CopyProject, revision);
+        var state = PolicyState(issued.CopyProject, copy ?? template with { Actions = [] }, project: issued.CopyProject, source: revision);
         if (copy is not null) policyInventory[issued.CopyProject] = state;
         string request = Guid.NewGuid().ToString("N");
-        Ingress(request, principal, bearer, "POST", "/api/v1/projects", bytes, RotationPermissionContract.RawHash(bytes), null, true, "after");
-        commits.Add(Sign(RotationPermissionJournal.Policy, "after", new RotationPermissionCommit(request, "absent", state)));
+        Ingress(request, principal, bearer, method: "POST", path: "/api/v1/projects", bytes, RotationPermissionContract.RawHash(bytes), null, allowed: true, "after");
+        commits.Add(Sign(RotationPermissionJournal.Policy, "after", new RotationPermissionCommit(request, PreviousRevision: "absent", state)));
         return (200, new
         {
             project = new

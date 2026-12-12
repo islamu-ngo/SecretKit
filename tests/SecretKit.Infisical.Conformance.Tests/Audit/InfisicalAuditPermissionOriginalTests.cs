@@ -42,8 +42,14 @@ public sealed class InfisicalAuditPermissionOriginalTests
     {
         await using var provider = new InfisicalAuditPermissionFixture();
         using var environment = provider.Environment(operation, (AuditPermissionAction)action);
-        var definition = new NativeCaseDefinition(new("Infisical", InfisicalAuditPermissionGateTests.Execute,
-            "factory." + operation, "local", boundary), InfisicalGovernanceFamilies.Bindings[InfisicalAuditPermissionGateTests.Execute].Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalAuditPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        }, InfisicalGovernanceFamilies.Bindings[InfisicalAuditPermissionGateTests.Execute].Member);
         var selected = ManagementClientEffects.Resolve(definition, environment);
         await Assert.That(selected?.Key.Variant).IsEqualTo(AuditPermissionContract.Variant((AuditPermissionAction)action));
         var registry = new NativeCaseRegistry();
@@ -78,7 +84,7 @@ public sealed class InfisicalAuditPermissionOriginalTests
         await using var provider = new InfisicalAuditPermissionFixture(fault);
         string operation = AuditPermissionContract.Operations.First();
         using var environment = provider.Environment(operation, AuditPermissionAction.Read);
-        var definition = InfisicalAuditPermissionGateTests.Definition(operation, "permission.AuditLogs.read", "independent-effect");
+        var definition = InfisicalAuditPermissionGateTests.Definition(operation, variant: "permission.AuditLogs.read", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         InfisicalPermissionFamilies.Register(registry, environment, [definition], auditPermissions: provider.Source.CreateClient());
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
@@ -114,7 +120,7 @@ public sealed class InfisicalAuditPermissionOriginalTests
         bool activation = fault.Contains("activation", StringComparison.Ordinal);
         string operation = "i.management.RoleChangeOperations." + (activation ? "CreateOrganizationRole" : "UpdateProjectRole");
         using var environment = provider.Environment(operation, AuditPermissionAction.Read);
-        var definition = InfisicalAuditPermissionGateTests.Definition(operation, "permission.AuditLogs.read", "independent-effect");
+        var definition = InfisicalAuditPermissionGateTests.Definition(operation, variant: "permission.AuditLogs.read", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         InfisicalPermissionFamilies.Register(registry, environment, [definition], auditPermissions: provider.Source.CreateClient());
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
@@ -138,10 +144,16 @@ public sealed class InfisicalAuditPermissionOriginalTests
     {
         await using var provider = new InfisicalAuditPermissionFixture(fault);
         using var environment = provider.Environment(operation, AuditPermissionAction.Read);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalAuditPermissionGateTests.Execute,
-            "factory." + operation, "local", "independent-effect"),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalAuditPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = "independent-effect"
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalAuditPermissionGateTests.Execute].Member) :
-            InfisicalAuditPermissionGateTests.Definition(operation, "permission.AuditLogs.read", "independent-effect");
+            InfisicalAuditPermissionGateTests.Definition(operation, variant: "permission.AuditLogs.read", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         if (generic)
             InfisicalGovernanceFamilies.Register(registry, environment, [definition],

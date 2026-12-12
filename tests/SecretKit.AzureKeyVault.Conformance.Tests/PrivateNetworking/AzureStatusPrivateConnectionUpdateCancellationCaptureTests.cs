@@ -13,7 +13,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPrivateUpdateCancellationCaptureRetainsOriginalApproved200AndActualTasks()
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "cancellation-boundary");
         Task? start = null, canceled = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -43,7 +43,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         foreign.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(foreign.Task, later)).IsFalse();
         await Assert.That(f.Source.OwnsStatusPrivateConnectionUpdateCancellationCompletion(f.Window, f.Binding, f.Client,
-            (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, foreign.Task)).IsFalse();
+            (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle!, canceledTask: canceled, statusTask: foreign.Task)).IsFalse();
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out _)).IsFalse();
         await Assert.That(f.Window.Status!.Attempts.Count).IsEqualTo(0);
@@ -64,9 +64,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusPrivateUpdateCancellationCaptureCannotReplaceOriginalWireProof(string fault)
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "cancellation-boundary");
-        if (fault == "pending") f.Backend.StartBody = f.Backend.StartBody.Replace("Approved", "Pending", StringComparison.Ordinal);
-        if (fault == "updating") f.Backend.StartBody = f.Backend.StartBody.Replace("Succeeded", "Updating", StringComparison.Ordinal);
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "cancellation-boundary");
+        if (fault == "pending") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Approved", newValue: "Pending", StringComparison.Ordinal);
+        if (fault == "updating") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
         if (fault == "201") f.Backend.StartStatus = 201;
         if (fault == "202") f.Backend.StartStatus = 202;
         if (fault == "denied") f.Backend.StartStatus = 403;
@@ -95,7 +95,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusPrivateUpdateCancellationCaptureRejectsAsyncAndPartialHeaders(string header)
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "cancellation-boundary");
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" :
                 Origin + Connection + "?api-version=2026-02-01"));
@@ -114,7 +114,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusPrivateUpdateCancellationCaptureRejectsPhysicalParserSubstitution(string change)
     {
         PrivateCancellationSubstitution? substitution = null;
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "cancellation-boundary",
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "cancellation-boundary",
             decorate: inner => substitution = new(inner, change));
         substitution!.Bytes = Encoding.UTF8.GetBytes(f.Backend.StartBody);
         Task? start = null;
@@ -131,7 +131,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("retention")]
     public async Task StatusPrivateUpdateCancellationCaptureRejectsInvalidFirstCheck(string fault)
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "cancellation-boundary");
         using var other = new Fixture("UpdatePrivateConnection");
         Task? start = null, canceled = null;
         await f.Start(retained: t => start = t);
@@ -165,7 +165,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPrivateUpdateCancellationCaptureMissingAndRepeatedCancelCannotStealLaterSlot()
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "cancellation-boundary");
         await f.Start();
         await Assert.That(async () => await f.Check()).Throws<InvalidOperationException>();
         await Assert.That(f.Window.Status).IsNull();
@@ -184,7 +184,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusPrivateUpdateCancellationCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("UpdatePrivateConnection", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "UpdatePrivateConnection", boundary: "cancellation-boundary");
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();
         Task? sealing = null;
@@ -216,9 +216,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             await inner.ProcessAsync(message);
             Replacements++;
             if (change == "response") message.Response = new OwnedArmResponse(message.Response.Status,
-                message.Response.ReasonPhrase, message.Response.ClientRequestId, message.Response.Headers.ToArray(),
-                new MemoryStream(Bytes, false));
-            else message.Response.ContentStream = change == "stream" ? new MemoryStream(Bytes, false) : null;
+                reason: message.Response.ReasonPhrase, message.Response.ClientRequestId, message.Response.Headers.ToArray(),
+                new MemoryStream(Bytes, writable: false));
+            else message.Response.ContentStream = change == "stream" ? new MemoryStream(Bytes, writable: false) : null;
         }
     }
 }

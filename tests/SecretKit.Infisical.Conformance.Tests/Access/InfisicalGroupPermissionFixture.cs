@@ -73,7 +73,7 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
     {
         Fault = fault;
         foreach (var journal in Enum.GetValues<GroupPermissionJournal>()) writers.Add(journal, new(journal));
-        Profile = new("controlled-groups", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
+        Profile = new(Deployment: "controlled-groups", Epoch: "controlled-epoch", Revision: "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
         borrowed = Borrowed();
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
@@ -82,7 +82,7 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         }, Copies.Add);
     }
     internal GroupPermissionInput Input(string operation, GroupPermissionAction action) =>
-        new(new(new("https://group-source.invalid/"), "coordinator-token", "group-coordinator", 30), "group-capability", Profile,
+        new(new(new("https://group-source.invalid/"), Token: "coordinator-token", Identity: "group-coordinator", 30), "group-capability", Profile,
             GroupPermissionContract.Scope(operation), GroupPermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, GroupPermissionAction action, bool configured = true)
     {
@@ -122,12 +122,12 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         }, GroupPermissionContract.Options));
     }
     internal GroupPermissionRoot Root(string operation, GroupPermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            GroupPermissionContract.Variant(action), boundary, "local", "group-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: GroupPermissionContract.Variant(action), boundary, Scope: "local", Source: "group-coordinator", MemberPermissionSourceKind.ControlledFixture,
             GroupPermissionContract.Scope(operation), GroupPermissionContract.ActorKind(operation), action, Authorities, Profile);
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key, GroupPermissionContract.Hash(p.Value)))
-        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed("host-key", w.Pin.Writer, GroupPermissionContract.Hash(w.Pin.Spki))))
-        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(p.Value, p.Key, GroupPermissionContract.Hash(p.Value)))).ToArray();
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: GroupPermissionContract.Hash(p.Value)))
+        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed(Kind: "host-key", Id: w.Pin.Writer, Digest: GroupPermissionContract.Hash(w.Pin.Spki))))
+        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(Kind: p.Value, Id: p.Key, Digest: GroupPermissionContract.Hash(p.Value)))).ToArray();
     private GroupPermissionIssued Issued => new(actors, storageBindings.ToArray());
     private string Id(string key) => Issued.Id(key);
     private string CommitCreation(string key, string? request = null, bool admitted = false)
@@ -138,9 +138,9 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         GroupPermissionContract.Require(Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         // There is deliberately no ID-generation path in Reserve or plan construction.
         string canonical = Guid.NewGuid().ToString();
-        var binding = new GroupPermissionBinding(key, GroupPermissionContract.Hash(intent), intent.Work, intent.Kind, Id(intent.Scope),
-            GroupPermissionPlan.InputHash(intent, Id), canonical, request ?? Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
-        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(key, canonical));
+        var binding = new GroupPermissionBinding(Intent: key, IntentHash: GroupPermissionContract.Hash(intent), intent.Work, intent.Kind, Scope: Id(intent.Scope),
+            InputHash: GroupPermissionPlan.InputHash(intent, Id), CanonicalId: canonical, Request: request ?? Guid.NewGuid().ToString("N"), Commit: Guid.NewGuid().ToString("N"));
+        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(Intent: key, CanonicalId: canonical));
         return canonical;
     }
     private GroupPermissionActor IssueActor(int i)
@@ -151,17 +151,17 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         string principal = Id(key); GroupPermissionCredential credential; byte[] bytes;
         if (owned)
         {
-            (credential, bytes) = IssueCredential("actor-credential-" + i, principal, kind, scope);
+            (credential, bytes) = IssueCredential(key: "actor-credential-" + i, principal, kind, scope);
         }
         else
         {
             bytes = Encoding.UTF8.GetBytes(hostTokens[principal]);
-            credential = new("host-" + principal, principal, kind, scope, GroupPermissionContract.RawHash(bytes), false);
+            credential = new(Id: "host-" + principal, principal, kind, Organization: scope, Hash: GroupPermissionContract.RawHash(bytes), Owned: false);
             CryptographicOperations.ZeroMemory(bytes); bytes = [];
             if (!credentials.Any(c => c.Id == credential.Id)) credentials.Add(credential);
         }
         CommitCreation(plan.ActorMembership(i));
-        return new(principal, kind, scope, credential.Id, credential.Hash, bytes, owned);
+        return new(principal, kind, Organization: scope, CredentialId: credential.Id, CredentialHash: credential.Hash, bytes, owned);
     }
     private (GroupPermissionCredential Credential, byte[] Bytes) IssueCredential(string key, string principal, MemberPermissionActorKind kind, string scope)
     {
@@ -169,7 +169,7 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes);
-        var credential = new GroupPermissionCredential(id, principal, kind, scope, GroupPermissionContract.RawHash(bytes), true);
+        var credential = new GroupPermissionCredential(id, principal, kind, Organization: scope, Hash: GroupPermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(credential); tokens.Add(Encoding.ASCII.GetString(bytes), credential); return (credential, bytes);
     }
     private void Open()
@@ -179,12 +179,12 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         CommitCreation(GroupPermissionPlan.Project); CommitCreation(GroupPermissionPlan.OtherProject); CommitCreation(GroupPermissionPlan.AssignedRole);
         foreach (string key in new[] { "issuer-work", "dispatch-work", "registration", "canary", "owned-key" }) CommitCreation(key);
         ownedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        actors = Enumerable.Range(0, root!.ScopeProfile == GroupPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
+        actors = Enumerable.Range(start: 0, count: root!.ScopeProfile == GroupPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
         foreach (var row in plan!.Rows)
         {
             CommitCreation(row.User); CommitCreation(row.Identity);
-            _ = IssueCredential(row.User + "-credential", Id(row.User), MemberPermissionActorKind.User, Id(row.Organization));
-            _ = IssueCredential(row.Identity + "-credential", Id(row.Identity), MemberPermissionActorKind.Machine, Id(row.Organization));
+            _ = IssueCredential(key: row.User + "-credential", principal: Id(row.User), MemberPermissionActorKind.User, Id(row.Organization));
+            _ = IssueCredential(key: row.Identity + "-credential", principal: Id(row.Identity), MemberPermissionActorKind.Machine, Id(row.Organization));
             if (root.ScopeProfile == GroupPermissionScope.Project || row.Action != GroupPermissionAction.Create)
             {
                 CommitCreation(row.Group);
@@ -200,9 +200,9 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
             string[] actions = root.ScopeProfile == GroupPermissionScope.Project ? ["read", "create", "delete", "assign-role"] :
                 ["read", "create", "edit", "delete", "grant-privileges", "add-identities", "add-members", "remove-members", "remove-identities"];
             string baseline = actions[(Array.IndexOf(actions, GroupPermissionContract.Wire(root.Action)) + 1) % actions.Length];
-            policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, actors[0].Kind, Organization,
-                root.ScopeProfile == GroupPermissionScope.Project ? Id(GroupPermissionPlan.Project) : "", "groups", [baseline],
-                baseline == "assign-role" ? plan.Rows.Where(r => r.Control == "selected").Select(r => r.Name).ToArray() : [], baseline == "assign-role" ? plan.Role : "");
+            policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, actors[0].Kind, Organization,
+                Project: root.ScopeProfile == GroupPermissionScope.Project ? Id(GroupPermissionPlan.Project) : "", Subject: "groups", Actions: [baseline],
+                Names: baseline == "assign-role" ? plan.Rows.Where(r => r.Control == "selected").Select(r => r.Name).ToArray() : [], baseline == "assign-role" ? plan.Role : "");
         }
         if (Fault == "delayed-issuer")
         {
@@ -264,7 +264,7 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
                     states.Clear(); credentials.Clear(); tokens.Clear(); policy = copiedPolicy = null;
                     foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
                     ownedKey?.Dispose(); ownedKey = null; closed = settled = true; armed = false; window = "";
-                    if (Fault == "cleanup") resources.Add("residual", new("canary", Id("canary")));
+                    if (Fault == "cleanup") resources.Add("residual", new(Intent: "canary", CanonicalId: Id("canary")));
                     if (Fault == "borrowed-change") borrowedObjects[borrowedObjects.Keys.First()] = "modified";
                     break;
             }
@@ -279,12 +279,12 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         var list = new List<GroupPermissionJoin>();
         foreach (var row in plan!.Rows)
             foreach (var pair in new[] { (row.UserLink, row.User, "user"), (row.IdentityLink, row.Identity, "machine"), (row.Membership, row.Group, "group") })
-                if (resources.ContainsKey(pair.Item1)) list.Add(new(Id(pair.Item2), pair.Item3, Id(row.Organization), pair.Item3 == "group" ? Id(row.Project) : "",
-                    Id(row.Group), Id(pair.Item1), false));
-        for (int i = 0; i < actors.Length; i++) list.Add(new(actors[i].Principal, actors[i].Kind == MemberPermissionActorKind.User ? "user" : "machine",
-            actors[i].Organization, root!.ScopeProfile == GroupPermissionScope.Project ? Id(GroupPermissionPlan.Project) : "", "", Id(plan.ActorMembership(i)),
+                if (resources.ContainsKey(pair.Item1)) list.Add(new(Principal: Id(pair.Item2), Kind: pair.Item3, Organization: Id(row.Organization), Project: pair.Item3 == "group" ? Id(row.Project) : "",
+                    Group: Id(row.Group), Membership: Id(pair.Item1), Assigned: false));
+        for (int i = 0; i < actors.Length; i++) list.Add(new(actors[i].Principal, Kind: actors[i].Kind == MemberPermissionActorKind.User ? "user" : "machine",
+            actors[i].Organization, Project: root!.ScopeProfile == GroupPermissionScope.Project ? Id(GroupPermissionPlan.Project) : "", Group: "", Membership: Id(plan.ActorMembership(i)),
             i == 0 && (!GroupPermissionContract.Create(root.Operation) || assigned && !copied)));
-        if (copied) list.Add(new(actors[0].Principal, "user", Organization, Id(GroupPermissionPlan.CopyProject), "", Id(plan.ActorMembership(0, true)), true));
+        if (copied) list.Add(new(actors[0].Principal, Kind: "user", Organization, Project: Id(GroupPermissionPlan.CopyProject), Group: "", Membership: Id(plan.ActorMembership(0, copy: true)), Assigned: true));
         return list.ToArray();
     }
     private GroupPermissionPacket Packet(GroupPermissionStep step)
@@ -331,15 +331,15 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         }
         if (step == GroupPermissionStep.ObserveBefore && Fault == "reuse-create-ingress")
         {
-            var rows = plan.Window(false, GroupPermissionOutcome.NonApplied);
+            var rows = plan.Window(after: false, GroupPermissionOutcome.NonApplied);
             int actor = Array.FindIndex(rows, row => row.Action == GroupPermissionAction.Create && row.Control == "actor");
             int credential = Array.FindIndex(rows, row => row.Action == GroupPermissionAction.Create && row.Control == "credential");
             access[credential] = access[credential] with { Request = access[actor].Request };
             storageChanges[credential] = storageChanges[credential] with { Request = access[actor].Request };
         }
         var packet = new GroupPermissionPacket(
-            Sign(step, GroupPermissionJournal.Ownership, new GroupPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), true, true,
-                settled || closed, settled || closed, open && Fault == "pending-issuer" ? 1 : 0, closed ? 0 : 1, open ? actors : [])),
+            Sign(step, GroupPermissionJournal.Ownership, new GroupPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), CollisionChecked: true, Exclusive: true,
+                IssuerFence: settled || closed, IngressFence: settled || closed, Pending: open && Fault == "pending-issuer" ? 1 : 0, Registrations: closed ? 0 : 1, open ? actors : [])),
             Sign(step, GroupPermissionJournal.Ingress, actionIngress),
             Sign(step, GroupPermissionJournal.Policy, new GroupPermissionPolicies(allPolicies, committed)),
             Sign(step, GroupPermissionJournal.Storage, new GroupPermissionStorage(storage, inventory, storageChanges)),
@@ -351,18 +351,18 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         Add(GroupPermissionJournal.Issuer, packet.Issuer.Payload); Add(GroupPermissionJournal.Membership, packet.Membership.Payload); Add(GroupPermissionJournal.Access, packet.Access.Payload);
         return packet with { Seals = open && Fault == "missing-seal" ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(GroupPermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
-            new MemberPermissionSeal(GroupPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), 0, 1)));
+            new MemberPermissionSeal(GroupPermissionContract.Hash(payload), !(open && Fault == "nonterminal"), Pending: 0, Count: 1)));
     }
     private GroupPermissionCredential Authenticate(string bearer)
     {
         if (tokens.TryGetValue(bearer, out var credential)) return credential;
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, GroupPermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, Hash: GroupPermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, GroupPermissionCredential actor, string method, string path, byte[] bytes, string intent, bool allowed, string phase) =>
-        ingress.Add(new(request, actor.Principal, actor.Kind, actor.Hash, actor.Organization, method, path, GroupPermissionContract.RawHash(bytes), intent, allowed, phase));
+        ingress.Add(new(request, Actor: actor.Principal, actor.Kind, CredentialHash: actor.Hash, actor.Organization, method, path, BodyHash: GroupPermissionContract.RawHash(bytes), IntentHash: intent, allowed, phase));
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || actors.Length == 0 || closed || closing) return (403, new { });
@@ -390,11 +390,11 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
             string role = conditions.ValueKind == JsonValueKind.Object ? conditions.GetProperty("assignableRole").GetString()! : "";
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
-                if (create) CommitCreation(plan!.PolicyKey, request);
+                if (create) CommitCreation(key: plan!.PolicyKey, request);
                 string old = revision; revision = "policy-2";
-                policy = new(Id(plan!.PolicyKey), revision, principal, actors[0].Kind, Organization, organization ? "" : Id(GroupPermissionPlan.Project),
-                    permission.GetProperty("subject").GetString()!, Fault == "partial" ? [] : selected, names, role);
-                commits.Add(new(request, old, policy)); if (privilege) assigned = true;
+                policy = new(Resource: Id(plan!.PolicyKey), revision, Actor: principal, actors[0].Kind, Organization, Project: organization ? "" : Id(GroupPermissionPlan.Project),
+                    permission.GetProperty("subject").GetString()!, Actions: Fault == "partial" ? [] : selected, names, role);
+                commits.Add(new(request, PreviousRevision: old, policy)); if (privilege) assigned = true;
             }
             var result = new JsonObject
             {
@@ -425,7 +425,7 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         if (path == "/api/v1/projects")
         {
             if (copied || method != "POST" || body.GetProperty("template").GetString() != plan!.Slug || body.GetProperty("slug").GetString() != plan.CopySlug) return (403, new { });
-            CommitCreation(GroupPermissionPlan.CopyProject, request); CommitCreation(plan.ActorMembership(0, true));
+            CommitCreation(key: GroupPermissionPlan.CopyProject, request); CommitCreation(plan.ActorMembership(0, copy: true));
             copied = true; assigned = true;
             foreach (var row in plan.Rows.Where(r => r.Window == "copy")) Bootstrap(row);
             copiedPolicy = policy! with
@@ -434,8 +434,8 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
                 Project = Id(GroupPermissionPlan.CopyProject),
                 Actions = Fault == "template-echo" ? [] : policy.Actions
             };
-            Record(request, actor, method, path, bytes, GroupPermissionContract.RawHash(bytes), true, "activation");
-            commits.Add(new(request, revision, copiedPolicy));
+            Record(request, actor, method, path, bytes, GroupPermissionContract.RawHash(bytes), allowed: true, "activation");
+            commits.Add(new(request, PreviousRevision: revision, copiedPolicy));
             return (200, new
             {
                 project = new
@@ -458,8 +458,8 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         string selected = org ? body.GetProperty("role").GetString()! : body.GetProperty("roles")[0].GetProperty("role").GetString()!;
         if (selected != plan!.Slug) return (403, new { });
         assigned = Fault != "assignment-echo";
-        Record(request, actor, method, path, bytes, org ? GroupPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), true, "activation");
-        commits.Add(new(request, revision, policy!));
+        Record(request, actor, method, path, bytes, org ? GroupPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), allowed: true, "activation");
+        commits.Add(new(request, PreviousRevision: revision, policy!));
         return org ? (200, new
         {
             membership = new
@@ -474,7 +474,7 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
                 updatedAt = "2026-01-01T00:00:00Z"
             }
         }) :
-            (200, new { roles = new[] { Role(Id(plan.ActorMembership(0)), selected) } });
+            (200, new { roles = new[] { Role(membership: Id(plan.ActorMembership(0)), role: selected) } });
     }
     private (int, object) GroupAction(GroupPermissionCredential actor, string method, string path, JsonElement body, byte[] bytes)
     {
@@ -516,12 +516,12 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
                     if (projectScope)
                     {
                         if (body.GetProperty("role").GetString() != "no-access") return (400, new { });
-                        CommitCreation(row.Membership, request);
+                        CommitCreation(key: row.Membership, request);
                     }
                     else
                     {
                         if (body.GetProperty("slug").GetString() != row.Name || body.GetProperty("role").GetString() != "no-access") return (400, new { });
-                        CommitCreation(row.Group, request); CommitCreation(row.Membership);
+                        CommitCreation(key: row.Group, request); CommitCreation(row.Membership);
                     }
                     states.Add(row.Key, plan.Initial(row, Issued));
                     response = projectScope ? new { groupMembership = ProjectRow(states[row.Key]) } : GroupRow(states[row.Key]); break;
@@ -536,15 +536,15 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
                 case GroupPermissionAction.GrantPrivileges:
                 case GroupPermissionAction.AssignRole:
                     states[row.Key] = previous! with { Role = projectScope ? selectedRole : body.GetProperty("role").GetString()!, Version = previous.Version + 1 };
-                    response = projectScope ? new { roles = new[] { Role(previous!.Membership, selectedRole) } } : GroupRow(states[row.Key]); break;
+                    response = projectScope ? new { roles = new[] { Role(previous!.Membership, role: selectedRole) } } : GroupRow(states[row.Key]); break;
                 case GroupPermissionAction.AddMembers:
-                    CommitCreation(row.UserLink, request); states[row.Key] = previous! with { UserLink = Id(row.UserLink), Version = previous.Version + 1 };
+                    CommitCreation(key: row.UserLink, request); states[row.Key] = previous! with { UserLink = Id(row.UserLink), Version = previous.Version + 1 };
                     response = new { id = user, username = plan.Username(row.User) }; break;
                 case GroupPermissionAction.RemoveMembers:
                     resources.Remove(row.UserLink); states[row.Key] = previous! with { UserLink = "", Version = previous.Version + 1 };
                     response = new { id = user, username = plan.Username(row.User) }; break;
                 case GroupPermissionAction.AddIdentities:
-                    CommitCreation(row.IdentityLink, request); states[row.Key] = previous! with { IdentityLink = Id(row.IdentityLink), Version = previous.Version + 1 };
+                    CommitCreation(key: row.IdentityLink, request); states[row.Key] = previous! with { IdentityLink = Id(row.IdentityLink), Version = previous.Version + 1 };
                     response = new { id = Id(row.IdentityLink) }; break;
                 case GroupPermissionAction.RemoveIdentities:
                     resources.Remove(row.IdentityLink); states[row.Key] = previous! with { IdentityLink = "", Version = previous.Version + 1 };
@@ -555,8 +555,8 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
             if (Fault == "wrong-group" && states.TryGetValue(row.Key, out var changed)) states[row.Key] = changed with { Group = Guid.NewGuid().ToString() };
             if (Fault == "wrong-member" && states.TryGetValue(row.Key, out var member)) states[row.Key] = member with { User = Guid.NewGuid().ToString() };
         }
-        decisions.Add(new(request, recorded.Principal, recorded.Kind, recorded.Id, recorded.Hash, org, project, Id(row.Group), Id(row.Membership), user, identity, revision, action, allowed));
-        changes.Add(new(request, row.Key, previous, states.GetValueOrDefault(row.Key)));
+        decisions.Add(new(request, Actor: recorded.Principal, recorded.Kind, CredentialId: recorded.Id, CredentialHash: recorded.Hash, Organization: org, project, Group: Id(row.Group), Membership: Id(row.Membership), user, identity, revision, action, allowed));
+        changes.Add(new(request, Row: row.Key, Before: previous, After: states.GetValueOrDefault(row.Key)));
         return (allowed ? 200 : 403, response);
     }
     private object Role(string membership, string role) => new

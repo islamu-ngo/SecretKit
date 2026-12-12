@@ -18,7 +18,7 @@ internal sealed partial class InfisicalProxyPermissionFixture
         CommitCreation(ProxyPermissionPlan.Project); CommitCreation(ProxyPermissionPlan.OtherProject);
         foreach (string key in new[] { "issuer-work", "dispatch-work", "registration", "canary", "owned-key" }) CommitCreation(key);
         ownedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        actors = Enumerable.Range(0, root!.ScopeProfile == ProxyPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
+        actors = Enumerable.Range(start: 0, count: root!.ScopeProfile == ProxyPermissionScope.Organization ? 4 : 3).Select(IssueActor).ToArray();
         foreach (var row in plan!.Rows.Where(r => r.Window != "copy")) Bootstrap(row);
         assigned = !root.Operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal);
         if (assigned)
@@ -26,8 +26,8 @@ internal sealed partial class InfisicalProxyPermissionFixture
             CommitCreation(plan.PolicyKey);
             string[] actions = ["read", "create", "edit", "delete"];
             string baseline = actions[(Array.IndexOf(actions, ProxyPermissionContract.Wire(root.Action)) + 1) % actions.Length];
-            policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, actors[0].Kind, Organization,
-                root.ScopeProfile == ProxyPermissionScope.Project ? Id(ProxyPermissionPlan.Project) : "", "proxied-services", [baseline], ["witness", "/closed"], plan.Slug, "bootstrap-policy");
+            policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, actors[0].Kind, Organization,
+                Project: root.ScopeProfile == ProxyPermissionScope.Project ? Id(ProxyPermissionPlan.Project) : "", Subject: "proxied-services", Actions: [baseline], Names: ["witness", "/closed"], Role: plan.Slug, Configuration: "bootstrap-policy");
         }
         if (Fault == "delayed-issuer")
         {
@@ -47,7 +47,7 @@ internal sealed partial class InfisicalProxyPermissionFixture
         CommitCreation(row.Target);
         var body = BootstrapBody(row);
         var binding = storageBindings.Single(b => b.Intent == row.Target);
-        Store(row, body, 1, binding.Request, binding.Commit, plan!.ExpectedInput(row, 1));
+        Store(row, body, 1, binding.Request, binding.Commit, inputHash: plan!.ExpectedInput(row, 1));
     }
     internal ProxyPermissionPacket Step(ProxyPermissionRoot selected, ProxyPermissionStep step, string? capability)
     {
@@ -89,11 +89,11 @@ internal sealed partial class InfisicalProxyPermissionFixture
                         ProxyPermissionContract.Require(native.Value.Intent == binding.Intent);
                         resources.Remove(native.Key);
                     }
-                    foreach (var state in collections.Snapshot().Inventory) Retire(state, root!.Id + ":close:" + state.Target, Guid.NewGuid().ToString("N"), ProxyPermissionContract.RawHash([]));
+                    foreach (var state in collections.Snapshot().Inventory) Retire(state, request: root!.Id + ":close:" + state.Target, commit: Guid.NewGuid().ToString("N"), inputHash: ProxyPermissionContract.RawHash([]));
                     states.Clear(); configurations.Clear(); templates = []; credentials.Clear(); tokens.Clear(); policy = copiedPolicy = null;
                     foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
                     ownedKey?.Dispose(); ownedKey = null; closed = settled = true; armed = false; window = "";
-                    if (Fault == "cleanup") resources.Add("residual", new("canary", Id("canary")));
+                    if (Fault == "cleanup") resources.Add("residual", new(Intent: "canary", CanonicalId: Id("canary")));
                     if (Fault == "borrowed-change") borrowedObjects[borrowedObjects.Keys.First()] = "modified";
                     break;
             }

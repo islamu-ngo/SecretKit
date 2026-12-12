@@ -10,12 +10,12 @@ namespace SecretKit.Infisical.Conformance.Tests;
 public sealed class InfisicalOrganizationUserCalibrationTests
 {
     internal static NativeCaseDefinition Definition(string operation, string variant, string boundary) =>
-        new(new("Infisical", operation, variant, "local", boundary),
+        new(new() { Provider = "Infisical", Operation = operation, Variant = variant, Scope = "local", Case = boundary },
             operation == OrganizationUserContract.Batch ? InfisicalProjectFamilies.Bindings[operation].Member :
                 InfisicalIdentityAuthenticationFamilies.Bindings[operation].Member);
     public static IEnumerable<(string Operation, string Variant, string Boundary)> Cases()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using var inventory = JsonDocument.Parse(File.ReadAllText(
             Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
         foreach (var op in inventory.RootElement.GetProperty("operations").EnumerateArray())
@@ -29,13 +29,13 @@ public sealed class InfisicalOrganizationUserCalibrationTests
     }
     internal static OrganizationUserRoot Root(NativeEnvironment env, NativeCaseDefinition d,
         OrganizationUserSourceKind kind = OrganizationUserSourceKind.ControlledFixture) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), env.Origin.AbsoluteUri,
-            InfisicalOrganizationUserFixture.Org, d.Key.Operation, d.Key.Variant, d.Key.Case, d.Key.Scope,
-            "controlled-membership-v2", "controlled-deployment", "controlled-epoch",
-            "controlled-organization-user-source", kind, InfisicalOrganizationUserFixture.Authorities);
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: env.Origin.AbsoluteUri,
+            OrganizationId: InfisicalOrganizationUserFixture.Org, d.Key.Operation, d.Key.Variant, d.Key.Case, d.Key.Scope,
+            ProviderRevision: "controlled-membership-v2", Deployment: "controlled-deployment", Epoch: "controlled-epoch",
+            SourceIdentity: "controlled-organization-user-source", kind, InfisicalOrganizationUserFixture.Authorities);
     internal static OrganizationUserInput Input() => new(new(new("https://organization-source.invalid/"),
-        "source-capability-token", "controlled-organization-user-source", 15),
-        "private-user-issuer-capability", "controlled-deployment", "controlled-epoch", "controlled-membership-v2", 15);
+        Token: "source-capability-token", Identity: "controlled-organization-user-source", 15),
+        Capability: "private-user-issuer-capability", Deployment: "controlled-deployment", Epoch: "controlled-epoch", ProviderRevision: "controlled-membership-v2", 15);
     internal static object Families() => new Dictionary<string, object>
     {
         ["C08-IM-OrganizationMemberships"] = Scope(),
@@ -99,8 +99,8 @@ public sealed class InfisicalOrganizationUserCalibrationTests
     {
         await using var provider = new InfisicalOrganizationUserFixture(fault);
         using var env = provider.Environment(Families());
-        await DirectAsync(provider, env, Definition(OrganizationUserContract.Batch,
-            "input.organizationId-membershipIds", "lost-response-no-replay"));
+        await DirectAsync(provider, env, Definition(operation: OrganizationUserContract.Batch,
+            variant: "input.organizationId-membershipIds", boundary: "lost-response-no-replay"));
         var fence = provider.Source.Fences.Single();
         await Assert.That(fence.Receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(fence.Outcome).IsEqualTo(fault == "lost-partial" ?
@@ -121,7 +121,7 @@ public sealed class InfisicalOrganizationUserCalibrationTests
         {
             var trial = await OrganizationUserTrial.OpenAsync(provider.Source.CreateClient(), root, capability,
                 15, value => retained = value, CancellationToken.None);
-            await WitnessAsync(env, root, trial, false);
+            await WitnessAsync(env, root, trial, after: false);
             await trial.ArmAsync(CancellationToken.None);
             provider.Source.LoseResponse = d.Key.Case == "lost-response-no-replay";
             // Independent direct factories, not the effect dispatcher or its intent.
@@ -137,7 +137,7 @@ public sealed class InfisicalOrganizationUserCalibrationTests
                     page => page.IsComplete && page.Items.Count == 2 &&
                         page.Items.Select(m => m.Id).Order().SequenceEqual(ids.Order()));
             else if (d.Key.Operation.EndsWith(".DeleteOrganizationMembership", StringComparison.Ordinal))
-                receipt = await ExecuteAsync(env, d, () => OrganizationMembershipOperations.DeleteOrganizationMembership(root.OrganizationId, ids[0]),
+                receipt = await ExecuteAsync(env, d, () => OrganizationMembershipOperations.DeleteOrganizationMembership(root.OrganizationId, membershipId: ids[0]),
                     row => row.Id == ids[0] && row.UserId == issued.Principals.Single(p => p.Slot == 0).UserId);
             else
             {
@@ -145,12 +145,12 @@ public sealed class InfisicalOrganizationUserCalibrationTests
                 bool? active = d.Key.Variant == "isActive.true" ? true :
                     d.Key.Variant is "role.omitted" or "isActive.false" ? false : null;
                 receipt = await ExecuteAsync(env, d, () => OrganizationMembershipOperations.UpdateOrganizationMembership(
-                    root.OrganizationId, ids[0], role, active), row => row.Id == ids[0] &&
+                    root.OrganizationId, membershipId: ids[0], role, active), row => row.Id == ids[0] &&
                     row.UserId == issued.Principals.Single(p => p.Slot == 0).UserId &&
                     (role is null || row.Role == role) && (active is null || row.IsActive == active));
             }
             await trial.SettleAsync(receipt, CancellationToken.None);
-            await WitnessAsync(env, root, trial, true);
+            await WitnessAsync(env, root, trial, after: true);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
     }
@@ -179,17 +179,17 @@ public sealed class InfisicalOrganizationUserCalibrationTests
         {
             bool allowed = trial.Allowed(selected.Slot, after);
             await UserRead(selected, allowed);
-            await UserRead(wrong, false);
-            await RoleRead(NativeIdentityRole.Denied, root.Authorities.Denied, false);
+            await UserRead(wrong, allowed: false);
+            await RoleRead(NativeIdentityRole.Denied, root.Authorities.Denied, allowed: false);
             await UserRead(selected, allowed); // fresh valid recheck after both negatives
-            await RoleRead(NativeIdentityRole.Observer, root.Authorities.Observer, true);
+            await RoleRead(NativeIdentityRole.Observer, root.Authorities.Observer, allowed: true);
         }
         await trial.ObserveAsync(phase, accesses.ToArray(), CancellationToken.None);
 
         async Task UserRead(OrganizationUserPrincipal principal, bool allowed)
         {
             using var material = OrganizationUserContract.Material(principal.Credential);
-            await Read(new Tokens(material), principal.UserId, principal.CredentialId, principal.CredentialHash, allowed);
+            await Read(new Tokens(material), user: principal.UserId, credential: principal.CredentialId, hash: principal.CredentialHash, allowed);
         }
         async Task RoleRead(NativeIdentityRole role, string id, bool allowed)
         {
@@ -197,7 +197,7 @@ public sealed class InfisicalOrganizationUserCalibrationTests
             using var token = credential.Value;
             char[] chars = token.Material.ExportCharacters();
             byte[] bytes = Encoding.UTF8.GetBytes(chars);
-            try { await Read(env.Tokens(role), id, null, Convert.ToHexString(SHA256.HashData(bytes)), allowed); }
+            try { await Read(env.Tokens(role), user: id, null, hash: Convert.ToHexString(SHA256.HashData(bytes)), allowed); }
             finally { Array.Clear(chars); CryptographicOperations.ZeroMemory(bytes); }
         }
         async Task Read(IInfisicalTokenSource tokens, string user, string? credential, string hash, bool allowed)
@@ -205,12 +205,12 @@ public sealed class InfisicalOrganizationUserCalibrationTests
             using var transport = new ManagementTransport(env.Origin, new() { AllowLoopbackDevelopmentHttp = true });
             var fresh = new ManagementClient(transport);
             var auth = new ManagementAuthority(fresh.Authority, tokens, root.OrganizationId);
-            using var request = ScopedAccessOperations.GetGroup(root.OrganizationId, issued.CanaryId);
+            using var request = ScopedAccessOperations.GetGroup(root.OrganizationId, groupId: issued.CanaryId);
             var read = await fresh.ExecuteAsync(request, auth, auth.IssueGrant(request.OperationId,
                 new(root.OrganizationId, resourceId: issued.CanaryId)));
             await Assert.That(allowed ? read.IsSuccess && read.Value.Id == issued.CanaryId &&
                 read.Value.Name == issued.CanaryName : read.Error?.Category == SecretErrorCategory.Denied).IsTrue();
-            accesses.Add(new("", user, credential, hash, issued.CanaryId, allowed));
+            accesses.Add(new(RequestId: "", PrincipalId: user, CredentialId: credential, CredentialHash: hash, issued.CanaryId, allowed));
         }
     }
 

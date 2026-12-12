@@ -68,7 +68,7 @@ public sealed class InfisicalProxyPatchEffectTests
     {
         await using var fixture = new InfisicalProxyPatchEffectFixture(mode);
         using var environment = fixture.Environment();
-        var definition = Definition("credential.surface.Query", "independent-effect");
+        var definition = Definition(variant: "credential.surface.Query", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, environment, [definition], fixture.Observers);
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
@@ -91,7 +91,7 @@ public sealed class InfisicalProxyPatchEffectTests
     {
         await using var fixture = new InfisicalProxyPatchEffectFixture(fault);
         using var environment = fixture.Environment();
-        var definition = Definition("patch.empty", "independent-effect");
+        var definition = Definition(variant: "patch.empty", boundary: "independent-effect");
         var registry = new NativeCaseRegistry();
         InfisicalGovernanceFamilies.Register(registry, environment, [definition], fixture.Observers);
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None))[0];
@@ -128,7 +128,7 @@ public sealed class InfisicalProxyPatchEffectTests
     {
         await using var fixture = new InfisicalProxyPatchEffectFixture(fault);
         string? code = null;
-        try { await CalibrateAsync(fixture, "ProxiedServiceCredentialInput.headerPrefix.omitted", "independent-effect"); }
+        try { await CalibrateAsync(fixture, variant: "ProxiedServiceCredentialInput.headerPrefix.omitted", boundary: "independent-effect"); }
         catch (NativeCaseFailureException error) { code = error.Message; }
         await Assert.That(code is "effect-mismatch" or "observer-unavailable" or "cleanup-incomplete").IsTrue();
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
@@ -141,7 +141,7 @@ public sealed class InfisicalProxyPatchEffectTests
     public async Task ActualEmptyPatchRevalidatesRetainedReferencesWithEditAuthority()
     {
         await using var fixture = new InfisicalProxyPatchEffectFixture();
-        await CalibrateAsync(fixture, "patch.empty", "selected-contract", revoke: true);
+        await CalibrateAsync(fixture, variant: "patch.empty", boundary: "selected-contract", revoke: true);
         var original = fixture.Source.Fences[^1];
         await Assert.That(original.Applied).IsFalse();
         await Assert.That(original.Disposition).IsEqualTo(DispatchEvidence.Rejected);
@@ -158,7 +158,7 @@ public sealed class InfisicalProxyPatchEffectTests
     }
 
     internal static NativeCaseDefinition Definition(string variant, string boundary) => new(
-        new("Infisical", Operation, variant, "local", boundary),
+        new() { Provider = "Infisical", Operation = Operation, Variant = variant, Scope = "local", Case = boundary },
         InfisicalGovernanceFamilies.Bindings[Operation].Member);
 
     private static async Task CalibrateAsync(InfisicalProxyPatchEffectFixture fixture, string variant,
@@ -170,10 +170,10 @@ public sealed class InfisicalProxyPatchEffectTests
         var client = environment.CreateManagementClient();
         var setup = environment.Tokens(NativeIdentityRole.Setup);
         string name = "sk" + Guid.NewGuid().ToString("N");
-        var root = new ProxyPatchRootAttempt(Guid.NewGuid().ToString("N"), variant + "/" + boundary,
-            NativeEnvironment.AdmittedManagementRelease, "controlled-proxy", "controlled-fixture", Guid.NewGuid().ToString("N"),
+        var root = new ProxyPatchRootAttempt(Id: Guid.NewGuid().ToString("N"), CaseIdentity: variant + "/" + boundary,
+            ProviderVersion: NativeEnvironment.AdmittedManagementRelease, DeploymentId: "controlled-proxy", SourceProfile: "controlled-fixture", RootNonce: Guid.NewGuid().ToString("N"),
             InfisicalProxyPatchEffectFixture.OrganizationId, InfisicalProxyPatchEffectFixture.ProjectId,
-            "witness", name, name + "-renamed", ProxyPatchSource.ControlledFixture);
+            Environment: "witness", OriginalName: name, Renamed: name + "-renamed", ProxyPatchSource.ControlledFixture);
         var observer = fixture.Source.CreateObserver();
         ProxyCredentialFixture? first = null, second = null, selected = null;
         string? serviceId = null;
@@ -181,9 +181,9 @@ public sealed class InfisicalProxyPatchEffectTests
         try
         {
             var binding = await observer.OpenAsync(root, token);
-            first = await fixture.PrepareAsync(root.OrganizationId, root.ProjectId, root.Environment, name + "-first", setup, token);
-            second = await fixture.PrepareAsync(root.OrganizationId, root.ProjectId, root.Environment, name + "-second", setup, token);
-            selected = await fixture.PrepareAsync(root.OrganizationId, root.ProjectId, root.Environment, name + "-selected", setup, token);
+            first = await fixture.PrepareAsync(root.OrganizationId, root.ProjectId, root.Environment, ownedName: name + "-first", setup, token);
+            second = await fixture.PrepareAsync(root.OrganizationId, root.ProjectId, root.Environment, ownedName: name + "-second", setup, token);
+            selected = await fixture.PrepareAsync(root.OrganizationId, root.ProjectId, root.Environment, ownedName: name + "-selected", setup, token);
             using var baselinePlaceholder = SecretMaterial.FromText("BASELINE");
             using var one = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.HeaderRewrite,
                 first.DynamicSecretField, first.DynamicSecretName,
@@ -195,8 +195,8 @@ public sealed class InfisicalProxyPatchEffectTests
                 substitutionSurfaces: [ProxiedServiceSubstitutionSurface.Query]);
             using var creation = new ProxiedServiceCreation(root.ProjectId, root.Environment, name,
                 first.HostPattern, [one, two], isEnabled: true);
-            var createArm = await observer.ArmAsync(binding, Guid.NewGuid().ToString("N"), "Create",
-                "calibration-seed", "baseline", null, token);
+            var createArm = await observer.ArmAsync(binding, attemptId: Guid.NewGuid().ToString("N"), operation: "Create",
+                variant: "calibration-seed", boundary: "baseline", null, token);
             using var createRequest = ProxiedServiceAdministrationOperations.Create(root.OrganizationId, creation);
             var createReceipt = client.CreateReceipt(createRequest);
             var created = await Execute(createRequest, NativeIdentityRole.Setup, createReceipt, token);
@@ -209,9 +209,9 @@ public sealed class InfisicalProxyPatchEffectTests
             using var placeholder = SecretMaterial.FromText("SK_SELECTED");
             var choice = Select(variant, selected, placeholder);
             using var credential = choice.Credential;
-            using var update = new ProxiedServiceUpdate(choice.Name ? root.Renamed : null,
-                choice.Host ? selected.HostPattern : null, choice.Enabled, choice.Array ? [credential] : null);
-            var arm = await observer.ArmAsync(binding, Guid.NewGuid().ToString("N"), "Update",
+            using var update = new ProxiedServiceUpdate(name: choice.Name ? root.Renamed : null,
+                hostPattern: choice.Host ? selected.HostPattern : null, choice.Enabled, choice.Array ? [credential] : null);
+            var arm = await observer.ArmAsync(binding, attemptId: Guid.NewGuid().ToString("N"), operation: "Update",
                 variant, boundary, serviceId, token);
             if (revoke) fixture.RevokeReferences();
             using var request = ProxiedServiceAdministrationOperations.Update(root.OrganizationId, root.ProjectId, serviceId, update);
@@ -267,7 +267,7 @@ public sealed class InfisicalProxyPatchEffectTests
                 if (removed.IsSuccess) removed.Value.Dispose();
             }
             foreach (string suffix in new[] { "-first", "-second", "-selected" })
-                await fixture.RemoveFixtureAsync(root.ProjectId, name + suffix, setup, token);
+                await fixture.RemoveFixtureAsync(root.ProjectId, ownedName: name + suffix, setup, token);
             first?.Dispose(); second?.Dispose(); selected?.Dispose();
             try { await observer.CloseAsync(root, token); }
             catch (NativeCaseFailureException error) { failure ??= error; }
@@ -286,11 +286,11 @@ public sealed class InfisicalProxyPatchEffectTests
             var role = row["role"]!.GetValue<string>() == "header-rewrite" ?
                 ProxiedServiceCredentialRole.HeaderRewrite : ProxiedServiceCredentialRole.CredentialSubstitution;
             var surface = Enum.Parse<ProxiedServiceSubstitutionSurface>(
-                row["substitutionSurfaces"]?[0]?.GetValue<string>() ?? "header", true);
+                row["substitutionSurfaces"]?[0]?.GetValue<string>() ?? "header", ignoreCase: true);
             string challenge = Guid.NewGuid().ToString("N");
-            using var allowed = await fixture.SendThroughAsync(id, challenge, role, surface,
+            using var allowed = await fixture.SendThroughAsync(serviceId: id, challenge, role, surface,
                 environment.Tokens(NativeIdentityRole.Runtime), token);
-            using var denied = await fixture.SendThroughAsync(id, challenge, role, surface,
+            using var denied = await fixture.SendThroughAsync(serviceId: id, challenge, role, surface,
                 environment.Tokens(NativeIdentityRole.Denied), token);
         }
     }
@@ -316,7 +316,7 @@ public sealed class InfisicalProxyPatchEffectTests
         string? placeholderKey = !substitution || Omitted("placeholderKey") ? null : "SK_SELECTED";
         SecretMaterial? value = v == "ProxiedServiceCredentialInput.placeholderValue.value" ? placeholder : null;
         ProxiedServiceSubstitutionSurface[]? surfaces = !substitution || Omitted("substitutionSurfaces") ? null : [surface];
-        var credential = new ProxiedServiceCredentialInput(role, field, dynamicName, header, prefix,
+        var credential = new ProxiedServiceCredentialInput(role, dynamicSecretField: field, dynamicSecretName: dynamicName, headerName: header, headerPrefix: prefix,
             purpose, placeholderKey, value, key, surfaces);
         bool empty = v == "patch.empty";
         bool array = !empty && v is not ("credentials.omitted" or "ProxiedServiceUpdate.credentials.omitted");

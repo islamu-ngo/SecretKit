@@ -14,7 +14,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusDeniedPurgeStatusKeysCannotBorrowAnotherRealInvocation(
         NativeProvisioningState variant, NativeProvisioningState foreign)
     {
-        using var f = new Fixture("PurgeDeletedVault", "status." + variant,
+        using var f = new Fixture(name: "PurgeDeletedVault", variant: "status." + variant,
             boundary: "denied-authority", statusDeniedPurge: true);
         f.Backend.StatusStatus = 403;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
@@ -50,7 +50,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments(403)]
     public async Task StatusDeniedPurgeRequiresActualOriginalDeniedTaskNotCachedUnknown(int status)
     {
-        using var f = new Fixture("PurgeDeletedVault", boundary: "denied-authority", statusDeniedPurge: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", boundary: "denied-authority", statusDeniedPurge: true);
         f.Backend.StatusStatus = status;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-status-denial"}}""";
         Task? start = null, selected = null;
@@ -90,7 +90,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("absent")]
     public async Task StatusDeniedPurgeOtherActualResultCannotMintDenial(string result)
     {
-        using var f = new Fixture("PurgeDeletedVault", boundary: "denied-authority", statusDeniedPurge: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", boundary: "denied-authority", statusDeniedPurge: true);
         Task? start = null, selected = null;
         await f.Start(retained: task => start = task);
         f.Backend.StatusBody = result switch
@@ -119,7 +119,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusDeniedPurgeUnqualifiedStartCannotSupplyPendingAuthority(string fault)
     {
-        using var f = new Fixture("PurgeDeletedVault", boundary: "denied-authority", statusDeniedPurge: true);
+        using var f = new Fixture(name: "PurgeDeletedVault", boundary: "denied-authority", statusDeniedPurge: true);
         if (fault == "denied")
         {
             f.Backend.StartStatus = 403;

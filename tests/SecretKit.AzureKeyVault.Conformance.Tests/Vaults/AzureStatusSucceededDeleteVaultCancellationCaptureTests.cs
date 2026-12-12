@@ -9,7 +9,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationCaptureRetainsActualAppliedStartAndCachedTask()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         Task? start = null, check = null;
         Task? canceled = null;
@@ -54,7 +54,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("denied-authority")]
     public async Task StatusSucceededDeleteVaultCancellationExplicitHookRejectsOtherCasesBeforeDispatch(string boundary)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: boundary,
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: boundary,
             statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         await Assert.That(async () => await f.Start()).Throws<InvalidOperationException>();
@@ -64,7 +64,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationRawInstrumentationCannotIssueProfileProof()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary");
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary");
         ConfigureSucceededDelete(f);
         Task? start = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -86,7 +86,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("empty")]
     public async Task StatusSucceededDeleteVaultCancellationCaptureCannotInferProfileFromRequestedLabel(string fault)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         switch (fault)
         {
@@ -116,7 +116,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusSucceededDeleteVaultCancellationCaptureRejectsPartialOrRetryFraming(string header)
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" : header == "Content-Encoding" ? "gzip" : "bytes 0-1/2"));
         Task? start = null;
@@ -130,7 +130,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationCaptureForeignHandleDoesNotAcquireCheckSlot()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         using var other = new Fixture("DeleteVault");
         ConfigureSucceededDelete(f);
         ConfigureCancellationDelete(other);
@@ -150,7 +150,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationCaptureFailedRetentionCannotMintCompletion()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         Task? start = null, check = null, canceled = null;
         await f.Start(retained: t => start = t);
@@ -169,7 +169,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationCaptureSealJoinsRealCredentialDespiteForgedDrain()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         f.Credential.Block = true;
         using var stop = new CancellationTokenSource();
@@ -210,7 +210,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         Fixture? fixture = null;
         PrivateDeleteSelectedSubstitution? tap = null;
-        using (fixture = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true,
+        using (fixture = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true,
             decorate: inner => tap = new(inner, change, () => fixture!.Backend.StartBody)))
         {
             ConfigureSucceededDelete(fixture);
@@ -229,7 +229,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationCaptureRetainsTwoDistinctActualSdkTasks()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         Task? start = null, canceled = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
@@ -265,7 +265,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationCaptureRejectsAnUncanceledFirstTokenBeforeSdkWork()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         await f.Start();
         Task? captured = null;
@@ -281,7 +281,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationCaptureRejectsForeignHandleBeforeCanceledInvocation()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         using var foreign = new Fixture("DeleteVault");
         ConfigureSucceededDelete(f);
         ConfigureCancellationDelete(foreign);
@@ -303,7 +303,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationRetentionFailureAwaitsActualCanceledTaskButCannotQualify()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         Task? start = null, canceled = null;
         await f.Start(retained: t => start = t);
@@ -333,7 +333,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusSucceededDeleteVaultCancellationSealWaitsForRetainedHookAfterSdkTaskCanceled()
     {
-        using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
+        using var f = new Fixture(name: "DeleteVault", variant: "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         await f.Start();
         using var stop = new CancellationTokenSource();

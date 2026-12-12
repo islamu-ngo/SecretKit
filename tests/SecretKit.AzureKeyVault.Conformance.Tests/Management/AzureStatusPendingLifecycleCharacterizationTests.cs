@@ -134,7 +134,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
         private string VaultName => "skv-" + selector!.Nonce.ToString("N")[..20];
         private string VaultId => $"/subscriptions/{Subscription:D}/resourceGroups/pending-group/providers/Microsoft.KeyVault/vaults/{VaultName}";
         internal string DeletedId => $"/subscriptions/{Subscription:D}/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/{VaultName}";
-        private DeletedVaultScope DeletedScope => new(new(Subscription), "eastus", VaultName);
+        private DeletedVaultScope DeletedScope => new(new(Subscription), location: "eastus", VaultName);
 
         internal PendingProbe(bool expireBeforeCleanup, string? substitution = null, bool challengeCleanup = false)
         {
@@ -143,22 +143,22 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             selectedExpiry = expireBeforeCleanup ? DateTimeOffset.UtcNow.AddMinutes(1) : DateTimeOffset.Parse("2099-01-01T00:00:00Z");
             var longExpiry = DateTimeOffset.Parse("2099-01-01T00:00:00Z");
             input = new(new(new("https://pending-characterization.example/"), "controlled-observer", TimeSpan.FromMinutes(2)),
-                new(new("controlled-setup", longExpiry, Audience), new("controlled-selected", selectedExpiry, Audience),
-                    new("controlled-denied", longExpiry, Audience), new("controlled-observer", longExpiry, Audience)),
-                Subscription, "pending-group", "eastus", Tenant, VaultSku.Premium, 23,
+                new(Setup: new("controlled-setup", longExpiry, Audience), Administrative: new("controlled-selected", selectedExpiry, Audience),
+                    Denied: new("controlled-denied", longExpiry, Audience), Observer: new("controlled-observer", longExpiry, Audience)),
+                Subscription, ResourceGroup: "pending-group", Location: "eastus", Tenant, VaultSku.Premium, 23,
                 ManagementMutation.PurgeDeletedVault, "https://pending-characterization.example/webhook", Guid.Empty);
             if (expireBeforeCleanup)
             {
                 // Expiry is the behavior under test. Subscribe before the original
                 // handler starts; no polling or synchronization sleep is involved.
                 expiryTimer = TimeProvider.System.CreateTimer(_ => expired.TrySetResult(), null,
-                    selectedExpiry - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
+                    dueTime: selectedExpiry - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(1), period: Timeout.InfiniteTimeSpan);
             }
             selectedHttp = new(new Forwarder(Backend));
             Transport = new(new HttpClientTransport(selectedHttp), this, substitution);
             observerCredential = SelectedAudienceCredential.ForArm(input.Arm.Observer);
             observerStatus = new(new Forwarder(Backend));
-            observerStatus.DefaultRequestHeaders.Authorization = new("Bearer", input.Arm.Observer.Token);
+            observerStatus.DefaultRequestHeaders.Authorization = new(scheme: "Bearer", parameter: input.Arm.Observer.Token);
             observerHttp = new(new Forwarder(Backend));
             observer = new(observerCredential, new HttpClientTransport(observerHttp));
         }
@@ -184,8 +184,14 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                 families = new Dictionary<string, object> { ["ManagementOperation"] = input }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
             using var environment = OwnedAzureEnvironment.Create(document.RootElement);
-            var definition = new NativeCaseDefinition(new("AzureKeyVault", Op.Members[0].Operation,
-                "status.Pending", "controlled", "selected-contract"), Op.Members[0].Member);
+            var definition = new NativeCaseDefinition(new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = Op.Members[0].Operation,
+                Variant = "status.Pending",
+                Scope = "controlled",
+                Case = "selected-contract"
+            }, Op.Members[0].Member);
             var registry = new NativeCaseRegistry();
             Op.Register(registry, environment, [definition], endpoint => new(endpoint, new Forwarder(Observe)),
                 selectedTransport: Transport, selectedInvocation: this);
@@ -195,7 +201,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                 {
                     Assembly = assembly.GetName().Name,
                     Version = assembly.GetName().Version?.ToString(),
-                    Informational = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                    Informational = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), inherit: false)
                         .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().SingleOrDefault()?.InformationalVersion
                 }));
             var result = (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
@@ -247,9 +253,9 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             {
                 var prepared = JsonSerializer.Deserialize<Op.Prepare>(await request.Content!.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!;
                 selector = prepared.Selection;
-                lease = new(new(selector.Nonce, Guid.NewGuid(), "controlled-independent-reader",
-                    "https://management.azure.com", "2026-02-01", DateTimeOffset.UtcNow, [VaultId, DeletedId]),
-                    VaultName, null, null, null, prepared.Operation, NativeProvisioningState.Pending);
+                lease = new(new(selector.Nonce, LeaseId: Guid.NewGuid(), ObserverIdentity: "controlled-independent-reader",
+                    Origin: "https://management.azure.com", ApiRevision: "2026-02-01", DateTimeOffset.UtcNow, [VaultId, DeletedId]),
+                    VaultName, PrivateConnectionName: null, NotificationName: null, RoleAssignmentId: null, prepared.Operation, NativeProvisioningState.Pending);
                 return Json(lease);
             }
             if (path == "/operation/arm")
@@ -271,7 +277,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                 }
                 return Json(new Op.Measurement(lease!.Facts.LeaseId, selector!.Nonce, lease.Facts.ObserverIdentity,
                     DateTimeOffset.UtcNow, ManagementMutation.PurgeDeletedVault, state, DeletedId,
-                    read.ToObservation(), null, null, null));
+                    read.ToObservation(), VaultConfiguration: null, ConnectionState: null, NotificationConfiguration: null));
             }
             if (path == "/operation/release")
             {
@@ -296,9 +302,9 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                     if (vault.Error?.Category == SecretErrorCategory.Absent) missing.Add(VaultId);
                     Remaining = lease!.Facts.OwnedResourceIds.Except(missing).ToArray();
                 }
-                return Json(new RoleFixtureRelease.Measurement(selector!, true,
-                    CleanupStatus is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } ? 0 : 1, lease!.Facts.OwnedResourceIds, [],
-                    lease.Facts.OwnedResourceIds.Except(Remaining).ToArray(), Remaining));
+                return Json(new RoleFixtureRelease.Measurement(selector!, Closing: true,
+                    CleanupStatus is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } ? 0 : 1, lease!.Facts.OwnedResourceIds, BorrowedResourceIds: [],
+                    AbsentResourceIds: lease.Facts.OwnedResourceIds.Except(Remaining).ToArray(), RemainingResourceIds: Remaining));
             }
             throw new InvalidOperationException("unexpected-characterization-observer-request");
         }
@@ -317,8 +323,8 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                     var response = Raw(401, """{"error":{"code":"InvalidAuthenticationToken"}}""");
                     string claims = Convert.ToBase64String(Encoding.UTF8.GetBytes(
                         """{"access_token":{"xms_cc":{"values":["cp1"]}}}"""));
-                    response.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                        $"Bearer error=\"insufficient_claims\", claims=\"{claims}\"");
+                    response.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                        value: $"Bearer error=\"insufficient_claims\", claims=\"{claims}\"");
                     return Task.FromResult(response);
                 }
                 if (terminal && identity == input.Arm.Administrative.Token) absent = true;
@@ -330,8 +336,8 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                 if (identity != input.Arm.Administrative.Token) throw new InvalidOperationException("unexpected-purge-principal");
                 SelectedPosts++;
                 var response = Raw(202, """{"status":"InProgress"}""");
-                response.Headers.TryAddWithoutValidation("Location", Target);
-                response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", Target);
+                response.Headers.TryAddWithoutValidation(name: "Location", value: Target);
+                response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: Target);
                 return Task.FromResult(response);
             }
             if (identity != input.Arm.Observer.Token || request.Method != HttpMethod.Get)
@@ -354,7 +360,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
         {
             var response = new HttpResponseMessage((HttpStatusCode)status)
             { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-            response.Headers.TryAddWithoutValidation("x-ms-request-id", Guid.NewGuid().ToString("D"));
+            response.Headers.TryAddWithoutValidation(name: "x-ms-request-id", value: Guid.NewGuid().ToString("D"));
             return response;
         }
         public void Dispose()
@@ -402,10 +408,10 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             {
                 byte[] replacement = snapshot.Bytes.ToArray();
                 storage.Own(replacement);
-                var stream = new MemoryStream(replacement, false);
+                var stream = new MemoryStream(replacement, writable: false);
                 storage.Own(stream);
                 if (substitution == "response")
-                    message.Response = new OwnedArmResponse(snapshot.Response.Status, snapshot.Response.ReasonPhrase,
+                    message.Response = new OwnedArmResponse(snapshot.Response.Status, reason: snapshot.Response.ReasonPhrase,
                         snapshot.Response.ClientRequestId, snapshot.Response.Headers.ToArray(), stream);
                 else message.Response.ContentStream = substitution == "stream" ? stream : null;
             }

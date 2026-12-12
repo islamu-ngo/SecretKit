@@ -21,7 +21,7 @@ public sealed class InfisicalProxyPermissionEffectTests
     public async Task ConfiguredActionEffectsRetainGenericFactoryLabel(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalProxyPermissionFixture();
-        var result = await RunAsync(provider, operation, ProxyPermissionContract.Variant((ProxyPermissionAction)action), boundary, true);
+        var result = await RunAsync(provider, operation, variant: ProxyPermissionContract.Variant((ProxyPermissionAction)action), boundary, generic: true);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode); await Assert.That(result.Variant).IsEqualTo("factory." + operation); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, bool Generic)> Faults() =>
@@ -39,7 +39,7 @@ public sealed class InfisicalProxyPermissionEffectTests
     public async Task ForgedOrIncompleteEvidenceCannotCertifyEffectsOrCleanup(string operation, string fault, bool generic)
     {
         await using var provider = new InfisicalProxyPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.ProxiedServices.read", "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: "permission.ProxiedServices.read", boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Assert.That(provider.Closes).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change") await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete"); else await Clean(provider);
     }
@@ -54,7 +54,7 @@ public sealed class InfisicalProxyPermissionEffectTests
     public async Task FullPersistedServiceCannotBeReplacedByMetadataEcho(string operation, int action, string fault, bool generic)
     {
         await using var provider = new InfisicalProxyPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, ProxyPermissionContract.Variant((ProxyPermissionAction)action), "independent-effect", generic);
+        var result = await RunAsync(provider, operation, variant: ProxyPermissionContract.Variant((ProxyPermissionAction)action), boundary: "independent-effect", generic);
         await Assert.That(result.Passed).IsFalse(); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, int Outcome)> Lost() =>
@@ -70,12 +70,12 @@ public sealed class InfisicalProxyPermissionEffectTests
         try
         {
             var trial = await ProxyPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-            await ProxyPermissionEffects.WitnessAsync(env, root, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
+            await ProxyPermissionEffects.WitnessAsync(env, root, trial, after: false, deadline.Token); await trial.ArmAsync(deadline.Token);
             var receipt = await ProxyPermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome); await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();
             await Assert.That(receipt.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await ProxyPermissionEffects.WitnessAsync(env, root, trial, true, deadline.Token);
+            if (outcome == 0) await ProxyPermissionEffects.WitnessAsync(env, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1); await Clean(provider);
@@ -89,7 +89,7 @@ public sealed class InfisicalProxyPermissionEffectTests
     public async Task SelectedTemplateConfigurationMustCopyIntoIndependentStorage(string operation, string fault)
     {
         await using var provider = new InfisicalProxyPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.ProxiedServices.read", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.ProxiedServices.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse(); await Clean(provider);
     }
     public static IEnumerable<(string Operation, string Fault, bool Retain)> Retirements() =>
@@ -102,18 +102,18 @@ public sealed class InfisicalProxyPermissionEffectTests
     public async Task EverySupersededRevisionRequiresCompleteIndependentRetirement(string operation, string fault, bool retain)
     {
         await using var provider = new InfisicalProxyPermissionFixture(fault, retain);
-        var result = await RunAsync(provider, operation, "permission.ProxiedServices.edit", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.ProxiedServices.edit", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse(); await Assert.That(provider.Closes).IsEqualTo(1);
         await Clean(provider);
     }
     public static IEnumerable<(string Operation, int Action)> RetainedIds() =>
-        from operation in ProxyPermissionContract.Operations from action in Enumerable.Range(0, 4) select (operation, action);
+        from operation in ProxyPermissionContract.Operations from action in Enumerable.Range(start: 0, count: 4) select (operation, action);
     [Test]
     [MethodDataSource(nameof(RetainedIds))]
     public async Task RetainedCredentialIdsAreObservedWithoutInventedReallocation(string operation, int action)
     {
         await using var provider = new InfisicalProxyPermissionFixture(retainIds: true);
-        var result = await RunAsync(provider, operation, ProxyPermissionContract.Variant((ProxyPermissionAction)action), "independent-effect");
+        var result = await RunAsync(provider, operation, variant: ProxyPermissionContract.Variant((ProxyPermissionAction)action), boundary: "independent-effect");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode); await Clean(provider);
     }
     internal static async Task<NativeCaseResult> RunAsync(InfisicalProxyPermissionFixture provider, string operation, string variant, string boundary, bool generic = false)
@@ -121,7 +121,14 @@ public sealed class InfisicalProxyPermissionEffectTests
         using var env = provider.Environment(operation, InfisicalProxyPermissionGateTests.Action(variant));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var selected = InfisicalProxyPermissionGateTests.Definition(operation, variant, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalProxyPermissionGateTests.Execute, "factory." + operation, "local", boundary),
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalProxyPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        },
             InfisicalGovernanceFamilies.Bindings[InfisicalProxyPermissionGateTests.Execute].Member) : selected;
         if (generic) selected = ProxyPermissionContract.Resolve(definition, env) ?? throw new NativeCaseFailureException("observer-unavailable");
         var registry = new NativeCaseRegistry(); registry.Add(new(definition, async (probe, token) =>

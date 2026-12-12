@@ -16,7 +16,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("denied-authority")]
     public async Task StatusNotificationUpdateIndependentHookRejectsOtherCasesBeforeNativeDispatch(string boundary)
     {
-        using var f = new Fixture("UpdateNotification", boundary: boundary, statusNotificationUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: boundary, statusNotificationUpdateIndependent: true);
         await Assert.That(async () => await f.Start()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
@@ -24,7 +24,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationUpdateIndependentRawInstrumentationCannotIssueProfileProof()
     {
-        using var f = new Fixture("UpdateNotification", boundary: "independent-effect");
+        using var f = new Fixture(name: "UpdateNotification", boundary: "independent-effect");
         Task? start = null;
         await f.Start(retained: t => start = t);
         await Assert.That(f.Source.TryGetStatusNotificationUpdateIndependentStart(f.Window, f.Binding, f.Client,
@@ -35,7 +35,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationUpdateIndependentForeignHandleCannotStealActualCheck()
     {
-        using var f = new Fixture("UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
         using var other = new Fixture("UpdateNotification");
         await f.Start();
         await other.Start();
@@ -52,7 +52,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationUpdateIndependentCaptureRetainsPendingStartAndOneActualGet()
     {
-        using var f = new Fixture("UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
         Task? start = null, later = null;
         await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -92,14 +92,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusNotificationUpdateIndependentCaptureCannotInventPendingStartProof(string fault)
     {
-        using var f = new Fixture("UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
         if (fault == "200") f.Backend.StartStatus = 200;
         if (fault == "202") f.Backend.StartStatus = 202;
         if (fault == "denied") f.Backend.StartStatus = 403;
         if (fault == "empty") f.Backend.StartBody = "";
         if (fault == "malformed") f.Backend.StartBody = "{";
-        if (fault == "succeeded") f.Backend.StartBody = f.Backend.StartBody.Replace("Updating", "Succeeded", StringComparison.Ordinal);
-        if (fault == "foreign-topic") f.Backend.StartBody = f.Backend.StartBody.Replace(Vault, Vault + "-foreign", StringComparison.Ordinal);
+        if (fault == "succeeded") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: "Updating", newValue: "Succeeded", StringComparison.Ordinal);
+        if (fault == "foreign-topic") f.Backend.StartBody = f.Backend.StartBody.Replace(oldValue: Vault, newValue: Vault + "-foreign", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStart = true;
         Task? start = null;
         await f.Start(retained: t => start = t);
@@ -118,14 +118,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("lost")]
     public async Task StatusNotificationUpdateIndependentCaptureRequiresActualTerminalNativeGet(string fault)
     {
-        using var f = new Fixture("UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
         Task? start = null, later = null;
         await f.Start(retained: t => start = t);
         if (fault == "denied") f.Backend.StatusStatus = 403;
         if (fault == "malformed") f.Backend.StatusBody = "{";
-        if (fault == "updating") f.Backend.StatusBody = f.Backend.StatusBody.Replace("Succeeded", "Updating", StringComparison.Ordinal);
-        if (fault == "failed") f.Backend.StatusBody = f.Backend.StatusBody.Replace("Succeeded", "Failed", StringComparison.Ordinal);
-        if (fault == "foreign-topic") f.Backend.StatusBody = f.Backend.StatusBody.Replace(Vault, Vault + "-foreign", StringComparison.Ordinal);
+        if (fault == "updating") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Succeeded", newValue: "Updating", StringComparison.Ordinal);
+        if (fault == "failed") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: "Succeeded", newValue: "Failed", StringComparison.Ordinal);
+        if (fault == "foreign-topic") f.Backend.StatusBody = f.Backend.StatusBody.Replace(oldValue: Vault, newValue: Vault + "-foreign", StringComparison.Ordinal);
         if (fault == "lost") f.Backend.LoseStatus = true;
         await f.Check(retained: t => later = t);
         await Assert.That(f.Source.TryGetStatusNotificationUpdateIndependentCompletion(f.Window, f.Binding, f.Client,
@@ -144,7 +144,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("Content-Range")]
     public async Task StatusNotificationUpdateIndependentCaptureRejectsForeignContinuationAndPartialHeaders(string header)
     {
-        using var f = new Fixture("UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
         f.Backend.ExtraHeaders.Add((header, header == "Retry-After" ? "1" :
             header == "Content-Encoding" ? "gzip" : header == "Content-Range" ? "bytes 0-0/1" : StatusUrl));
         Task? start = null;
@@ -164,7 +164,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusNotificationUpdateIndependentCaptureRejectsOriginalOrStatusParserSubstitution(int stage, string change)
     {
         NotificationUpdateSubstitution? substitution = null;
-        using var f = new Fixture("UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true,
+        using var f = new Fixture(name: "UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true,
             decorate: inner => substitution = new(inner, stage, change));
         substitution!.Bytes = Encoding.UTF8.GetBytes(stage == 1 ? f.Backend.StartBody : f.Backend.StatusBody);
         Task? start = null, later = null;
@@ -185,7 +185,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Test]
     public async Task StatusNotificationUpdateIndependentCaptureSealIgnoresForgedDiagnosticDrain()
     {
-        using var f = new Fixture("UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
+        using var f = new Fixture(name: "UpdateNotification", boundary: "independent-effect", statusNotificationUpdateIndependent: true);
         f.Credential.Block = true;
         using var cancellation = new CancellationTokenSource();
         Task? sealing = null;

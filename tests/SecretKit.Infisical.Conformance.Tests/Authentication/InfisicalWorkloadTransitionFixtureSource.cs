@@ -46,7 +46,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
     }
 
     internal IWorkloadTransitionSource CreateClient() => new InfisicalWorkloadTransitionSource(new(new(
-        new("https://workload-source.invalid/"), "source-channel-token", Identity, 15), new Channel(this), length =>
+        new("https://workload-source.invalid/"), Token: "source-channel-token", Identity, 15), new Channel(this), length =>
         {
             byte[] bytes = new byte[length]; provider.Copies.Add(bytes); return bytes;
         }), Identity, Kind);
@@ -126,12 +126,12 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
     private Session Enter(WorkloadTransitionRoot root, int stage)
     {
         WorkloadTransitionContract.Require(sessions.TryGetValue(root.Id, out var session) &&
-            WorkloadTransitionContract.SameRoot(session.Root, root) && !session.Closed && !session.Pending && session.Stage == stage);
+            WorkloadTransitionContract.SameRoot(a: session.Root, b: root) && !session.Closed && !session.Pending && session.Stage == stage);
         session!.Stage++; return session;
     }
 
     private WorkloadTransitionStamp Stamp(Session session) => new(session.Root, session.Registration,
-        Guid.NewGuid().ToString(), ++sequence, new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        Event: Guid.NewGuid().ToString(), ++sequence, new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero));
 
     public ValueTask<WorkloadTransitionReservation> ReserveAsync(WorkloadTransitionRoot root,
         SecretMaterial capability, CancellationToken token)
@@ -152,8 +152,8 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             var session = new Session(root); sessions.Add(root.Id, session); Enter(root, 0);
             provider.Reserve(root);
             if (provider.Fault == "lost-reserve") throw new NativeCaseFailureException("observer-unavailable");
-            return ValueTask.FromResult(new WorkloadTransitionReservation(Stamp(session), true, true,
-                provider.Fault != "unenrolled", provider.Borrowed));
+            return ValueTask.FromResult(new WorkloadTransitionReservation(Stamp(session), CollisionChecked: true, Exclusive: true,
+                EnrolledBeforeCreation: provider.Fault != "unenrolled", provider.Borrowed));
         }
     }
 
@@ -164,14 +164,14 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
         {
             session = Enter(root, 1); session.Pending = true; opens++;
             // Work enrollment precedes the pause as well as all resource creation.
-            provider.Enroll("issuer-work", root.Id);
+            provider.Enroll(kind: "issuer-work", root.Id);
             IssuerWork.Add("enrolled:" + root.Id);
         }
         try
         {
             if (PauseIssuer)
             {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, session.Abort.Token);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token1: token, token2: session.Abort.Token);
                 IssuerEntered.TrySetResult();
                 await IssuerRelease.Task.WaitAsync(linked.Token);
             }
@@ -198,7 +198,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
         lock (provider.Gate)
         {
             var session = Enter(root, phase == "before" ? 2 : 6);
-            session.Window = new(Stamp(session), phase, true, provider.Fault != "unheld-window");
+            session.Window = new(Stamp(session), phase, Exclusive: true, StateHeld: provider.Fault != "unheld-window");
             provider.Begin(session.Window.Stamp.Event);
             return ValueTask.FromResult(session.Window);
         }
@@ -231,7 +231,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             if (provider.Fault == "duplicate-request" && ingress.Length > 1)
                 ingress[1] = ingress[1] with { RequestId = ingress[0].RequestId };
             provider.End();
-            return ValueTask.FromResult(new WorkloadTransitionObservation(Stamp(session), window, phase, true,
+            return ValueTask.FromResult(new WorkloadTransitionObservation(Stamp(session), window, phase, Complete: true,
                 provider.Target, provider.Control, snapshots, ingress, reviews, tokens, access, provider.Borrowed));
         }
     }
@@ -242,7 +242,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
         lock (provider.Gate)
         {
             var session = Enter(root, 4);
-            session.Arm = new(Stamp(session), WorkloadTransitionContract.Intent(root, session.Issued!), true, 1);
+            session.Arm = new(Stamp(session), WorkloadTransitionContract.Intent(root, session.Issued!), Exclusive: true, 1);
             provider.Arm(session.Arm.Stamp.Event);
             if (provider.Fault == "lost-arm") throw new NativeCaseFailureException("observer-unavailable");
             return ValueTask.FromResult(session.Arm);
@@ -260,17 +260,17 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             if (provider.Fault == "source-echo")
             {
                 var writer = root.Profile.Journals.Single(j => j.Kind == "storage");
-                commits = [new(new(root.Id, root.Nonce, root.Profile.Deployment, root.Profile.Epoch,
-                    root.Profile.Revision, "storage", writer.Writer, writer.Schema, Guid.NewGuid().ToString(),
+                commits = [new(new(Root: root.Id, root.Nonce, root.Profile.Deployment, root.Profile.Epoch,
+                    ProviderRevision: root.Profile.Revision, Journal: "storage", writer.Writer, writer.Schema, Id: Guid.NewGuid().ToString(),
                     provider.Storage.Max(s => s.Event.Sequence) + 1, arm),
-                    provider.Ingress.Single(i => i.Event.Window == arm).RequestId, session.Issued!.Target.Identity,
-                    session.Issued.Baseline.Revision,
+                    CauseRequest: provider.Ingress.Single(i => i.Event.Window == arm).RequestId, session.Issued!.Target.Identity,
+                    PreviousRevision: session.Issued.Baseline.Revision,
                     WorkloadTransitionContract.Expected(root, session.Issued) with { Revision = "invented-echo" })];
             }
             if (provider.Fault == "commit-cause") commits = commits.Select(c => c with { CauseRequest = "unrelated-ingress" }).ToArray();
             if (provider.Fault == "commit-predecessor") commits = commits.Select(c => c with { PreviousRevision = "unrelated" }).ToArray();
-            var facts = new WorkloadTransitionFence(Stamp(session), arm, provider.Fault != "unterminated",
-                true, provider.Fault != "replay", 0,
+            var facts = new WorkloadTransitionFence(Stamp(session), arm, Terminal: provider.Fault != "unterminated",
+                Exclusive: true, NoReplay: provider.Fault != "replay", 0,
                 provider.Ingress.Where(i => i.Event.Window == arm).ToArray(), commits);
             Fences.Add(facts); return ValueTask.FromResult(facts);
         }
@@ -283,7 +283,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
         lock (provider.Gate)
         {
             WorkloadTransitionContract.Require(sessions.TryGetValue(root.Id, out var found) &&
-                WorkloadTransitionContract.SameRoot(found.Root, root) && !found.Closed, "cleanup-incomplete");
+                WorkloadTransitionContract.SameRoot(a: found.Root, b: root) && !found.Closed, "cleanup-incomplete");
             session = found!;
             if (provider.Owns(root)) { provider.SealCreation(); provider.SealDispatch(); }
             session.Abort.Cancel();
@@ -300,7 +300,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             recovery = BuildRecoveryLocked(session, stamp);
             bool owns = provider.Owns(root);
             if (WorkloadTransitionRecovery.Releasable(root, recovery) && (!owns || provider.BorrowedPreserved))
-                grants[root.Id] = new(root, stamp.Event, recovery.Fingerprint(), stamp);
+                grants[root.Id] = new(root, RecoverEvent: stamp.Event, CensusHash: recovery.Fingerprint(), stamp);
             else
                 grants.Remove(root.Id);
             callback = OnRecovered;
@@ -324,8 +324,8 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             // Single-use grant consumed unconditionally before re-measurement or removal.
             if (!grants.Remove(root.Id, out var grant)) return null;
             if (!sessions.TryGetValue(root.Id, out var session) || session.Closed ||
-                !WorkloadTransitionContract.SameRoot(session.Root, root) ||
-                !WorkloadTransitionContract.SameRoot(grant.Root, root) ||
+                !WorkloadTransitionContract.SameRoot(a: session.Root, b: root) ||
+                !WorkloadTransitionContract.SameRoot(a: grant.Root, b: root) ||
                 grant.RecoverEvent != recoverEvent || grant.CensusHash != censusHash)
                 return null;
             // Re-measure live state atomically under lock without ticking sequence (CWE-367 guard).
@@ -341,8 +341,8 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
                 session.Closed = true;
                 releases++;
             }
-            var facts = new WorkloadTransitionCleanup(Stamp(session), true, true,
-                live.CompleteInventory, live.PendingWork, session.Closed ? 0 : 1,
+            var facts = new WorkloadTransitionCleanup(Stamp(session), CreationFence: true, DispatchFence: true,
+                live.CompleteInventory, live.PendingWork, Registrations: session.Closed ? 0 : 1,
                 live.Enrolled, remaining, provider.Borrowed);
             Cleanups.Add(facts);
             return facts;
@@ -360,7 +360,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
         int commits = owns && session.Arm is { } a ? provider.Storage.Count(s => s.Event.Window == a.Stamp.Event) : 0;
         var enrolled = owns ? provider.Inventory.Where(r => provider.Fault != "cleanup-token-inventory" || r.Kind != "token").ToArray() : [];
         var remaining = owns ? provider.RemainingInventory : [];
-        return new WorkloadTransitionRecovery(stamp, true, true, completeInventory, originalTerminal, noReplay,
-            originals, commits, 0, session.Closed ? 0 : 1, enrolled, remaining, provider.Borrowed);
+        return new WorkloadTransitionRecovery(stamp, CreationFence: true, DispatchFence: true, completeInventory, originalTerminal, noReplay,
+            originals, commits, PendingWork: 0, Registrations: session.Closed ? 0 : 1, enrolled, remaining, provider.Borrowed);
     }
 }

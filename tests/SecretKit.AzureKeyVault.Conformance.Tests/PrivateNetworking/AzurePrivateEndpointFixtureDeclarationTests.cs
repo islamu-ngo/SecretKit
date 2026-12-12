@@ -71,11 +71,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         string subnet = fault switch
         {
             "url" => "https://management.azure.com" + DeclaredSubnet,
-            "subscription" => DeclaredSubnet.Replace(Subscription.ToString("D"), Tenant.ToString("D"), StringComparison.Ordinal),
-            "kind" => DeclaredSubnet.Replace("virtualNetworks", "networkInterfaces", StringComparison.Ordinal),
+            "subscription" => DeclaredSubnet.Replace(oldValue: Subscription.ToString("D"), newValue: Tenant.ToString("D"), StringComparison.Ordinal),
+            "kind" => DeclaredSubnet.Replace(oldValue: "virtualNetworks", newValue: "networkInterfaces", StringComparison.Ordinal),
             "empty" => "",
-            "encoded" => DeclaredSubnet.Replace("borrowed-subnet", "borrowed%2Fsubnet", StringComparison.Ordinal),
-            _ => DeclaredSubnet.Replace(Subscription.ToString("D"), "not-a-guid", StringComparison.Ordinal)
+            "encoded" => DeclaredSubnet.Replace(oldValue: "borrowed-subnet", newValue: "borrowed%2Fsubnet", StringComparison.Ordinal),
+            _ => DeclaredSubnet.Replace(oldValue: Subscription.ToString("D"), newValue: "not-a-guid", StringComparison.Ordinal)
         };
         await Assert.That(() => f.Source.PlanFixture(Owner, f.Selector, Provisioner.Preparation.Active, [], seedCanary: false,
             privateEndpoint: new(subnet))).Throws<InvalidOperationException>();

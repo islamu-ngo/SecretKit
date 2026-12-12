@@ -34,7 +34,7 @@ public sealed class InfisicalMssqlCatalogSelectionTests
             mssqlProcess: (query, arguments, _, _) =>
             {
                 bool master = arguments[arguments.ToList().IndexOf("-d") + 1] == "master";
-                string[] requested = Regex.Matches(query, "0x([A-F0-9]+)")
+                string[] requested = Regex.Matches(input: query, pattern: "0x([A-F0-9]+)")
                     .Select(m => Encoding.Unicode.GetString(Convert.FromHexString(m.Groups[1].Value))).ToArray();
                 var output = Observation(master ? "master" : "owned");
                 var rows = output["principals"]!.AsArray();
@@ -76,7 +76,7 @@ public sealed class InfisicalMssqlCatalogSelectionTests
             var facts = new InfisicalRotationValidationAccounts.Facts(
                 root.GetProperty("ownershipNonce").GetString()!, root.GetProperty("organizationId").GetString()!,
                 root.GetProperty("projectId").GetString()!, root.GetProperty("connectionId").GetString()!, coordinate,
-                claim ? names : [], [], claim ? 2 : 0, true);
+                OwnedUsernames: claim ? names : [], UnownedUsernames: [], claim ? 2 : 0, ConnectionRetained: true);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new
@@ -90,10 +90,10 @@ public sealed class InfisicalMssqlCatalogSelectionTests
             };
         });
         var owner = new InfisicalLifecycleObservers(
-            new(new Uri("https://owner.invalid/owned/"), "owner-token", "owner-service", 10), ownerHandler);
+            new(new Uri("https://owner.invalid/owned/"), Token: "owner-token", Identity: "owner-service", 10), ownerHandler);
         var factory = new InfisicalRotationValidationAccounts(owner, catalog);
-        var input = new ValidationPoliciesEffects.RotationValidationInput("organization", "connection", "database.invalid",
-            1433, "owned", 60, ["select"], ["write"], InfisicalRotationProfile.MssqlCredentials);
+        var input = new ValidationPoliciesEffects.RotationValidationInput(OrganizationId: "organization", ConnectionId: "connection", Host: "database.invalid",
+            1433, "owned", 60, AllowedActions: ["select"], DeniedActions: ["write"], InfisicalRotationProfile.MssqlCredentials);
         for (int i = 0; i < 2; i++)
         {
             await using (var accounts = await factory.CreateAsync("project", input, default))
@@ -107,7 +107,7 @@ public sealed class InfisicalMssqlCatalogSelectionTests
         await Assert.That(claimed.Distinct(StringComparer.Ordinal).Count()).IsEqualTo(2);
         await Assert.That(mysql).IsFalse();
         var mysqlFacts = await catalog.InspectIdentityCatalogAsync(
-            new(InfisicalRotationProfile.MysqlCredentials, "database.invalid", 3306, "owned", "subject"),
+            new(InfisicalRotationProfile.MysqlCredentials, "database.invalid", 3306, Database: "owned", Account: "subject"),
             ["owned_a", "owned_b"], default);
         await Assert.That(mysql).IsTrue();
         await Assert.That(RotationSqlIdentityEvidence.IsAbsent(mysqlFacts)).IsTrue();
@@ -127,7 +127,7 @@ public sealed class InfisicalMssqlCatalogSelectionTests
             mssqlProcess: (_, _, _, _) => Task.FromResult((1, "")))!;
 
         await Assert.That(async () => await observer.InspectIdentityCatalogAsync(
-            new(InfisicalRotationProfile.MssqlCredentials, "database.invalid", 1433, "owned", "subject"),
+            new(InfisicalRotationProfile.MssqlCredentials, "database.invalid", 1433, Database: "owned", Account: "subject"),
             ["owned_a", "owned_b"], default)).Throws<NativeCaseFailureException>();
         await Assert.That(reached).IsFalse();
     }

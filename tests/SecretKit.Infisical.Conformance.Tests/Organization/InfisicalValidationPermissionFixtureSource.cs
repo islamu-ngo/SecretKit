@@ -105,11 +105,11 @@ internal sealed class InfisicalValidationPermissionWriter : IDisposable
     private long sequence;
     internal ValidationPermissionPin Pin { get; }
     internal InfisicalValidationPermissionWriter(ValidationPermissionJournal journal) =>
-        Pin = new(journal, journal + "-writer", journal + "-channel", "validation-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        Pin = new(journal, Writer: journal + "-writer", Channel: journal + "-channel", Schema: "validation-v1", Spki: Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal ValidationPermissionSigned<T> Sign<T>(ValidationPermissionRoot root, ValidationPermissionStep step, T value)
     {
         var payload = new ValidationPermissionPayload<T>(new(ValidationPermissionContract.Hash(root), Pin.Journal, Pin.Writer, Pin.Channel,
-            Pin.Schema, ValidationPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
+            Pin.Schema, KeyHash: ValidationPermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()), ++sequence, Guid.NewGuid().ToString("N"), step), value);
         byte[] bytes = ValidationPermissionContract.Bytes(payload);
         try
         {

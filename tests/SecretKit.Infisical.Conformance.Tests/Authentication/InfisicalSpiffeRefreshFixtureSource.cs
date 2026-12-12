@@ -28,7 +28,7 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
     internal string? LostReply { get; set; }
 
     internal InfisicalSpiffeRefreshSource Client() => new(new(new(
-        new("https://source.invalid/private/"), "channel", "refresh-source", 20), this,
+        new("https://source.invalid/private/"), Token: "channel", Identity: "refresh-source", 20), this,
         size => { byte[] bytes = new byte[size]; lock (stateGate) Buffers.Add(bytes); return bytes; }),
         "refresh-source", SpiffeRefreshSourceKind.ControlledFixture);
 
@@ -57,7 +57,7 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
                         fixture.SelectIdentity(root.IdentityId);
                         opens++;
                         registrations++;
-                        facts = binding = new(root, Guid.NewGuid().ToString("N"), "old", "new", "wrong", true, true,
+                        facts = binding = new(root, Registration: Guid.NewGuid().ToString("N"), BaselineKey: "old", NewKey: "new", WrongKey: "wrong", IndependentIssuer: true, IndependentCache: true,
                             fixture.BorrowedPreserved);
                     }
                     break;
@@ -68,7 +68,7 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
                         if (arm is not null) throw new InvalidOperationException("fixture-arm-replay");
                         string window = Guid.NewGuid().ToString("N");
                         fixture.PublishAndArm(window);
-                        facts = arm = new(binding!, window, "overlap", true, true, fixture.HasKey("old"));
+                        facts = arm = new(binding!, window, BundleRevision: "overlap", ExclusiveIngress: true, ClockHeld: true, BaselineCachePreserved: fixture.HasKey("old"));
                     }
                     break;
                 case "settle":
@@ -84,11 +84,11 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
                         await fixture.FenceAsync(token);
                         var snap = fixture.Snapshot();
                         facts = new SpiffeRefreshSettlement(selectedArm, receipt, snap.Requests,
-                            snap.Fetches, snap.CacheCommits, snap.ForeignRequests, snap.Pending,
-                            snap.Terminal, snap.Fenced, snap.Requests <= 1, true,
-                            snap.CachedKeys.Contains("old", StringComparer.Ordinal),
-                            snap.CachedKeys.Contains("new", StringComparer.Ordinal),
-                            snap.CachedKeys.Contains("wrong", StringComparer.Ordinal),
+                            snap.Fetches, snap.CacheCommits, snap.ForeignRequests, PendingWork: snap.Pending,
+                            OriginalTerminal: snap.Terminal, ExcludesLateWork: snap.Fenced, NoReplay: snap.Requests <= 1, Complete: true,
+                            OldKeyPresent: snap.CachedKeys.Contains("old", StringComparer.Ordinal),
+                            NewKeyPresent: snap.CachedKeys.Contains("new", StringComparer.Ordinal),
+                            WrongKeyPresent: snap.CachedKeys.Contains("wrong", StringComparer.Ordinal),
                             snap.BorrowedPreserved);
                     }
                     break;
@@ -107,7 +107,7 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
                             throw new InvalidOperationException("fixture-proof-join");
                         facts = new SpiffeRefreshProofFacts(arm, binding!.Registration,
                             phase, proof,
-                            observed.Allowed, observed.TokenId is null ? 0 : 1, true);
+                            observed.Allowed, observed.TokenId is null ? 0 : 1, Complete: true);
                     }
                     break;
                 case "recover":
@@ -134,7 +134,7 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
                             recovery = BuildRecoveryLocked(eventId);
                             recoveredRoot = root;
                             if (SpiffeRefreshRecovery.Releasable(root, recovery))
-                                grant = new(root, eventId, recovery.Fingerprint());
+                                grant = new(root, RecoverEvent: eventId, CensusHash: recovery.Fingerprint());
                             else
                                 grant = null;
                             callback = OnRecovered;
@@ -172,9 +172,9 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
                             registrations = 0;
                             releases++;
                             var post = fixture.Snapshot();
-                            facts = new SpiffeRefreshCleanup(root, post.Terminal,
-                                post.Fenced && post.ForeignRequests == 0, fixture.OwnedAbsent, post.BorrowedPreserved,
-                                capability is null, registrations, post.Pending);
+                            facts = new SpiffeRefreshCleanup(root, OriginalTerminal: post.Terminal,
+                                ExcludesLateWork: post.Fenced && post.ForeignRequests == 0, fixture.OwnedAbsent, post.BorrowedPreserved,
+                                CopiesDestroyed: capability is null, registrations, PendingWork: post.Pending);
                         }
                     }
                     break;
@@ -200,7 +200,7 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
         var snap = fixture.Snapshot();
         return new SpiffeRefreshRecovery(
             root!,
-            binding?.Registration ?? "",
+            Registration: binding?.Registration ?? "",
             eventId,
             snap.Armed,
             snap.Window,
@@ -208,10 +208,10 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
             snap.Fetches,
             snap.CacheCommits,
             snap.ForeignRequests,
-            snap.Pending,
-            snap.Terminal,
-            snap.Fenced && snap.ForeignRequests == 0,
-            snap.Requests <= 1,
+            PendingWork: snap.Pending,
+            OriginalTerminal: snap.Terminal,
+            ExcludesLateWork: snap.Fenced && snap.ForeignRequests == 0,
+            NoReplay: snap.Requests <= 1,
             snap.BorrowedPreserved,
             snap.CachedKeys,
             snap.IssuedTokens,

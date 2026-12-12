@@ -74,7 +74,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
     {
         Fault = fault;
         foreach (var journal in Enum.GetValues<ProjectTemplatePermissionJournal>()) writers.Add(journal, new(journal));
-        Profile = new("controlled-project-templates", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
+        Profile = new(Deployment: "controlled-project-templates", Epoch: "controlled-epoch", Revision: "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
         borrowed = Borrowed();
         Source = new(this);
         server = new((method, uri, bearer, json, bytes) =>
@@ -83,7 +83,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         }, Copies.Add);
     }
     internal ProjectTemplatePermissionInput Input(string operation, ProjectTemplatePermissionAction action) =>
-        new(new(new("https://project-template-source.invalid/"), "coordinator-token", "project-template-coordinator", 30), "project-template-capability", Profile,
+        new(new(new("https://project-template-source.invalid/"), Token: "coordinator-token", Identity: "project-template-coordinator", 30), "project-template-capability", Profile,
             ProjectTemplatePermissionContract.Scope(operation), ProjectTemplatePermissionContract.ActorKind(operation), action, 30);
     internal NativeEnvironment Environment(string operation, ProjectTemplatePermissionAction action, bool configured = true)
     {
@@ -123,12 +123,12 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         }, ProjectTemplatePermissionContract.Options));
     }
     internal ProjectTemplatePermissionRoot Root(string operation, ProjectTemplatePermissionAction action, string boundary) =>
-        new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
-            ProjectTemplatePermissionContract.Variant(action), boundary, "local", "project-template-coordinator", MemberPermissionSourceKind.ControlledFixture,
+        new(Id: Guid.NewGuid().ToString("N"), Nonce: Guid.NewGuid().ToString("N"), Origin: Origin.AbsoluteUri, Organization, operation,
+            Variant: ProjectTemplatePermissionContract.Variant(action), boundary, Scope: "local", Source: "project-template-coordinator", MemberPermissionSourceKind.ControlledFixture,
             ProjectTemplatePermissionContract.Scope(operation), ProjectTemplatePermissionContract.ActorKind(operation), action, Authorities, Profile);
-    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key, ProjectTemplatePermissionContract.Hash(p.Value)))
-        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed("host-key", w.Pin.Writer, ProjectTemplatePermissionContract.Hash(w.Pin.Spki))))
-        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(p.Value, p.Key, ProjectTemplatePermissionContract.Hash(p.Value)))).ToArray();
+    private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed(Kind: "host-credential", Id: p.Key, Digest: ProjectTemplatePermissionContract.Hash(p.Value)))
+        .Concat(writers.Values.Select(w => new MemberPermissionBorrowed(Kind: "host-key", Id: w.Pin.Writer, Digest: ProjectTemplatePermissionContract.Hash(w.Pin.Spki))))
+        .Concat(borrowedObjects.Select(p => new MemberPermissionBorrowed(Kind: p.Value, Id: p.Key, Digest: ProjectTemplatePermissionContract.Hash(p.Value)))).ToArray();
     private ProjectTemplatePermissionIssued Issued => new(actors, storageBindings.ToArray());
     private string Id(string key) => Issued.Id(key);
     private string CommitCreation(string key, string? request = null, bool admitted = false)
@@ -139,9 +139,9 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         ProjectTemplatePermissionContract.Require(Id(intent.Scope).Length > 0 && intent.Dependencies.All(d => Id(d).Length > 0));
         // There is deliberately no ID-generation path in Reserve or plan construction.
         string canonical = Guid.NewGuid().ToString();
-        var binding = new ProjectTemplatePermissionBinding(key, ProjectTemplatePermissionContract.Hash(intent), intent.Work, intent.Kind, Id(intent.Scope),
-            ProjectTemplatePermissionPlan.InputHash(intent, Id), canonical, request ?? Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
-        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(key, canonical));
+        var binding = new ProjectTemplatePermissionBinding(Intent: key, IntentHash: ProjectTemplatePermissionContract.Hash(intent), intent.Work, intent.Kind, Scope: Id(intent.Scope),
+            InputHash: ProjectTemplatePermissionPlan.InputHash(intent, Id), CanonicalId: canonical, Request: request ?? Guid.NewGuid().ToString("N"), Commit: Guid.NewGuid().ToString("N"));
+        issuanceBindings.Add(binding); storageBindings.Add(binding); resources.Add(key, new(Intent: key, CanonicalId: canonical));
         return canonical;
     }
     private ProjectTemplatePermissionActor IssueActor(int i)
@@ -152,17 +152,17 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         string principal = Id(key); ProjectTemplatePermissionCredential credential; byte[] bytes;
         if (owned)
         {
-            (credential, bytes) = IssueCredential("actor-credential-" + i, principal, kind, scope);
+            (credential, bytes) = IssueCredential(key: "actor-credential-" + i, principal, kind, scope);
         }
         else
         {
             bytes = Encoding.UTF8.GetBytes(hostTokens[principal]);
-            credential = new("host-" + principal, principal, kind, scope, ProjectTemplatePermissionContract.RawHash(bytes), false);
+            credential = new(Id: "host-" + principal, principal, kind, Organization: scope, Hash: ProjectTemplatePermissionContract.RawHash(bytes), Owned: false);
             CryptographicOperations.ZeroMemory(bytes); bytes = [];
             if (!credentials.Any(c => c.Id == credential.Id)) credentials.Add(credential);
         }
         CommitCreation(plan.ActorMembership(i));
-        return new(principal, kind, scope, credential.Id, credential.Hash, bytes, owned);
+        return new(principal, kind, Organization: scope, CredentialId: credential.Id, CredentialHash: credential.Hash, bytes, owned);
     }
     private (ProjectTemplatePermissionCredential Credential, byte[] Bytes) IssueCredential(string key, string principal, MemberPermissionActorKind kind, string scope)
     {
@@ -170,7 +170,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         byte[] random = RandomNumberGenerator.GetBytes(32), bytes;
         try { bytes = Encoding.ASCII.GetBytes(Convert.ToHexString(random)); } finally { CryptographicOperations.ZeroMemory(random); }
         privateBuffers.Add(bytes); Copies.Add(bytes);
-        var credential = new ProjectTemplatePermissionCredential(id, principal, kind, scope, ProjectTemplatePermissionContract.RawHash(bytes), true);
+        var credential = new ProjectTemplatePermissionCredential(id, principal, kind, Organization: scope, Hash: ProjectTemplatePermissionContract.RawHash(bytes), Owned: true);
         credentials.Add(credential); tokens.Add(Encoding.ASCII.GetString(bytes), credential); return (credential, bytes);
     }
     private void Open()
@@ -179,7 +179,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         if (Fault == "partial-open") throw new NativeCaseFailureException("observer-unavailable");
         foreach (string key in new[] { "issuer-work", "dispatch-work", "registration", "canary", "owned-key" }) CommitCreation(key);
         ownedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        actors = Enumerable.Range(0, 4).Select(IssueActor).ToArray();
+        actors = Enumerable.Range(start: 0, count: 4).Select(IssueActor).ToArray();
         foreach (var row in plan!.Rows.Where(plan.InitiallyPresent))
         { CommitCreation(row.Template); states.Add(row.Key, plan.Initial(row, Issued)); }
         assigned = !root!.Operation.EndsWith(".CreateOrganizationRole", StringComparison.Ordinal);
@@ -188,7 +188,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
             CommitCreation(plan.PolicyKey);
             string[] actions = ["read", "create", "edit", "delete"];
             string baseline = actions[(Array.IndexOf(actions, ProjectTemplatePermissionContract.Wire(root.Action)) + 1) % 4];
-            policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, MemberPermissionActorKind.User, Organization, "", "project-templates", [baseline], [], plan.Slug);
+            policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, MemberPermissionActorKind.User, Organization, Project: "", Subject: "project-templates", Actions: [baseline], Names: [], plan.Slug);
             assignedRoleId = Id(plan.PolicyKey); assignedRoleSlug = Fault == "wrong-role-binding" ? "foreign-role" : plan.Slug;
         }
         if (Fault == "delayed-issuer") { delayed = IssueDelayedAsync(); throw new NativeCaseFailureException("observer-unavailable"); }
@@ -243,7 +243,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
                     assigned = false; assignedRoleId = ""; assignedRoleSlug = "no-access";
                     foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
                     ownedKey?.Dispose(); ownedKey = null; closed = settled = true; armed = false; window = "";
-                    if (Fault == "cleanup") resources.Add("residual", new("canary", Id("canary")));
+                    if (Fault == "cleanup") resources.Add("residual", new(Intent: "canary", CanonicalId: Id("canary")));
                     if (Fault == "borrowed-change") borrowedObjects[borrowedObjects.Keys.First()] = "modified";
                     break;
             }
@@ -253,8 +253,8 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
     private void Clear() { ingress.Clear(); commits.Clear(); decisions.Clear(); changes.Clear(); }
     private ProjectTemplatePermissionSigned<T> Sign<T>(ProjectTemplatePermissionStep step, ProjectTemplatePermissionJournal journal, T content) => writers[journal].Sign(root!, step, content);
     private ProjectTemplatePermissionJoin[] Joins() => closed ? [] : actors.Select((a, i) => new ProjectTemplatePermissionJoin(a.Principal,
-        a.Kind == MemberPermissionActorKind.User ? "user" : "machine", a.Organization, Id(plan!.ActorMembership(i)), i == 0 && assigned,
-        i == 0 ? assignedRoleId : "", i == 0 ? assignedRoleSlug : "no-access", true, "accepted")).ToArray();
+        Kind: a.Kind == MemberPermissionActorKind.User ? "user" : "machine", a.Organization, Membership: Id(plan!.ActorMembership(i)), i == 0 && assigned,
+        RoleId: i == 0 ? assignedRoleId : "", RoleSlug: i == 0 ? assignedRoleSlug : "no-access", Active: true, "accepted")).ToArray();
     private ProjectTemplatePermissionPacket Packet(ProjectTemplatePermissionStep step)
     {
         bool open = step == ProjectTemplatePermissionStep.Open, observe = step is ProjectTemplatePermissionStep.ObserveBefore or ProjectTemplatePermissionStep.ObserveAfter;
@@ -284,8 +284,8 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         var intents = plan!.Intents.ToArray();
         if (open && Fault == "intent-mutation") intents[0] = intents[0] with { Input = "changed" };
         var packet = new ProjectTemplatePermissionPacket(
-            Sign(step, ProjectTemplatePermissionJournal.Ownership, new ProjectTemplatePermissionOwner(intents, resources.Values.ToArray(), Borrowed(), true, true,
-                settled || closed, settled || closed, open && Fault == "pending-issuer" ? 1 : 0, closed ? 0 : 1, open ? actors : [])),
+            Sign(step, ProjectTemplatePermissionJournal.Ownership, new ProjectTemplatePermissionOwner(intents, resources.Values.ToArray(), Borrowed(), CollisionChecked: true, Exclusive: true,
+                IssuerFence: settled || closed, IngressFence: settled || closed, Pending: open && Fault == "pending-issuer" ? 1 : 0, Registrations: closed ? 0 : 1, open ? actors : [])),
             Sign(step, ProjectTemplatePermissionJournal.Ingress, observe || step == ProjectTemplatePermissionStep.Settle ? ingress.ToArray() : []),
             Sign(step, ProjectTemplatePermissionJournal.Policy, new ProjectTemplatePermissionPolicies(allPolicies, committed)),
             Sign(step, ProjectTemplatePermissionJournal.Storage, new ProjectTemplatePermissionStorage(storage, inventory, observe ? changes.ToArray() : [])),
@@ -297,18 +297,18 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         Add(ProjectTemplatePermissionJournal.Issuer, packet.Issuer.Payload); Add(ProjectTemplatePermissionJournal.Membership, packet.Membership.Payload); Add(ProjectTemplatePermissionJournal.Access, packet.Access.Payload);
         return packet with { Seals = open && Fault == "missing-seal" ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(ProjectTemplatePermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
-            new MemberPermissionSeal(ProjectTemplatePermissionContract.Hash(payload), !(open && Fault == "nonterminal"), 0, 1)));
+            new MemberPermissionSeal(ProjectTemplatePermissionContract.Hash(payload), !(open && Fault == "nonterminal"), Pending: 0, Count: 1)));
     }
     private ProjectTemplatePermissionCredential Authenticate(string bearer)
     {
         if (tokens.TryGetValue(bearer, out var credential)) return credential;
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         byte[] bytes = Encoding.UTF8.GetBytes(bearer);
-        try { return new("host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, ProjectTemplatePermissionContract.RawHash(bytes), false); }
+        try { return new(Id: "host-" + principal, principal, MemberPermissionActorKind.Machine, Organization, Hash: ProjectTemplatePermissionContract.RawHash(bytes), Owned: false); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     private void Record(string request, ProjectTemplatePermissionCredential actor, string method, string path, byte[] bytes, string intent, bool allowed, string phase) =>
-        ingress.Add(new(request, actor.Principal, actor.Kind, actor.Hash, actor.Organization, method, path, ProjectTemplatePermissionContract.RawHash(bytes), intent, allowed, phase));
+        ingress.Add(new(request, Actor: actor.Principal, actor.Kind, CredentialHash: actor.Hash, actor.Organization, method, path, BodyHash: ProjectTemplatePermissionContract.RawHash(bytes), IntentHash: intent, allowed, phase));
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || actors.Length == 0 || closed || closing) return (403, new { });
@@ -328,12 +328,12 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
             if (body.GetProperty("name").GetString() != plan!.Slug || body.GetProperty("slug").GetString() != plan.Slug) return (400, new { });
             if (Fault is not ("ignored-policy" or "lost-nonapplied"))
             {
-                if (create) CommitCreation(plan.PolicyKey, request);
+                if (create) CommitCreation(key: plan.PolicyKey, request);
                 string old = revision; revision = "policy-2";
-                policy = new(Id(plan.PolicyKey), revision, actors[0].Principal, MemberPermissionActorKind.User, Organization, "",
-                    permission.GetProperty("subject").GetString()!, Fault == "partial" ? [] : selected,
-                    Fault == "wrong-condition" ? ["forged-condition"] : [], Fault == "incomplete-policy" ? "" : plan.Slug);
-                commits.Add(new(request, old, policy));
+                policy = new(Resource: Id(plan.PolicyKey), revision, Actor: actors[0].Principal, MemberPermissionActorKind.User, Organization, Project: "",
+                    permission.GetProperty("subject").GetString()!, Actions: Fault == "partial" ? [] : selected,
+                    Names: Fault == "wrong-condition" ? ["forged-condition"] : [], Fault == "incomplete-policy" ? "" : plan.Slug);
+                commits.Add(new(request, PreviousRevision: old, policy));
             }
             return (200, new
             {
@@ -356,7 +356,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
             assigned = Fault != "assignment-echo"; string request = Guid.NewGuid().ToString("N");
             if (assigned)
             { assignedRoleId = Id(plan.PolicyKey); assignedRoleSlug = Fault == "wrong-role-binding" ? "foreign-role" : body.GetProperty("role").GetString()!; }
-            Record(request, actor, method, path, bytes, ProjectTemplatePermissionContract.RawHash(bytes), true, "activation"); commits.Add(new(request, revision, policy));
+            Record(request, actor, method, path, bytes, ProjectTemplatePermissionContract.RawHash(bytes), allowed: true, "activation"); commits.Add(new(request, PreviousRevision: revision, policy));
             return (200, new
             {
                 membership = new
@@ -408,7 +408,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
             switch (action)
             {
                 case ProjectTemplatePermissionAction.Create:
-                    CommitCreation(row.Template, request);
+                    CommitCreation(key: row.Template, request);
                     states.Add(row.Key, Persist(row, body, 1)); response = new { projectTemplate = TemplateRow(states[row.Key]) }; break;
                 case ProjectTemplatePermissionAction.Edit:
                     states[row.Key] = Persist(row, body, 2); response = new { projectTemplate = TemplateRow(states[row.Key]) }; break;
@@ -419,8 +419,8 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
             }
             if (Fault == "wrong-template" && states.TryGetValue(row.Key, out var wrong)) states[row.Key] = wrong with { Template = Guid.NewGuid().ToString() };
         }
-        decisions.Add(new(request, recorded.Principal, recorded.Kind, recorded.Id, recorded.Hash, organization, Id(row.Template), revision, action, allowed));
-        changes.Add(new(request, row.Key, previous, states.GetValueOrDefault(row.Key)));
+        decisions.Add(new(request, Actor: recorded.Principal, recorded.Kind, CredentialId: recorded.Id, CredentialHash: recorded.Hash, organization, Template: Id(row.Template), revision, action, allowed));
+        changes.Add(new(request, Row: row.Key, Before: previous, After: states.GetValueOrDefault(row.Key)));
         return (allowed ? 200 : 403, response);
     }
     private ProjectTemplatePermissionState Persist(ProjectTemplatePermissionRow row, JsonElement body, int version)
@@ -431,8 +431,8 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         if (Fault == "wrong-input-config") config["roles"]![0]!["slug"] = "foreign-slug";
         if (Fault == "null-config") config["users"] = null;
         string type = version == 1 ? body.GetProperty("type").GetString()! : states[row.Key].Type;
-        return new(row.Key, Id(row.Template), Id(row.Organization), body.GetProperty("name").GetString()!, body.GetProperty("description").GetString()!,
-            type, config.ToJsonString(), version);
+        return new(Row: row.Key, Template: Id(row.Template), Organization: Id(row.Organization), body.GetProperty("name").GetString()!, body.GetProperty("description").GetString()!,
+            type, Configuration: config.ToJsonString(), version);
     }
     private static object TemplateRow(ProjectTemplatePermissionState state)
     {

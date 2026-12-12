@@ -30,12 +30,12 @@ public sealed class InfisicalAuthTemplatePermissionSourceTests
         using var cap = SecretMaterial.FromText("auth-template-capability"); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         AuthTemplatePermissionTrial? retained = null;
         var trial = await AuthTemplatePermissionTrial.OpenAsync(source, root, cap, t => retained = t, deadline.Token);
-        await AuthTemplatePermissionEffects.WitnessAsync(env, trial, false, deadline.Token);
+        await AuthTemplatePermissionEffects.WitnessAsync(env, trial, after: false, deadline.Token);
         await trial.ArmAsync(deadline.Token);
         await trial.SettleAsync(await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued,
             deadline.Token, trial.AttachOriginalReceipt), deadline.Token);
         await AuthTemplatePermissionEffects.ActivateAsync(env, trial, deadline.Token);
-        await trial.BeginAsync(true, deadline.Token);
+        await trial.BeginAsync(after: true, deadline.Token);
         Task entered = provider.StorageEntered.Task, closing = provider.CloseEntered.Task;
         var patch = AuthTemplatePermissionEffects.AttemptAsync(env, root, trial.Issued, trial.Rows()[0], deadline.Token).AsTask();
         Task? cleanup = null;
@@ -68,7 +68,7 @@ public sealed class InfisicalAuthTemplatePermissionSourceTests
         using var cap = SecretMaterial.FromText("auth-template-capability"); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         AuthTemplatePermissionTrial? retained = null;
         var trial = await AuthTemplatePermissionTrial.OpenAsync(source, root, cap, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
+        await trial.BeginAsync(after: false, deadline.Token);
         Task entered = provider.DispatchEntered.Task;
         var read = AuthTemplatePermissionEffects.AttemptAsync(env, root, trial.Issued, trial.Rows()[0], deadline.Token).AsTask();
         try
@@ -147,7 +147,7 @@ public sealed class InfisicalAuthTemplatePermissionSourceTests
         using var cap = SecretMaterial.FromText("auth-template-capability"); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         AuthTemplatePermissionTrial? retained = null;
         var trial = await AuthTemplatePermissionTrial.OpenAsync(provider.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
-        await trial.BeginAsync(false, deadline.Token);
+        await trial.BeginAsync(after: false, deadline.Token);
         Task entered = provider.DispatchEntered.Task, closing = provider.CloseEntered.Task;
         var read = AuthTemplatePermissionEffects.AttemptAsync(env, root, trial.Issued, trial.Rows()[0], deadline.Token).AsTask();
         Task? cleanup = null;
@@ -318,7 +318,7 @@ public sealed class InfisicalAuthTemplatePermissionSourceTests
         {
             Content = new StringContent(JsonSerializer.Serialize(body, AuthTemplatePermissionContract.Options), Encoding.UTF8, "application/json")
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "coordinator-token");
+        request.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: "coordinator-token");
         return await http.SendAsync(request, CancellationToken.None);
     }
     [Test]

@@ -12,13 +12,15 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // Arm supplies correlation only. It cannot supply any successful effect fact.
 internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixture fixture) : HttpMessageHandler
 {
-    private sealed record RecoveryGrant(
-        SqlInputRootAttempt Attempt,
-        string RecoveryId,
-        string RegistrationId,
-        long Sequence,
-        DateTimeOffset ObservedAt,
-        string CensusHash);
+    private sealed record RecoveryGrant
+    {
+        public required SqlInputRootAttempt Attempt { get; init; }
+        public required string RecoveryId { get; init; }
+        public required string RegistrationId { get; init; }
+        public required long Sequence { get; init; }
+        public required DateTimeOffset ObservedAt { get; init; }
+        public required string CensusHash { get; init; }
+    }
 
     private readonly object gate = new();
     private SqlInputRootAttempt? root;
@@ -67,7 +69,7 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
     internal void RecordBorrowedDamage() => fixture.MarkBorrowedDamaged();
 
     internal InfisicalSqlInputObserver CreateObserver() => new(
-        new(new(new("https://controlled.invalid/private/"), "controlled-source-token", "sql-source", 30),
+        new(new(new("https://controlled.invalid/private/"), Token: "controlled-source-token", Identity: "sql-source", 30),
             this, length => { byte[] bytes = new byte[length]; Buffers.Add(bytes); return bytes; }),
         "sql-source", SqlInputSource.ControlledFixture);
 
@@ -138,12 +140,12 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         bool different = fixture.Baseline.Host != fixture.Selected.Host &&
             fixture.Baseline.Username != fixture.Selected.Username && fixture.Baseline.Database != fixture.Selected.Database &&
             fixture.Baseline.Port != fixture.Selected.Port && fixture.Baseline.Password != fixture.Selected.Password;
-        binding = new(root, Guid.NewGuid().ToString(), "sql-source", "provider-application-clock", "controlled-epoch",
-            Time(), openSeq, ownedRoot, absent,
-            fixture.AdminAccepted(fixture.Baseline, fixture.Baseline.Password),
-            fixture.AdminAccepted(fixture.Selected, fixture.Selected.Password),
-            !fixture.AdminAccepted(fixture.Baseline, "wrong") && !fixture.AdminAccepted(fixture.Selected, "wrong"),
-            different, fixture.Mode != "source-missing", true, true, true);
+        binding = new(root, RegistrationId: Guid.NewGuid().ToString(), SourceIdentity: "sql-source", ClockAuthority: "provider-application-clock", ClockEpoch: "controlled-epoch",
+            Time(), openSeq, OwnedRootCreated: ownedRoot, RootInitiallyAbsent: absent,
+            BaselineAdminAccepted: fixture.AdminAccepted(fixture.Baseline, fixture.Baseline.Password),
+            SelectedAdminAccepted: fixture.AdminAccepted(fixture.Selected, fixture.Selected.Password),
+            WrongAdminRejected: !fixture.AdminAccepted(fixture.Baseline, "wrong") && !fixture.AdminAccepted(fixture.Selected, "wrong"),
+            DistinctContrasts: different, IndependentStorageQualified: fixture.Mode != "source-missing", AdminSessionCaptureQualified: true, TlsCaptureQualified: true, RoutingCaptureQualified: true);
         return binding;
     }
 
@@ -152,7 +154,7 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         arms++;
         registrations = 2;
         var attempt = command["attempt"]!.Deserialize<SqlInputAttempt>(InfisicalSqlInputEffectTests.Options)!;
-        arm = new(attempt, Guid.NewGuid().ToString(), Tick(), Time(), true);
+        arm = new(attempt, Guid.NewGuid().ToString(), Tick(), Time(), CaptureArmed: true);
         return arm;
     }
 
@@ -171,10 +173,10 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         bool absent = definition is null || fixture.DefinitionCount == 0 ||
             (fixture.Mode == "contradictory-applied-absent" && actual.Any(m => m.Role == "runtime" && m.Applied));
         bool settled = fixture.MutationSettlementEstablished;
-        fence = new(received, receipt, Guid.NewGuid().ToString(),
-            actual.Length == 0 ? null : "native-request-" + actual[0].Sequence, Tick(), Time(),
-            actual.Length, committed, committed > 0, definition, true, absent,
-            settled, settled, actual.Length <= 1);
+        fence = new(received, receipt, EventId: Guid.NewGuid().ToString(),
+            ProviderRequestId: actual.Length == 0 ? null : "native-request-" + actual[0].Sequence, Tick(), Time(),
+            MatchedRequests: actual.Length, MatchedCommits: committed, committed > 0, definition, IndependentStorageRead: true, DefinitionAbsent: absent,
+            OriginalAttemptSettled: settled, ExcludesLateCommit: settled, NoReplay: actual.Length <= 1);
         arm = null;
         registrations = 1;
         return fence;
@@ -199,8 +201,8 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         var latest = sessions.LastOrDefault();
         var fresh = fixture.Issuances.LastOrDefault(i => i.Definition == definition);
         bool storage = variant == "inputs.omitted" && profiles["operation"]!.GetValue<string>() == "UpdateDefinitionAsync"
-            ? fence is not null && retainedProfile.Matches(fence, phase, definition, committedSequence, snapshot, expected)
-            : JsonNode.DeepEquals(actual, expected);
+            ? fence is not null && retainedProfile.Matches(fence, phase, definition, committedSequence, snapshot, baseline: expected)
+            : JsonNode.DeepEquals(node1: actual, node2: expected);
         bool admin = latest is not null && latest.Accepted && latest.Admin == Text(actual, "username");
         bool target = latest is not null && latest.Host == Text(actual, "host") &&
             fresh is not null && fresh.Host == latest.Host && fresh.Port == actual["port"]!.GetValue<int>() &&
@@ -218,20 +220,20 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         if (configuration == SqlInputConfiguration.Selected && settings["optionsSupplied"]?.GetValue<bool>() == true)
         {
             if (variant is "metadata.value" or "metadata.empty")
-                options &= JsonNode.DeepEquals(snapshot["metadata"],
-                    variant == "metadata.empty" ? new JsonArray() : settings["metadata"]);
+                options &= JsonNode.DeepEquals(node1: snapshot["metadata"],
+                    node2: variant == "metadata.empty" ? new JsonArray() : settings["metadata"]);
             if (variant == "usernameTemplate.value")
-                options &= JsonNode.DeepEquals(snapshot["usernameTemplate"], settings["usernameTemplate"]);
+                options &= JsonNode.DeepEquals(node1: snapshot["usernameTemplate"], node2: settings["usernameTemplate"]);
         }
         if (configuration == SqlInputConfiguration.Selected && settings["clearUsernameTemplate"]?.GetValue<bool>() == true)
             options &= snapshot["usernameTemplate"] is null;
         observations++;
-        return new(binding!, definition, configuration, phase, Guid.NewGuid().ToString(), Tick(), Time(),
-            true, storage, options, admin, target,
-            !fixture.AdminAccepted(fixture.Baseline, "wrong") && !fixture.AdminAccepted(fixture.Selected, "wrong"),
-            latest is not null, route, tls, fixture.TrustAccepted(Text(actual, "host"), Text(actual, "ca")),
-            !fixture.TrustAccepted(Text(actual, "host"), "invalid-trust"),
-            fresh is not null && latest is not null && latest.Sequence > (fence?.Arm.Cursor ?? 0), statements);
+        return new(binding!, definition, configuration, phase, EventId: Guid.NewGuid().ToString(), Tick(), Time(),
+            IndependentStorageRead: true, PersistedMergeMatches: storage, OptionsMatch: options, AdminPrincipalMatches: admin, AdminTargetMatches: target,
+            WrongAdminRejected: !fixture.AdminAccepted(fixture.Baseline, "wrong") && !fixture.AdminAccepted(fixture.Selected, "wrong"),
+            ActualAdminSessionCaptured: latest is not null, GatewayRouteMatches: route, EngineQualifiedTlsMatches: tls, OwnedCaChain: fixture.TrustAccepted(host: Text(actual, "host"), chain: Text(actual, "ca")),
+            InvalidTrustRejected: !fixture.TrustAccepted(host: Text(actual, "host"), chain: "invalid-trust"),
+            FreshPublicLeaseObserved: fresh is not null && latest is not null && latest.Sequence > (fence?.Arm.Cursor ?? 0), RetainedStatementsMatch: statements);
     }
 
     private SqlInputRecovery? RecoverLocked(JsonObject command, out Action? callback)
@@ -247,7 +249,15 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         DateTimeOffset observedAt = Time();
         var recovery = SnapshotLocked(original, recoveryId, registrationId, seq, observedAt);
         grant = recovery.Releasable
-            ? new(original, recoveryId, registrationId, seq, observedAt, SqlInputRelease.Fingerprint(recovery))
+            ? new()
+            {
+                Attempt = original,
+                RecoveryId = recoveryId,
+                RegistrationId = registrationId,
+                Sequence = seq,
+                ObservedAt = observedAt,
+                CensusHash = SqlInputRelease.Fingerprint(recovery)
+            }
             : null;
         callback = OnRecovered;
         return recovery;
@@ -278,10 +288,10 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         registrations = 0;
         closed = true;
         releases++;
-        return new(original, true, !ownedRoot, fixture.BorrowedRootIntact,
-            fixture.DefinitionCount == 0, fixture.LeaseCount == 0, fixture.PrincipalCount == 0,
-            profiles is null, fixture.MutationSettlementEstablished, fixture.MutationSettlementEstablished,
-            registrations, 0);
+        return new(original, Closed: true, OwnedRootRemoved: !ownedRoot, BorrowedStatePreserved: fixture.BorrowedRootIntact,
+            DefinitionsAbsent: fixture.DefinitionCount == 0, LeasesAbsent: fixture.LeaseCount == 0, PrincipalsAbsent: fixture.PrincipalCount == 0,
+            PrivateProfilesDestroyed: profiles is null, OriginalAttemptsSettled: fixture.MutationSettlementEstablished, LateCreationFenced: fixture.MutationSettlementEstablished,
+            RemainingRegistrations: registrations, PendingDeliveries: 0);
     }
 
     private SqlInputRecovery SnapshotLocked(SqlInputRootAttempt original, string recoveryId,
@@ -289,14 +299,14 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
     {
         var trialMutations = fixture.Mutations.Where(m => m.Sequence > openSequence).ToArray();
         int principals = fixture.Mode == "lost-open-incomplete-close"
-            ? Math.Max(fixture.PrincipalCount, 1)
+            ? Math.Max(val1: fixture.PrincipalCount, val2: 1)
             : fixture.PrincipalCount;
         bool settled = fixture.MutationSettlementEstablished;
-        return new(original, recoveryId, registrationId, seq, observedAt, ownedRoot,
-            fixture.BorrowedRootIntact, fixture.DefinitionCount, fixture.LeaseCount, principals,
-            fixture.FolderCount, trialMutations.Length, trialMutations.Count(m => m.Applied),
-            settled, settled, registrations,
-            SecondaryFault == "recover-pending" || extraPendingDelivery ? 1 : 0);
+        return new(original, recoveryId, registrationId, seq, observedAt, OwnedRootPresent: ownedRoot,
+            BorrowedStatePreserved: fixture.BorrowedRootIntact, DefinitionsCount: fixture.DefinitionCount, LeasesCount: fixture.LeaseCount, PrincipalsCount: principals,
+            FoldersCount: fixture.FolderCount, MatchedRequests: trialMutations.Length, MatchedCommits: trialMutations.Count(m => m.Applied),
+            OriginalAttemptsSettled: settled, LateCreationFenced: settled, RemainingRegistrations: registrations,
+            PendingDeliveries: SecondaryFault == "recover-pending" || extraPendingDelivery ? 1 : 0);
     }
 
     private long Tick()
@@ -304,7 +314,7 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         cursor = fixture.Tick();
         return cursor;
     }
-    private DateTimeOffset Time() => InfisicalSqlInputEffectFixture.Epoch.AddTicks(Math.Max(cursor, fixture.Sequence));
+    private DateTimeOffset Time() => InfisicalSqlInputEffectFixture.Epoch.AddTicks(Math.Max(val1: cursor, val2: fixture.Sequence));
     private static string Text(JsonObject json, string key) => json[key]?.GetValue<string>() ?? "";
 
     private static JsonObject Map(DynamicSqlInput input, string variant = "full")

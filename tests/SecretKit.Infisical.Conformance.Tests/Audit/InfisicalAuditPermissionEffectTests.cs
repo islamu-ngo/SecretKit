@@ -28,7 +28,7 @@ public sealed class InfisicalAuditPermissionEffectTests
     public async Task ConfiguredReadEffectsRetainGenericFactoryLabel(string operation, string boundary, int action)
     {
         await using var provider = new InfisicalAuditPermissionFixture();
-        var result = await RunAsync(provider, operation, AuditPermissionContract.Variant((AuditPermissionAction)action), boundary, true);
+        var result = await RunAsync(provider, operation, variant: AuditPermissionContract.Variant((AuditPermissionAction)action), boundary, generic: true);
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(result.Variant).IsEqualTo("factory." + operation);
         await Clean(provider);
@@ -58,8 +58,8 @@ public sealed class InfisicalAuditPermissionEffectTests
     public async Task PublishedSeedRequiresUnambiguousCredentialIssuance(bool ambiguous)
     {
         await using var provider = new InfisicalAuditPermissionFixture(ambiguous ? "ambiguous-seed-issuance" : "");
-        var result = await RunAsync(provider, AuditPermissionContract.Operations.First(),
-            "permission.AuditLogs.read", "independent-effect");
+        var result = await RunAsync(provider, operation: AuditPermissionContract.Operations.First(),
+            variant: "permission.AuditLogs.read", boundary: "independent-effect");
         await Assert.That(provider.HistoricalRows > 0).IsTrue();
         await Assert.That(result.Passed).IsEqualTo(!ambiguous);
         await Assert.That(result.EffectObserved).IsEqualTo(!ambiguous);
@@ -77,8 +77,8 @@ public sealed class InfisicalAuditPermissionEffectTests
     public async Task UnclaimedSignedReadIngressCannotCertifyAuditPermission(string window, int originals)
     {
         await using var provider = new InfisicalAuditPermissionFixture("unclaimed-read-ingress-" + window);
-        var result = await RunAsync(provider, AuditPermissionContract.Operations.First(),
-            "permission.AuditLogs.read", "independent-effect");
+        var result = await RunAsync(provider, operation: AuditPermissionContract.Operations.First(),
+            variant: "permission.AuditLogs.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(provider.Originals).IsEqualTo(originals);
@@ -96,8 +96,8 @@ public sealed class InfisicalAuditPermissionEffectTests
     public async Task SignedAccessSnapshotsMustPreservePriorDecisions(string fault, string reason, int originals)
     {
         await using var provider = new InfisicalAuditPermissionFixture(fault);
-        var result = await RunAsync(provider, AuditPermissionContract.Operations.First(),
-            "permission.AuditLogs.read", "independent-effect");
+        var result = await RunAsync(provider, operation: AuditPermissionContract.Operations.First(),
+            variant: "permission.AuditLogs.read", boundary: "independent-effect");
 
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(reason == "cleanup-incomplete");
@@ -119,7 +119,7 @@ public sealed class InfisicalAuditPermissionEffectTests
     public async Task IncompleteOrSubstitutedEvidenceCannotCertifyPermission(string operation, string fault)
     {
         await using var provider = new InfisicalAuditPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.AuditLogs.read", "independent-effect");
+        var result = await RunAsync(provider, operation, variant: "permission.AuditLogs.read", boundary: "independent-effect");
         await Assert.That(result.Passed).IsFalse().Because(fault);
         bool unverifiableRecovery = fault is "wrong-actor" or "wrong-credential" or "actor-kind" or "credential-wrong-actor" ||
             fault == "ignored-policy" && !AuditPermissionContract.Create(operation) ||
@@ -146,7 +146,7 @@ public sealed class InfisicalAuditPermissionEffectTests
     public async Task TemplateCopyNeedsPersistedPolicyAndIndependentConfiguration(string operation, string fault)
     {
         await using var provider = new InfisicalAuditPermissionFixture(fault);
-        var result = await RunAsync(provider, operation, "permission.AuditLogs.read", "independent-effect", true);
+        var result = await RunAsync(provider, operation, variant: "permission.AuditLogs.read", boundary: "independent-effect", generic: true);
         await Assert.That(result.Passed).IsFalse();
         await Clean(provider);
     }
@@ -166,14 +166,14 @@ public sealed class InfisicalAuditPermissionEffectTests
         try
         {
             var trial = await AuditPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
-            await AuditPermissionEffects.WitnessAsync(environment, root, trial, false, deadline.Token);
+            await AuditPermissionEffects.WitnessAsync(environment, root, trial, after: false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
             var receipt = await AuditPermissionEffects.DispatchAsync(environment, root, trial, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome);
             await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();
             await Assert.That(receipt.Native.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            if (outcome == 0) await AuditPermissionEffects.WitnessAsync(environment, root, trial, true, deadline.Token);
+            if (outcome == 0) await AuditPermissionEffects.WitnessAsync(environment, root, trial, after: true, deadline.Token);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1);
@@ -187,8 +187,14 @@ public sealed class InfisicalAuditPermissionEffectTests
         using var environment = provider.Environment(operation, InfisicalAuditPermissionGateTests.Action(variant));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var selected = InfisicalAuditPermissionGateTests.Definition(operation, variant, boundary);
-        var definition = generic ? new NativeCaseDefinition(new("Infisical", InfisicalAuditPermissionGateTests.Execute,
-            "factory." + operation, "local", boundary), InfisicalGovernanceFamilies.Bindings[InfisicalAuditPermissionGateTests.Execute].Member) : selected;
+        var definition = generic ? new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = InfisicalAuditPermissionGateTests.Execute,
+            Variant = "factory." + operation,
+            Scope = "local",
+            Case = boundary
+        }, InfisicalGovernanceFamilies.Bindings[InfisicalAuditPermissionGateTests.Execute].Member) : selected;
         var registry = new NativeCaseRegistry();
         registry.Add(new(definition, async (probe, token) =>
         {
