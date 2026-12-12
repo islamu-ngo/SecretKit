@@ -28,7 +28,7 @@ internal static class ArmContractReader
                 if (path is null && id is null && version is null) return;
                 if (path is null || id is null || version is null)
                     throw new InvalidDataException($"Incomplete SDK operation: {member}");
-                if (id == operation) matches.Add(new(path, version));
+                if (id == operation) matches.Add(new(RequestPath: path, ApiVersion: version));
                 path = id = version = null;
             }
             foreach (var item in list.Elements("item"))
@@ -47,13 +47,13 @@ internal static class ArmContractReader
                 {
                     case "Request Path":
                         Finish();
-                        if (!Regex.IsMatch(value, @"\A/(?:[A-Za-z0-9_.-]+|\{[A-Za-z0-9_]+\})(?:/(?:[A-Za-z0-9_.-]+|\{[A-Za-z0-9_]+\}))*\z") ||
+                        if (!Regex.IsMatch(input: value, pattern: @"\A/(?:[A-Za-z0-9_.-]+|\{[A-Za-z0-9_]+\})(?:/(?:[A-Za-z0-9_.-]+|\{[A-Za-z0-9_]+\}))*\z") ||
                             value.Split('/').Any(s => s is "." or ".."))
                             throw new InvalidDataException($"Invalid relative SDK request path: {member}");
                         path = value;
                         break;
                     case "Operation Id" when id is null && value.Length > 0: id = value; break;
-                    case "Default Api Version" when version is null && Regex.IsMatch(value, @"\A[0-9A-Za-z][0-9A-Za-z.-]*\z"):
+                    case "Default Api Version" when version is null && Regex.IsMatch(input: value, pattern: @"\A[0-9A-Za-z][0-9A-Za-z.-]*\z"):
                         version = value;
                         break;
                     default: throw new InvalidDataException($"Invalid or duplicate SDK {field}: {member}");
@@ -79,7 +79,7 @@ internal static class ArmContractReader
         try
         {
             File.WriteAllBytes(temporary, bytes);
-            File.Move(temporary, file, true);
+            File.Move(sourceFileName: temporary, destFileName: file, overwrite: true);
         }
         finally { File.Delete(temporary); }
     }

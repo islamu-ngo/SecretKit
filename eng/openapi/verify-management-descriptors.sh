@@ -36,6 +36,10 @@ awk 'index($0, "\"kind\":\"factory\"") && index($0, "MembershipOperations.AddPro
 } {print}' "$matrix" >"$scratch/collision.json"
 reject "$scratch/collision.json" "$wire" "Case-insensitive descriptor name collision"
 
+awk '{sub(/SecretKit\.Infisical\.Management\.SqlRotationDeletion\)/, "System.Nullable<System.Boolean>,System.Nullable<System.Boolean>)"); print}' \
+    "$matrix" >"$scratch/stale-flags.json"
+reject "$scratch/stale-flags.json" "$wire" "Missing reviewed grant for SecretKit.Infisical.Management.MsSqlSecretRotationOperations.Delete("
+
 awk 'index($0, "\"member\":\"ListOrganizationGroups\"") {
   sub(/ListOrganizationGroupMembershipsEvidence\.Reader/, "OtherEvidence.Reader")
 } {print}' "$matrix" >"$scratch/reader-type.json"

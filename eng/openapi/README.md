@@ -81,25 +81,37 @@ RestoreSources="$PWD/eng/openapi" NuGetAudit=false \
   src/SecretKit.Infisical.Management/bin/Release/net10.0/SecretKit.Infisical.Management.dll
 ```
 
-The fixture has 234 exact factory-key/grant pairs: 145 `reviewed-literal` rows
-transcribed from the approved matrix (SHA-256
+The original capture has 234 exact factory-key/grant pairs. Its 145
+`reviewed-literal` rows came from the archived matrix (SHA-256
 `648cefb57b258a15cc359e8ad28de0ae823b4d02e54d28d7d683a31405b4bfef`), and
-89 `compiled-request` rows observed from `ManagementRequest.OperationId` on
+89 `compiled-request` rows came from `ManagementRequest.OperationId` on
 the archived pre-integration assembly (SHA-256
 `8ac1da70ad1a5d38cc516726e425f185f79cd4e99db34e57aa97c9d4b06b4826`).
 The capture did not read generator output. With that archive and its sibling
 dependencies, replay under the shared lock:
 
 ```sh
+mkdir -p artifacts/grant-replay
+git show 2dfe524fb8c3ae150d8d329b2948e76885267e4a:docs/internal/providers/infisical-management-descriptors.json \
+  > artifacts/grant-replay/original-matrix.json
 RestoreSources="$PWD/eng/openapi" NuGetAudit=false \
   dotnet run --file eng/openapi/CaptureManagementGrantBindings.cs -- \
-  docs/internal/providers/infisical-management-descriptors.json \
+  artifacts/grant-replay/original-matrix.json \
   /baseline/SecretKit.Infisical.Management.dll
 ```
 
 The capture only prepares and disposes synthetic public factory requests. It
 does not execute them or contact a provider. The captured TSV SHA-256 is
 `8c120efc6890b224149cafa793a72099cd78e7c54bbae6df29a36d2a64c93ec9`.
+
+The approved options migration changed five signature keys in the matrix
+(SHA-256 `11926e3060b3af155726bcc7002391c0675ffcfd98ddcf5fb0cd83207c88bdf8`)
+and the reviewed TSV (SHA-256
+`386afa6a970aa67981029ff85cb43bf54e84d28ce4875ced6fc47c8372084469`).
+All grant and provenance cells are unchanged. The verifier requires the
+exact `ProjectCreation`, `ProjectUpdate` and three `SqlRotationDeletion`
+signatures, then restores their five historical keys for the digest.
+Missing, duplicate or stale signatures fail verification.
 
 The independent mapping digest is
 `40d84bd6bc8e83a09007f575751f09f0ef070113066bcf4272275139cc22f803`.

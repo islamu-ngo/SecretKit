@@ -110,10 +110,32 @@ and [current support](docs/public/provider-support.md) before extending a provid
   run `dotnet run --project tests/Benchmarks/SecretKit.Benchmarks -c Release` from
   the repository root. Installed-package measurements use the separate qualified
   consumer described above; local timings are not provider performance claims.
+- [BenchmarkDotNet measurements](tests/Benchmarks/SecretKit.Benchmarks/Remediation/README.md)
+  cover read, inventory, snapshot and mutation throughput and allocation at
+  1 KiB, 100 KiB and 1 MiB, with a separate pinned object heap probe.
 
 Do not treat a tool or sample as a remote execution grant. Publication and live-provider checks require their actual authorization.
 
 ## Commands
+
+The [diagnostic project](eng/analyzers/SecretKit.CodeStyle.Analyzers/) runs
+in the compiler for libraries and repository test hosts. The separate
+[fix provider](eng/analyzers/SecretKit.CodeStyle.CodeFixes/) uses Roslyn
+Workspaces. SK0001 through SK0004 address argument readability. SK0005 flags
+ambiguous positional records. Review every SK0006 suspected argument swap
+manually against the intended authority and operation. It has no automatic fix.
+The [offline tests](tests/SecretKit.CodeStyle.Analyzers.Tests/) exercise
+binding, fixes, method length and reviewed type size exceptions.
+The two native conformance `Admission` directories and two linked Infisical
+consumer drivers preserve their independently reviewed evidence formats.
+SK0001 through SK0005 are advisory there. SK0006 stays an error. The
+[exception inventory](tests/SecretKit.Architecture.Tests/SecuritySuppressionTests.cs)
+rejects changes to these scopes without review.
+
+Run `bash eng/check-docs.sh` for relative paths and anchors. On Linux x64,
+`bash eng/scan-secrets.sh` checks the current source selection with a
+digest-pinned scanner. It downloads the tool on first use and omits ignored
+local files. This scan does not cover repository history or installed archives.
 
 Run from the SecretKit root with the SDK in [global.json](global.json). The complete SDK handoff commands are in [AGENTS.md](AGENTS.md); the onboarding sequence is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -130,6 +152,7 @@ After the bootstrap restore/build, the Release tool owns fixed verification lane
 
 ```bash
 dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification ordinary
+dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification ordinary --coverage
 dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification prepare-local "$PWD/artifacts/local-cohort-unique"
 dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack "$PWD/artifacts/local-cohort-unique"
 ```
@@ -139,6 +162,25 @@ source-only hosts; Package, Demo, and the Release archive/installed-observation
 classes run in post-pack with verified cohort-derived selectors. Other Release
 classes are discovered from compiled test metadata. Coverage is independently
 compared with solution project metadata.
+CI uses the `--coverage` variant of the ordinary lane. It requires at least
+80% line and 70% branch coverage separately for Core, Infisical, Azure Key Vault
+and both management assemblies in their own test hosts. Only generated
+`obj/**/*.g.cs` files are filtered. Linked source remains in scope.
+Each run writes five Cobertura reports under `artifacts/verification/coverage/`
+in the offline verification artifact. A missing or ambiguous report fails the run.
+
+[Core mutation tests](.github/workflows/mutation.yml) run in a separate checkout.
+Run `dotnet dnx dotnet-stryker@5.2.0 --configfile NuGet.Config -- --config-file stryker-config.json --output artifacts/stryker --skip-version-check`
+from the root after locked restore. Avoid concurrent builds in that checkout.
+Stryker uses the MTP host and fails below 70%. Keep the JSON reports in
+`artifacts/stryker/` local because they include source.
+
+On Linux x64, after `verification prepare-local`, run
+`bash eng/verify-aot.sh "$PWD/artifacts/local-cohort-unique"` with the same
+cohort directory. This checks restored archive hashes, publishes and runs
+the trimmed native consumers for Core, Infisical runtime and management,
+Configuration, Hosting and Hosting.Infisical. Azure remains outside this check.
+
 Missing executables, failed children and zero discovery fail the lane, while
 independent hosts still run. Preparation rejects existing output directories and
 retains original archives, symbols, independent rebuilds and staged demo locks.

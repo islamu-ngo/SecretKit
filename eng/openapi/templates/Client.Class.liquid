@@ -275,7 +275,7 @@ internal sealed class {{ model.Name }}(MembershipWireResponse body) : IWireRespo
         internal Reader(int offset, int limit) => (_offset, _limit) = (offset, limit);
         public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
             new(MembershipWireResponse.Read(ref reader, options, "{{ model.Envelope }}", {{ model.ShapeOwner }}.Shape,
-                {% if model.List %}true{% else %}false{% endif %}, {% if model.Counted %}true{% else %}false{% endif %}, _offset, _limit));
+                RowCollection.{% if model.Counted %}Counted{% elsif model.List %}List{% else %}Single{% endif %}, _offset, _limit));
         public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) =>
             throw new NotSupportedException();
     }
@@ -296,7 +296,7 @@ internal sealed class {{ model.Name }}(ProjectWireRows<{{ model.RowType }}> rows
 {% endunless %}
         public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
             new(ProjectWireRows<{{ model.RowType }}>.Read(ref reader, options, {% if model.SharedDomain %}{{ model.SharedDomain }}{% else %}Domain{% endif %}, {% if model.Envelope %}"{{ model.Envelope }}"{% else %}null{% endif %},
-                ProjectRowKind.{{ model.Kind }}, {% if model.List %}true{% else %}false{% endif %}, {% if model.Echo %}true{% else %}false{% endif %}, {% if model.Counted %}true{% else %}false{% endif %}));
+                ProjectRowKind.{{ model.Kind }}, RowCollection.{% if model.Counted %}Counted{% elsif model.List %}List{% else %}Single{% endif %}, {% if model.Echo %}true{% else %}false{% endif %}));
         public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
     }
 }
@@ -340,7 +340,7 @@ internal sealed class {{ model.Name }}(GroupWireRows<{{ model.RowType }}> rows) 
         internal Reader(int offset, int limit) => (_offset, _limit) = (offset, limit);
         public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
             new(GroupWireRows<{{ model.RowType }}>.Read(ref reader, options, Domain, {% if model.Envelope %}"{{ model.Envelope }}"{% else %}null{% endif %},
-                {% if model.List %}true{% else %}false{% endif %}, {% if model.Counted %}true{% else %}false{% endif %}, {% if model.Mixed %}true{% else %}false{% endif %}, _offset, _limit));
+                RowCollection.{% if model.Counted %}Counted{% elsif model.List %}List{% else %}Single{% endif %}, {% if model.Mixed %}true{% else %}false{% endif %}, _offset, _limit));
         public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
     }
 }

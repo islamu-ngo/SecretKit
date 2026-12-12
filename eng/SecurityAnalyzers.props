@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- Enable the SDK's complete Security category while retaining recommended rules elsewhere. -->
+    <AnalysisLevelSecurity>10.0-all</AnalysisLevelSecurity>
+    <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

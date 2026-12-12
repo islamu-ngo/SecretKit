@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-const string baseline = "648cefb57b258a15cc359e8ad28de0ae823b4d02e54d28d7d683a31405b4bfef";
+const string baseline = "11926e3060b3af155726bcc7002391c0675ffcfd98ddcf5fb0cd83207c88bdf8";
 const string ns = "SecretKit.Infisical.Management";
 if (args.Length != 4)
     throw new ArgumentException("Supply the approved descriptor matrix, owned wire selection, reviewed grant fixture, and output path.");

@@ -26,7 +26,11 @@ jobs:
       - id: format
         run: |-
           dotnet restore SecretKit.slnx --locked-mode
+          dotnet build eng/analyzers/SecretKit.CodeStyle.Analyzers --no-restore
           dotnet format SecretKit.slnx --verify-no-changes --no-restore --verbosity quiet
+          bash eng/check-docs.sh --self-test
+          bash eng/check-docs.sh
+          dotnet test --project tests/SecretKit.CodeStyle.Analyzers.Tests/SecretKit.CodeStyle.Analyzers.Tests.csproj -c Release --no-restore --minimum-expected-tests 88 --zero-tests-policy strict
 
   operator:
     runs-on: '${{ matrix.runner }}'
@@ -91,7 +95,7 @@ jobs:
     env:
       SECRETKIT_CANDIDATE_VERSION: '0.1.0-preview.2'
       SECRETKIT_CANDIDATE_DIRECTORY: '${{ github.workspace }}/artifacts/packages'
-      SECRETKIT_TEST_HOSTS: SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests SecretKit.Architecture.Tests
+      SECRETKIT_TEST_HOSTS: SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests SecretKit.Architecture.Tests SecretKit.CodeStyle.Analyzers.Tests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         env:
@@ -156,7 +160,7 @@ jobs:
 
       - id: tests
         run: |-
-          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification ordinary
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification ordinary --coverage
 
       - id: candidate_inputs
         if: '${{ steps.proposal.outputs.candidate == ''true'' }}'
@@ -182,6 +186,9 @@ jobs:
       - id: demo_inputs
         run: |-
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification check "$PWD/artifacts/local-cohort"
+
+      - id: installed_aot
+        run: bash eng/verify-aot.sh "$PWD/artifacts/local-cohort"
 
       - id: demo_bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

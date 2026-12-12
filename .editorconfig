@@ -12,6 +12,12 @@ indent_size = 4
 indent_size = 2
 
 [*.cs]
+dotnet_diagnostic.SK0001.severity = error
+dotnet_diagnostic.SK0002.severity = error
+dotnet_diagnostic.SK0003.severity = error
+dotnet_diagnostic.SK0004.severity = error
+dotnet_diagnostic.SK0005.severity = error
+dotnet_diagnostic.SK0006.severity = error
 csharp_style_namespace_declarations = file_scoped:warning
 csharp_style_var_for_built_in_types = false:suggestion
 csharp_style_var_when_type_is_apparent = true:suggestion
@@ -23,5 +29,33 @@ dotnet_sort_system_directives_first = true
 dotnet_diagnostic.CA1000.severity = none
 
 [src/**/*.cs]
+dotnet_diagnostic.CA1502.severity = error
+dotnet_diagnostic.CS1591.severity = error
 # Libraries must explicitly configure await continuation marshaling to prevent host SynchronizationContext deadlocks (ADR-006).
-dotnet_diagnostic.CA2007.severity = warning
+dotnet_diagnostic.CA2007.severity = error
+
+# Native evidence records and independently reviewed proof drivers retain their
+# protocol shape. SK0006 still rejects apparent argument swaps in these files.
+[tests/SecretKit.{Infisical,AzureKeyVault}.Conformance.Tests/Admission/**/*.cs]
+# Preserve native proof arguments.
+dotnet_diagnostic.SK0001.severity = suggestion
+# Preserve positional protocol slots.
+dotnet_diagnostic.SK0002.severity = suggestion
+# Preserve independent witness inputs.
+dotnet_diagnostic.SK0003.severity = suggestion
+# Preserve exact bindings in admission drivers.
+dotnet_diagnostic.SK0004.severity = suggestion
+# Changing record construction can change missing-member handling.
+dotnet_diagnostic.SK0005.severity = suggestion
+
+[tests/fixtures/SecretKit.InfisicalConsumer/{NativeWorkflow,NativeLifetimeTrials}.cs]
+# Linked installed-package drivers must match the standalone consumer.
+dotnet_diagnostic.SK0001.severity = suggestion
+# Keep the consumer's protocol slots.
+dotnet_diagnostic.SK0002.severity = suggestion
+# Do not rewrite separately qualified witness arguments.
+dotnet_diagnostic.SK0003.severity = suggestion
+# Preserve standalone consumer bindings.
+dotnet_diagnostic.SK0004.severity = suggestion
+# Keep native evidence record deserialization unchanged.
+dotnet_diagnostic.SK0005.severity = suggestion

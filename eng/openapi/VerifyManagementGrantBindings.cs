@@ -30,6 +30,7 @@ var descriptors = registry.GetNestedTypes(BindingFlags.NonPublic).SelectMany(own
     .ToDictionary(entry => prefix + entry.owner.Name + "." + entry.property.Name, StringComparer.Ordinal);
 Type requestType = assembly.GetType(prefix + "ManagementRequest`1", throwOnError: true)!;
 var pairs = new SortedDictionary<string, string>(StringComparer.Ordinal);
+var migrations = ApprovedSignatureChanges();
 foreach (MethodInfo method in assembly.GetExportedTypes().SelectMany(type =>
     type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)))
 {
@@ -44,9 +45,12 @@ foreach (MethodInfo method in assembly.GetExportedTypes().SelectMany(type =>
     if (descriptor.GetType().GetProperty("GrantOperationId", properties)?.GetValue(descriptor) is not string grant ||
         string.IsNullOrEmpty(grant) || grant.Any(c => c is '\t' or '\r' or '\n') || key.Any(c => c is '\t' or '\r' or '\n'))
         throw new InvalidDataException($"Invalid compiled key or grant: {key}.");
-    if (!pairs.TryAdd(key, grant))
+    string capturedKey = migrations.Remove(key, out string? historical) ? historical : key;
+    if (!pairs.TryAdd(capturedKey, grant))
         throw new InvalidDataException($"Duplicate compiled factory key: {key}.");
 }
+if (migrations.Count != 0)
+    throw new InvalidDataException($"Missing approved factory signatures: {string.Join(", ", migrations.Keys)}.");
 if (pairs.Count != 234 || descriptors.Count != 0)
     throw new InvalidDataException($"Incomplete compiled grant coverage: {pairs.Count} distinct factory keys; " +
         $"{descriptors.Count} unmatched descriptors ({string.Join(", ", descriptors.Keys.Order(StringComparer.Ordinal))}).");
@@ -61,6 +65,26 @@ if (actualDigest != expectedDigest)
 }
 Console.WriteLine($"Verified {pairs.Count} compiled factory grants against independent digest {actualDigest}.");
 return 0;
+
+// Only these five exact replacements may use historical capture keys. Each must occur once.
+static Dictionary<string, string> ApprovedSignatureChanges()
+{
+    const string create = prefix + "ProjectOperations.CreateProject(System.String,";
+    const string update = prefix + "ProjectOperations.UpdateProject(System.String,System.String,";
+    const string flag = "System.Nullable<System.Boolean>";
+    const string limit = "System.Nullable<System.Int32>";
+    var changes = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        { create + prefix + "ProjectCreation)", create + "System.String,System.String,System.String,System.Boolean,System.Boolean,System.String,System.String)" },
+        { update + prefix + "ProjectUpdate)", update + $"System.String,System.String,System.String,{flag},{limit},{flag},{flag},{flag},{limit},{flag},System.Collections.Generic.IReadOnlyList<System.String>)" }
+    };
+    foreach (string dialect in new[] { "MsSql", "MySql", "Postgres" })
+    {
+        string delete = prefix + dialect + "SecretRotationOperations.Delete(System.String,SecretKit.Infisical.InfisicalRotationAddress,";
+        changes.Add(delete + prefix + "SqlRotationDeletion)", delete + $"{flag},{flag})");
+    }
+    return changes;
+}
 
 static string ClrName(Type type)
 {

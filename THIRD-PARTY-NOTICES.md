@@ -180,6 +180,30 @@ Retain original archives and MIT legal notices if redistributing build tools.
 Enabling build-time analyzers does not by itself declare trimming or NativeAOT
 compatibility where an optional provider dependency lacks AOT metadata.
 
+## Core mutation testing (verification only)
+
+The .NET 10 verification lane runs [dotnet-stryker 5.2.0](https://www.nuget.org/packages/dotnet-stryker/5.2.0)
+from nuget.org under Apache-2.0. The archive identifies Stryker.NET revision
+`66294b6cc0c2e924fa03e974d62c09b9ed82c6da`. On 2026-12-12, NuGet verified its
+repository signature, and the downloaded and installed archives matched catalog
+SHA-512 `aL9m7S26BwxlK9Ky0M4XLVfndgWzBlkH3HqwZ1lF+inunURRAu1jTpgj4m6q1BF1KeA8dNlgEh2pYEzasOVUdw==`.
+
+The exact tool closure is recorded in `tools/net10.0/any/Stryker.CLI.deps.json`
+inside that archive (SHA-256 `2bd067ffc43620826736563f719793c12d4e0c4c1b3b347de3cf44df487c9ab3`).
+The 77 package entries were reviewed against their versioned NuGet metadata
+and referenced licenses.
+
+| Bundled dependencies | License |
+|---|---|
+| AWSSDK.Core, AWSSDK.Extensions.Numerics, AWSSDK.S3, McMaster.Extensions.CommandLineUtils, all six NuGet packages, all eight Serilog packages and Stryker.Regex.Parser | Apache-2.0 |
+| LibGit2Sharp.NativeBinaries 2.0.324 | GPL-2.0-only with the libgit2 linking exception and additional bundled notices in `libgit2/libgit2.license.txt` |
+| Remaining 57 packages, including LibGit2Sharp 0.32.0 and DotNet.Glob 3.1.3 | MIT |
+
+Use is limited to running the unmodified tool on development and CI hosts.
+SecretKit packages contain no tool binaries or mutation reports. Redistribution
+of a tool bundle or runner image requires separate review of license, notice,
+attribution and corresponding-source obligations, including the native payload.
+
 ## Nonpackable notification authentication verification
 
 Reviewed on 2026-10-31: Microsoft.IdentityModel.JsonWebTokens **8.23.0** was
@@ -1772,6 +1796,12 @@ Available at
 https://github.com/SixLabors/ImageSharp/blob/f4f689ce67ecbcc35cebddba5aacb603e6d1068a/LICENSE
 ~~~~
 
+### Standalone benchmarks
+
+The optional nonpackable benchmark project uses BenchmarkDotNet 0.15.8 (MIT).
+Its source directory contains the [tool provenance and license review](tests/Benchmarks/SecretKit.Benchmarks/Remediation/README.md#tool-provenance)
+and a separate generated lock. The SDK packages do not depend on this runner.
+
 ### Remaining distribution checks
 
 Historical audit results and a consumer fixture's `NuGetAudit=false` do not
@@ -1786,3 +1816,15 @@ archives or extracted assemblies retain the legal files described above.
 Build targets embed each package's own README and this notice file; source metadata
 inspection alone does not prove the contents of a future archive or local-feed
 handoff.
+
+## Repository verification tools
+
+The [Gitleaks CLI v8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1)
+is an unmodified MIT-licensed local and CI tool, copyright © 2019 Zachary Rice.
+[The scanner](eng/scan-secrets.sh) verifies the Linux x64 archive
+digest. The CLI stays outside SDK packages.
+
+The repository analyzers and their tests use [Roslyn](https://github.com/dotnet/roslyn)
+under MIT. The compiler and C# Workspaces packages use version 5.0.0, with
+Microsoft.CodeAnalysis.Analyzers 3.11.0. Only the diagnostic assembly loads
+in the SDK compiler. These tools add no consumer runtime dependencies.

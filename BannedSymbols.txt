@@ -1,0 +1,31 @@
+# SecurityPolicyTests checks emitted references in every shipped assembly.
+# N: includes child namespaces. M: includes all overloads. T: denotes one type.
+T:System.Runtime.Serialization.Formatters.Binary.BinaryFormatter; Unsafe object graph deserialization
+T:System.Runtime.Serialization.Formatters.Soap.SoapFormatter; Unsafe object graph deserialization
+T:System.Runtime.Serialization.NetDataContractSerializer; Unsafe object graph deserialization
+T:System.Web.UI.LosFormatter; Unsafe object graph deserialization
+T:System.Web.UI.ObjectStateFormatter; Unsafe object graph deserialization
+N:System.Security.Permissions; Code Access Security is not an authority boundary
+N:System.Security.Policy; Code Access Security is not an authority boundary
+T:System.Security.CodeAccessPermission; Legacy Code Access Security
+T:System.Security.IPermission; Legacy Code Access Security
+T:System.Security.PermissionSet; Legacy Code Access Security
+T:System.Security.SecurityManager; Legacy Code Access Security
+N:System.Runtime.Remoting; Legacy remoting
+M:System.Type.GetTypeFromCLSID; COM activation
+M:System.Type.GetTypeFromProgID; COM activation
+M:System.Runtime.InteropServices.Marshal.BindToMoniker; COM activation
+M:System.Runtime.InteropServices.Marshal.GetActiveObject; COM activation
+M:System.Activator.CreateInstance; Use explicit construction or a typed factory
+M:System.Activator.CreateInstanceFrom; Use explicit construction or a typed factory
+M:System.Activator.GetObject; Legacy remoting
+M:System.Reflection.Assembly.CreateInstance; Use explicit construction or a typed factory
+M:System.Reflection.ConstructorInfo.Invoke; Use explicit construction or a typed factory
+M:System.Reflection.MethodBase.Invoke; Use explicit construction or a typed factory
+M:Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance; Register a typed factory
+M:Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance; Register a typed factory
+M:Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateFactory; Register a typed factory
+M:System.Type.InvokeMember; Use explicit construction or a typed factory
+M:System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject; Do not bypass construction
+M:System.Runtime.Serialization.FormatterServices.GetUninitializedObject; Do not bypass construction
+T:System.Random; Never use non-cryptographic randomness in shipped libraries

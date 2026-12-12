@@ -2,6 +2,7 @@
 #:property PublishAot=false
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -11,11 +12,14 @@ const string ns = "SecretKit.Infisical.Management.";
 const string id = "10000000-0000-4000-8000-000000000001";
 if (args.Length != 2)
     throw new ArgumentException("Supply the approved matrix and the archived pre-integration Management DLL.");
+byte[] bytes = File.ReadAllBytes(args[0]);
+if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != "648cefb57b258a15cc359e8ad28de0ae823b4d02e54d28d7d683a31405b4bfef")
+    throw new InvalidDataException("Expected the archived pre-integration factory matrix.");
 var original = Load(args[1]);
 if (original.GetType(ns + "ManagementDescriptors") is not null)
     throw new ArgumentException("Expected a pre-integration factory assembly.");
 
-using var matrix = JsonDocument.Parse(File.ReadAllBytes(args[0]));
+using var matrix = JsonDocument.Parse(bytes);
 int observed = 0;
 int literal = 0;
 var grants = new SortedDictionary<string, (string Grant, string Origin)>(StringComparer.Ordinal);

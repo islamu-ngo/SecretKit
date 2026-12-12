@@ -1,0 +1,11 @@
+is_global = true
+
+# Directory.Build.props pins AnalysisLevel to 10.0 so tests, tools and samples
+# keep a stable set of diagnostics across SDK upgrades. src/Directory.Build.props
+# uses 10.0-recommended for shipped libraries to catch additional API design,
+# reliability and performance issues before they reach consumers.
+
+# Preserve trimming and dynamic-code diagnostics as errors when the respective
+# analyzers are enabled. Shipped projects also import eng/SecurityAnalyzers.props.
+dotnet_diagnostic.IL2026.severity = error
+dotnet_diagnostic.IL3050.severity = error

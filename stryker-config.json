@@ -1,0 +1,10 @@
+{
+  "stryker-config": {
+    "project": "SecretKit.Core.csproj",
+    "test-projects": ["tests/SecretKit.Core.Tests/SecretKit.Core.Tests.csproj"],
+    "test-runner": "mtp",
+    "configuration": "Release",
+    "reporters": ["json"],
+    "thresholds": { "low": 70, "break": 70 }
+  }
+}

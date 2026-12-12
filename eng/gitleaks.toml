@@ -1,0 +1,43 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "C# source SHA-256 entries in the historical pilot evidence"
+condition = "AND"
+paths = ['''(^|/)docs/internal/adoption/pilot-evidence\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"src/SecretKit\.[A-Za-z.]+/[A-Za-z.]+\.(cs|csproj)": "[0-9a-f]{64}",?\s*$''']
+
+[[rules.allowlists]]
+description = "Locked SecretKit demo dependency version"
+condition = "AND"
+paths = ['''(^|/)tests/PackageQualification/Infisical\.(Console|Web|Worker)Demo/packages\.lock\.json$''']
+regexTarget = "match"
+regexes = ['''^SecretKit\.(Core|Infisical)": "0\.2\.0-integration\.4"$''']
+
+[[rules.allowlists]]
+description = "Expected telemetry outcome after SetSecret"
+condition = "AND"
+paths = ['''(^|/)tests/SecretKit\.AzureKeyVault\.Tests/AzureSetSecretTests\.cs$''']
+regexTarget = "match"
+regexes = ['''^SetSecret", "outcome=Invalid"$''']
+
+[[rules.allowlists]]
+description = "Two deliberately invalid usernames for the SQL witness tests"
+condition = "AND"
+paths = ['''(^|/)tests/SecretKit\.Infisical\.Conformance\.Tests/Rotations/InfisicalSqlUsernameWitnessTests\.cs$''']
+regexTarget = "match"
+regexes = ['''^different-token" => "sk_u_fedcba9876543210_a"$''', '''^short-token" => "sk_u_0123456789abcde_b"$''']
+
+[[rules]]
+id = "private-key"
+
+[[rules.allowlists]]
+description = "PEM-shaped C# concatenation with a numeric generation counter"
+condition = "AND"
+paths = ['''(^|/)tests/SecretKit\.Infisical\.Conformance\.Tests/Rotations/InfisicalRotationMutationFixture\.cs$''']
+regexTarget = "match"
+regexes = ['''^-----BEGIN PRIVATE KEY-----\\ncontrolled-" \+ g \+ "\\n-----END PRIVATE KEY-----(";\n +if \(field == "publicKey"\) return "-----BEGIN PUBLIC KEY-----)?$''']

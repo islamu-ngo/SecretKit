@@ -47,6 +47,19 @@ Keep public usage guidance and internal contracts consistent. Label proposed beh
 
 ## Verification and pull requests
 
+Review the [threat model](docs/internal/THREAT_MODEL.md) when changing custody,
+identity, transport, diagnostics, deployment or provider effects. Update the
+affected boundary, failure mode, deterministic regression test and remaining
+risks. Record which observations require separate provider authorization.
+
+Use the [project checks](PROJECTS.md) for analyzer and architecture tests,
+generator determinism, ordinary coverage, offline conformance, mutation,
+dependency audit, installed consumers, SPDX and Linux x64 native probes.
+Run `bash eng/check-docs.sh` and `bash eng/scan-secrets.sh` before handoff.
+Explain any omitted checks. Update reviewed API baselines and the
+[migration guide](docs/internal/releases/remediation-migration.md) together.
+Signing and publication belong to the [release owner](docs/internal/releases/PUBLICATION_PROTOCOL.md).
+
 Run from the SecretKit repository root with the SDK pinned in [global.json](global.json). Restore and rebuild first when inputs changed.
 
 ```bash
