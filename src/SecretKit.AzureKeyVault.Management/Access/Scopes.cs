@@ -47,7 +47,7 @@ public sealed class ResourceGroupScope(SubscriptionScope subscription, string re
     [JsonIgnore]
     public string ResourceGroup { get; } = Segment(resourceGroup);
     internal override string ResourceId => ResourceGroupResource.CreateResourceIdentifier(
-        Subscription.SubscriptionId.ToString("D"), ResourceGroup).ToString();
+        subscriptionId: Subscription.SubscriptionId.ToString("D"), resourceGroupName: ResourceGroup).ToString();
 }
 
 /// <summary>Validated ARM vault coordinates, separate from the secret data-plane origin.</summary>
@@ -62,7 +62,7 @@ public sealed class VaultScope(ResourceGroupScope resourceGroup, string vaultNam
     [JsonIgnore]
     public string VaultName { get; } = ValidateName(vaultName);
     internal override string ResourceId => KeyVaultResource.CreateResourceIdentifier(
-        ResourceGroup.Subscription.SubscriptionId.ToString("D"), ResourceGroup.ResourceGroup, VaultName).ToString();
+        subscriptionId: ResourceGroup.Subscription.SubscriptionId.ToString("D"), resourceGroupName: ResourceGroup.ResourceGroup, VaultName).ToString();
     /// <summary>Explicitly exports protected coordinates into an ordinary managed string.</summary>
     /// <returns>The ARM resource identifier; the caller owns subsequent disclosure and retention.</returns>
     public string ExportResourceId() => ResourceId;
@@ -111,14 +111,15 @@ public sealed class PrivateConnectionScope(VaultScope vault, string connectionNa
     [JsonIgnore]
     public string ConnectionName { get; } = Segment(connectionName, 128);
     internal override string ResourceId => KeyVaultPrivateEndpointConnectionResource.CreateResourceIdentifier(
-        Vault.ResourceGroup.Subscription.SubscriptionId.ToString("D"), Vault.ResourceGroup.ResourceGroup,
-        Vault.VaultName, ConnectionName).ToString();
+        subscriptionId: Vault.ResourceGroup.Subscription.SubscriptionId.ToString("D"), resourceGroupName: Vault.ResourceGroup.ResourceGroup,
+        Vault.VaultName, privateEndpointConnectionName: ConnectionName).ToString();
 }
 
 /// <summary>Local, single-use evidence bound to this client, scope instance and native operation.</summary>
 public sealed class ManagementReceipt
 {
     private readonly MutationReceiptIssuer _issuer = new();
+    private int _used;
 
     internal ManagementReceipt(SecretAuthority authority, ManagementScope scope, ManagementMutation operation)
     {
@@ -129,14 +130,39 @@ public sealed class ManagementReceipt
         Receipt = _issuer.Create(Target);
     }
 
-    internal SecretAuthority Authority { get; }
+    private SecretAuthority Authority { get; }
     internal ManagementScope Scope { get; }
     internal ManagementMutation Operation { get; }
     internal SecretReference Target { get; }
     internal MutationReceipt Receipt { get; }
     internal void BeginDispatch() => _issuer.BeginDispatch(Receipt, Target);
     internal void Record(DispatchEvidence evidence) => _issuer.Record(Receipt, evidence);
-    internal int Used;
+
+    internal bool TryClaim(SecretAuthority authority, ManagementScope scope, ManagementMutation operation) =>
+        ReferenceEquals(Authority, authority) && ReferenceEquals(Scope, scope) &&
+        Operation == operation && Interlocked.Exchange(location1: ref _used, value: 1) == 0;
+
+    internal bool TryRecordResult<T>(T value) where T : notnull
+    {
+        if (Evidence != DispatchEvidence.PossiblyDispatched ||
+            value is VaultObservation
+            {
+                ProvisioningState: NativeProvisioningState.Unknown or NativeProvisioningState.Failed or
+                    NativeProvisioningState.Canceled
+            })
+            return false;
+
+        var evidence = value is ManagementOperation { State: NativeProvisioningState.Pending } ||
+            value is VaultObservation { ProvisioningState: NativeProvisioningState.Pending }
+            ? DispatchEvidence.Pending : DispatchEvidence.Applied;
+        Record(evidence);
+        return true;
+    }
+
+    internal SecretError CancellationError(bool expired) => new(Evidence == DispatchEvidence.PossiblyDispatched
+        ? (expired ? SecretErrorCode.DispatchDeadlineExceeded : SecretErrorCode.Unknown)
+        : (expired ? SecretErrorCode.DeadlineExceeded : SecretErrorCode.Unavailable));
+
     /// <summary>Gets synchronized local dispatch knowledge, not remote authorization or an audit attestation.</summary>
     public DispatchEvidence Evidence => Receipt.Evidence;
     /// <summary>Returns only the evidence category, omitting scope and client identity.</summary>

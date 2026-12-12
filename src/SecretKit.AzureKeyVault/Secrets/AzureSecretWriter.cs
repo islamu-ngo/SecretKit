@@ -1,4 +1,3 @@
-using Azure.Core;
 using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
 
@@ -12,25 +11,9 @@ internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, Mut
         AzureSetSecretRequest request, MutationReceipt receipt, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(receipt);
-        if (!request.Target.BelongsTo(coordinates.Authority) ||
-            request.Target.Address is not AzureSecretAddress address || !_mutations.TryAdmit(receipt, request.Target))
-        {
-            return SecretOutcome<AzureSetSecretResult>.Failure(new SecretError(SecretErrorCode.Invalid));
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!Enum.IsDefined(request.Precondition))
-        {
-            return SecretOutcome<AzureSetSecretResult>.Failure(new SecretError(SecretErrorCode.Invalid));
-        }
-
-        if (address.Version is not null || request.Precondition != AzureSetSecretPrecondition.None)
-        {
-            return SecretOutcome<AzureSetSecretResult>.Failure(new SecretError(SecretErrorCode.Unsupported));
-        }
-
-        using var context = new AzureMutationContext(receipt, request.Target, $"/secrets/{address.Name}", RequestMethod.Put, false);
+        var admission = _mutations.Admit(request.Target, receipt, AzureMutationKind.Set, request.Precondition, cancellationToken);
+        if (!admission.IsSuccess) return admission.ConvertFailure<AzureSetSecretResult>();
+        using var context = admission.Value;
         try
         {
             // Budget and UTF-16 validity are checked on owned material; rejected values are never revealed.
@@ -40,22 +23,11 @@ internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, Mut
             }
 
             using var turn = await _mutations.EnterAsync(context, cancellationToken).ConfigureAwait(false);
-            var response = await turn.Client.SetSecretAsync(address.Name, request.Material.Reveal(), cancellationToken)
+            var response = await turn.Client.SetSecretAsync(context.Address.Name, value: request.Material.Reveal(), cancellationToken)
                 .ConfigureAwait(false);
-            SecretProperties properties = response.Value.Properties;
-            if (properties.Id is null || !AzureOriginTransport.SameOrigin(coordinates.Vault, properties.Id) ||
-                !string.Equals(properties.Name, address.Name, StringComparison.OrdinalIgnoreCase) ||
-                properties.Version is not { Length: 32 } version || !version.All(char.IsAsciiHexDigit) ||
-                properties.Id.AbsolutePath != $"/secrets/{properties.Name}/{version}" ||
-                properties.Id.Query.Length != 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                return SecretOutcome<AzureSetSecretResult>.Failure(new SecretError(SecretErrorCode.Unknown));
-            }
-
-            var result = new AzureSetSecretResult(
-                new SecretReference(coordinates.Authority, new AzureSecretAddress(properties.Name, version)));
-            _receipts.Record(receipt, DispatchEvidence.Applied);
+            var observed = coordinates.ReadVersion(response.Value.Properties, context.Address);
+            var result = new AzureSetSecretResult(new SecretReference(coordinates.Authority, observed));
+            _receipts.Record(receipt, context.Acknowledgement);
             cancellationToken.ThrowIfCancellationRequested();
             return SecretOutcome<AzureSetSecretResult>.Success(result);
         }
@@ -86,10 +58,11 @@ internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, Mut
         AzureUpdatePropertiesRequest request, MutationReceipt receipt, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return _mutations.MutateNativeAsync(request.Target, receipt, true, request.Precondition, RequestMethod.Patch,
-            address => $"/secrets/{address.Name}/{address.Version}", async (client, address) =>
+        var kind = request.Tags is { Count: 0 } ? AzureMutationKind.UpdateAndClearTags : AzureMutationKind.Update;
+        return _mutations.MutateNativeAsync(request.Target, receipt, kind, request.Precondition,
+            async (client, address) =>
             {
-                var properties = new SecretProperties(new Uri(coordinates.Vault, $"secrets/{address.Name}/{address.Version}"))
+                var properties = new SecretProperties(new Uri(coordinates.Vault, address.Path))
                 {
                     Enabled = request.Enabled,
                     NotBefore = request.NotBefore,
@@ -105,7 +78,7 @@ internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, Mut
                 }
                 var updated = (await client.UpdateSecretPropertiesAsync(properties, cancellationToken)
                     .ConfigureAwait(false)).Value;
-                return coordinates.Metadata(updated, address, true);
-            }, cancellationToken, clearTags: request.Tags is { Count: 0 });
+                return coordinates.Metadata(updated, address);
+            }, cancellationToken);
     }
 }

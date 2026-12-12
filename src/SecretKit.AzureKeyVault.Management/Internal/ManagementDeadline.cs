@@ -33,10 +33,7 @@ internal static class ManagementDeadline
         try { result = await run(deadline).ConfigureAwait(false); }
         catch (Exception primary)
         {
-            var cleanup = Release(deadline);
-            if (FatalException.Find(primary) is { } firstFatal) ExceptionDispatchInfo.Throw(firstFatal);
-            if (cleanup is not null && FatalException.Find(cleanup) is { } fatal)
-                ExceptionDispatchInfo.Throw(fatal);
+            ThrowIfFatal(primary, cleanup: Release(deadline));
             throw;
         }
         var failure = Release(deadline);
@@ -50,6 +47,13 @@ internal static class ManagementDeadline
             ExceptionDispatchInfo.Throw(failure!);
         }
         return result;
+    }
+
+    private static void ThrowIfFatal(Exception primary, Exception? cleanup)
+    {
+        if (FatalException.Find(primary) is { } firstFatal) ExceptionDispatchInfo.Throw(firstFatal);
+        if (cleanup is not null && FatalException.Find(cleanup) is { } fatal)
+            ExceptionDispatchInfo.Throw(fatal);
     }
 
     private static Exception? Release(IDisposable? resource)

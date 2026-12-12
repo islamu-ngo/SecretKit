@@ -15,7 +15,7 @@ internal sealed class AzureClientOperations(AzureClientLifetime lifetime, TimePr
             try { Check(); }
             catch (Exception primary)
             {
-                ThrowLaterFatal(primary, DisposeOwned(result.Value as IDisposable));
+                ThrowLaterFatal(primary, cleanup: DisposeOwned(result.Value as IDisposable));
                 throw;
             }
         }
@@ -51,16 +51,22 @@ internal sealed class AzureClientOperations(AzureClientLifetime lifetime, TimePr
         {
             var secondary = Retire(budget, admission);
             if (FatalException.Find(primary) is { } firstFatal) ExceptionDispatchInfo.Throw(firstFatal);
-            ThrowLaterFatal(primary, secondary);
+            ThrowLaterFatal(primary, cleanup: secondary);
             throw;
         }
 
         var cleanup = Retire(budget, admission);
-        var fatal = cleanup is null ? null : FatalException.Find(cleanup);
+        return Publish(result, cleanup, observation, caller);
+    }
+
+    private static SecretOutcome<T> Publish<T>(SecretOutcome<T> result, Exception? cleanup,
+        AzureDiagnostics.Observation observation, CancellationToken caller) where T : notnull
+    {
+        var fatal = FindFatal(cleanup);
         if (fatal is not null || caller.IsCancellationRequested || (cleanup is not null && result.IsSuccess))
         {
             var abandoned = result.IsSuccess ? OperationBudget.DisposeOwned(result.Value as IDisposable) : null;
-            if ((fatal ?? (abandoned is null ? null : FatalException.Find(abandoned))) is { } terminal)
+            if ((fatal ?? FindFatal(abandoned)) is { } terminal)
                 ExceptionDispatchInfo.Throw(terminal);
             if (caller.IsCancellationRequested)
             {
@@ -72,11 +78,13 @@ internal sealed class AzureClientOperations(AzureClientLifetime lifetime, TimePr
         return observation.Record(result);
     }
 
+    private static Exception? FindFatal(Exception? error) => error is null ? null : FatalException.Find(error);
+
     private static Exception? Retire(OperationBudget? budget, IDisposable admission)
     {
         var first = OperationBudget.DisposeOwned(budget);
         var second = OperationBudget.DisposeOwned(admission);
-        return first is null ? second : FatalException.Find(first) ?? (second is null ? null : FatalException.Find(second)) ?? first;
+        return FindFatal(first) ?? FindFatal(second) ?? first ?? second;
     }
 
     private static void ThrowLaterFatal(Exception primary, Exception? cleanup)

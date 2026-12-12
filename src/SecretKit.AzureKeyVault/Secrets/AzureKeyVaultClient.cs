@@ -43,15 +43,9 @@ public sealed class AzureKeyVaultClient : ISecretReader, ISecretInventory, IDisp
     {
         ArgumentNullException.ThrowIfNull(vaultUri);
         ArgumentNullException.ThrowIfNull(credential);
-        if (!TransferLimits.IsValidByteBudget(maximumResponseBytes))
-        {
-            throw new ArgumentOutOfRangeException(nameof(maximumResponseBytes));
-        }
+        var limit = new AzureTransferLimit(maximumResponseBytes);
 
-        if (!vaultUri.IsAbsoluteUri || vaultUri.Scheme != Uri.UriSchemeHttps ||
-            !vaultUri.IsDefaultPort || vaultUri.UserInfo.Length != 0 ||
-            vaultUri.AbsolutePath != "/" || vaultUri.Query.Length != 0 || vaultUri.Fragment.Length != 0 ||
-            !AzureOriginTransport.IsTrustedVault(vaultUri.Host))
+        if (!AzureOriginTransport.IsTrustedVault(vaultUri))
         {
             throw new ArgumentException("A trusted HTTPS vault origin is required.", nameof(vaultUri));
         }
@@ -61,21 +55,21 @@ public sealed class AzureKeyVaultClient : ISecretReader, ISecretInventory, IDisp
 
         var time = timeProvider ?? TimeProvider.System;
         var coordinates = new AzureSecretCoordinates(vaultUri, Authority);
-        _lifetime = AzureOriginTransport.Select(transport, out var selected);
+        _lifetime = AzureOriginTransport.Select(borrowed: transport, transport: out var selected);
         try
         {
-            var origin = new AzureOriginTransport(vaultUri, selected, maximumResponseBytes, _receipts);
+            var origin = new AzureOriginTransport(vaultUri, selected, limit, _receipts);
             var reads = new AzureReadBindingPolicy();
             var options = origin.Options();
             options.AddPolicy(reads, HttpPipelinePosition.PerCall);
             var sdk = new SecretClient(vaultUri, credential, options);
-            var writes = new AzureMutationCoordinator(vaultUri, credential, origin.Options(), _receipts, maximumResponseBytes, coordinates);
+            var writes = new AzureMutationCoordinator(vaultUri, credential, origin.Options(), _receipts, limit, coordinates);
             _operations = new(_lifetime, time, operationTimeout);
             _reader = new(sdk, reads, coordinates, time);
             _writer = new(writes, _receipts, coordinates);
             _inventory = new(sdk, origin, coordinates, time);
             _native = new(sdk, writes, _inventory, coordinates);
-            _backup = new(sdk, writes, coordinates, maximumResponseBytes);
+            _backup = new(sdk, writes, coordinates, limit);
         }
         catch { _lifetime.Dispose(); throw; }
     }

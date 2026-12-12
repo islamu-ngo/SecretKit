@@ -302,6 +302,9 @@ SecretKit.AzureKeyVault.Management.VaultAdministration.UpdateNotificationAsync(S
 SecretKit.AzureKeyVault.Management.VaultAdministration.UpdatePrivateConnectionAsync(SecretKit.AzureKeyVault.Management.PrivateConnectionScope! scope, SecretKit.AzureKeyVault.Management.PrivateConnectionState state, SecretKit.AzureKeyVault.Management.ManagementReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.Management.ManagementOperation!>!>
 SecretKit.AzureKeyVault.Management.VaultAdministration.UpdateSettingsAsync(SecretKit.AzureKeyVault.Management.VaultScope! scope, SecretKit.AzureKeyVault.Management.VaultSettingsPatch! settings, SecretKit.AzureKeyVault.Management.ManagementReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.Management.VaultObservation!>!>
 SecretKit.AzureKeyVault.Management.VaultAdministration.VaultAdministration(Azure.Core.TokenCredential! administrativeCredential, Azure.Core.Pipeline.HttpPipelineTransport! transport, int maximumResponseBytes = 1048576, System.TimeSpan? timeout = null, System.TimeProvider? timeProvider = null) -> void
+SecretKit.AzureKeyVault.Management.VaultAuthorization
+SecretKit.AzureKeyVault.Management.VaultAuthorization.AccessPolicies = 1 -> SecretKit.AzureKeyVault.Management.VaultAuthorization
+SecretKit.AzureKeyVault.Management.VaultAuthorization.Rbac = 0 -> SecretKit.AzureKeyVault.Management.VaultAuthorization
 SecretKit.AzureKeyVault.Management.VaultConfiguration
 SecretKit.AzureKeyVault.Management.VaultConfiguration.AccessPolicies.get -> System.Collections.Generic.IReadOnlyList<SecretKit.AzureKeyVault.Management.SecretAccessPolicy!>!
 SecretKit.AzureKeyVault.Management.VaultConfiguration.EnablePurgeProtection.get -> bool
@@ -311,7 +314,7 @@ SecretKit.AzureKeyVault.Management.VaultConfiguration.PublicNetworkAccess.get ->
 SecretKit.AzureKeyVault.Management.VaultConfiguration.RetentionDays.get -> int
 SecretKit.AzureKeyVault.Management.VaultConfiguration.Sku.get -> SecretKit.AzureKeyVault.Management.VaultSku
 SecretKit.AzureKeyVault.Management.VaultConfiguration.TenantId.get -> System.Guid
-SecretKit.AzureKeyVault.Management.VaultConfiguration.VaultConfiguration(string! location, System.Guid tenantId, SecretKit.AzureKeyVault.Management.VaultSku sku, bool enableRbacAuthorization, bool enablePurgeProtection, int retentionDays, bool publicNetworkAccess, System.Collections.Generic.IEnumerable<SecretKit.AzureKeyVault.Management.SecretAccessPolicy!>? accessPolicies = null) -> void
+SecretKit.AzureKeyVault.Management.VaultConfiguration.VaultConfiguration(string! location, System.Guid tenantId, SecretKit.AzureKeyVault.Management.VaultSku sku, SecretKit.AzureKeyVault.Management.VaultAuthorization authorization, SecretKit.AzureKeyVault.Management.VaultPurgeProtection purgeProtection, int retentionDays, SecretKit.AzureKeyVault.Management.VaultPublicNetworkAccess publicNetworkAccess, System.Collections.Generic.IEnumerable<SecretKit.AzureKeyVault.Management.SecretAccessPolicy!>? accessPolicies = null) -> void
 SecretKit.AzureKeyVault.Management.VaultNameAvailability
 SecretKit.AzureKeyVault.Management.VaultNameAvailability.Available.get -> bool?
 SecretKit.AzureKeyVault.Management.VaultNameAvailability.VaultNameAvailability(bool? available) -> void
@@ -325,7 +328,12 @@ SecretKit.AzureKeyVault.Management.VaultObservation.EnableRbacAuthorization.get 
 SecretKit.AzureKeyVault.Management.VaultObservation.ProvisioningState.get -> SecretKit.AzureKeyVault.Management.NativeProvisioningState
 SecretKit.AzureKeyVault.Management.VaultObservation.RetentionDays.get -> int?
 SecretKit.AzureKeyVault.Management.VaultObservation.Scope.get -> SecretKit.AzureKeyVault.Management.VaultScope!
-SecretKit.AzureKeyVault.Management.VaultObservation.VaultObservation(SecretKit.AzureKeyVault.Management.VaultScope! scope, SecretKit.AzureKeyVault.Management.NativeProvisioningState provisioningState, bool? enableRbacAuthorization, bool? enablePurgeProtection, int? retentionDays) -> void
+SecretKit.AzureKeyVault.Management.VaultPublicNetworkAccess
+SecretKit.AzureKeyVault.Management.VaultPublicNetworkAccess.Disabled = 0 -> SecretKit.AzureKeyVault.Management.VaultPublicNetworkAccess
+SecretKit.AzureKeyVault.Management.VaultPublicNetworkAccess.Enabled = 1 -> SecretKit.AzureKeyVault.Management.VaultPublicNetworkAccess
+SecretKit.AzureKeyVault.Management.VaultPurgeProtection
+SecretKit.AzureKeyVault.Management.VaultPurgeProtection.Disabled = 1 -> SecretKit.AzureKeyVault.Management.VaultPurgeProtection
+SecretKit.AzureKeyVault.Management.VaultPurgeProtection.Enabled = 0 -> SecretKit.AzureKeyVault.Management.VaultPurgeProtection
 SecretKit.AzureKeyVault.Management.VaultScope
 SecretKit.AzureKeyVault.Management.VaultScope.ExportResourceId() -> string!
 SecretKit.AzureKeyVault.Management.VaultScope.ResourceGroup.get -> SecretKit.AzureKeyVault.Management.ResourceGroupScope!
@@ -335,7 +343,7 @@ SecretKit.AzureKeyVault.Management.VaultSettingsPatch
 SecretKit.AzureKeyVault.Management.VaultSettingsPatch.EnablePurgeProtection.get -> bool?
 SecretKit.AzureKeyVault.Management.VaultSettingsPatch.EnableRbacAuthorization.get -> bool?
 SecretKit.AzureKeyVault.Management.VaultSettingsPatch.PublicNetworkAccess.get -> bool?
-SecretKit.AzureKeyVault.Management.VaultSettingsPatch.VaultSettingsPatch(bool? enableRbacAuthorization = null, bool? enablePurgeProtection = null, bool? publicNetworkAccess = null) -> void
+SecretKit.AzureKeyVault.Management.VaultSettingsPatch.VaultSettingsPatch(SecretKit.AzureKeyVault.Management.VaultAuthorization? authorization = null, SecretKit.AzureKeyVault.Management.VaultPurgeProtection? purgeProtection = null, SecretKit.AzureKeyVault.Management.VaultPublicNetworkAccess? publicNetworkAccess = null) -> void
 SecretKit.AzureKeyVault.Management.VaultSku
 SecretKit.AzureKeyVault.Management.VaultSku.Premium = 1 -> SecretKit.AzureKeyVault.Management.VaultSku
 SecretKit.AzureKeyVault.Management.VaultSku.Standard = 0 -> SecretKit.AzureKeyVault.Management.VaultSku

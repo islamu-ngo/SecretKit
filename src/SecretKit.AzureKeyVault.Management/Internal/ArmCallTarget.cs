@@ -1,3 +1,5 @@
+using Azure.ResourceManager.KeyVault.Models;
+
 namespace SecretKit.AzureKeyVault.Management.Internal;
 
 internal readonly record struct ArmCallTarget(string Path, ArmMethodContract Contract)
@@ -7,7 +9,7 @@ internal readonly record struct ArmCallTarget(string Path, ArmMethodContract Con
 
     // Keep the caller's complete SDK-built resource ID as the authority. Take only
     // the child/action suffix from the pinned method, never from a response URL.
-    internal static ArmCallTarget Below(ArmMethodContract contract, ManagementScope scope, string? operationKind = null)
+    internal static ArmCallTarget Below(ArmMethodContract contract, ManagementScope scope, AccessPolicyUpdateKind? operationKind = null)
     {
         string parent = scope.ResourceId;
         string template = contract.RequestPath;
@@ -17,8 +19,22 @@ internal readonly record struct ArmCallTarget(string Path, ArmMethodContract Con
             template = providerScope + template["/{scope}".Length..];
         }
 
-        var segments = template.Split('/');
-        var prefix = parent.Split('/');
+        var suffix = VerifyParent(segments: template.Split('/'), prefix: parent.Split('/'));
+        for (int i = 0; i < suffix.Length; i++)
+        {
+            if (suffix[i] == "{operationKind}" && operationKind is { } kind)
+            {
+                suffix[i] = Enum.GetName(kind) ?? throw new ControlledTransport.BoundaryException();
+                operationKind = null;
+            }
+            else if (suffix[i].Contains('{')) throw new ControlledTransport.BoundaryException();
+        }
+        if (operationKind is not null) throw new ControlledTransport.BoundaryException();
+        return new(parent + "/" + string.Join('/', suffix), contract);
+    }
+
+    private static string[] VerifyParent(string[] segments, string[] prefix)
+    {
         if (segments.Length <= prefix.Length) throw new ControlledTransport.BoundaryException();
         for (int i = 0; i < prefix.Length; i++)
         {
@@ -26,17 +42,6 @@ internal readonly record struct ArmCallTarget(string Path, ArmMethodContract Con
                 !segments[i].Equals(prefix[i], StringComparison.OrdinalIgnoreCase))
                 throw new ControlledTransport.BoundaryException();
         }
-        var suffix = segments[prefix.Length..];
-        for (int i = 0; i < suffix.Length; i++)
-        {
-            if (suffix[i] == "{operationKind}" && operationKind is not null)
-            {
-                suffix[i] = ManagementScope.Segment(operationKind);
-                operationKind = null;
-            }
-            else if (suffix[i].Contains('{')) throw new ControlledTransport.BoundaryException();
-        }
-        if (operationKind is not null) throw new ControlledTransport.BoundaryException();
-        return new(parent + "/" + string.Join('/', suffix), contract);
+        return segments[prefix.Length..];
     }
 }

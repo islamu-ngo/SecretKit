@@ -1,3 +1,4 @@
+using System.Net;
 using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Security.KeyVault.Secrets;
@@ -6,7 +7,19 @@ using SecretKit.Internal;
 
 namespace SecretKit.AzureKeyVault.Internal;
 
-internal sealed class AzureOriginTransport(Uri vault, HttpPipelineTransport inner, int maximumResponseBytes,
+internal readonly record struct AzureTransferLimit
+{
+    internal AzureTransferLimit(int maximumResponseBytes)
+    {
+        if (!TransferLimits.IsValidByteBudget(maximumResponseBytes))
+            throw new ArgumentOutOfRangeException(nameof(maximumResponseBytes));
+        Bytes = maximumResponseBytes;
+    }
+
+    internal int Bytes { get; }
+}
+
+internal sealed class AzureOriginTransport(Uri vault, HttpPipelineTransport inner, AzureTransferLimit limit,
     MutationReceiptIssuer issuer) : HttpPipelineTransport
 {
     // Both SDK pipelines select the same wire revision. No public entry point
@@ -44,9 +57,9 @@ internal sealed class AzureOriginTransport(Uri vault, HttpPipelineTransport inne
 
     private void BoundResponse(HttpMessage message)
     {
-        if (message.Response.Headers.TryGetValue("Content-Length", out string? length) &&
+        if (message.Response.Headers.TryGetValue(name: "Content-Length", value: out string? length) &&
             long.TryParse(length, System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out long bytes) && bytes > maximumResponseBytes)
+                System.Globalization.CultureInfo.InvariantCulture, out long bytes) && bytes > limit.Bytes)
         {
             message.Response.Dispose();
             throw new ResponseBudgetExceededException();
@@ -54,23 +67,28 @@ internal sealed class AzureOriginTransport(Uri vault, HttpPipelineTransport inne
 
         if (message.Response.ContentStream is { } stream)
         {
-            message.Response.ContentStream = new BoundedResponseStream(stream, maximumResponseBytes);
+            message.Response.ContentStream = new BoundedResponseStream(stream, limit.Bytes);
+            // The SDK exposes only a normalized next link. Retain the bounded page
+            // through admission so the original link can be checked before paging.
+            if (IsInventoryPage(message)) message.BufferResponse = true;
         }
     }
 
+    private static bool IsInventoryPage(HttpMessage message) =>
+        message.Request.Method == RequestMethod.Get && message.Response.Status == 200 &&
+        message.Request.Uri.ToUri().AbsolutePath.TrimEnd('/').Split('/') is
+            ["", "secrets" or "deletedsecrets"] or ["", "secrets", { Length: > 0 }, "versions"];
+
     private void Check(HttpMessage message)
     {
-        if (!SameOrigin(vault, message.Request.Uri.ToUri()))
+        Uri uri = message.Request.Uri.ToUri();
+        if (!SameOrigin(vault, request: uri))
         {
             throw new InvalidOperationException("Untrusted request origin.");
         }
 
+        CheckRevision(uri);
         var context = AzureMutationContext.From(message);
-        Uri uri = message.Request.Uri.ToUri();
-        string revision = RequestRevision(uri) ?? throw new NativeCoordinateException();
-        string? initial = Interlocked.CompareExchange(ref _initialRevision, revision, null);
-        if (initial is not null && !string.Equals(initial, revision, StringComparison.Ordinal))
-            throw new NativeCoordinateException();
         if (context is null)
         {
             // Backup is a read expressed as a POST. No other unbound write may pass.
@@ -82,6 +100,14 @@ internal sealed class AzureOriginTransport(Uri vault, HttpPipelineTransport inne
             throw new InvalidOperationException("Unexpected mutation request.");
     }
 
+    private void CheckRevision(Uri uri)
+    {
+        string revision = RequestRevision(uri) ?? throw new NativeCoordinateException();
+        string? initial = Interlocked.CompareExchange(location1: ref _initialRevision, value: revision, null);
+        if (initial is not null && !string.Equals(initial, revision, StringComparison.Ordinal))
+            throw new NativeCoordinateException();
+    }
+
     private void BeginMutation(HttpMessage message)
     {
         message.CancellationToken.ThrowIfCancellationRequested();
@@ -89,7 +115,7 @@ internal sealed class AzureOriginTransport(Uri vault, HttpPipelineTransport inne
         if (context.Receipt.Evidence != DispatchEvidence.NotDispatched)
             throw new InvalidOperationException("Mutation replay is not permitted.");
         if (message.Request.Content is { } content &&
-            (!content.TryComputeLength(out long bytes) || bytes < 0 || bytes > maximumResponseBytes))
+            (!content.TryComputeLength(out long bytes) || bytes < 0 || bytes > limit.Bytes))
             throw new ResponseBudgetExceededException();
         bool authorized = message.Request.Headers.Contains("Authorization");
         if (!authorized && message.Request.Content is not null)
@@ -99,18 +125,23 @@ internal sealed class AzureOriginTransport(Uri vault, HttpPipelineTransport inne
 
     private void ObserveRejection(HttpMessage message)
     {
-        int status = message.Response.Status;
+        var status = (HttpStatusCode)message.Response.Status;
         if (AzureMutationContext.From(message) is { } context && context.Receipt.Evidence == DispatchEvidence.PossiblyDispatched &&
             AzureFailureClassification.IsDefinitiveMutationRejection(status))
         {
             context.DefinitiveStatus = status;
-            issuer.Record(context.Receipt, status == (int)System.Net.HttpStatusCode.Conflict ?
+            issuer.Record(context.Receipt, status == HttpStatusCode.Conflict ?
                 DispatchEvidence.Conflict : DispatchEvidence.Rejected);
         }
     }
     private static readonly string[] VaultHostSuffixes = [".vault.azure.net", ".vault.usgovcloudapi.net", ".vault.azure.cn"];
 
-    internal static bool IsTrustedVault(string host) =>
+    internal static bool IsTrustedVault(Uri origin) =>
+        origin.IsAbsoluteUri && origin.Scheme == Uri.UriSchemeHttps && origin.IsDefaultPort &&
+        origin.UserInfo.Length == 0 && origin.AbsolutePath == "/" && origin.Query.Length == 0 &&
+        origin.Fragment.Length == 0 && HasCanonicalPath(origin) && IsVaultHost(origin.Host);
+
+    private static bool IsVaultHost(string host) =>
         VaultHostSuffixes
             .Any(suffix => host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
                 host[..^suffix.Length].Length is >= 3 and <= 24 &&
@@ -118,7 +149,19 @@ internal sealed class AzureOriginTransport(Uri vault, HttpPipelineTransport inne
 
     internal static bool SameOrigin(Uri vault, Uri request) =>
         request.Scheme == vault.Scheme && request.Host == vault.Host && request.Port == vault.Port &&
-        request.UserInfo.Length == 0 && request.Fragment.Length == 0;
+        request.UserInfo.Length == 0 && request.Fragment.Length == 0 && HasCanonicalPath(request);
+
+    // Uri resolves dot segments before exposing AbsolutePath. Reject aliases before
+    // binding a provider response or continuation to a selected operation.
+    private static bool HasCanonicalPath(Uri uri)
+    {
+        if (!uri.IsWellFormedOriginalString()) return false;
+        var authorityAndPath = uri.OriginalString.AsSpan(Uri.UriSchemeHttps.Length + 3);
+        int query = authorityAndPath.IndexOf('?');
+        if (query >= 0) authorityAndPath = authorityAndPath[..query];
+        int slash = authorityAndPath.IndexOf('/');
+        return slash < 0 ? uri.AbsolutePath == "/" : authorityAndPath[slash..].SequenceEqual(uri.AbsolutePath);
+    }
 
     private static string? RequestRevision(Uri request)
     {

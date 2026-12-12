@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Text.Json.Serialization;
 using Azure.ResourceManager.KeyVault.Models;
 
@@ -10,29 +11,36 @@ public sealed class VaultConfiguration
     /// <param name="location">The native Azure location segment.</param>
     /// <param name="tenantId">The nonempty tenant identifier governing the vault.</param>
     /// <param name="sku">The selected native service tier.</param>
-    /// <param name="enableRbacAuthorization">Whether the requested vault authorization mode is RBAC.</param>
-    /// <param name="enablePurgeProtection">Whether native purge protection is requested.</param>
+    /// <param name="authorization">The requested vault authorization model.</param>
+    /// <param name="purgeProtection">The requested native purge protection setting.</param>
     /// <param name="retentionDays">The requested soft-delete retention period, from 7 through 90 days.</param>
     /// <param name="publicNetworkAccess">Whether public network access is requested.</param>
     /// <param name="accessPolicies">Up to 16 unique policies in the selected tenant; null selects an empty list.</param>
     /// <exception cref="ArgumentException">A coordinate, setting or policy selection is invalid.</exception>
-    public VaultConfiguration(string location, Guid tenantId, VaultSku sku, bool enableRbacAuthorization,
-        bool enablePurgeProtection, int retentionDays, bool publicNetworkAccess,
+    public VaultConfiguration(string location, Guid tenantId, VaultSku sku, VaultAuthorization authorization,
+        VaultPurgeProtection purgeProtection, int retentionDays, VaultPublicNetworkAccess publicNetworkAccess,
         IEnumerable<SecretAccessPolicy>? accessPolicies = null)
     {
         Location = ManagementScope.Segment(location, 50);
         TenantId = ManagementScope.Identifier(tenantId);
-        if (!Enum.IsDefined(sku) || retentionDays is < 7 or > 90)
+        if (!Enum.IsDefined(sku) || !Enum.IsDefined(authorization) || !Enum.IsDefined(purgeProtection) ||
+            !Enum.IsDefined(publicNetworkAccess) || retentionDays is < 7 or > 90)
         {
             throw new ArgumentException("Invalid vault configuration.");
         }
 
         Sku = sku;
-        EnableRbacAuthorization = enableRbacAuthorization;
-        EnablePurgeProtection = enablePurgeProtection;
+        EnableRbacAuthorization = authorization == VaultAuthorization.Rbac;
+        EnablePurgeProtection = purgeProtection == VaultPurgeProtection.Enabled;
         RetentionDays = retentionDays;
-        PublicNetworkAccess = publicNetworkAccess;
-        var policies = accessPolicies?.ToArray() ?? [];
+        PublicNetworkAccess = publicNetworkAccess == VaultPublicNetworkAccess.Enabled;
+        AccessPolicies = SelectPolicies(accessPolicies);
+    }
+
+    private ReadOnlyCollection<SecretAccessPolicy> SelectPolicies(
+        IEnumerable<SecretAccessPolicy>? accessPolicies)
+    {
+        var policies = accessPolicies?.Take(17).ToArray() ?? [];
         if (policies.Length > 16 || policies.Any(p => p is null) ||
             policies.Any(p => p.TenantId != TenantId) ||
             policies.Select(p => (p.ObjectId, p.ApplicationId)).Distinct().Count() != policies.Length)
@@ -40,7 +48,7 @@ public sealed class VaultConfiguration
             throw new ArgumentException("Invalid access-policy selection.");
         }
 
-        AccessPolicies = Array.AsReadOnly(policies);
+        return Array.AsReadOnly(policies);
     }
 
     /// <summary>Gets the protected native location.</summary>

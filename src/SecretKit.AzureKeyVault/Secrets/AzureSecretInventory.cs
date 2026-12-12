@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Azure;
 using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
@@ -23,23 +24,13 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
         try
         {
             await foreach (var page in _client.GetPropertiesOfSecretsAsync(cancellationToken)
-                .AsPages(pageSizeHint: Math.Min(25, limits.MaximumItems)).ConfigureAwait(false))
+                .AsPages(pageSizeHint: Math.Min(val1: 25, val2: limits.MaximumItems)).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 pages++;
                 var remaining = limits.MaximumItems - items.Count;
-                foreach (var properties in page.Values)
-                {
-                    coordinates.ValidateProperties(properties, null, false);
-
-                    if (items.Count < limits.MaximumItems)
-                        items.Add(coordinates.Observe(properties, _time.GetUtcNow()));
-                }
-
-                if (page.ContinuationToken is { } continuation &&
-                    (!Uri.TryCreate(continuation, UriKind.Absolute, out var next) ||
-                    !AzureOriginTransport.SameOrigin(coordinates.Vault, next) || next.AbsolutePath.TrimEnd('/') != "/secrets" ||
-                    !_originTransport.MatchesInitialRevision(next)))
+                AddObservations(page.Values, items, limits);
+                if (!ValidContinuation(page, "/secrets"))
                 {
                     return SecretOutcome<SecretInventory>.Failure(new SecretError(SecretErrorCode.Invalid));
                 }
@@ -52,7 +43,7 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
             }
 
             return SecretOutcome<SecretInventory>.Success(new SecretInventory(
-                items, startedAt, _time.GetUtcNow(), complete));
+                items, startedAt, completedAt: _time.GetUtcNow(), complete));
         }
         catch (OperationCanceledException error) when (AzureFailureClassification.CanTranslate(error))
         {
@@ -63,6 +54,43 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
             cancellationToken.ThrowIfCancellationRequested();
             return SecretOutcome<SecretInventory>.Failure(AzureOperationFailure.Error(exception));
         }
+    }
+
+    private void AddObservations(IReadOnlyList<SecretProperties> values, List<SecretObservation> items, AzureInventoryScope limits)
+    {
+        foreach (var properties in values)
+        {
+            // Validate every returned coordinate, even after reaching the local publication limit.
+            var observed = coordinates.ReadAddress(properties);
+            if (items.Count < limits.MaximumItems)
+                items.Add(coordinates.Observe(properties, observed, _time.GetUtcNow()));
+        }
+    }
+
+    private bool ValidContinuation<T>(Page<T> page, string path) where T : notnull
+    {
+        if (page.ContinuationToken is null) return true;
+        if (!Uri.TryCreate(page.ContinuationToken, UriKind.Absolute, out var next) ||
+            !AzureOriginTransport.SameOrigin(coordinates.Vault, request: next) ||
+            next.AbsolutePath.TrimEnd('/') != path || !_originTransport.MatchesInitialRevision(next))
+            return false;
+        var original = ReadOriginalLink(page.GetRawResponse().Content.ToMemory().Span);
+        return original is not null && AzureOriginTransport.SameOrigin(coordinates.Vault, request: original) && original == next;
+    }
+
+    private static Uri? ReadOriginalLink(ReadOnlySpan<byte> body)
+    {
+        var json = new Utf8JsonReader(body);
+        Uri? original = null;
+        while (json.Read())
+        {
+            if (json.CurrentDepth != 1 || json.TokenType != JsonTokenType.PropertyName ||
+                !json.ValueTextEquals("nextLink"u8)) continue;
+            if (original is not null || !json.Read() || json.TokenType != JsonTokenType.String ||
+                !Uri.TryCreate(json.GetString(), UriKind.Absolute, out original))
+                return null;
+        }
+        return original;
     }
 
     internal async ValueTask<SecretOutcome<AzureNativeInventory>> GetSecretVersionsAsync(
@@ -81,7 +109,7 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
         }
         return await CollectNativeAsync(_client.GetPropertiesOfSecretVersionsAsync(address.Name, cancellationToken),
             scope, $"/secrets/{address.Name}/versions",
-            properties => coordinates.Metadata(properties, address, true), cancellationToken).ConfigureAwait(false);
+            properties => coordinates.Metadata(properties, address), cancellationToken).ConfigureAwait(false);
     }
 
     internal ValueTask<SecretOutcome<AzureNativeInventory>> GetDeletedSecretsAsync(
@@ -97,7 +125,7 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
             deleted => coordinates.DeletedMetadata(deleted, null), cancellationToken);
     }
 
-    internal async ValueTask<SecretOutcome<AzureNativeInventory>> CollectNativeAsync<T>(
+    private async ValueTask<SecretOutcome<AzureNativeInventory>> CollectNativeAsync<T>(
         AsyncPageable<T> source, AzureInventoryScope scope, string path, Func<T, AzureSecretMetadata> project,
         CancellationToken cancellationToken) where T : notnull
     {
@@ -107,7 +135,7 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
         var complete = false;
         try
         {
-            await foreach (var page in source.AsPages(pageSizeHint: Math.Min(25, scope.MaximumItems)).ConfigureAwait(false))
+            await foreach (var page in source.AsPages(pageSizeHint: Math.Min(val1: 25, val2: scope.MaximumItems)).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 pages++;
@@ -122,15 +150,13 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
                     }
                 }
                 complete = page.ContinuationToken is null && page.Values.Count <= remaining;
-                if (page.ContinuationToken is { } continuation &&
-                    (!Uri.TryCreate(continuation, UriKind.Absolute, out var next) || !AzureOriginTransport.SameOrigin(coordinates.Vault, next) ||
-                    next.AbsolutePath.TrimEnd('/') != path || !_originTransport.MatchesInitialRevision(next)))
+                if (!ValidContinuation(page, path))
                     throw new NativeCoordinateException();
                 if (page.ContinuationToken is null || pages == scope.MaximumPages || items.Count == scope.MaximumItems)
                     break;
             }
             return SecretOutcome<AzureNativeInventory>.Success(
-                new AzureNativeInventory(items, startedAt, _time.GetUtcNow(), complete));
+                new AzureNativeInventory(items, startedAt, completedAt: _time.GetUtcNow(), complete));
         }
         catch (OperationCanceledException error) when (AzureFailureClassification.CanTranslate(error))
         {

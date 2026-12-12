@@ -6,22 +6,38 @@ namespace SecretKit.AzureKeyVault.Management;
 public sealed class VaultSettingsPatch
 {
     /// <summary>Creates a nonempty patch of the supported vault settings.</summary>
-    /// <param name="enableRbacAuthorization">The RBAC mode to set, or null to omit it.</param>
-    /// <param name="enablePurgeProtection">True to enable protection, or null to omit it; false is rejected.</param>
+    /// <param name="authorization">The authorization model to set, or null to omit it.</param>
+    /// <param name="purgeProtection">Enable protection or omit the setting. Disabling protection is rejected.</param>
     /// <param name="publicNetworkAccess">The public-network setting to set, or null to omit it.</param>
-    /// <exception cref="ArgumentException">The patch is empty or attempts to disable purge protection.</exception>
-    public VaultSettingsPatch(bool? enableRbacAuthorization = null, bool? enablePurgeProtection = null,
-        bool? publicNetworkAccess = null)
+    /// <exception cref="ArgumentException">The patch is empty, uses an unknown setting or attempts to disable purge protection.</exception>
+    public VaultSettingsPatch(VaultAuthorization? authorization = null, VaultPurgeProtection? purgeProtection = null,
+        VaultPublicNetworkAccess? publicNetworkAccess = null)
     {
-        if (enablePurgeProtection == false ||
-            (enableRbacAuthorization is null && enablePurgeProtection is null && publicNetworkAccess is null))
+        if (authorization is null && purgeProtection is null && publicNetworkAccess is null)
         {
             throw new ArgumentException("An explicit supported settings change is required.");
         }
 
-        EnableRbacAuthorization = enableRbacAuthorization;
-        EnablePurgeProtection = enablePurgeProtection;
-        PublicNetworkAccess = publicNetworkAccess;
+        EnableRbacAuthorization = authorization switch
+        {
+            null => null,
+            VaultAuthorization.Rbac => true,
+            VaultAuthorization.AccessPolicies => false,
+            _ => throw new ArgumentException("Invalid vault authorization model.", nameof(authorization))
+        };
+        EnablePurgeProtection = purgeProtection switch
+        {
+            null => null,
+            VaultPurgeProtection.Enabled => true,
+            _ => throw new ArgumentException("Only enabling protection is supported.", nameof(purgeProtection))
+        };
+        PublicNetworkAccess = publicNetworkAccess switch
+        {
+            null => null,
+            VaultPublicNetworkAccess.Enabled => true,
+            VaultPublicNetworkAccess.Disabled => false,
+            _ => throw new ArgumentException("Invalid vault network access.", nameof(publicNetworkAccess))
+        };
     }
 
     /// <summary>Gets the requested RBAC mode, or null for omission.</summary>

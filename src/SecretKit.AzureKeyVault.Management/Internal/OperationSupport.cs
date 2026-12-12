@@ -145,23 +145,22 @@ public sealed class OperationSupport
                 ManagementOperationFamily.NotificationGetDeliveryAttributes => ArmMethodContracts.NotificationGetDeliveryAttributes,
                 _ => throw new InvalidOperationException("No SDK contract binding for the management operation.")
             };
-            int[] statuses = operation switch
-            {
-                ManagementOperationFamily.VaultCreateOrUpdate or ManagementOperationFamily.VaultRecover or
-                ManagementOperationFamily.VaultUpdate or ManagementOperationFamily.AccessPolicyAdd or
-                ManagementOperationFamily.AccessPolicyReplace or ManagementOperationFamily.AccessPolicyRemove or
-                ManagementOperationFamily.RoleAssignmentCreate => [200, 201],
-                ManagementOperationFamily.VaultDelete or ManagementOperationFamily.RoleAssignmentDelete => [200, 204],
-                ManagementOperationFamily.VaultPurgeDeleted => [200, 202],
-                ManagementOperationFamily.PrivateConnectionGet => [200, 204],
-                ManagementOperationFamily.PrivateConnectionDelete or ManagementOperationFamily.NotificationDelete => [200, 202, 204],
-                ManagementOperationFamily.NotificationCreateOrUpdate or ManagementOperationFamily.NotificationUpdate => [201],
-                _ => [200]
-            };
-            return new OperationSupport(operation,
-                ManagementSupport.BoundedNativeSubset,
-                contract, statuses);
+            return new OperationSupport(operation, ManagementSupport.BoundedNativeSubset, contract, SuccessStatuses(operation));
         }).ToArray());
+
+    private static int[] SuccessStatuses(ManagementOperationFamily operation) => operation switch
+    {
+        ManagementOperationFamily.VaultCreateOrUpdate or ManagementOperationFamily.VaultRecover or
+        ManagementOperationFamily.VaultUpdate or ManagementOperationFamily.AccessPolicyAdd or
+        ManagementOperationFamily.AccessPolicyReplace or ManagementOperationFamily.AccessPolicyRemove or
+        ManagementOperationFamily.RoleAssignmentCreate => [200, 201],
+        ManagementOperationFamily.VaultDelete or ManagementOperationFamily.RoleAssignmentDelete => [200, 204],
+        ManagementOperationFamily.VaultPurgeDeleted => [200, 202],
+        ManagementOperationFamily.PrivateConnectionGet => [200, 204],
+        ManagementOperationFamily.PrivateConnectionDelete or ManagementOperationFamily.NotificationDelete => [200, 202, 204],
+        ManagementOperationFamily.NotificationCreateOrUpdate or ManagementOperationFamily.NotificationUpdate => [201],
+        _ => [200]
+    };
 
     /// <summary>Returns only the operation and implementation-scope categories.</summary>
     public override string ToString() => $"[OperationSupport:{Operation}:{Support}]";

@@ -39,7 +39,7 @@ internal sealed class AzureClientLifetime(IDisposable? owned) : IDisposable
     private sealed class Lease(AzureClientLifetime owner) : IDisposable
     {
         private AzureClientLifetime? _owner = owner;
-        public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Exit(close: false);
+        public void Dispose() => Interlocked.Exchange(location1: ref _owner, null)?.Exit(close: false);
     }
 
     internal static AzureClientLifetime Own(HttpClient http, out HttpPipelineTransport transport)

@@ -1,4 +1,3 @@
-using Azure.Core;
 using Azure.Security.KeyVault.Secrets;
 using SecretKit.AzureKeyVault.Internal.Secrets;
 using SecretKit.Core;
@@ -41,25 +40,25 @@ internal sealed class AzureNativeLifecycle(SecretClient _client, AzureMutationCo
 
     internal ValueTask<SecretOutcome<AzureLifecycleResult>> StartDeleteSecretAsync(
         SecretReference target, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
-        _mutations.MutateNativeAsync(target, receipt, false, AzureSetSecretPrecondition.None, RequestMethod.Delete,
-            address => $"/secrets/{address.Name}", async (client, address) =>
+        _mutations.MutateNativeAsync(target, receipt, AzureMutationKind.StartDelete, AzureSetSecretPrecondition.None,
+            async (client, address) =>
             {
                 var operation = await client.StartDeleteSecretAsync(address.Name, cancellationToken).ConfigureAwait(false);
                 var metadata = coordinates.DeletedMetadata(operation.Value, address);
                 return new AzureLifecycleResult(new AzureLifecycleOperation(target, AzureLifecycleKind.Delete),
                     AzureLifecycleState.Pending, metadata);
-            }, cancellationToken, pending: true);
+            }, cancellationToken);
 
     internal ValueTask<SecretOutcome<AzureLifecycleResult>> StartRecoverDeletedSecretAsync(
         SecretReference target, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
-        _mutations.MutateNativeAsync(target, receipt, false, AzureSetSecretPrecondition.None, RequestMethod.Post,
-            address => $"/deletedsecrets/{address.Name}/recover", async (client, address) =>
+        _mutations.MutateNativeAsync(target, receipt, AzureMutationKind.StartRecovery, AzureSetSecretPrecondition.None,
+            async (client, address) =>
             {
                 var operation = await client.StartRecoverDeletedSecretAsync(address.Name, cancellationToken).ConfigureAwait(false);
-                var metadata = coordinates.Metadata(operation.Value, address, true);
+                var metadata = coordinates.Metadata(operation.Value, address);
                 return new AzureLifecycleResult(new AzureLifecycleOperation(target, AzureLifecycleKind.Recover),
                     AzureLifecycleState.Pending, metadata);
-            }, cancellationToken, pending: true);
+            }, cancellationToken);
 
     internal async ValueTask<SecretOutcome<AzureLifecycleResult>> CheckLifecycleStatusAsync(
         AzureLifecycleOperation operation, CancellationToken cancellationToken = default)
@@ -74,29 +73,27 @@ internal sealed class AzureNativeLifecycle(SecretClient _client, AzureMutationCo
         // insufficient evidence of absence or of the latest recovered version.
         var scope = new AzureInventoryScope(coordinates.Authority);
         var result = operation.Kind == AzureLifecycleKind.Delete
-            ? await inventory.CollectNativeAsync(_client.GetDeletedSecretsAsync(cancellationToken), scope, "/deletedsecrets",
-                item => coordinates.DeletedMetadata(item, null), cancellationToken).ConfigureAwait(false)
-            : await inventory.CollectNativeAsync(_client.GetPropertiesOfSecretVersionsAsync(address.Name, cancellationToken),
-                scope, $"/secrets/{address.Name}/versions", item => coordinates.Metadata(item, address, true), cancellationToken).ConfigureAwait(false);
+            ? await inventory.GetDeletedSecretsAsync(scope, cancellationToken).ConfigureAwait(false)
+            : await inventory.GetSecretVersionsAsync(operation.Target, scope, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (!result.IsSuccess && result.Error?.Code != SecretErrorCode.Absent)
             return result.ConvertFailure<AzureLifecycleResult>();
         if (result.IsSuccess && !result.Value.IsComplete)
             return SecretOutcome<AzureLifecycleResult>.Failure(new SecretError(SecretErrorCode.Unknown));
 
-        AzureSecretMetadata? observed = result.IsSuccess
-            ? result.Value.Items.Where(item => item.Reference.Address is AzureSecretAddress candidate &&
-                string.Equals(candidate.Name, address.Name, StringComparison.OrdinalIgnoreCase))
-                .MaxBy(item => item.CreatedOn ?? DateTimeOffset.MinValue)
-            : null;
+        AzureSecretMetadata? observed = result.IsSuccess ? Latest(result.Value, address) : null;
         return SecretOutcome<AzureLifecycleResult>.Success(new AzureLifecycleResult(operation,
             observed is null ? AzureLifecycleState.Pending : AzureLifecycleState.Applied, observed));
     }
 
+    private static AzureSecretMetadata? Latest(AzureNativeInventory result, AzureSecretAddress address) =>
+        result.Items.Where(item => item.Reference.Address is AzureSecretAddress candidate && address.Matches(candidate))
+            .MaxBy(item => item.CreatedOn ?? DateTimeOffset.MinValue);
+
     internal ValueTask<SecretOutcome<AzurePurgeResult>> PurgeDeletedSecretAsync(
         SecretReference target, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
-        _mutations.MutateNativeAsync(target, receipt, false, AzureSetSecretPrecondition.None, RequestMethod.Delete,
-            address => $"/deletedsecrets/{address.Name}", async (client, address) =>
+        _mutations.MutateNativeAsync(target, receipt, AzureMutationKind.Purge, AzureSetSecretPrecondition.None,
+            async (client, address) =>
             {
                 var response = await client.PurgeDeletedSecretAsync(address.Name, cancellationToken).ConfigureAwait(false);
                 if (response.Status != 204)

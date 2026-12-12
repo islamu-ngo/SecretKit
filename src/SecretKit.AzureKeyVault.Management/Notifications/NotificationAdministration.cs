@@ -1,3 +1,4 @@
+using System.Net;
 using Azure;
 using Azure.Core;
 using Azure.ResourceManager.EventGrid;
@@ -158,7 +159,7 @@ public sealed partial class VaultAdministration
             {
                 var operation = await client.GetEventSubscriptionResource(new ResourceIdentifier(scope.ResourceId))
                     .DeleteAsync(WaitUntil.Started, token).ConfigureAwait(false);
-                return transport.LastStatus is 200 or 204
+                return transport.LastStatus is HttpStatusCode.OK or HttpStatusCode.NoContent
                     ? ManagementOperation.Completed(transport, _timeout, _time)
                     : ManagementOperation.From(operation, transport, _timeout, _time);
             },

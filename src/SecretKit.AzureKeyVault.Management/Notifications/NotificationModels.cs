@@ -15,7 +15,7 @@ public sealed class NotificationScope(VaultScope vault, string subscriptionName)
     /// <summary>Gets the protected native subscription name.</summary>
     [JsonIgnore] public string SubscriptionName { get; } = ValidateName(subscriptionName);
     internal override string ResourceId =>
-        EventSubscriptionResource.CreateResourceIdentifier(Vault.ResourceId, SubscriptionName).ToString();
+        EventSubscriptionResource.CreateResourceIdentifier(scope: Vault.ResourceId, eventSubscriptionName: SubscriptionName).ToString();
     private static string ValidateName(string value) =>
         value is not null && value.Length is >= 3 and <= 64 &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
@@ -109,19 +109,21 @@ public sealed class NotificationWebhookAuthentication
     /// <exception cref="ArgumentException">The application identifier or URI is invalid.</exception>
     public NotificationWebhookAuthentication(Guid tenantId, string applicationIdOrUri)
     {
-        ArgumentOutOfRangeException.ThrowIfEqual(tenantId, Guid.Empty);
+        ArgumentOutOfRangeException.ThrowIfEqual(value: tenantId, other: Guid.Empty);
         if (string.IsNullOrEmpty(applicationIdOrUri) || applicationIdOrUri.Length > 2048 ||
             applicationIdOrUri.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c == '*'))
             throw new ArgumentException("Invalid webhook authentication audience.", nameof(applicationIdOrUri));
-        bool valid = Guid.TryParse(applicationIdOrUri, out var applicationId)
-            ? applicationId != Guid.Empty
-            : Uri.TryCreate(applicationIdOrUri, UriKind.Absolute, out var uri) &&
-                uri.Scheme is "https" or "api" or "urn" &&
-                uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0;
-        if (!valid) throw new ArgumentException("Invalid webhook authentication audience.", nameof(applicationIdOrUri));
+        if (!ValidAudience(applicationIdOrUri))
+            throw new ArgumentException("Invalid webhook authentication audience.", nameof(applicationIdOrUri));
         TenantId = tenantId;
         ApplicationIdOrUri = applicationIdOrUri;
     }
+
+    private static bool ValidAudience(string value) => Guid.TryParse(value, out var applicationId)
+        ? applicationId != Guid.Empty
+        : Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+            uri.Scheme is "https" or "api" or "urn" &&
+            uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0;
 
     /// <summary>Gets the protected Microsoft Entra tenant identifier.</summary>
     [JsonIgnore] public Guid TenantId { get; }
@@ -155,10 +157,7 @@ public sealed class NotificationConfiguration : IDisposable
         if (events.Length is < 1 or > 3 || events.Any(e => !Enum.IsDefined(e)) ||
             events.Distinct().Count() != events.Length)
             throw new ArgumentException("Select one to three distinct secret events.");
-        var attributes = deliveryAttributes?.Take(11).ToArray() ?? [];
-        if (attributes.Length > 10 || attributes.Any(a => a is null) ||
-            attributes.Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != attributes.Length)
-            throw new ArgumentException("Invalid delivery attributes.");
+        var attributes = SelectAttributes(deliveryAttributes);
         // Copy attribute material before assigning owned properties; dispose partial copies if a later input is already disposed.
         var copies = new NotificationDeliveryAttribute?[attributes.Length];
         try
@@ -179,6 +178,15 @@ public sealed class NotificationConfiguration : IDisposable
             foreach (NotificationDeliveryAttribute? item in copies) item?.Dispose();
             throw;
         }
+    }
+
+    private static NotificationDeliveryAttribute[] SelectAttributes(IEnumerable<NotificationDeliveryAttribute>? source)
+    {
+        var attributes = source?.Take(11).ToArray() ?? [];
+        if (attributes.Length > 10 || attributes.Any(a => a is null) ||
+            attributes.Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != attributes.Length)
+            throw new ArgumentException("Invalid delivery attributes.");
+        return attributes;
     }
 
     /// <summary>Gets protected endpoint material owned by this configuration.</summary>

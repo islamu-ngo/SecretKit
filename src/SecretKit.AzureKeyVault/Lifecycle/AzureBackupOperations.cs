@@ -1,12 +1,11 @@
 using System.Security.Cryptography;
-using Azure.Core;
 using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
 using SecretKit.Internal;
 
 namespace SecretKit.AzureKeyVault.Internal.Lifecycle;
 
-internal sealed class AzureBackupOperations(SecretClient _client, AzureMutationCoordinator _mutations, AzureSecretCoordinates coordinates, int _maximumResponseBytes)
+internal sealed class AzureBackupOperations(SecretClient _client, AzureMutationCoordinator _mutations, AzureSecretCoordinates coordinates, AzureTransferLimit limit)
 {
     internal async ValueTask<SecretOutcome<AzureSecretBackup>> BackupSecretAsync(
         SecretReference target, CancellationToken cancellationToken = default)
@@ -26,7 +25,7 @@ internal sealed class AzureBackupOperations(SecretClient _client, AzureMutationC
         {
             bytes = (await _client.BackupSecretAsync(address.Name, cancellationToken).ConfigureAwait(false)).Value;
             cancellationToken.ThrowIfCancellationRequested();
-            if (bytes is null || bytes.Length == 0 || bytes.Length > _maximumResponseBytes)
+            if (bytes is null || bytes.Length == 0 || bytes.Length > limit.Bytes)
             {
                 return SecretOutcome<AzureSecretBackup>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
@@ -54,19 +53,19 @@ internal sealed class AzureBackupOperations(SecretClient _client, AzureMutationC
         AzureRestoreSecretRequest request, MutationReceipt receipt, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return _mutations.MutateNativeAsync(request.Target, receipt, false, request.Precondition, RequestMethod.Post,
-            _ => "/secrets/restore", async (client, address) =>
+        return _mutations.MutateNativeAsync(request.Target, receipt, AzureMutationKind.Restore, request.Precondition,
+            async (client, address) =>
             {
                 byte[] bytes = request.Backup.Export();
                 try
                 {
-                    if (bytes.Length > _maximumResponseBytes)
+                    if (bytes.Length > limit.Bytes)
                     {
                         throw new ResponseBudgetExceededException();
                     }
                     var restored = (await client.RestoreSecretBackupAsync(bytes, cancellationToken)
                         .ConfigureAwait(false)).Value;
-                    return coordinates.Metadata(restored, address, true);
+                    return coordinates.Metadata(restored, address);
                 }
                 finally
                 {

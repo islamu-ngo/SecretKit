@@ -18,16 +18,16 @@ internal sealed class AzureMutationCoordinator : HttpPipelineSynchronousPolicy
     private AzureMutationContext? _next;
 
     internal AzureMutationCoordinator(Uri vault, TokenCredential credential, SecretClientOptions options,
-        MutationReceiptIssuer issuer, int maximum, AzureSecretCoordinates coordinates)
+        MutationReceiptIssuer issuer, AzureTransferLimit limit, AzureSecretCoordinates coordinates)
     {
         _issuer = issuer;
         this.coordinates = coordinates;
         options.AddPolicy(this, HttpPipelinePosition.PerCall);
-        options.AddPolicy(new AzureEmptyTagsPolicy(maximum), HttpPipelinePosition.PerCall);
+        options.AddPolicy(new AzureEmptyTagsPolicy(limit), HttpPipelinePosition.PerCall);
         _available.Writer.TryWrite(new SecretClient(vault, credential, options));
     }
 
-    internal bool TryAdmit(MutationReceipt receipt, SecretReference target) =>
+    private bool TryAdmit(MutationReceipt receipt, SecretReference target) =>
         _issuer.Owns(receipt) && receipt.IsFor(target) && receipt.Evidence == DispatchEvidence.NotDispatched &&
         _spent.TryAdd(receipt, target);
 
@@ -42,7 +42,7 @@ internal sealed class AzureMutationCoordinator : HttpPipelineSynchronousPolicy
     {
         // Only the private write client has this policy. Transfer once; the SDK's
         // body-free challenge and authenticated send use the same bound message.
-        var context = Interlocked.Exchange(ref _next, null) ??
+        var context = Interlocked.Exchange(location1: ref _next, null) ??
             throw new InvalidOperationException("Missing mutation binding.");
         message.SetProperty(typeof(AzureMutationContext), context);
     }
@@ -54,39 +54,47 @@ internal sealed class AzureMutationCoordinator : HttpPipelineSynchronousPolicy
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _owner, null) is not { } lane) return;
+            if (Interlocked.Exchange(location1: ref _owner, null) is not { } lane) return;
             lane._next = null;
             if (!lane._available.Writer.TryWrite(Client))
                 throw new InvalidOperationException("Mutation client was already returned.");
         }
     }
 
-    internal async ValueTask<SecretOutcome<T>> MutateNativeAsync<T>(SecretReference target, MutationReceipt receipt,
-        bool exactVersion, AzureSetSecretPrecondition precondition, RequestMethod method,
-        Func<AzureSecretAddress, string> path, Func<SecretClient, AzureSecretAddress, Task<T>> execute,
-        CancellationToken cancellationToken, bool pending = false, bool clearTags = false) where T : notnull
+    internal SecretOutcome<AzureMutationContext> Admit(SecretReference target, MutationReceipt receipt,
+        AzureMutationKind kind, AzureSetSecretPrecondition precondition, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(receipt);
-        if (!coordinates.NativeTarget(target, out var address) || !this.TryAdmit(receipt, target))
+        if (!coordinates.NativeTarget(target, out var address) || !TryAdmit(receipt, target))
         {
-            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
+            return SecretOutcome<AzureMutationContext>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (!Enum.IsDefined(precondition))
         {
-            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
+            return SecretOutcome<AzureMutationContext>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
+        bool exactVersion = kind is AzureMutationKind.Update or AzureMutationKind.UpdateAndClearTags;
         if (exactVersion != (address.Version is not null) || precondition != AzureSetSecretPrecondition.None)
         {
-            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Unsupported));
+            return SecretOutcome<AzureMutationContext>.Failure(new SecretError(SecretErrorCode.Unsupported));
         }
-        using var context = new AzureMutationContext(receipt, target, path(address), method, clearTags);
+        return SecretOutcome<AzureMutationContext>.Success(new AzureMutationContext(receipt, target, kind));
+    }
+
+    internal async ValueTask<SecretOutcome<T>> MutateNativeAsync<T>(SecretReference target, MutationReceipt receipt,
+        AzureMutationKind kind, AzureSetSecretPrecondition precondition,
+        Func<SecretClient, AzureSecretAddress, Task<T>> execute, CancellationToken cancellationToken) where T : notnull
+    {
+        var admission = Admit(target, receipt, kind, precondition, cancellationToken);
+        if (!admission.IsSuccess) return admission.ConvertFailure<T>();
+        using var context = admission.Value;
         try
         {
-            using var turn = await this.EnterAsync(context, cancellationToken).ConfigureAwait(false);
-            var result = await execute(turn.Client, address).ConfigureAwait(false);
-            _issuer.Record(receipt, pending ? DispatchEvidence.Pending : DispatchEvidence.Applied);
+            using var turn = await EnterAsync(context, cancellationToken).ConfigureAwait(false);
+            var result = await execute(turn.Client, context.Address).ConfigureAwait(false);
+            _issuer.Record(receipt, context.Acknowledgement);
             cancellationToken.ThrowIfCancellationRequested();
             return SecretOutcome<T>.Success(result);
         }

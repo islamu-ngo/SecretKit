@@ -8,10 +8,10 @@ internal sealed class AzureSecretCoordinates(Uri vault, SecretAuthority authorit
     internal Uri Vault { get; } = vault;
     internal SecretAuthority Authority { get; } = authority;
 
-    internal SecretObservation Observe(SecretProperties properties, DateTimeOffset observedAt,
+    internal SecretObservation Observe(SecretProperties properties, AzureSecretAddress observed, DateTimeOffset observedAt,
         SecretReference? requestedReference = null) =>
-        new(requestedReference ?? new SecretReference(Authority, new AzureSecretAddress(properties.Name, properties.Version)),
-            properties.Version, observedAt, Validity(properties, observedAt), properties.ExpiresOn);
+        new(requestedReference ?? new SecretReference(Authority, observed),
+            observed.Version, observedAt, Validity(properties, observedAt), properties.ExpiresOn);
 
     internal static SecretValidity Validity(SecretProperties properties, DateTimeOffset now) =>
         properties.Enabled == false ? SecretValidity.Disabled :
@@ -25,46 +25,50 @@ internal sealed class AzureSecretCoordinates(Uri vault, SecretAuthority authorit
         return target.BelongsTo(Authority) && address is not null;
     }
 
-    internal void ValidateProperties(SecretProperties properties, AzureSecretAddress? selected, bool requireVersion)
+    internal AzureSecretAddress ReadVersion(SecretProperties properties, AzureSecretAddress selected)
     {
-        if (properties.Id is not { IsAbsoluteUri: true } id || !AzureOriginTransport.SameOrigin(Vault, id) ||
-            id.Query.Length != 0 || string.IsNullOrEmpty(properties.Name) ||
-            properties.Name.Length > 127 || !properties.Name.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') ||
-            (selected is not null && !string.Equals(properties.Name, selected.Name, StringComparison.OrdinalIgnoreCase)) ||
-            (selected?.Version is not null && !string.Equals(properties.Version, selected.Version, StringComparison.OrdinalIgnoreCase)) ||
-            (requireVersion && properties.Version is null) ||
-            (properties.Version is not null && (properties.Version.Length != 32 || !properties.Version.All(char.IsAsciiHexDigit))) ||
-            id.AbsolutePath != (properties.Version is null
-                ? $"/secrets/{properties.Name}" : $"/secrets/{properties.Name}/{properties.Version}"))
+        if (properties.Version is null) throw new NativeCoordinateException();
+        return ReadAddress(properties, selected);
+    }
+
+    internal AzureSecretAddress ReadAddress(SecretProperties properties, AzureSecretAddress? selected = null)
+    {
+        if (properties.Id is not { IsAbsoluteUri: true } id || !AzureOriginTransport.SameOrigin(Vault, request: id) ||
+            id.Query.Length != 0)
+            throw new NativeCoordinateException();
+
+        AzureSecretAddress address;
+        try { address = new AzureSecretAddress(properties.Name, properties.Version); }
+        catch (ArgumentException error) when (AzureFailureClassification.CanTranslate(error))
         {
             throw new NativeCoordinateException();
         }
+        if (id.AbsolutePath != address.Path || (selected is not null && !selected.Matches(address)))
+            throw new NativeCoordinateException();
+        return address;
     }
 
-    internal AzureSecretMetadata Metadata(SecretProperties properties, AzureSecretAddress? selected,
-        bool requireVersion)
+    internal AzureSecretMetadata Metadata(SecretProperties properties, AzureSecretAddress selected)
     {
-        ValidateProperties(properties, selected, requireVersion);
-        return new AzureSecretMetadata(new SecretReference(Authority,
-            new AzureSecretAddress(properties.Name, properties.Version)), properties.Enabled,
+        var observed = ReadVersion(properties, selected);
+        return new AzureSecretMetadata(new SecretReference(Authority, observed), properties.Enabled,
             properties.NotBefore, properties.ExpiresOn, properties.CreatedOn, properties.UpdatedOn,
             properties.ContentType, properties.Tags);
     }
 
     internal AzureSecretMetadata DeletedMetadata(DeletedSecret deleted, AzureSecretAddress? selected)
     {
-        ValidateProperties(deleted.Properties, selected, false);
+        var observed = ReadAddress(deleted.Properties, selected);
         if (deleted.RecoveryId is not { IsAbsoluteUri: true } recovery ||
-            !AzureOriginTransport.SameOrigin(Vault, recovery) || recovery.Query.Length != 0 ||
-            recovery.AbsolutePath != $"/deletedsecrets/{deleted.Name}")
+            !AzureOriginTransport.SameOrigin(Vault, request: recovery) || recovery.Query.Length != 0 ||
+            recovery.AbsolutePath != $"/deletedsecrets/{observed.Name}")
         {
             throw new NativeCoordinateException();
         }
         var properties = deleted.Properties;
-        return new AzureSecretMetadata(new SecretReference(Authority,
-            new AzureSecretAddress(properties.Name, properties.Version)), properties.Enabled,
+        return new AzureSecretMetadata(new SecretReference(Authority, observed), properties.Enabled,
             properties.NotBefore, properties.ExpiresOn, properties.CreatedOn, properties.UpdatedOn,
-            properties.ContentType, properties.Tags, deleted.DeletedOn, deleted.ScheduledPurgeDate);
+            properties.ContentType, properties.Tags, deleted.DeletedOn, scheduledPurgeOn: deleted.ScheduledPurgeDate);
     }
 }
 

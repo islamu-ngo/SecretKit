@@ -36,7 +36,7 @@ public sealed class RoleAssignmentScope : ManagementScope
         _ => throw new ArgumentException("Invalid role assignment scope.")
     };
     internal override string ResourceId =>
-        RoleAssignmentResource.CreateResourceIdentifier(Parent.ResourceId, AssignmentId.ToString("D")).ToString();
+        RoleAssignmentResource.CreateResourceIdentifier(scope: Parent.ResourceId, roleAssignmentName: AssignmentId.ToString("D")).ToString();
 }
 
 /// <summary>A role definition addressed within an explicitly selected subscription.</summary>
@@ -52,8 +52,8 @@ public sealed class RoleDefinitionScope(SubscriptionScope subscription, Guid def
     [JsonIgnore] public Guid DefinitionId { get; } = Identifier(definitionId);
     internal override string ResourceId =>
         new ResourceIdentifier(Subscription.ResourceId).AppendProviderResource(
-            AuthorizationRoleDefinitionResource.ResourceType.Namespace, AuthorizationRoleDefinitionResource.ResourceType.Type,
-            DefinitionId.ToString("D")).ToString();
+            providerNamespace: AuthorizationRoleDefinitionResource.ResourceType.Namespace, resourceType: AuthorizationRoleDefinitionResource.ResourceType.Type,
+            resourceName: DefinitionId.ToString("D")).ToString();
 }
 
 /// <summary>Provider-authored assignment metadata, not effective-access evidence.</summary>
@@ -291,8 +291,8 @@ public sealed partial class VaultAdministration
             using var message = Pipeline.CreateMessage();
             message.Request.Method = RequestMethod.Delete;
             message.Request.Uri.Reset(Cloud.Endpoint);
-            message.Request.Uri.AppendPath(target.Path, false);
-            message.Request.Uri.AppendQuery("api-version", target.Contract.ApiVersion, true);
+            message.Request.Uri.AppendPath(target.Path, escape: false);
+            message.Request.Uri.AppendQuery(name: "api-version", value: target.Contract.ApiVersion, escapeValue: true);
             await Pipeline.SendAsync(message, token).ConfigureAwait(false);
             var response = message.Response;
             if (response.Status >= 400) throw new RequestFailedException(response.Status, "Role deletion rejected.");

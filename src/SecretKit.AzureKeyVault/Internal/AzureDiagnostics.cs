@@ -14,15 +14,15 @@ internal readonly record struct AzureDiagnosticInterval(DateTime StartUtc, TimeS
 
 internal static class AzureDiagnostics
 {
-    private static readonly SecretKitTelemetry Telemetry = new("SecretKit.AzureKeyVault",
-        "azure.operation", "azure.operations", "azure.duration");
+    private static readonly SecretKitTelemetry Telemetry = new(sourceName: "SecretKit.AzureKeyVault",
+        activityName: "azure.operation", counterName: "azure.operations", durationName: "azure.duration");
 
-    internal static void Emit(string operation, OperationCompletion completion,
+    private static void Emit(AzureDiagnosticOperation operation, OperationCompletion completion,
         AzureDiagnosticInterval interval)
     {
         TagList tags = new()
         {
-            { "operation", operation }, { "outcome", completion.OutcomeTag },
+            { "operation", operation.ToString() }, { "outcome", completion.OutcomeTag },
             { "reason", completion.Termination == OperationTermination.DeadlineExceeded
                 ? "DeadlineExceeded" : completion.ReasonTag }, { "dispatch", completion.Dispatch.ToString() },
             { "termination", completion.Termination.ToString() }
@@ -87,7 +87,7 @@ internal static class AzureDiagnostics
             var termination = !_settled && _termination == OperationTermination.Completed
                 ? _caller.IsCancellationRequested ? OperationTermination.CallerCanceled : OperationTermination.Faulted
                 : _termination;
-            AzureDiagnostics.Emit(_operation.ToString(),
+            AzureDiagnostics.Emit(_operation,
                 new(_failureCode, _receipt?.Evidence ?? DispatchEvidence.NotDispatched, termination, _detailOverflow),
                 new(_utc, duration, _parent));
         }

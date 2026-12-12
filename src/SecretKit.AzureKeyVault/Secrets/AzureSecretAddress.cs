@@ -34,6 +34,12 @@ public sealed class AzureSecretAddress : SecretAddress
     /// <summary>Gets the exact native version, or null for the current version.</summary>
     [JsonIgnore]
     public string? Version { get; }
+
+    internal string Path => Version is null ? $"/secrets/{Name}" : $"/secrets/{Name}/{Version}";
+
+    internal bool Matches(AzureSecretAddress observed) =>
+        string.Equals(Name, observed.Name, StringComparison.OrdinalIgnoreCase) &&
+        (Version is null || string.Equals(Version, observed.Version, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>Bounded latest-version metadata collection, not a remote snapshot.</summary>

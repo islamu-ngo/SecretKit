@@ -11,7 +11,7 @@ internal sealed class AzureSecretReader(SecretClient _client, AzureReadBindingPo
     {
         ArgumentNullException.ThrowIfNull(reference);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!reference.BelongsTo(coordinates.Authority) || reference.Address is not AzureSecretAddress address)
+        if (!coordinates.NativeTarget(reference, out var address))
         {
             return SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
@@ -23,7 +23,7 @@ internal sealed class AzureSecretReader(SecretClient _client, AzureReadBindingPo
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             SecretProperties properties = response.Value.Properties;
-            coordinates.ValidateProperties(properties, address, true);
+            var observed = coordinates.ReadVersion(properties, address);
 
             if (response.Value.Value is null)
             {
@@ -38,7 +38,7 @@ internal sealed class AzureSecretReader(SecretClient _client, AzureReadBindingPo
                     ? SecretErrorCode.Expired : SecretErrorCode.Invalid));
             }
 
-            var observation = coordinates.Observe(response.Value.Properties, observedAt, reference);
+            var observation = coordinates.Observe(properties, observed, observedAt, reference);
             return SecretOutcome<SecretRead>.Success(
                 new SecretRead(SecretMaterial.FromText(response.Value.Value), observation));
         }
@@ -73,14 +73,15 @@ internal sealed class AzureSecretReader(SecretClient _client, AzureReadBindingPo
         {
             var secret = (await _client.GetSecretAsync(address.Name, address.Version, read.Token)
                 .ConfigureAwait(false)).Value;
-            coordinates.ValidateProperties(secret.Properties, address, true);
+            var observed = coordinates.ReadVersion(secret.Properties, address);
             cancellationToken.ThrowIfCancellationRequested();
             if (secret.Value is null)
             {
                 return SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.Unknown));
             }
-            return SecretOutcome<SecretRead>.Success(new SecretRead(SecretMaterial.FromText(secret.Value),
-                coordinates.Observe(secret.Properties, _time.GetUtcNow())));
+            var observation = coordinates.Observe(secret.Properties, observed, _time.GetUtcNow(), target);
+            cancellationToken.ThrowIfCancellationRequested();
+            return SecretOutcome<SecretRead>.Success(new SecretRead(SecretMaterial.FromText(secret.Value), observation));
         }
         catch (OperationCanceledException error) when (AzureFailureClassification.CanTranslate(error))
         {

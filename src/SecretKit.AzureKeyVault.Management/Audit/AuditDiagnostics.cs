@@ -97,11 +97,7 @@ public sealed class AuditQuery
         }
 
         Vault = vault;
-        var id = new ResourceIdentifier(vault.ResourceId);
-        if (id.ResourceType != Azure.ResourceManager.KeyVault.KeyVaultResource.ResourceType ||
-            id.SubscriptionId != vault.ResourceGroup.Subscription.SubscriptionId.ToString("D") ||
-            id.ResourceGroupName != vault.ResourceGroup.ResourceGroup || id.Name != vault.VaultName)
-            throw new ArgumentException("Invalid audit resource.", nameof(vault));
+        ValidateResource(vault);
         Start = start;
         End = end;
         MaximumRows = maximumRows;
@@ -112,6 +108,15 @@ public sealed class AuditQuery
         }
 
         WorkspaceId = workspaceId is null ? null : ManagementScope.Identifier(workspaceId.Value);
+    }
+
+    private static void ValidateResource(VaultScope vault)
+    {
+        var id = new ResourceIdentifier(vault.ResourceId);
+        if (id.ResourceType != Azure.ResourceManager.KeyVault.KeyVaultResource.ResourceType ||
+            id.SubscriptionId != vault.ResourceGroup.Subscription.SubscriptionId.ToString("D") ||
+            id.ResourceGroupName != vault.ResourceGroup.ResourceGroup || id.Name != vault.VaultName)
+            throw new ArgumentException("Invalid audit resource.", nameof(vault));
     }
 
     /// <summary>Gets the protected vault filter; no query can select a second resource.</summary>
@@ -305,7 +310,7 @@ public sealed class AuditDiagnostics
         cancellationToken.ThrowIfCancellationRequested();
         return await ManagementDeadline.ObserveAsync<AuditQueryResult>(query.Timeout, _time, async deadline =>
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token1: cancellationToken, token2: deadline.Token);
             // The typed SDK call owns route construction. Capture its exact initial URI
             // before credentials and reject any later substitution at dispatch.
             var route = new ControlledTransport(_transport, _client.Endpoint, null, RequestMethod.Post,
@@ -323,78 +328,80 @@ public sealed class AuditDiagnostics
                 Azure.Response<LogsQueryResult> response;
                 using (AzureCallPipeline.Bind(route))
                     response = query.WorkspaceId is { } id
-                        ? await _client.QueryWorkspaceAsync(id.ToString("D"), query.QueryText, range, nativeOptions, linked.Token)
+                        ? await _client.QueryWorkspaceAsync(workspaceId: id.ToString("D"), query: query.QueryText, range, nativeOptions, linked.Token)
                             .ConfigureAwait(false)
                         : await _client.QueryResourceAsync(new ResourceIdentifier(query.Vault.ResourceId), query.QueryText,
                             range, nativeOptions, linked.Token).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                var native = response.Value;
-                if (native.Status == LogsQueryResultStatus.Failure)
-                {
-                    return new(new SecretError(SecretErrorCode.Unknown), [], false, AuditError.QueryFailure);
-                }
-
-                if (native.AllTables.Count != 1)
-                {
-                    return new(new SecretError(SecretErrorCode.InvalidResponse), [], false, AuditError.InvalidResponse);
-                }
-
-                var table = native.AllTables[0];
-                string[] columns = ["TimeGenerated", "OperationName", "ResultType", "_ResourceId", "Category"];
-                if (!table.Columns.Select(c => c.Name).SequenceEqual(columns))
-                {
-                    return new(new SecretError(SecretErrorCode.InvalidResponse), [], false, AuditError.InvalidResponse);
-                }
-
-                var events = new List<AuditEvent>();
-                DateTimeOffset? last = null;
-                foreach (var row in table.Rows)
-                {
-                    linked.Token.ThrowIfCancellationRequested();
-                    if (row.Count != 5 || row.GetDateTimeOffset(0) is not { } timestamp ||
-                        row.GetString(1) is not { } operationText || row.GetString(2) is not { } resultText ||
-                        timestamp < query.Start || timestamp >= query.End ||
-                        timestamp < last || !string.Equals(row.GetString(3), query.Vault.ResourceId, StringComparison.OrdinalIgnoreCase) ||
-                        row.GetString(4) != "AuditEvent")
-                    {
-                        return new(new SecretError(SecretErrorCode.InvalidResponse), [], false, AuditError.InvalidResponse);
-                    }
-
-                    last = timestamp;
-                    var operation = Operations.GetValueOrDefault(operationText, AuditOperation.Unknown);
-                    var result = resultText switch
-                    {
-                        "Success" => AuditResultKind.Success,
-                        "Failure" => AuditResultKind.Failure,
-                        _ => AuditResultKind.Unknown
-                    };
-                    if (events.Count < query.MaximumRows)
-                    {
-                        events.Add(new(timestamp, operation, result));
-                    }
-                }
-
-                linked.Token.ThrowIfCancellationRequested();
-                bool partial = native.Status == LogsQueryResultStatus.PartialFailure || native.Error is not null;
-                bool overflow = table.Rows.Count > query.MaximumRows;
-                return new(null, events, !partial && !overflow,
-                    partial ? AuditError.PartialFailure : overflow ? AuditError.RowLimit : AuditError.None);
+                return Project(response.Value, query, linked.Token);
             }
             catch (OperationCanceledException error) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(error))
             {
                 observation?.Cancel(deadline.IsCancellationRequested);
                 cancellationToken.ThrowIfCancellationRequested();
                 return deadline.IsCancellationRequested
-                    ? new(new SecretError(SecretErrorCode.DeadlineExceeded), [], false, AuditError.Deadline)
-                    : new(new SecretError(SecretErrorCode.TransportFailure), [], false, AuditError.QueryFailure);
+                    ? new(new SecretError(SecretErrorCode.DeadlineExceeded), [], complete: false, AuditError.Deadline)
+                    : new(new SecretError(SecretErrorCode.TransportFailure), [], complete: false, AuditError.QueryFailure);
             }
             catch (Exception exception) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(exception))
             {
                 if (deadline.IsCancellationRequested) observation?.Cancel(true);
                 cancellationToken.ThrowIfCancellationRequested();
-                return new(ControlledTransport.Error(exception), [], false, AuditError.QueryFailure);
+                return new(ControlledTransport.Error(exception), [], complete: false, AuditError.QueryFailure);
             }
         }, static result => !result.IsSuccess || result.CollectionDetail == AuditError.PartialFailure, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static AuditQueryResult Project(LogsQueryResult native, AuditQuery query, CancellationToken cancellationToken)
+    {
+        if (native.Status == LogsQueryResultStatus.Failure)
+            return new(new SecretError(SecretErrorCode.Unknown), [], complete: false, AuditError.QueryFailure);
+        if (native.AllTables.Count != 1) return InvalidResponse();
+        var table = native.AllTables[0];
+        string[] columns = ["TimeGenerated", "OperationName", "ResultType", "_ResourceId", "Category"];
+        if (!table.Columns.Select(c => c.Name).SequenceEqual(columns)) return InvalidResponse();
+
+        var events = new List<AuditEvent>();
+        DateTimeOffset? last = null;
+        foreach (var row in table.Rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ProjectRow(row, query, last) is not { } entry) return InvalidResponse();
+            last = entry.Timestamp;
+            if (events.Count < query.MaximumRows) events.Add(entry);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return Collected(native, events, table.Rows.Count > query.MaximumRows);
+    }
+
+    private static AuditQueryResult InvalidResponse() =>
+        new(new SecretError(SecretErrorCode.InvalidResponse), [], complete: false, AuditError.InvalidResponse);
+
+    private static AuditQueryResult Collected(LogsQueryResult native, List<AuditEvent> events, bool overflow)
+    {
+        bool partial = native.Status == LogsQueryResultStatus.PartialFailure || native.Error is not null;
+        return new(null, events, !partial && !overflow,
+            partial ? AuditError.PartialFailure : overflow ? AuditError.RowLimit : AuditError.None);
+    }
+
+    private static AuditEvent? ProjectRow(LogsTableRow row, AuditQuery query, DateTimeOffset? last)
+    {
+        if (row.Count != 5 || row.GetDateTimeOffset(0) is not { } timestamp ||
+            row.GetString(1) is not { } operationText || row.GetString(2) is not { } resultText ||
+            timestamp < query.Start || timestamp >= query.End || timestamp < last ||
+            !string.Equals(row.GetString(3), query.Vault.ResourceId, StringComparison.OrdinalIgnoreCase) ||
+            row.GetString(4) != "AuditEvent")
+            return null;
+
+        var operation = Operations.GetValueOrDefault(operationText, AuditOperation.Unknown);
+        var result = resultText switch
+        {
+            "Success" => AuditResultKind.Success,
+            "Failure" => AuditResultKind.Failure,
+            _ => AuditResultKind.Unknown
+        };
+        return new(timestamp, operation, result);
     }
 
     /// <summary>Local bounded batch of canonical single queries. Never calls the deprecated /$batch endpoint.</summary>
@@ -410,25 +417,17 @@ public sealed class AuditDiagnostics
         TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         using var observation = new AzureManagementDiagnostics.Observation(AzureDiagnosticOperation.AuditBatch, _time, cancellationToken);
-        ArgumentNullException.ThrowIfNull(queries);
-        ArgumentNullException.ThrowIfNull(progress);
-        var selected = queries.ToArray();
-        if (selected.Length is < 1 or > 16 || selected.Length != progress.Count || selected.Any(q => q is null) ||
-            timeout < TimeSpan.FromSeconds(1) || timeout > TimeSpan.FromMinutes(2) ||
-            Interlocked.Exchange(ref progress.Used, 1) != 0)
-        {
-            throw new ArgumentException("Invalid bounded audit batch.");
-        }
+        var selected = AdmitBatch(queries, progress, timeout);
 
         await ManagementDeadline.ObserveAsync<bool>(timeout, _time, async deadline =>
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token1: cancellationToken, token2: deadline.Token);
             for (int index = 0; index < selected.Length; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (deadline.IsCancellationRequested)
                 {
-                    progress.Record(index, new AuditQueryResult(new SecretError(SecretErrorCode.DeadlineExceeded), [], false, AuditError.Deadline));
+                    progress.Record(index, new AuditQueryResult(new SecretError(SecretErrorCode.DeadlineExceeded), [], complete: false, AuditError.Deadline));
                     continue;
                 }
 
@@ -440,17 +439,41 @@ public sealed class AuditDiagnostics
                 {
                     observation.Cancel(deadline.IsCancellationRequested);
                     cancellationToken.ThrowIfCancellationRequested();
-                    progress.Record(index, new AuditQueryResult(new SecretError(SecretErrorCode.DeadlineExceeded), [], false, AuditError.Deadline));
+                    progress.Record(index, new AuditQueryResult(new SecretError(SecretErrorCode.DeadlineExceeded), [], complete: false, AuditError.Deadline));
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
-            var results = progress.Results;
-            bool expired = deadline.IsCancellationRequested;
-            var firstFailure = results.FirstOrDefault(item => item is { IsSuccess: false });
-            if (expired || firstFailure?.CollectionDetail == AuditError.Deadline) observation.Cancel(true);
-            observation.Record(expired ? SecretErrorCode.DeadlineExceeded : firstFailure?.Error?.Code ??
-                (results.Any(item => item?.CollectionDetail == AuditError.PartialFailure) ? SecretErrorCode.Unknown : null));
-            return expired || firstFailure is not null || results.Any(item => item?.CollectionDetail == AuditError.PartialFailure);
+            return RecordBatch(progress, observation, deadline.IsCancellationRequested);
         }, static hasFailure => hasFailure, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static AuditQuery[] AdmitBatch(IReadOnlyList<AuditQuery> queries, AuditBatchProgress progress, TimeSpan timeout)
+    {
+        ArgumentNullException.ThrowIfNull(queries);
+        ArgumentNullException.ThrowIfNull(progress);
+        var selected = queries.ToArray();
+        if (selected.Length is < 1 or > 16 || selected.Length != progress.Count || selected.Any(q => q is null) ||
+            timeout < TimeSpan.FromSeconds(1) || timeout > TimeSpan.FromMinutes(2) ||
+            Interlocked.Exchange(location1: ref progress.Used, value: 1) != 0)
+        {
+            throw new ArgumentException("Invalid bounded audit batch.");
+        }
+        return selected;
+    }
+
+    private static bool RecordBatch(AuditBatchProgress progress, AzureManagementDiagnostics.Observation observation, bool expired)
+    {
+        if (expired)
+        {
+            observation.Cancel(true);
+            observation.Record(SecretErrorCode.DeadlineExceeded);
+            return true;
+        }
+        var results = progress.Results;
+        var firstFailure = results.FirstOrDefault(item => item is { IsSuccess: false });
+        bool partial = results.Any(item => item is { CollectionDetail: AuditError.PartialFailure });
+        if (firstFailure?.CollectionDetail == AuditError.Deadline) observation.Cancel(true);
+        observation.Record(firstFailure?.Error?.Code ?? (partial ? SecretErrorCode.Unknown : null));
+        return firstFailure is not null || partial;
     }
 }

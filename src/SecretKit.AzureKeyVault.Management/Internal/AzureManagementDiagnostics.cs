@@ -12,27 +12,11 @@ internal enum AzureDiagnosticTermination
 {
     Completed, CallerCanceled, ShutdownCanceled, DeadlineExceeded, DependencyCanceled, Faulted
 }
-internal readonly record struct AzureDiagnosticInterval(DateTime StartUtc, TimeSpan Duration, ActivityContext Parent);
-
 
 internal static class AzureManagementDiagnostics
 {
-    private static readonly SecretKitTelemetry Telemetry = new("SecretKit.AzureKeyVault.Management",
-        "azure.management.operation", "azure.management.operations", "azure.management.duration");
-
-    internal static void Emit(string operation, SecretErrorCode? failureCode, DispatchEvidence dispatch,
-        AzureDiagnosticTermination termination, bool detailOverflow, bool pending,
-        AzureDiagnosticInterval interval)
-    {
-        TagList tags = new()
-        {
-            { "operation", operation }, { "outcome", pending ? "Pending" : OperationFailureTags.Outcome(failureCode) },
-            { "reason", termination == AzureDiagnosticTermination.DeadlineExceeded
-                ? "DeadlineExceeded" : OperationFailureTags.Reason(failureCode, detailOverflow) }, { "dispatch", dispatch.ToString() },
-            { "termination", termination.ToString() }
-        };
-        Telemetry.Emit(tags, interval.StartUtc, interval.Duration, interval.Parent);
-    }
+    private static readonly SecretKitTelemetry Telemetry = new(sourceName: "SecretKit.AzureKeyVault.Management",
+        activityName: "azure.management.operation", counterName: "azure.management.operations", durationName: "azure.management.duration");
 
     internal sealed class Observation : IDisposable
     {
@@ -115,9 +99,21 @@ internal static class AzureManagementDiagnostics
             var termination = !_settled && _termination == AzureDiagnosticTermination.Completed
                 ? _caller.IsCancellationRequested ? AzureDiagnosticTermination.CallerCanceled : AzureDiagnosticTermination.Faulted
                 : _termination;
-            AzureManagementDiagnostics.Emit(_operation.ToString(),
-                _failureCode, _receipt?.Evidence ?? DispatchEvidence.NotDispatched, termination, _detailOverflow, _pending,
-                new(_utc, duration, _parent));
+            Emit(termination, duration);
+        }
+
+        private void Emit(AzureDiagnosticTermination termination, TimeSpan duration)
+        {
+            TagList tags = new()
+            {
+                { "operation", _operation.ToString() },
+                { "outcome", _pending ? "Pending" : OperationFailureTags.Outcome(_failureCode) },
+                { "reason", termination == AzureDiagnosticTermination.DeadlineExceeded
+                    ? "DeadlineExceeded" : OperationFailureTags.Reason(_failureCode, _detailOverflow) },
+                { "dispatch", (_receipt?.Evidence ?? DispatchEvidence.NotDispatched).ToString() },
+                { "termination", termination.ToString() }
+            };
+            Telemetry.Emit(tags, _utc, duration, _parent);
         }
     }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Azure.ResourceManager.KeyVault.Models;
+using SecretKit.AzureKeyVault.Management.Internal;
 
 namespace SecretKit.AzureKeyVault.Management;
 
@@ -40,6 +41,18 @@ public sealed class SecretAccessPolicy
     public Guid? ApplicationId { get; }
     /// <summary>Gets the copied secret permission selection; effective permission is not proven.</summary>
     public IReadOnlyList<SecretPermission> Permissions { get; }
+
+    internal static SecretAccessPolicy FromNative(KeyVaultAccessPolicy policy)
+    {
+        if (!Guid.TryParse(policy.ObjectId, out var principal) || policy.Permissions is null)
+            throw new ControlledTransport.BoundaryException();
+
+        var permissions = policy.Permissions.Secrets.Select(v =>
+            Enum.TryParse<SecretPermission>(v.ToString(), ignoreCase: true, out var permission) && Enum.IsDefined(permission)
+                ? permission : throw new ControlledTransport.BoundaryException());
+        return new SecretAccessPolicy(policy.TenantId, objectId: principal, permissions, policy.ApplicationId);
+    }
+
     internal KeyVaultAccessPolicy ToNative()
     {
         var permissions = new IdentityAccessPermissions();
