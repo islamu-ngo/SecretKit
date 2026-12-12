@@ -181,7 +181,7 @@ internal sealed class FixtureReconciler(HttpClient? pipeline = null)
             if (existingProjects[index] is { } existing)
                 return existing.Id;
             config.VerifyEnrollment();
-            var created = await session.Apply(ProjectOperations.CreateProject(org, slug, slug), "create fixture project", ct);
+            var created = await session.Apply(ProjectOperations.CreateProject(org, new ProjectCreation(name: slug, slug)), "create fixture project", ct);
             if (created.Slug != slug || projects.Items.Any(item => item.Id == created.Id))
                 throw new ProvisioningException("Project creation returned an unexpected resource; inspect the dispatched operation.");
             config.Enroll(EnvEnrollment.Slots[index], created.Id);

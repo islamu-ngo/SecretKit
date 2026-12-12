@@ -19,10 +19,12 @@ internal static class LiveInfisical
         var administration = new ManagementClient(transport);
         var authority = new ManagementAuthority(administration.Authority, tokens, organization);
         string slug = "sdk-live-" + Guid.NewGuid().ToString("N")[..12];
-        using var create = ProjectOperations.CreateProject(organization, "SDK live verification", slug);
+        using var create = ProjectOperations.CreateProject(organization,
+            new ProjectCreation(name: "SDK live verification", slug));
         var projectReceipt = administration.CreateReceipt(create);
         var projectResult = await administration.ExecuteAsync(create, authority,
-            authority.IssueGrant(create.OperationId, ProjectOperations.ProjectCreateTarget(organization, "SDK live verification", slug)),
+            authority.IssueGrant(create.OperationId, ProjectOperations.ProjectCreateTarget(organization,
+                new ProjectCreation(name: "SDK live verification", slug))),
             projectReceipt, deadline.Token);
         Require(projectResult.Error, "project-create", projectReceipt.Evidence);
         string project = projectResult.Value.Id;

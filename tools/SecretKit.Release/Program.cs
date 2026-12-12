@@ -22,6 +22,8 @@ public static class Program
                 return report.Findings.Count == 0 ? 0 : 1;
             }
 
+            if (args is ["verification", "ordinary", "--coverage"])
+                return await Verification.RunAsync(Directory.GetCurrentDirectory(), "ordinary", collectCoverage: true);
             if (args is ["verification", "ordinary" or "offline-conformance" or "public-install"])
                 return await Verification.RunAsync(Directory.GetCurrentDirectory(), args[1]);
 

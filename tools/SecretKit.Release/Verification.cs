@@ -27,6 +27,7 @@ public static class Verification
         new("SecretKit.Release.Tests", "ordinary"),
         new("SecretKit.ProviderContract.Tests", "ordinary"),
         new("SecretKit.Architecture.Tests", "ordinary", Minimum: 26),
+        new("SecretKit.CodeStyle.Analyzers.Tests", "ordinary", Minimum: 88),
         new("SecretKit.Package.Tests", "post-pack", Minimum: 127),
         new("SecretKit.Demo.Tests", "post-pack", Minimum: 67),
         new("SecretKit.Release.Tests", "post-pack"),
@@ -606,7 +607,7 @@ public static class Verification
         new("SecretKit.Infisical.Conformance.Tests", "offline-conformance",
             "/*/*/InfisicalAuthenticationFamilyTests/RevocationRequiresExactlyOneIssuedInventoryRow", 2),
         new("SecretKit.Infisical.Conformance.Tests", "offline-conformance",
-            "/*/*/InfisicalAuthenticationFamilyTests/UniversalLoginAdmitsCoordinatesBeforeFixtureSetup", 11),
+            "/*/*/InfisicalAuthenticationFamilyTests/UniversalLoginAdmitsCoordinatesBeforeFixtureSetup", 12),
         new("SecretKit.Infisical.Conformance.Tests", "offline-conformance",
             "/*/*/InfisicalIdentityAuthenticationFamilyTests/CloudAttachInterruptionRequiresConstructibleRequest", 11),
         new("SecretKit.Infisical.Conformance.Tests", "offline-conformance",
@@ -1046,7 +1047,7 @@ public static class Verification
             "SecretKit.Infisical.Conformance.Tests:/*/*/InfisicalAuthenticationIssuanceCalibrationTests/PrivateSourceRejectsRebindingOrReplayBeforeProviderDispatch:6",
             "SecretKit.Infisical.Conformance.Tests:/*/*/InfisicalAuthenticationFamilyTests/CanceledRevocationCannotPassFromAnUnfencedSnapshot:1",
             "SecretKit.Infisical.Conformance.Tests:/*/*/InfisicalAuthenticationFamilyTests/RevocationRequiresExactlyOneIssuedInventoryRow:2",
-            "SecretKit.Infisical.Conformance.Tests:/*/*/InfisicalAuthenticationFamilyTests/UniversalLoginAdmitsCoordinatesBeforeFixtureSetup:11",
+            "SecretKit.Infisical.Conformance.Tests:/*/*/InfisicalAuthenticationFamilyTests/UniversalLoginAdmitsCoordinatesBeforeFixtureSetup:12",
             "SecretKit.Infisical.Conformance.Tests:/*/*/InfisicalIdentityAuthenticationFamilyTests/CloudAttachInterruptionRequiresConstructibleRequest:11",
             "SecretKit.Infisical.Conformance.Tests:/*/*/InfisicalIdentityAuthenticationFamilyTests/SpiffeAttachInterruptionRequiresConstructibleRequest:14",
             "SecretKit.Infisical.Conformance.Tests:/*/*/InfisicalSpiffeRefreshGateTests/RejectedSpiffeRecoveryRetainsPrimaryDiagnosisAndOwnedResources:4",
@@ -1128,9 +1129,10 @@ public static class Verification
     }
 
     public static async Task<int> RunAsync(string source, string lane,
-        IReadOnlyDictionary<string, string>? inputs = null)
+        IReadOnlyDictionary<string, string>? inputs = null, bool collectCoverage = false)
     {
         source = Path.GetFullPath(source);
+        Guard.Require(!collectCoverage || lane == "ordinary", "verification-coverage-lane");
         Guard.Require(lane is "ordinary" or "post-pack" or "offline-conformance" or "public-install", "verification-lane");
         Guard.Require(lane != "post-pack" || inputs is not null, "verification-post-pack-inputs");
         if (lane == "public-install")
@@ -1152,6 +1154,7 @@ public static class Verification
             inputs = selected;
         }
         ValidateCoverage(source, Hosts);
+        CodeCoverage? coverage = collectCoverage ? new CodeCoverage(source) : null;
         bool failed = false;
         foreach (VerificationHost host in Hosts.Where(host => host.Lane == lane))
         {
@@ -1164,6 +1167,7 @@ public static class Verification
             }
             var arguments = new List<string> { executable, "--minimum-expected-tests",
                 host.Minimum.ToString(CultureInfo.InvariantCulture), "--zero-tests-policy", "strict" };
+            coverage?.Configure(host.Name, arguments);
             string? filter = host.Name == "SecretKit.Release.Tests" ? ReleaseFilter(executable, lane) : host.Filter;
             if (filter is not null)
                 arguments.AddRange(["--treenode-filter", filter]);
@@ -1203,6 +1207,7 @@ public static class Verification
                     failed = true;
                 }
             }
+        if (coverage is not null) failed |= !coverage.Verify();
         return failed ? 1 : 0;
     }
 
