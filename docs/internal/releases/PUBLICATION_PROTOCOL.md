@@ -83,6 +83,15 @@ GitHub run on both platforms remains a separate qualification gate.
 - `SecretKit.AzureKeyVault.Management`
 - `SecretKit.Extensions.Hosting.AzureKeyVault`
 
+The current protocol accepts only unsigned producer packages. Author signing
+requires a separately authorized release-owner workflow and an explicit
+revision to both producer and admission policy. That workflow must sign and
+verify each package **before** computing candidate hashes, record signer
+identity, certificate chain, trusted timestamp and verification results, and
+qualify those exact signed bytes. Signing credentials stay outside ordinary
+verification. Publication must never sign, repack or otherwise change the
+approved archive. A changed byte requires a new candidate and new evidence.
+
 A successful trusted `verify.yml` push run on protected `main` must produce one
 immutable GitHub artifact containing the nine unsigned `.nupkg` files and:
 

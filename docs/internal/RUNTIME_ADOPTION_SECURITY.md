@@ -26,6 +26,36 @@ revisions, explicit authentication and optional maintenance. Extend those
 boundaries rather than recreate them. Development redesign updates real
 callers/tests directly, without aliases or old-framework support.
 
+## Identity selection
+
+Start with the exact resource and operation the application needs. Grant the
+smallest provider scope and lifetime that permit that operation. Prefer workload
+identity or short-lived credentials where the provider and deployment admit them.
+The host owns credential injection and any configured credential chain. An
+authorized bootstrap source may be needed. Restrict its readers, lifetime and
+diagnostic visibility. Avoid storing long-lived credentials in application
+settings or environment variables.
+
+| Purpose | Selection and checks |
+| --- | --- |
+| Runtime | Select an [Infisical session](../../src/SecretKit.Infisical/Authentication/InfisicalRuntimeSession.cs), [explicit proof](../../src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs) or [supplied token](../../src/SecretKit.Infisical/Authentication/InfisicalSuppliedTokenSource.cs). For [Azure Key Vault](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs), supply a host-owned `TokenCredential` for the intended vault. Grant value reads only where needed. |
+| Administration | Use a separate identity for lifecycle writes, management or role changes. Bind [Infisical management grants](../../src/SecretKit.Infisical.Management/Access/ManagementAuthorization.cs) to the desired operation and target. [Workload identity configuration](../../src/SecretKit.Infisical.Management/Identities/WorkloadIdentityAuthentication.cs) changes provider configuration and requires its own authorization. |
+| Audit | Select a monitoring identity with only the required query scope. [Azure AuditDiagnostics](../../src/SecretKit.AzureKeyVault.Management/Audit/AuditDiagnostics.cs) takes an explicit monitoring credential and transport. Check completeness before drawing conclusions from missing results. |
+
+The SDK cannot prove the selected principals are distinct. It does not derive
+authority from token contents or switch to a broader credential after denial.
+The host must review any fallback *inside* its injected credential implementation.
+On expiry, uncertain renewal or consumed bootstrap, stop dependent operations
+and recover explicitly under the intended authority. Dispose session, source,
+token and returned material according to their individual ownership contracts.
+
+[Runtime session tests](../../tests/SecretKit.Infisical.Tests/RuntimeSessionTests.cs),
+[supplied-token tests](../../tests/SecretKit.Infisical.Tests/SuppliedTokenSourceTests.cs),
+[management input lifetime tests](../../tests/SecretKit.Infisical.Management.Tests/AuthInputLifetimeTests.cs)
+and [audit request tests](../../tests/SecretKit.AzureKeyVault.Management.Tests/AuditRequestBindingTests.cs)
+exercise local boundaries. See the [threat model](THREAT_MODEL.md) for role
+separation, native lifecycle coverage and unresolved provider evidence.
+
 ## Observable acceptance
 
 The following identifiers describe requirements, not completed observations.
@@ -75,6 +105,11 @@ HttpClient or handler unchanged, including arbitrary HTTP(S), TLS, redirect,
 retry and diagnostic policy. SDK-side typed authority/parsing/material/receipt
 boundaries remain active, but no network guarantee is made inside that pipeline.
 Borrowed resources are never disposed or reconfigured by the SDK.
+The [owned handler](../../src/Shared/SecretKit.Http.Internal/SecretKitSocketsHandlerFactory.cs)
+leaves TLS protocol selection to the platform. Private trust roots change which
+issuers are trusted. They do not pin a leaf certificate or public key. If a
+deployment requires pinning, the host must implement and test it in its own
+transport, including rotation and recovery. The SDK cannot attest that policy.
 
 Integration-quality operations independently bound encoded request bodies,
 response bodies and cooperative duration from credential acquisition through
@@ -83,10 +118,12 @@ These controls cannot forcibly terminate arbitrary host code or prove that a
 dispatched mutation had no effect. Preserve actual receipts and reject late
 unpublished material while retaining safe cleanup.
 
-Closed Activity/Meter fields carry operation/status/reason/dispatch categories
-and numeric measurements only. No payloads, coordinates or material are emitted.
-Listeners remain arbitrary host code; a throwing observer must not change effect
-evidence, and a nonreturning observer is outside a hard return-time guarantee.
+SDK Activity and Meter fields are limited to closed categories such as operation,
+status, reason and dispatch, plus numeric measurements. They omit payloads, actor
+identity, URIs and protected coordinates. Host listeners can still observe ambient
+trace context and other host state. The host owns filtering, protected retention
+and tamper-resistant forwarding. Observer failure must preserve effect evidence.
+A callback that never returns can exceed a cooperative deadline.
 
 Protected input must be bounded, reject duplicate/unknown fields and unsafe
 file links, and never put credentials in command-line arguments or reports.
@@ -187,7 +224,11 @@ complete cleanup. Do not invent a close endpoint, infer closure from absence, or
 reduce the denominator. Actual deployment authority, entitlements, Windows
 execution and exact final archive-bound native effects remain separate gates.
 
-The selected Linux trim/AOT publishes currently fail analysis; no suppressed
-warning, compatibility flag or ordinary JIT success changes that assessment.
-See [measured adoption and recovery](../public/demos-and-recovery.md) and the
-[local evidence ledger](compatibility/infisical-local-profile.md).
+The [2026-10-24 console analysis](../public/demos-and-recovery.md#observed-linux-analysis-2026-10-24)
+records failed Linux trim and Native AOT publishes for that demo. On 2026-12-12
+both [installed-package Native AOT probes](../../eng/verify-aot.sh) passed on
+Linux x64 with local `0.2.0-integration.4` archives. One exercised Core, Infisical,
+Configuration, Hosting and Hosting.Infisical. The other exercised Core, Infisical
+and Infisical.Management. These results cover only those probes, package graphs
+and platform. They leave the historical demo results, other platforms and live
+provider qualification separate. See the [local evidence ledger](compatibility/infisical-local-profile.md).

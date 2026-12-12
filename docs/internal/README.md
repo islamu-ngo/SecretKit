@@ -57,7 +57,7 @@ implemented subset.
 | [Accepted catalog removal](../public/connector-scope-decision.md) | 2026-10-11 removal of broad third-party connection/sync administration; native SQL rotation and gateway/proxy subsets retained |
 | [ADR-006](adr/ADR-006-configurator-provisioning-and-credential-sources.md), [Configurator roadmap](CORE_SCOPE_AND_ROADMAP.md#configurator-provisioning-consumer) | 2026-11-14 decision: Configurator is a named provisioning consumer; no vendor CLI data path or process execution; CLIs only as host-selected credential sources; proposed roadmap items |
 | [ADR-007](adr/ADR-007-nswag-decoupled-hosting-and-gate-preserving-release.md) | Internal NSwag wire clients, nine packages with decoupled hosting, and separate local verification and release qualification |
-| [ADR-008](adr/ADR-008-architecture-quality-remediation.md) | Architecture-quality remediation decisions (D1-D16): shared-source manifest, absence/authority/material/mutation invariants, closed error model, strong typing, named-argument readability, clean-code limits, security analyzer/banned APIs, library conventions, and secret security architecture; nine phases (0-7) |
+| [ADR-008](adr/ADR-008-architecture-quality-remediation.md) | Architecture-quality remediation decisions (D1-D16): shared-source manifest, absence/authority/material/mutation invariants, closed error model, strong typing, named-argument readability, clean-code limits, security analyzer/banned APIs, library conventions, and secret security architecture. See the decision for current evidence and requirements still under review. |
 
 The five-package local profile does not replace the nine-package public release
 family or authorize publication. Runtime and administrative credentials remain

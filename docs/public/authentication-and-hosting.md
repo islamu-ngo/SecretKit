@@ -65,8 +65,11 @@ strings; disposing protected buffers does not erase all process copies.
 Construct `InfisicalUniversalAuthentication` with a trusted origin, call
 `CreateReceipt()` before the attempt, then
 `LoginAsync(clientId, clientSecret, receipt, organizationSlug, cancellationToken)`.
-`organizationSlug` is optional. The protected client secret remains caller-owned;
-the disposable successful `InfisicalUniversalLogin` owns the returned token.
+Omit `organizationSlug` with `null`. A supplied slug must contain 1 to 64
+characters, include a non-whitespace character and contain no control
+characters. An invalid selection fails before login. The caller retains the
+client secret. The disposable successful `InfisicalUniversalLogin` owns the
+returned token.
 
 This helper is for a deployment whose **finite** token policy the host has
 independently verified. It does not discover that policy from the response.
@@ -274,7 +277,9 @@ Authentication/session constructors accept network options, optional
 `TimeProvider`, and the shared `network.Transport` selection. SafeDefault uses
 normal HTTPS trust, no redirects/cookies/propagation or ambient proxy; HTTP
 requires explicit loopback development opt-in. Private issuers use
-`SafeWithPrivateTrust(roots)` and retain hostname/chain checks; explicit proxies
+`SafeWithPrivateTrust(roots)` and retain hostname and chain checks. That
+custom root policy skips certificate revocation checks. The host owns root
+rotation and any stricter revocation or pinning policy. Explicit proxies
 use `network.Proxy`. `HostControlled(clientOrHandler)` deliberately accepts
 arbitrary host HTTP(S)/TLS/redirect/retry/diagnostic policy without enforcing
 network guarantees inside it. Both modes keep a fixed origin without userinfo,
@@ -339,8 +344,8 @@ Null explicitly represents lost in-memory credentials, not a request to log in.
 
 `GetTokenAsync` checks cancellation and local deadlines and returns an independent
 copy; it does not renew. A valid token inside its renewal window remains usable
-in `RenewalDue`. Expiry or recovery-required returns a `SecretError` with code `RecoveryRequired` (target state; currently `SecretStatus.RecoveryRequired`);
-a stopped session rejects further use.
+in `RenewalDue`. Expiry or recovery-required returns a `SecretError` with code `RecoveryRequired`.
+A stopped session rejects further use.
 
 `RenewAsync(CancellationToken)` returns `SecretOutcome<InfisicalTokenRenewal>`
 and explicitly starts or joins one shared renewal.

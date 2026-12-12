@@ -1389,7 +1389,7 @@ External sources were accessed on 2026-10-11. Current service metadata can chang
 [S18]: ../../../src/SecretKit.Extensions.Configuration/Snapshots/SecretSelection.cs
 [S19]: ../../../src/SecretKit.Core/Outcomes/SecretCapabilityEvidence.cs
 [S20]: ../../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs
-[S21]: ../../../src/SecretKit.Infisical/Secrets/InfisicalClient.cs
+[S21]: ../../../src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs
 [S22]: ../../../samples/ProviderAssessment/ReviewedChangesScenario.cs
 [S23]: ../../../src/SecretKit.Infisical/README.md
 [S24]: ../../../README.md

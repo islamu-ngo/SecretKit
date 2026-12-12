@@ -79,8 +79,8 @@ timer-based string reloads well, but leave two production gaps:
    mix-ups, silent duplicate secret versions from default write retries,
    consumption of expired or `NotBefore`-future secrets (`SecretClient` returns
    them unless callers inspect `SecretProperties`), accidental clearing-omission
-   of empty tags (`EmptyTagsPolicy` in
-   [AzureKeyVaultClient](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L102-L130)),
+   of empty tags (`AzureEmptyTagsPolicy` in
+   [AzureEmptyTagsPolicy](../../src/SecretKit.AzureKeyVault/Internal/AzureEmptyTagsPolicy.cs)),
    and accidental leakage through `ToString()` or JSON serialization. As shown
    empirically in
    [`DirectAzurePath`](../../tools/SecretKit.ConsumerBaseline/Workflows.cs#L90-L224),

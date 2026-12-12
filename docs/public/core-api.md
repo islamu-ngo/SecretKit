@@ -162,7 +162,7 @@ Built-in successful reads return independent owned material.
 | `SecretMaterial` member | Ownership |
 | --- | --- |
 | `FromText(ReadOnlySpan<char>)` | Validates UTF-16 eagerly and encodes into owned pinned UTF-8 storage; cannot erase the input |
-| `FromUtf8(ReadOnlySpan<byte>)` | Validates UTF-8 and copies into independent pinned storage; malformed input throws a sanitized `ArgumentException` |
+| `FromUtf8(ReadOnlySpan<byte>)` | Copies into independent pinned storage and validates that copy. Malformed input throws a sanitized `ArgumentException` |
 | `GetUtf8ByteCount()` | Counts encoded payload bytes under the disposal gate without exporting a string |
 | `TryCopyUtf8To(Span<byte>, out int)` | Writes the complete encoding or returns false with zero bytes; caller owns and clears destination |
 | `Copy()` | Returns an independently owned material object; dispose it separately |
@@ -179,6 +179,9 @@ of UTF-8 per owner**. `FromText` checks the encoded byte count, not just the
 character count. Over-limit input throws a sanitized `ArgumentException` before
 the owned buffer is allocated. Providers can enforce smaller limits.
 `FromText` rejects unpaired UTF-16 surrogates without normalizing valid text.
+Keep the input stable until construction returns. A changed encoded length
+causes the SDK to clear and reject the buffer. A same-length modification
+can go undetected.
 Insufficient export capacity leaves the destination unchanged.
 Encoding errors contain neither fallback exceptions nor rejected input.
 Exports racing disposal produce a complete copy or `ObjectDisposedException`.

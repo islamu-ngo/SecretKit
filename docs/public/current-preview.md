@@ -3,7 +3,7 @@
 > **Audience:** Application developers and support evaluators
 > **Status:** Implemented development subsets; unpublished, not ready for production
 > **Owner:** SecretKit maintainers
-> **Last verified:** 2026-11-22 documentation reconciliation; prior source/installed/SBOM validation remains dated below; native, multi-OS CI and publication remain open
+> **Last verified:** 2026-12-12 local documentation and offline evidence review. Native provider, multi-OS CI and publication gates remain open.
 > **Source anchors:** [Package inputs](../../Directory.Build.props),
 > [local profile](../internal/local/infisical-runtime.json),
 > [project map](../../PROJECTS.md), [support reference](provider-support.md)
@@ -20,6 +20,12 @@ operations and optional runtime composition for Infisical and Azure Key Vault.
 compatibility.** Package presence does not mean complete provider support.
 
 ## Recent source verification
+
+The [remediation decision](../internal/adr/ADR-008-architecture-quality-remediation.md)
+records the December Linux x64 package checks. The native executable exercised
+six installed packages offline. It gives no Azure AOT or live-provider guarantee.
+Use the [migration guide](../internal/releases/remediation-migration.md) before
+rebuilding consumers against preview 2. A new build needs its own evidence.
 
 The [current qualification limits](qualification-limitations.md) and
 [November evidence ledger](../internal/compatibility/provider-engineering-2026-11.md)

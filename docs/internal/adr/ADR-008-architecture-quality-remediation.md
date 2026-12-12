@@ -1,72 +1,65 @@
-# ADR-008 — Architecture Quality Remediation
+# ADR-008 — Architecture quality and assurance
 
-> **Status:** Accepted 2026-12-08; implementation in progress. P1.2 verified offline.
-> **Owner:** SecretKit architecture maintainer
-> **Supersedes:** ADR-007 only in shared-source implementation detail (D1); ADR-007 Azure/NSwag/hosting decisions remain authoritative.
-> **Source plan:** `dev/active/architecture-quality-remediation/plan.md` (local, excluded from commits)
-> **I-VSD report:** `islamic-value-sensitive-design/workstreams/i-vsd-SecretKit-architecture-quality-remediation.md`
+> **Status** Accepted 2026-12-08. Implementation evidence reviewed 2026-12-12.
+> **Owner** SecretKit architecture maintainers.
+> **Scope** Supersedes only the shared-source inclusion mechanism in
+> [ADR-007, A4](ADR-007-nswag-decoupled-hosting-and-gate-preserving-release.md#a4-nine-packages-with-decoupled-hosting-and-shared-internal-source).
 
 ## Context
 
-SecretKit has credible security instincts but accumulated structural duplication and contract ambiguity that make a security-critical library harder to review, test and evolve. The review report (35 findings, F-01..F-35) plus a Senior .NET CTO audit define the target state. Greenfield rules apply: breaking changes are permitted; no compatibility aliases.
+The architecture review identified 35 findings. The subsequent engineering
+review and December 10 revalidation of the Islamic Value Sensitive Design
+assessment prioritized protecting material and avoiding confused authority,
+unintended dispatch and unintended disclosure. Two clients can use identical
+coordinates under different credentials. A coordinate match must never
+authorize cross-client use. A cancelled write can have a remote effect.
 
-## Decisions (D1–D16)
+## Adopted decisions
 
-- **D1** Keep nine package identities; consolidate 34 hand-picked `<Compile Include="../Shared/...">` entries into named groups in `src/Shared/Shared.props`; source-hash drift test; ADR-008 supersedes only ADR-007's shared-source detail.
-- **D2** Remove portable null-on-absence API (`TryGetSecretAsync`); provider-specific `Absent` only where definitive.
-- **D3** One closed error record `SecretError` (Code, Category, IsRetryable, RetryAfter, CorrelationId); remove `SecretStatus`/`SecretFailureReason` from public surface.
-- **D4** Serialize Azure mutations per client via `AzureMutationCoordinator`; no process-global receipt table or `AsyncLocal` capture.
-- **D5** Keep pinned owned storage; remove pinned transient snapshots; enforce documented maximum (default 1 MiB).
-- **D6** Keep typed provider facades; generate operation descriptors; internalize wire/presence models; ≤60 public management types.
-- **D7** Generated code is build output, not source: delete tracked `.g.cs`; generate into `$(IntermediateOutputPath)Generated`; CI determinism check.
-- **D8** Standard telemetry only: `ActivitySource`/`Meter`; bounded tags; never null `Activity.Current`.
-- **D9** Preserve package-root public namespaces; organize internal code by capability folders/namespaces.
-- **D10** Verification is tiered, not deleted: add fast architecture/contract/unit tiers, coverage/mutation gates; keep native conformance.
-- **D11** Strongly typed domain values; no stringly-typed public/internal contracts; parsing only at boundary adapters returning closed outcomes.
-- **D12** Named-argument readability + positional-record modernization via repository-owned Roslyn analyzer `SK0001`–`SK0006` (zero auto-fix for `SK0006` suspected swaps); nominal `required`/`init` records; flag arguments → enums/parameter objects/named factories.
-- **D13** Clean-code limits: ≤50 lines/method, ≤300 lines/type (allowlisted), cyclomatic complexity ≤10 (CA1502 at error); no `ForceYielding`, no undocumented broad catches, no service-collection scanning.
-- **D14** Security analyzer baseline + banned-API policy: CA security rules at error, IL2026/IL3050 errors for AOT packages, `BannedSymbols.txt`; every suppression justified + allowlisted.
-- **D15** Library conventions: NRT, sealed by default, `CancellationToken` last+default, `ConfigureAwait(false)`, `IAsyncDisposable`, `CS1591`, immutable public models, equality/parsing contracts.
-- **D16** Secret security architecture: memory zeroization, redaction, crypto, transport, auth, isolation, lifecycle, audit, secure defaults, supply-chain scanning/SBOM/signing.
+| Decision | Contract and implementation |
+|---|---|
+| D1 | Retain nine packages. [Shared.props](../../../src/Shared/Shared.props) defines the internal source groups. Consumers compile the same bytes without an extra runtime dependency. |
+| D2 | Use explicit read outcomes. Only a definitive provider response can establish absence. Omission from visible inventory stays unknown. |
+| D3 | [SecretError](../../../src/SecretKit.Core/Outcomes/SecretError.cs) owns the closed failure classification and retry advice. Advice grants no authority to replay. |
+| D4 | The [Azure mutation coordinator](../../../src/SecretKit.AzureKeyVault/Internal/AzureMutationCoordinator.cs) serializes mutations per client. The private issuer and exact reference bind the one-use receipt. Cancellation before authenticated dispatch can consume the attempt while evidence stays NotDispatched. |
+| D5 | [SecretMaterial](../../../src/SecretKit.Core/Material/SecretMaterial.cs) bounds owned UTF-8 at 1 MiB. Pin owned storage, clear temporary snapshots in finally blocks and treat exported strings as independent plaintext. Provider limits may be lower. |
+| D6 | Retain typed operations and meaningful presence distinctions. Generate internal descriptors. Review public identities, including nested types, against package baselines without imposing a type quota. |
+| D7 | Build generated wire and descriptor files under intermediate output. [Regeneration checks](../../../eng/verify-generated.sh) compare two clean runs. |
+| D8 | Use ActivitySource and Meter. [Synchronous observer isolation](../../../src/Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs) clears the ambient Activity for callbacks and restores it afterward. Unrelated AsyncLocal data remains outside that guarantee. |
+| D9 | Preserve public namespace ownership and organize implementation by capability. See [project map](../../../PROJECTS.md). |
+| D10 | Keep ordinary, conformance and installed-package lanes separate. Enforce per-assembly line and branch floors of 80% and 70%, and a 70% Core mutation floor. |
 
-## Requirements added
+The [migration guide](../releases/remediation-migration.md) describes the
+breaking changes. In particular, create an Infisical scope through its
+connection. Both capabilities must belong to that instance. A bounded scan
+returns selection and completeness together. Its failure exposes neither.
 
-REQ-ABS-1/2, REQ-AUTH-1, REQ-MEM-1, REQ-MUT-1, REQ-CON-1, REQ-API-1, REQ-VER-1, REQ-OBS-1, REQ-TYP-1, REQ-READ-1, REQ-SEC-1..12, REQ-CONV-1, REQ-CLEAN-1.
+## Engineering requirements and limits
 
-### REQ-AUTH-1 — Implemented and verified offline (P1.2)
+D11 calls for validated semantic types with explicit text boundaries. D12
+requires semantic argument checks and nominal records where positional
+construction obscures intent. Suspected swaps require human review. D13 sets
+limits of 50 lines per method, cyclomatic complexity 10 and 300 lines per type
+unless a type exception is justified. Hosting may validate existing descriptors
+once before changing registration. D14 requires security diagnostics and
+banned API checks. D15 requires documented, nullable-aware contracts and
+cancellation and disposal consistent with ownership. These are acceptance
+criteria. Individual gates establish only the scope they check.
 
-`ISecretInventory` requires an instance authority. Infisical scopes are created
-only by the public connection factory, which owns both capabilities and validates
-coordinates during construction. The old public capability-pair constructor
-was removed rather than retained as an alias.
+D16 covers custody, authorization, diagnostics, transport and release
+authority. See the [threat model](../THREAT_MODEL.md). No SDK check can
+control a hostile host, erase exported strings or establish a provider grant.
 
-Scoped inspection returns the selected key outcome and completeness from one
-successful bounded inventory scan (1–10,000 items). A partial hit can succeed;
-omission is `Unknown` even in a complete visible window. Scan failure carries
-neither selection nor completeness. No unrelated entries or material are returned.
+## Evidence and consequences
 
-Offline verification: 40 architecture tests, 30 provider-contract tests, 1,155
-Infisical unit tests, 29 selected Infisical conformance tests, and 107 release
-admission tests passed. The conformance selection preserved all eight admitted
-scoped inspection cases and the scoped-hidden and target-first controls.
-Both package-only consumers compiled against a fresh serial Release pack, and
-all 11 minimal installed scenarios passed, including scoped inspection in S06.
-This is not live provider qualification.
+The December 12 Linux x64 run verified nine preview package and symbol pairs,
+two independent integration builds, the six AOT-compatible packages through
+two installed probes and the ordinary, offline conformance and post-pack
+lanes. All five assemblies cleared both coverage floors. The Core mutation
+run exceeded 70% and left surviving mutants, including cleanup paths. These
+observations do not establish physical erasure, live entitlement, Azure AOT,
+hosted CI enforcement, signing or publication.
 
-## Phases
-
-0 Guardrails/baseline/contract scaffold → 1 Correctness & security invariants → 2 Structural consolidation → 3 API reduction & semantics → 4 Verification/CI/release discipline → 5 Documentation/assurance/release metadata → 6 Strong typing/readability/clean-code → 7 Security hardening/threat model. Total 73 tasks (TASK-0.1..TASK-7.14). Backward compatibility out of scope (greenfield).
-
-## Consequences
-
-- Public API becomes strongly typed, smaller (≤204 public types target) and closed-error based.
-- Analyzer suite (`SK0001`–`SK0006`) and security CA rules become build-breaking.
-- Memory model moves toward zeroized byte buffers; managed/wire-edge strings remain documented unavoidable copies.
-- A STRIDE threat model (`docs/internal/THREAT_MODEL.md`) becomes a tracked artifact.
-- Live/provider/release gates remain with `pre-release-remediation`; this ADR grants no publication authority.
-
-## Related
-
-- Plan: `dev/active/architecture-quality-remediation/plan.md`
-- I-VSD: `islamic-value-sensitive-design/workstreams/i-vsd-SecretKit-architecture-quality-remediation.md`
-- Review report: `dev/report/secretkit-architecture-quality-review.md`
+Continue to verify the [runtime contracts](../RUNTIME_CONTRACTS.md) and
+[provider support](../../public/provider-support.md) independently of package
+identity. A breaking preview change requires caller migration and new evidence.

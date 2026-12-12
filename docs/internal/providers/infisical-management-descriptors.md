@@ -1,8 +1,15 @@
 # Infisical Management descriptor inventory
 
-The [matrix](infisical-management-descriptors.json) freezes the public factory
-and dispatch surface before its redesign. It records source bindings, not
-provider entitlements, effect observations, or native qualification.
+The [matrix](infisical-management-descriptors.json) records the approved
+public factory signatures and dispatch bindings. Provider entitlements,
+effect observations and native qualification require separate evidence.
+
+The options migration replaced project creation and update parameter lists
+with `ProjectCreation` and `ProjectUpdate`. The three SQL deletion factories
+take `SqlRotationDeletion`. Omitted, false and true remain distinct for each
+deletion choice. The matching approval helpers take the same options.
+The [grant verifier](../../../eng/openapi/README.md) checks the five changed
+signatures against their historical grants without changing the frozen digest.
 
 ## Reading the matrix
 

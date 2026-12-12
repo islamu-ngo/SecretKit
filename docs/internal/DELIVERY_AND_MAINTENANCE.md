@@ -297,6 +297,20 @@ Prerelease pilots could establish value before complete breadth. Their artifacts
 
 ## Dependency, Provenance And Licensing
 
+### Pull requests and scheduled checks
+
+[CodeQL](../../.github/workflows/codeql.yml) analyzes both solution builds on
+pull requests, main pushes and a weekly schedule. [Dependency review](../../.github/workflows/dependency-review.yml)
+checks pull requests for newly vulnerable dependencies at low severity and above.
+[Dependabot](../../.github/dependabot.yml) checks NuGet and Actions weekly.
+Review action pin changes alongside the Release workflow policy and its tests.
+
+Run `actionlint` and the locked builds locally to check workflow syntax and
+compilation. Use the connected audit below for the resolved NuGet graph.
+Hosted results require GitHub Actions, advanced CodeQL setup and dependency
+graph access. Confirm the repository's feature availability and required
+checks before relying on merge enforcement.
+
 ### Connected dependency advisory gate
 
 Root policy explicitly enables `NuGetAudit`, selects `NuGetAuditMode=all` and

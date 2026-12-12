@@ -36,8 +36,10 @@ administration families. `SecretKit.Infisical` adds:
   `OperationTimeout` and `ShutdownTimeout`.
 - **Explicit transport and TLS control:** Choose `SafeDefault`,
   `SafeWithPrivateTrust(roots)` for self-hosted internal CAs, explicit proxies,
-  or `HostControlled(clientOrHandler)` with redirects, cookies and trace-header
-  propagation disabled by default.
+  or `HostControlled(clientOrHandler)`. SDK-owned clients disable redirects,
+  cookies and trace-header propagation. Private roots retain hostname and chain
+  checks but skip revocation lookup. A host-provided pipeline owns those policies.
+  Supply a bare origin without a path, including paths that normalize to `/`.
 - **Broader typed native semantics and AOT metadata:** Supports 11 host-supplied
   proof exchanges, finite vs periodic token lifetime enforcement, `ReadNativeAsync`
   resource revisions, bulk receipts, imports, dynamic SQL leases and rotation

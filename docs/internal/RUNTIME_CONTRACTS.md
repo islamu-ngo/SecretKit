@@ -116,9 +116,13 @@ bytes; insufficient capacity cannot publish a partial secret. Encoding
 failures are fixed argument errors without fallback properties or inner exceptions.
 Input, copied material and exported buffers retain independent lifetimes; empty
 text is representable. All exports synchronize with this owner's disposal.
-Callbacks use independent stack snapshots up to 256 elements or pinned arrays,
+Callbacks use independent stack snapshots up to 256 elements or ordinary arrays,
 execute outside the gate and clear their snapshots in `finally` without pooling.
-Pinning prevents GC relocation of owned arrays, not copies outside this boundary.
+Pinning keeps the owned array stationary. UTF-8 validation runs on the owned
+copy. UTF-16 encoding must consume the complete input and write the measured
+byte count before transfer. A failed transfer clears the new storage. Hosts
+must keep input stable while copying because equal-length changes can escape
+detection. Copies outside the owner's custody may move or outlive disposal.
 
 The next [runtime adoption increment](RUNTIME_ADOPTION_SECURITY.md) requires
 observable asynchronous app-client retirement outside locks and tests before

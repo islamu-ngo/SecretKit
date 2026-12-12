@@ -97,7 +97,7 @@ zero-string GC immunity or enclave memory secrecy:
 
 - [`SecretMaterial`](../../src/SecretKit.Core/Material/SecretMaterial.cs) stores
   canonical UTF-8 bytes in a Pinned Object Heap array. `Use` and `UseUtf8` take
-  independent stack snapshots of up to 256 elements or pinned arrays for larger
+  independent stack snapshots of up to 256 elements or ordinary arrays for larger
   values, invoke callbacks outside the disposal gate, and clear snapshots in
   `finally`. No shared array pool holds these snapshots. Pinning prevents
   relocation of these owned arrays; it does not protect caller inputs,
@@ -105,8 +105,8 @@ zero-string GC immunity or enclave memory secrecy:
 - Infisical material converters decode into clearable ownership. Authorization
   headers and explicit string exports remain managed-string boundaries; SDK
   disposal cannot erase copies retained by the HTTP stack or host instrumentation.
-- [`AzureKeyVaultClient`](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L215)
-  wraps Azure's `SecretClient`, whose `KeyVaultSecret.Value` (`string`) and
+- [Azure read](../../src/SecretKit.AzureKeyVault/Secrets/AzureSecretReader.cs) and [write](../../src/SecretKit.AzureKeyVault/Secrets/AzureSecretWriter.cs) operations
+  wrap Azure's `SecretClient`, whose `KeyVaultSecret.Value` (`string`) and
   `SetSecretAsync` (`string`) signatures require immutable `System.String`
   values on both reads and writes.
 

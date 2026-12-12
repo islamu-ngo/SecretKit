@@ -88,9 +88,9 @@ SecretKit rejects or patches:
 - **Consumption validity gating:** Rejects `NotBefore`-future and
   `ExpiresOn`-expired secrets on `ReadAsync`, whereas `SecretClient.GetSecretAsync`
   returns them unless checked manually.
-- **Wire defect fixes and redacted defaults:** `EmptyTagsPolicy` emits `"tags": {}`
+- **Wire defect fixes and redacted defaults:** `AzureEmptyTagsPolicy` emits `"tags": {}`
   to clear tags omitted by pinned `SecretClient 4.11.2`
-  ([AzureKeyVaultClient.cs](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L102-L130)),
+  ([AzureEmptyTagsPolicy.cs](../../src/SecretKit.AzureKeyVault/Internal/AzureEmptyTagsPolicy.cs)),
   while `SecretMaterial`, `SecretReference`, and `SecretOutcome<T>` redact
   default formatting, JSON serialization, and diagnostics.
 
@@ -107,8 +107,8 @@ limits. Live qualification remains separate.
 1. **The protected-memory paradox:** [`SecretMaterial`](../../src/SecretKit.Core/Material/SecretMaterial.cs)
    stores `_characters` in an unpinned `char[]` and rents unpinned `ArrayPool`
    snapshots. Both the then-monolithic Infisical client
-   and [`AzureKeyVaultClient.cs`](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L215)
-   ([read path](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L316))
+   and [`AzureSecretWriter.cs`](../../src/SecretKit.AzureKeyVault/Secrets/AzureSecretWriter.cs)
+   ([read path](../../src/SecretKit.AzureKeyVault/Secrets/AzureSecretReader.cs))
    materialize `System.String` on ingress/egress. Wrapping `SecretClient` makes
    heap `string` avoidance impossible at the Key Vault SDK boundary.
 2. **AOT asymmetry:** The audit identified Azure's managed-string and AOT
@@ -132,7 +132,7 @@ limits. Live qualification remains separate.
      and `InfisicalAuthenticationMaintenance` misses `_session.State == Stopped`
      when catching external session cancellation.
 4. **Solo-maintainer operational risk:** Built by one person on personal time
-    ([maintainer](../../README.md#core-maintainer)) while carrying heavy internal
+    ([maintainer](../../README.md#contributors)) while carrying heavy internal
    maintenance overhead: hand-authored Refit request-builder interfaces used only
    for route formatting, 43% of `src/` in `SecretKit.Infisical.Management` with
    parallel hand-written JSON schema trees, a 490-line inline MSBuild JSON parser

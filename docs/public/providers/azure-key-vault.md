@@ -127,6 +127,8 @@ expired material with its validity metadata if Azure permits retrieval. It does
 not bypass server authorization; it deliberately differs from consumption.
 Dispose each successful `SecretRead`. Returned vault/name/version/identifier
 coordinates and continuation origin/path/revision are validated before exposure.
+Supply a bare vault origin. The SDK rejects dot-segment aliases even when URI
+normalization would otherwise yield a permitted route.
 
 Secret values are text. The adapter does not replace unpaired UTF-16 surrogates
 with substitute characters. An SDK-provided managed string must encode as valid

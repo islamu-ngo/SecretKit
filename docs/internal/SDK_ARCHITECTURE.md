@@ -1,9 +1,9 @@
 # SecretKit SDK Architecture
 
 > Audience: SDK implementers, reviewers and future consumer integrators
-> Status: Implemented package boundaries with proposed local-readiness changes
+> Status: Implemented package boundaries and local qualification limits
 > Owner: SecretKit architecture maintainer
-> Scope Reviewed: 2026-10-23; current implementation evidence is in current-preview
+> Scope Reviewed: 2026-12-12; current implementation evidence is in current-preview
 > SQL lifecycle sections: 2026-11-06, source and controlled offline verification
 > Source Anchors: [internal overview](README.md), [historical research](RESEARCH_EVIDENCE.md), [runtime contracts](RUNTIME_CONTRACTS.md), [ADR-001](adr/ADR-001-capability-aware-secret-sdk.md)
 
@@ -27,7 +27,7 @@ and runtime features, selected administration and existing gateway/proxy
 administration remain; local post-removal verification passed. Other proposed
 behavior below is design, not post-removal verification.
 
-## Eight Packages And Dependency Direction
+## Nine Packages And Dependency Direction
 
 The [runtime adoption contract](RUNTIME_ADOPTION_SECURITY.md) and
 [ADR-003](adr/ADR-003-runtime-adoption-security-evidence.md) govern the next
@@ -51,8 +51,11 @@ not require a host, and hosting does not require Configuration. Applications can
 compose both without a facade package.
 
 Core uses only the BCL. All packages target `net10.0` with the pinned SDK and C# 14.
-Trim diagnostics do not certify trimming or Native AOT compatibility; both remain
-unverified. Additional targets require explicit demand and conformance.
+[ADR-008](adr/ADR-008-architecture-quality-remediation.md) records the source
+sharing and authority decisions. The [Linux x64 consumer check](../../eng/verify-aot.sh)
+publishes and runs a trimmed native application against six installed packages.
+It covers Core, Infisical runtime and management, Configuration, Hosting and
+Hosting.Infisical. Azure, other platforms and live operations remain unqualified.
 
 Management packages keep administrative dependencies out of ordinary runtime
 readers. Package selection does not confer or prove authorization: credentials
@@ -115,7 +118,7 @@ portable lease abstraction, material cache, database client or hidden scheduler.
 
 ## Deliberately Small Core
 
-The proposed common surface would cover only semantics demonstrated by both selected providers:
+Core exposes semantics shared by both providers.
 
 - Explicit reads through the selected provider instance and a typed reference, including a version selector only where its meaning is established.
 - Metadata inventory distinguished from value retrieval and from a coherent remote snapshot.
@@ -125,9 +128,9 @@ The proposed common surface would cover only semantics demonstrated by both sele
 
 `ISecretReader`, `ISecretInventory`, `SecretReference`, `SecretMaterial` and `SecretOutcome<T>` are existing common APIs described in the [current preview](../public/current-preview.md). Core does not reserve future capabilities in anticipation of a common abstraction.
 
-There would be no Core `ISecretApprovalClient` and no unproven common writer, backup, lease, rotation or recovery interface. Those effects and state machines differ enough to require native typed contracts until independent evidence establishes a genuinely substitutable shared contract. Adding an empty interface now would mislead adopters and constrain future design without proving portability.
+There is no Core `ISecretApprovalClient` and no unproven common writer, backup, lease, rotation or recovery interface. Those effects and state machines differ enough to require native typed contracts until independent evidence establishes a genuinely substitutable shared contract. Adding an empty interface now would mislead adopters and constrain future design without proving portability.
 
-A reference would bind an opaque provider-instance identity to an independently designed provider address and optional scoped version. Infisical project/environment/folder/key coordinates and Azure vault/name/version would not collapse into a lossy universal path. Address data would not select a new untrusted endpoint. Provider rules would own case comparison, valid identifiers and version interpretation. Formatting would redact sensitive coordinates even when metadata contains no value.
+A reference binds an opaque provider-instance identity to an independently designed provider address and optional scoped version. Infisical project/environment/folder/key coordinates and Azure vault/name/version remain distinct and never collapse into a lossy universal path. Address data cannot select a new untrusted endpoint. Provider rules own case comparison, valid identifiers and version interpretation. Formatting redacts sensitive coordinates even when metadata contains no value.
 
 ## Typed Native Features Are First-Class
 
@@ -146,7 +149,7 @@ are attached. Owned body buffers, response parsing and partial-result cleanup
 remain at their existing boundaries. Unknown SQL password requirements, including
 nested required fields, fail closed for all three SQL providers.
 
-The proposed provider packages would expose narrowly typed, independently designed native modules. An Azure backup artifact could remain an opaque, sensitive provider-bound artifact. Infisical dynamic issuance would retain definition, acquisition, renewal and revocation distinctions. Retained SQL rotation configuration stays typed; removing the third-party connection/sync catalog does not introduce an arbitrary JSON bag or raw-operation escape hatch.
+The provider packages expose narrowly typed, independently designed native modules. An Azure backup artifact could remain an opaque, sensitive provider-bound artifact. Infisical dynamic issuance would retain definition, acquisition, renewal and revocation distinctions. Retained SQL rotation configuration stays typed; removing the third-party connection/sync catalog does not introduce an arbitrary JSON bag or raw-operation escape hatch.
 
 Core would not absorb those models. Nor would public provider contracts simply expose vendor DTOs, exceptions, arbitrary HTTP requests or `ExecuteRaw`. Native operations would remain subject to the same ownership, receipt, cancellation and diagnostic contracts as portable reads.
 
@@ -253,11 +256,11 @@ not establish native qualification or production readiness.
 
 ## Configuration Is An Export Boundary
 
-SecretKit.Extensions.Configuration would propose asynchronous preparation followed by explicit string export. It would not perform remote I/O synchronously inside `IConfigurationProvider.Load`, block on async methods, or start background renewal as a side effect of configuration registration.
+SecretKit.Extensions.Configuration supports asynchronous preparation followed by explicit string export. It does not perform remote I/O synchronously inside `IConfigurationProvider.Load`, block on async methods, or start background renewal as a side effect of configuration registration.
 
-Key mapping would be explicit, collision-checked and compatible with provider naming rules. The adapter would not silently rewrite names to make a key appear valid. Configuration reload would publish a prepared complete mapping, while its string exposure and per-key coherence limits would remain documented in [runtime contracts](RUNTIME_CONTRACTS.md).
+Key mapping is explicit, collision-checked and compatible with provider naming rules. The adapter does not silently rewrite names to make a key appear valid. Configuration reload publishes a prepared complete mapping, while its string exposure and per-key coherence limits remain documented in [runtime contracts](RUNTIME_CONTRACTS.md).
 
-SecretKit.Extensions.Hosting.Infisical would compose lifecycle only on explicit host opt-in. Optional authentication maintenance would require explicit host startup and would stop at shutdown. Snapshot refresh scheduling, application readiness and fleet reload policy would remain host responsibilities; neither extension would become a universal scheduler or durable reconciliation service.
+SecretKit.Extensions.Hosting.Infisical composes lifecycle only on explicit host opt-in. Optional authentication maintenance requires explicit host startup and stops at shutdown. Snapshot refresh scheduling, application readiness and fleet reload policy remain host responsibilities; neither extension would become a universal scheduler or durable reconciliation service.
 
 ## Consumer Workflows And Ownership
 

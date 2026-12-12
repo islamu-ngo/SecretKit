@@ -84,7 +84,7 @@ cancellation. These controlled effects are not live Azure certification.
 ## Current support and expansion
 
 The [provider support reference](../../public/provider-support.md) and
-[management guide](../../public/providers/management.md#public-cloud-selection)
+[management guide](../../public/providers/management.md#arm-and-audit-cloud-selection)
 record the exact implemented endpoint, audience and API selections. Runtime
 acceptance of sovereign vault hostname syntax does not qualify sovereign
 management or monitoring.

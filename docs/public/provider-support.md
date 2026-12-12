@@ -3,7 +3,7 @@
 > **Audience:** Developers selecting packages and reviewers assessing support
 > **Status:** Implemented subsets with offline evidence; incomplete live qualification
 > **Owner:** SecretKit maintainers
-> **Last verified:** 2026-11-22 documentation reconciliation; earlier Linux source/installed/SBOM evidence retains its original date and scope; live qualification incomplete
+> **Last verified:** 2026-12-12 source links and installed Linux x64 NativeAOT probes. Live qualification remains incomplete.
 > **Source anchors:** [Projects](../../PROJECTS.md), [package inputs](../../Directory.Build.props),
 > [local profile](../internal/local/infisical-runtime.json), source/test links below
 
@@ -12,6 +12,12 @@
 and [provider guides](providers/README.md) for usage. Tables below describe
 implemented subsets, not complete vendor APIs or permissions granted to a caller.
 Tests linked here are authored evidence surfaces, not a claim they were rerun.
+
+For individual operations, consult the current [Infisical](../internal/releases/admission/infisical.json)
+and [Azure Key Vault](../internal/releases/admission/azure-key-vault.json) admission
+policies. Each operation names the SDK member, effect, prerequisites and required
+cases. These are [qualification requirements](../internal/DELIVERY_AND_MAINTENANCE.md#admission-policy-is-not-a-populated-registry).
+Only a recorded run can establish which cases passed.
 
 SecretKit targets only the latest releases of its providers, including
 Infisical. Operators are responsible for keeping deployments current; SecretKit
@@ -51,7 +57,7 @@ must pass the archive and filtered SPDX 2.2 SBOM checks; the project setting doe
 not qualify a downstream NativeAOT application ([G4](../internal/adr/ADR-005-enterprise-hardening-contracts.md)).
 Full NativeAOT/Azure trimming or a named sovereign management deployment
 requires a separately evidenced proposal.
-See the [exact public-cloud selections](providers/management.md#public-cloud-selection);
+See the [exact public-cloud selections](providers/management.md#arm-and-audit-cloud-selection);
 endpoint declaration and implemented acceptance do not establish live support.
 
 ## Infisical retained native families
@@ -78,6 +84,11 @@ administrative stubs. Approval effects on an implemented mutation still remain
 distinct from applied material.
 
 ## Retained administration
+
+The [Infisical descriptor inventory](../internal/providers/infisical-management-descriptors.md)
+maps each factory to its operation and wire bindings. The [parity tests](../../tests/SecretKit.Architecture.Tests/ManagementOperationParityTests.cs)
+check the reviewed matrix against the SDK. The smaller basic operation inventory
+below covers only its five named families.
 
 | Family | Source and evidence | Limits |
 | --- | --- | --- |
@@ -135,13 +146,15 @@ for the distinct 17-case functional and 21-case full native reports and unavaila
 binding proofs. Exact source/profile/archive/run bindings matter; an earlier
 successful report cannot qualify changed bytes. Historical counts/dates remain
 in [development checkpoints](../internal/compatibility/development-checkpoints.md).
-No tests were rerun for this page.
 
 Complete permissions, editions, external issuers, SQL backends, replication,
 gateway/proxy deployment and Azure effects remain qualification gaps.
-The December 1, 2026 package-only Infisical Runtime and Management NativeAOT
-probes passed offline on Linux x64. These probes do not qualify downstream
-applications or Azure trimming and do not replace the hosted platform matrix.
+On December 12, 2026 the [installed NativeAOT checks](../../eng/verify-aot.sh)
+passed offline on Linux x64. The runtime consumer exercised Core, Infisical,
+Configuration, Hosting and Hosting.Infisical. The second consumer exercised
+Infisical.Management. These checks cover only their selected workflows.
+Downstream applications, Azure trimming and the hosted platform matrix
+remain separate checks.
 
 Database APIs mean typed Infisical credential-generation/rotation support, not
 database connectivity in shipped libraries. No database drivers or ODBC helper

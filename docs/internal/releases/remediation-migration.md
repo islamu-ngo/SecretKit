@@ -3,10 +3,10 @@
 > **Audience:** SecretKit preview consumers and SDK adapter authors
 > **Status:** Local preview migration, `0.1.0-preview.1` → `0.1.0-preview.2`; not a release announcement
 > **Owner:** SecretKit maintainers
-> **Last verified:** 2026-12-11, local source and API baseline review only
+> **Last verified:** 2026-12-12, local source and API baseline review
 > **Source anchors:** [Core API](../../public/core-api.md), [Management API](../../public/providers/management.md), [project map](../../../PROJECTS.md)
 
-This inventory covers consumer-visible changes from Phases 1–3. The current
+This inventory covers consumer-visible changes in the development preview. The current
 [default version](../../../Directory.Build.props) is `0.1.0-preview.2`.
 Integration build labels identify local qualification artifacts, not preview
 releases. This note does not establish publication or live-provider support.
@@ -92,6 +92,57 @@ None of these response states instructs the SDK to update the field.
 See the [response declaration](../../../src/SecretKit.Infisical.Management/Projects/Projects.cs),
 [field type](../../../src/SecretKit.Infisical.Management/Projects/ProjectFieldVariants.cs),
 and [Management presence guide](../../public/providers/management.md#inspecting-protected-returned-fields).
+
+## Request intent and evidence
+
+- Replace string arguments for `AuditSelectors.ActorType` and
+  `AuditSelectors.UserAgentType` with `new AuditActorType("identity")` and
+  `new AuditUserAgentType("cli")`, substituting the exact selected tokens.
+  Returned audit observations continue to preserve provider text.
+- Supply a project for proxied services, project role reads and project
+  identity inventories. Project privileges also require the identity.
+  Supply a name and slug when creating an environment and an explicit role
+  when creating an organization identity. Use unpadded UUIDs for project
+  templates and their identity assignments.
+- Omit an unselected Universal Auth organization slug. Whitespace alone is
+  invalid. Replace shortened or octal IPv4 literals with four decimal octets.
+  Remove address brackets, zone identifiers and signed CIDR prefixes.
+  Remote SPIFFE bundles require absolute HTTPS URLs without user information
+  or fragments. Azure policy changes accept at most 16 policies per request.
+
+- Replace the optional argument lists on `CreateProject` and `ProjectCreateTarget`
+  with `ProjectCreation`. Pass `ProjectUpdate` to `UpdateProject` and
+  `ProjectUpdateTarget`. SQL rotation `Delete` and `DeletionTarget` now accept
+  `SqlRotationDeletion` for all three database families. Preserve omitted
+  values when migrating an independent approval. See the
+  [management guide](../../public/providers/management.md).
+- Construct `SecretCapabilityEvidence` and `SecretGenerationObservation` with
+  property initializers. Check the [Core](../../../src/SecretKit.Core/PublicAPI.Unshipped.txt)
+  and [Configuration](../../../src/SecretKit.Extensions.Configuration/PublicAPI.Unshipped.txt)
+  baselines for required fields and defaults.
+- For recursive inventory, pass `traversal: InfisicalInventoryTraversal.Recursive`
+  and read `Traversal`. Direct-folder selection remains the default. Use
+  canonical project, environment and key segments when constructing a scope.
+- Replace bulk reminder booleans with `clearReminder` and the applicable
+  `InfisicalReminderClearFields` bits. For validation rules pass `clear`
+  with `InfisicalValidationClearFields`. Use the profile-specific
+  `NativeGatewayClear`, `NativeDefinitionClear`, `NativeMongoClear`,
+  `NativeTailscaleKeySettings` and `NativeKubernetesRoleScope` choices
+  where applicable. Review each [Infisical signature](../../../src/SecretKit.Infisical/PublicAPI.Unshipped.txt)
+  before replacing a positional call.
+- Azure management vault settings use `VaultAuthorization`,
+  `VaultPurgeProtection` and `VaultPublicNetworkAccess`. Omit a nullable
+  patch field to leave its setting unchanged. A patch cannot disable
+  purge protection. Use canonical bare vault origins.
+- For Infisical Kubernetes authentication configuration, use
+  `KubernetesCertificateVerification.Required` or `.Disabled` for the
+  provider-side choice. Omission preserves an unspecified setting.
+  This does not change the SDK's own server certificate checks.
+
+The [verification commands](../../../PROJECTS.md#commands) separate source
+tests, installed-package checks and offline native execution. Rebuild and
+requalify each new archive. Historical package observations do not transfer
+to changed bytes.
 
 ## What stays the same
 

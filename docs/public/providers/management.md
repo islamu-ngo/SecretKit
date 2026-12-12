@@ -42,6 +42,31 @@ and [network options](../../../src/SecretKit.Infisical/Transport/InfisicalNetwor
 Named static factories construct disposable `ManagementRequest<T>` objects;
 there is no public arbitrary HTTP/JSON executor.
 
+For project creation, supply a [ProjectCreation](../../../src/SecretKit.Infisical.Management/Projects/ProjectChanges.cs)
+with constructor arguments `name` and `slug`. Default environments are enabled and deletion protection
+is disabled unless you explicitly change them. A `ProjectUpdate` must specify
+at least one field. An omitted `SecretDetectionIgnoreValues` leaves the list
+alone. An empty list clears it.
+
+For PostgreSQL, MySQL and SQL Server rotation deletion, use
+[`SqlRotationDeletion`](../../../src/SecretKit.Infisical.Management/Rotations/SqlRotationDeletion.cs).
+Each of `DeleteSecrets` and `RevokeGeneratedCredentials` can be omitted, true
+or false. The default omits both. Construct the approval target from the
+host's independently approved settings. Every choice must match the request.
+
+For `ReadAudit` and `AuditReadTarget`, use the same independently selected
+project, time window, page and filters. For example, pass
+`new AuditSelectors(actorType: new AuditActorType("identity"), userAgentType: new AuditUserAgentType("cli"))`.
+The [selector types](../../../src/SecretKit.Infisical.Management/Audit/AuditSelectors.cs)
+accept exact, case-sensitive provider tokens. Omit an optional selector with
+`null`. Exchanging the actor and user-agent types is a compile-time error.
+
+For identity authentication, supply dotted decimal IPv4 or an unbracketed
+IPv6 address without a zone identifier. An optional CIDR prefix uses unsigned
+decimal digits. Supply a well-formed absolute HTTPS URL for a remote SPIFFE
+bundle. Omit user information and fragments. The host still controls which
+bundle endpoints it trusts.
+
 `ProjectOperations.ListProjects` requires the native `totalCount` response
 field. Its inventory is complete only when that count equals the returned row
 count; a larger count leaves `IsComplete` false. Missing, malformed or
