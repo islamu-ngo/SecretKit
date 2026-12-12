@@ -151,7 +151,7 @@ jobs:
           dotnet pack SecretKit.slnx --configuration Release --no-build -p:Version="$SECRETKIT_CANDIDATE_VERSION" --output "$SECRETKIT_CANDIDATE_DIRECTORY"
 
       - id: install_family
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'offline-originals-${{ github.run_id }}-${{ github.run_attempt }}'
           path: artifacts/packages/*.nupkg
@@ -168,7 +168,7 @@ jobs:
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-prepare . "$SECRETKIT_CANDIDATE_DIRECTORY" artifacts/candidate-inputs
 
       - if: '${{ steps.proposal.outputs.candidate == ''true'' }}'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}'
           path: artifacts/candidate-inputs
@@ -191,7 +191,7 @@ jobs:
         run: bash eng/verify-aot.sh "$PWD/artifacts/local-cohort"
 
       - id: demo_bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'local-cohort-${{ github.run_id }}-${{ github.run_attempt }}'
           path: |-
@@ -233,7 +233,7 @@ jobs:
 
       - id: reports
         if: '${{ always() }}'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'offline-verification-${{ github.run_id }}-${{ github.run_attempt }}'
           path: artifacts/verification
@@ -292,7 +292,7 @@ jobs:
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit-installed-set "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack" "$PWD/artifacts/verification/advisories/installed"
 
       - if: '${{ always() }}'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'offline-install-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}'
           path: artifacts/verification
@@ -352,7 +352,7 @@ jobs:
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit-installed-set "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack" "$PWD/artifacts/verification/advisories/installed"
 
       - if: '${{ always() }}'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'demo-observations-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}'
           path: artifacts/verification
@@ -395,7 +395,7 @@ jobs:
         run: |-
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-preparation inputs preparation
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}'
           path: preparation
@@ -488,7 +488,7 @@ jobs:
           done
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs "$SECRETKIT_NATIVE_KIND" "$SECRETKIT_NATIVE_PLATFORM" observations report
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'secretkit-report-${{ steps.job.outputs.id }}'
           path: report/report.json
@@ -553,7 +553,7 @@ jobs:
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification public-install
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs compatibility-install "${{ matrix.platform }}" observations report
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'secretkit-report-${{ steps.job.outputs.id }}'
           path: report/report.json
@@ -610,7 +610,7 @@ jobs:
           dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs "${{ matrix.kind }}" none . report
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'secretkit-report-${{ steps.job.outputs.id }}'
           path: report/report.json
@@ -700,7 +700,7 @@ jobs:
         with:
           subject-path: 'candidate/*.nupkg'
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'candidate-independent-evidence-${{ github.run_id }}-${{ github.run_attempt }}'
           path: independent
@@ -708,7 +708,7 @@ jobs:
           retention-days: 120
 
       - id: candidate_upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'secretkit-candidate-${{ github.run_id }}-${{ github.run_attempt }}'
           path: candidate
