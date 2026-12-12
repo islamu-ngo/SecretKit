@@ -19,9 +19,9 @@ public sealed class InfisicalLoginProof : IDisposable
 {
     private readonly Lock _gate = new();
     private byte[]? _payload;
-    internal string Strategy { get; }
+    internal ProofLoginStrategy Strategy { get; }
 
-    private InfisicalLoginProof(string strategy, string identityId, string? organizationSlug,
+    private InfisicalLoginProof(ProofLoginStrategy strategy, string identityId, string? organizationSlug,
         Action<Utf8JsonWriter> fields)
     {
         ValidateText(identityId, 1024);
@@ -32,17 +32,17 @@ public sealed class InfisicalLoginProof : IDisposable
         int written = 0;
         try
         {
-            using var stream = new MemoryStream(buffer, 0, budget, writable: true);
+            using var stream = new MemoryStream(buffer, index: 0, count: budget, writable: true);
             using (var writer = new Utf8JsonWriter(stream))
             {
                 writer.WriteStartObject();
-                writer.WriteString("identityId", identityId);
-                if (organizationSlug is not null) writer.WriteString("organizationSlug", organizationSlug);
+                writer.WriteString(propertyName: "identityId", value: identityId);
+                if (organizationSlug is not null) writer.WriteString(propertyName: "organizationSlug", value: organizationSlug);
                 fields(writer);
                 writer.WriteEndObject();
             }
             written = checked((int)stream.Position);
-            _payload = buffer.AsSpan(0, written).ToArray();
+            _payload = buffer.AsSpan(start: 0, length: written).ToArray();
         }
         catch (NotSupportedException)
         {
@@ -51,7 +51,7 @@ public sealed class InfisicalLoginProof : IDisposable
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(buffer.AsSpan(0, written > 0 ? written : budget));
+            CryptographicOperations.ZeroMemory(buffer.AsSpan(start: 0, length: written > 0 ? written : budget));
             ArrayPool<byte>.Shared.Return(buffer, clearArray: false);
         }
     }
@@ -66,17 +66,17 @@ public sealed class InfisicalLoginProof : IDisposable
             !timestamp.Contains('T'))
             throw new ArgumentException("Invalid proof timestamp.");
         ValidateText(version, 1024);
-        return new("alicloud", identityId, organizationSlug, writer =>
+        return new(ProofLoginStrategy.AliCloud, identityId, organizationSlug, writer =>
         {
             WriteMaterial(writer, "AccessKeyId", accessKeyId);
-            writer.WriteString("Action", "GetCallerIdentity");
-            writer.WriteString("Format", "JSON");
+            writer.WriteString(propertyName: "Action", value: "GetCallerIdentity");
+            writer.WriteString(propertyName: "Format", value: "JSON");
             WriteMaterial(writer, "Signature", signature);
-            writer.WriteString("SignatureMethod", "HMAC-SHA1");
+            writer.WriteString(propertyName: "SignatureMethod", value: "HMAC-SHA1");
             WriteMaterial(writer, "SignatureNonce", signatureNonce);
-            writer.WriteString("SignatureVersion", "1.0");
-            writer.WriteString("Timestamp", timestamp);
-            writer.WriteString("Version", version);
+            writer.WriteString(propertyName: "SignatureVersion", value: "1.0");
+            writer.WriteString(propertyName: "Timestamp", value: timestamp);
+            writer.WriteString(propertyName: "Version", value: version);
         });
     }
 
@@ -85,42 +85,42 @@ public sealed class InfisicalLoginProof : IDisposable
         SecretMaterial iamRequestHeaders, string? iamHttpRequestMethod = null, string? organizationSlug = null)
     {
         if (iamHttpRequestMethod is not null) ValidateText(iamHttpRequestMethod, 1024);
-        return new("aws", identityId, organizationSlug, writer =>
+        return new(ProofLoginStrategy.Aws, identityId, organizationSlug, writer =>
         {
             WriteMaterial(writer, "iamRequestBody", iamRequestBody);
             WriteMaterial(writer, "iamRequestHeaders", iamRequestHeaders);
-            if (iamHttpRequestMethod is not null) writer.WriteString("iamHttpRequestMethod", iamHttpRequestMethod);
+            if (iamHttpRequestMethod is not null) writer.WriteString(propertyName: "iamHttpRequestMethod", value: iamHttpRequestMethod);
         });
     }
 
     /// <summary>Copies a host-acquired Azure JWT; does not acquire credentials or infer the selected principal.</summary>
     public static InfisicalLoginProof Azure(string identityId, SecretMaterial jwt, string? organizationSlug = null) =>
-        JwtProof("azure", identityId, jwt, organizationSlug);
+        JwtProof(ProofLoginStrategy.Azure, identityId, jwt, organizationSlug);
     /// <summary>Copies a host-acquired GCP JWT for the explicitly selected identity.</summary>
     public static InfisicalLoginProof Gcp(string identityId, SecretMaterial jwt, string? organizationSlug = null) =>
-        JwtProof("gcp", identityId, jwt, organizationSlug);
+        JwtProof(ProofLoginStrategy.Gcp, identityId, jwt, organizationSlug);
     /// <summary>Copies JWT proof without interpreting claims as token-to-principal evidence.</summary>
     public static InfisicalLoginProof Jwt(string identityId, SecretMaterial jwt, string? organizationSlug = null) =>
-        JwtProof("jwt", identityId, jwt, organizationSlug);
+        JwtProof(ProofLoginStrategy.Jwt, identityId, jwt, organizationSlug);
     /// <summary>Copies a host-supplied Kubernetes JWT without reading cluster credentials.</summary>
     public static InfisicalLoginProof Kubernetes(string identityId, SecretMaterial jwt, string? organizationSlug = null) =>
-        JwtProof("kubernetes", identityId, jwt, organizationSlug);
+        JwtProof(ProofLoginStrategy.Kubernetes, identityId, jwt, organizationSlug);
     /// <summary>Copies host-supplied OIDC JWT proof without running an identity flow.</summary>
     public static InfisicalLoginProof Oidc(string identityId, SecretMaterial jwt, string? organizationSlug = null) =>
-        JwtProof("oidc", identityId, jwt, organizationSlug);
+        JwtProof(ProofLoginStrategy.Oidc, identityId, jwt, organizationSlug);
     /// <summary>JWT-SVID only; this route does not accept X.509-SVID.</summary>
     public static InfisicalLoginProof Spiffe(string identityId, SecretMaterial jwt, string? organizationSlug = null) =>
-        JwtProof("spiffe", identityId, jwt, organizationSlug);
+        JwtProof(ProofLoginStrategy.Spiffe, identityId, jwt, organizationSlug);
 
     /// <summary>Copies an LDAP password and explicit username for the selected identity UUID.</summary>
     public static InfisicalLoginProof Ldap(string identityId, string username, SecretMaterial password,
         string? organizationSlug = null)
     {
-        if (!Guid.TryParseExact(identityId, "D", out _)) throw new ArgumentException("Invalid LDAP identity selection.");
+        if (!WireUuidFormat.IsValid(identityId)) throw new ArgumentException("Invalid LDAP identity selection.");
         ValidateText(username, 255);
-        return new("ldap", identityId, organizationSlug, writer =>
+        return new(ProofLoginStrategy.Ldap, identityId, organizationSlug, writer =>
         {
-            writer.WriteString("username", username);
+            writer.WriteString(propertyName: "username", value: username);
             WriteMaterial(writer, "password", password, 1024);
         });
     }
@@ -133,23 +133,23 @@ public sealed class InfisicalLoginProof : IDisposable
         ValidateText(host, 1024);
         if (date is not null) ValidateText(date, 1024);
         if (xDate is not null) ValidateText(xDate, 1024);
-        return new("oci", identityId, organizationSlug, writer =>
+        return new(ProofLoginStrategy.Oci, identityId, organizationSlug, writer =>
         {
-            writer.WriteString("userOcid", userOcid);
+            writer.WriteString(propertyName: "userOcid", value: userOcid);
             writer.WriteStartObject("headers");
             WriteMaterial(writer, "authorization", authorization);
-            writer.WriteString("host", host);
-            if (date is not null) writer.WriteString("date", date);
-            if (xDate is not null) writer.WriteString("x-date", xDate);
+            writer.WriteString(propertyName: "host", value: host);
+            if (date is not null) writer.WriteString(propertyName: "date", value: date);
+            if (xDate is not null) writer.WriteString(propertyName: "x-date", value: xDate);
             writer.WriteEndObject();
         });
     }
 
     /// <summary>Identity selection only. The host configures and owns mTLS certificate presentation.</summary>
     public static InfisicalLoginProof TlsCertificate(string identityId, string? organizationSlug = null) =>
-        new("tls-cert", identityId, organizationSlug, _ => { });
+        new(ProofLoginStrategy.TlsCertificate, identityId, organizationSlug, _ => { });
 
-    private static InfisicalLoginProof JwtProof(string strategy, string identityId, SecretMaterial jwt,
+    private static InfisicalLoginProof JwtProof(ProofLoginStrategy strategy, string identityId, SecretMaterial jwt,
         string? organizationSlug) => new(strategy, identityId, organizationSlug, writer => WriteMaterial(writer, "jwt", jwt));
 
     private static void ValidateText(string value, int maximum)
@@ -207,11 +207,11 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
 
     /// <summary>Creates a fixed-origin proof client without acquiring credentials; borrowed transport stays host-owned.</summary>
     public InfisicalProofAuthentication(Uri origin, InfisicalNetworkOptions? network = null,
-        TimeProvider? timeProvider = null) : this(origin, network ?? new(), timeProvider, null, true) { }
+        TimeProvider? timeProvider = null) : this(origin, network ?? new(), timeProvider, handler: null, ownsHandler: true) { }
 
     internal InfisicalProofAuthentication(Uri origin, HttpMessageHandler handler,
         InfisicalNetworkOptions? network = null, TimeProvider? timeProvider = null)
-        : this(origin, network ?? new(), timeProvider, handler, false) { }
+        : this(origin, network ?? new(), timeProvider, handler, ownsHandler: false) { }
 
     private InfisicalProofAuthentication(Uri origin, InfisicalNetworkOptions network,
         TimeProvider? timeProvider, HttpMessageHandler? handler, bool ownsHandler)
@@ -246,95 +246,99 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
         try
         {
             return await InfisicalOperationBudget.RunWithBudgetAsync(_operationTimeout, _time,
-                InfisicalOperation.ProofLogin, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                InfisicalOperation.ProofLogin, budget => ExecuteProofLoginAsync(proof, receipt, budget),
+                () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
                 caller: cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _lease.EndOperation();
         }
+    }
 
-        async ValueTask<SecretOutcome<InfisicalProofLogin>> ExecuteAsync(OperationBudget budget)
+    private async ValueTask<SecretOutcome<InfisicalProofLogin>> ExecuteProofLoginAsync(
+        InfisicalLoginProof proof, InfisicalProofLoginReceipt receipt, OperationBudget budget)
+    {
+        CancellationToken operationToken = budget.Token;
+        ArgumentNullException.ThrowIfNull(proof);
+        ArgumentNullException.ThrowIfNull(receipt);
+        operationToken.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(receipt.Owner, this) || receipt.Evidence != DispatchEvidence.NotDispatched)
+            return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
+        byte[] payload = proof.CopyPayload();
+        try
         {
-            CancellationToken operationToken = budget.Token;
-            ArgumentNullException.ThrowIfNull(proof);
-            ArgumentNullException.ThrowIfNull(receipt);
-            operationToken.ThrowIfCancellationRequested();
-            if (!ReferenceEquals(receipt.Owner, this) || receipt.Evidence != DispatchEvidence.NotDispatched)
-                return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
-            byte[] payload = proof.CopyPayload();
-            try
-            {
-                if (payload.Length > _requestLimit)
-                    return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
-                using var content = new ByteArrayContent(payload);
-                content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using HttpRequestMessage request = BuildRequest(proof.Strategy, content);
-                _binding.BindRequest(request);
-                DateTimeOffset sentAt = _time.GetUtcNow();
-                budget.Check();
-                HttpOperationMetadata.MarkMutation(request);
-                if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.Invalid));
-                using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
-                using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
-                if (response.StatusCode != HttpStatusCode.OK)
-                {
-                    SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
-                    if ((int)response.StatusCode is >= 400 and < 500 && code != SecretErrorCode.Unknown)
-                        receipt.Record(DispatchEvidence.Rejected);
-                    return await InfisicalFailureResponse.ReadAsync<InfisicalProofLogin>(response,
-                        _responseLimit, _time, code, cancellationToken: operationToken).ConfigureAwait(false);
-                }
-                using var custody = new RuntimeWireMaterialScope(8);
-                var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
-                    custody.Context.LoginWithUniversalAuthResult, operationToken).ConfigureAwait(false);
-                if (dto is null)
-                    return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponseTooLarge));
-                double seconds = dto.ExpiresIn, max = dto.AccessTokenMaxTTL;
-                if (dto.TokenType != "Bearer" ||
-                    !double.IsFinite(seconds) || seconds < 0.0000001 || seconds > 315360000 ||
-                    !double.IsFinite(max) || max < 0 || max > 315360000 ||
-                    !dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
-                        !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters)))
-                    return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-                DateTimeOffset expiresAt = sentAt.AddSeconds(seconds);
-                var result = new InfisicalProofLogin(new(dto.AccessToken, expiresAt), seconds, max);
-                receipt.Record(DispatchEvidence.Applied);
-                if (operationToken.IsCancellationRequested)
-                {
-                    result.Dispose();
-                    operationToken.ThrowIfCancellationRequested();
-                }
-                custody.Transfer();
-                return SecretOutcome<InfisicalProofLogin>.Success(result);
-            }
-            catch (OperationCanceledException) { throw new OperationCanceledException("Proof login canceled.", operationToken); }
-            catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
-                InvalidOperationException or ArgumentOutOfRangeException)
-            {
-                return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(error is HttpRequestException or IOException
-                    ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse));
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(payload);
-            }
+            if (payload.Length > _requestLimit)
+                return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
+            return await DispatchProofLoginAsync(proof.Strategy, payload, receipt, budget).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new OperationCanceledException("Proof login canceled.", operationToken);
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
+            InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(error is HttpRequestException or IOException
+                ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(payload);
         }
     }
 
-    private static HttpRequestMessage BuildRequest(string strategy, HttpContent content) => strategy switch
+    private async ValueTask<SecretOutcome<InfisicalProofLogin>> DispatchProofLoginAsync(
+        ProofLoginStrategy strategy, byte[] payload, InfisicalProofLoginReceipt receipt, OperationBudget budget)
     {
-        "alicloud" => RuntimeWire.LoginWithAlicloudAuth(content),
-        "aws" => RuntimeWire.LoginWithAwsAuth(content),
-        "azure" => RuntimeWire.LoginWithAzureAuth(content),
-        "gcp" => RuntimeWire.LoginWithGcpAuth(content),
-        "jwt" => RuntimeWire.LoginWithJwtAuth(content),
-        "kubernetes" => RuntimeWire.LoginWithKubernetesAuth(content),
-        "ldap" => RuntimeWire.LoginWithLdapAuth(content),
-        "oci" => RuntimeWire.LoginWithOciAuth(content),
-        "oidc" => RuntimeWire.LoginWithOidcAuth(content),
-        "spiffe" => RuntimeWire.LoginWithSpiffeAuth(content),
-        "tls-cert" => RuntimeWire.LoginWithTlsCertAuth(content),
+        CancellationToken operationToken = budget.Token;
+        using var content = new ByteArrayContent(payload);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using HttpRequestMessage request = BuildRequest(strategy, content);
+        _binding.BindRequest(request);
+        DateTimeOffset sentAt = _time.GetUtcNow();
+        budget.Check();
+        HttpOperationMetadata.MarkMutation(request);
+        if (!receipt.TryBeginDispatch())
+            return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.Invalid));
+        using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
+        using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK)
+            return await InfisicalAuthenticationResponse.ReadFailureAsync<InfisicalProofLogin>(
+                response, _responseLimit, _time, receipt.Record, operationToken).ConfigureAwait(false);
+
+        using var custody = new RuntimeWireMaterialScope(8);
+        var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
+            custody.Context.LoginWithUniversalAuthResult, operationToken).ConfigureAwait(false);
+        if (dto is null)
+            return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponseTooLarge));
+        if (!InfisicalAuthenticationResponse.IsValidLogin(dto))
+            return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
+        DateTimeOffset expiresAt = sentAt.AddSeconds(dto.ExpiresIn);
+        var result = new InfisicalProofLogin(new(dto.AccessToken, expiresAt), dto.ExpiresIn, maximum: dto.AccessTokenMaxTTL);
+        receipt.Record(DispatchEvidence.Applied);
+        if (operationToken.IsCancellationRequested)
+        {
+            result.Dispose();
+            operationToken.ThrowIfCancellationRequested();
+        }
+        custody.Transfer();
+        return SecretOutcome<InfisicalProofLogin>.Success(result);
+    }
+
+    private static HttpRequestMessage BuildRequest(ProofLoginStrategy strategy, HttpContent content) => strategy switch
+    {
+        ProofLoginStrategy.AliCloud => RuntimeWire.LoginWithAlicloudAuth(content),
+        ProofLoginStrategy.Aws => RuntimeWire.LoginWithAwsAuth(content),
+        ProofLoginStrategy.Azure => RuntimeWire.LoginWithAzureAuth(content),
+        ProofLoginStrategy.Gcp => RuntimeWire.LoginWithGcpAuth(content),
+        ProofLoginStrategy.Jwt => RuntimeWire.LoginWithJwtAuth(content),
+        ProofLoginStrategy.Kubernetes => RuntimeWire.LoginWithKubernetesAuth(content),
+        ProofLoginStrategy.Ldap => RuntimeWire.LoginWithLdapAuth(content),
+        ProofLoginStrategy.Oci => RuntimeWire.LoginWithOciAuth(content),
+        ProofLoginStrategy.Oidc => RuntimeWire.LoginWithOidcAuth(content),
+        ProofLoginStrategy.Spiffe => RuntimeWire.LoginWithSpiffeAuth(content),
+        ProofLoginStrategy.TlsCertificate => RuntimeWire.LoginWithTlsCertAuth(content),
         _ => throw new InvalidOperationException("Invalid proof login binding.")
     };
 
@@ -352,9 +356,9 @@ public sealed class InfisicalProofLoginReceipt
     private int _evidence;
     /// <summary>Local dispatch evidence that survives login failure or cancellation.</summary>
     public DispatchEvidence Evidence => (DispatchEvidence)Volatile.Read(ref _evidence);
-    internal bool TryBeginDispatch() => Interlocked.CompareExchange(ref _evidence,
-        (int)DispatchEvidence.PossiblyDispatched, (int)DispatchEvidence.NotDispatched) == (int)DispatchEvidence.NotDispatched;
-    internal void Record(DispatchEvidence evidence) => Volatile.Write(ref _evidence, (int)evidence);
+    internal bool TryBeginDispatch() => Interlocked.CompareExchange(location1: ref _evidence,
+        value: (int)DispatchEvidence.PossiblyDispatched, comparand: (int)DispatchEvidence.NotDispatched) == (int)DispatchEvidence.NotDispatched;
+    internal void Record(DispatchEvidence evidence) => Volatile.Write(location: ref _evidence, value: (int)evidence);
     /// <summary>Returns evidence without proof or token material.</summary>
     public override string ToString() => $"[InfisicalProofLoginReceipt:{Evidence}]";
 }

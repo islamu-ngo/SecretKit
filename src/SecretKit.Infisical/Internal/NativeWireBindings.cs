@@ -36,10 +36,9 @@ internal static class NativeWireBindings
                 InfisicalValidationAddress validation => BuildValidationRequest(validation, operation, content),
                 _ => throw new InvalidOperationException("Invalid native address binding.")
             };
-            Uri uri = request.RequestUri is { } returned ? new Uri(origin, returned) :
+            Uri uri = request.RequestUri is { } returned ? new Uri(baseUri: origin, relativeUri: returned) :
                 throw new InvalidOperationException("Native request has no destination.");
-            if (uri.Scheme != origin.Scheme || uri.Host != origin.Host || uri.Port != origin.Port ||
-                uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || request.Method != method)
+            if (!MatchesOrigin(uri, origin) || request.Method != method)
             {
                 request.Dispose();
                 throw new InvalidOperationException("Invalid native destination.");
@@ -54,19 +53,23 @@ internal static class NativeWireBindings
         }
     }
 
+    private static bool MatchesOrigin(Uri uri, Uri origin) =>
+        uri.Scheme == origin.Scheme && uri.Host == origin.Host && uri.Port == origin.Port &&
+        uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
+
     private static HttpRequestMessage BuildEnvironmentRequest(InfisicalEnvironmentAddress address,
         InfisicalNativeOperation operation, HttpContent? content) =>
         (operation.Method.Method, operation.Kind) switch
         {
             ("GET", InfisicalNativeOperationKind.Standard) when address.Selection == InfisicalOrganizationSelector.Slug =>
-                RuntimeWire.GetEnvironmentBySlug(address.ProjectId, address.Selector),
-            ("GET", InfisicalNativeOperationKind.Standard) => RuntimeWire.GetEnvironmentById(address.Selector, address.ProjectId),
+                RuntimeWire.GetEnvironmentBySlug(address.ProjectId, envSlug: address.Selector),
+            ("GET", InfisicalNativeOperationKind.Standard) => RuntimeWire.GetEnvironmentById(envId: address.Selector, address.ProjectId),
             ("POST", InfisicalNativeOperationKind.RestoreEnvironment) =>
-                RuntimeWire.RestoreEnvironment(address.ProjectId, address.Selector),
+                RuntimeWire.RestoreEnvironment(address.ProjectId, id: address.Selector),
             ("POST", InfisicalNativeOperationKind.Standard) => RuntimeWire.CreateEnvironment(address.ProjectId, content!),
-            ("PATCH", InfisicalNativeOperationKind.Standard) => RuntimeWire.UpdateEnvironment(address.ProjectId, address.Selector, content!),
-            ("DELETE", InfisicalNativeOperationKind.Standard) => RuntimeWire.DeleteEnvironment(address.ProjectId, address.Selector,
-                Boolean(operation.HardDelete)),
+            ("PATCH", InfisicalNativeOperationKind.Standard) => RuntimeWire.UpdateEnvironment(address.ProjectId, id: address.Selector, content!),
+            ("DELETE", InfisicalNativeOperationKind.Standard) => RuntimeWire.DeleteEnvironment(address.ProjectId, id: address.Selector,
+                hardDelete: Boolean(operation.HardDelete)),
             _ => throw new InvalidOperationException("Invalid environment binding.")
         };
 

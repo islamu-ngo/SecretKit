@@ -11,7 +11,7 @@ public sealed class NativeAzureSqlDefinitionProfile : NativeDatabaseDefinitionPr
         bool? sslEnabled = null)
         : base(InfisicalDynamicProvider.AzureSqlDatabase, host, port, username, password, database, creation, revocation, renewal, ca)
     {
-        Text("masterCreationStatement", masterCreation, allowEmpty: true); Optional("masterDatabase", masterDatabase);
+        Text(field: "masterCreationStatement", value: masterCreation, allowEmpty: true); Optional(field: "masterDatabase", value: masterDatabase);
         Options(gateway); PasswordRequirements(passwordRequirements);
         if (sslEnabled is { } enabled) Flag("sslEnabled", enabled);
     }

@@ -4,6 +4,7 @@ using SecretKit.Core;
 using SecretKit.Infisical.Internal;
 using SecretKit.Infisical.Internal.Imports;
 using SecretKit.Infisical.Wire;
+using static SecretKit.Infisical.Internal.Imports.ImportProjection;
 
 namespace SecretKit.Infisical;
 
@@ -58,20 +59,19 @@ public sealed class InfisicalImportSource
 /// <summary>Observed import configuration and provider replication metadata, not delivery or approval proof.</summary>
 public sealed class InfisicalImport
 {
-    internal InfisicalImport(string id, string folderId, string sourceEnvironment, string sourcePath,
-        string? sourceProjectId, double position, bool? replication, bool? replicationSuccess,
-        string? replicationStatus, DateTimeOffset? lastReplicated)
+    internal InfisicalImport(string id, string folderId, InfisicalImportSource source, double position,
+        ImportReplication replication)
     {
         Id = id;
         FolderId = folderId;
-        SourceEnvironment = sourceEnvironment;
-        SourcePath = sourcePath;
-        SourceProjectId = sourceProjectId;
+        SourceEnvironment = source.Environment;
+        SourcePath = source.Path;
+        SourceProjectId = source.ProjectId;
         Position = position;
-        IsReplication = replication;
-        ReplicationReportedSuccessful = replicationSuccess;
-        ReplicationStatus = replicationStatus;
-        LastReplicated = lastReplicated;
+        IsReplication = replication.Requested;
+        ReplicationReportedSuccessful = replication.ReportedSuccessful;
+        ReplicationStatus = replication.Status;
+        LastReplicated = replication.LastReplicated;
     }
     /// <summary>The observed native import identity.</summary>
     [JsonIgnore]
@@ -205,7 +205,7 @@ public sealed partial class InfisicalImportClient
         _admission.Check(cancellationToken);
         if (target.Address is not InfisicalImportAddress { ImportId: not null } address)
             return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(new SecretError(SecretErrorCode.Invalid)));
-        return ReadImportAsync(target, new(HttpMethod.Get), null, null, null,
+        return ReadImportAsync(target, new() { Method = HttpMethod.Get }, payload: null, authority: null, receipt: null,
             ImportWireContext.Default.GetSecretImportResult, result => ProjectImport(result.SecretImport, address),
             cancellationToken);
     }
@@ -226,24 +226,30 @@ public sealed partial class InfisicalImportClient
         Func<int, SecretOutcome<byte[]>> payload = maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "projectId", address.ProjectId);
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "environment", address.Environment);
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "path", address.Folder);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "projectId", value: address.ProjectId);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "environment", value: address.Environment);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "path", value: address.Folder);
             writer.WriteStartObject("import");
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "environment", source.Environment);
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "path", source.Path);
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "sourceProjectId", source.ProjectId);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "environment", value: source.Environment);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "path", value: source.Path);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "sourceProjectId", value: source.ProjectId);
             writer.WriteEndObject();
             writer.WriteBoolean("isReplication", replication);
             writer.WriteEndObject();
         }, maximum);
-        return ReadImportAsync(target, new(HttpMethod.Post), payload, authority, receipt,
+        return ReadImportAsync(target, new() { Method = HttpMethod.Post }, payload, authority, receipt,
             ImportWireContext.Default.CreateSecretImportResult, result =>
             {
                 var item = result.SecretImport;
-                return MatchImport(address, new(item.Id, item.FolderId, item.ImportEnv.Slug, item.ImportPath, null,
-                    item.Position, item.IsReplication, item.IsReplicationSuccess, item.ReplicationStatus, item.LastReplicated),
-                    source.Environment, source.Path, replication);
+                return MatchImport(address, new(item.Id, item.FolderId, ObservedSource(environment: item.ImportEnv.Slug, path: item.ImportPath),
+                    item.Position, new()
+                    {
+                        Requested = item.IsReplication,
+                        ReportedSuccessful = item.IsReplicationSuccess,
+                        Status = item.ReplicationStatus,
+                        LastReplicated = item.LastReplicated
+                    }),
+                    sourceEnvironment: source.Environment, sourcePath: source.Path, replication);
             }, cancellationToken);
     }
 
@@ -264,22 +270,28 @@ public sealed partial class InfisicalImportClient
         Func<int, SecretOutcome<byte[]>> payload = maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "projectId", address.ProjectId);
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "environment", address.Environment);
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "path", address.Folder);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "projectId", value: address.ProjectId);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "environment", value: address.Environment);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "path", value: address.Folder);
             writer.WriteStartObject("import");
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "environment", sourceEnvironment);
-            InfisicalOperationBudget.WriteStringIfNotNull(writer, "path", sourcePath);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "environment", value: sourceEnvironment);
+            InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "path", value: sourcePath);
             InfisicalOperationBudget.WriteOptionalNumber(writer, "position", position);
             writer.WriteEndObject();
             writer.WriteEndObject();
         }, maximum);
-        return ReadImportAsync(target, new(HttpMethod.Patch), payload, authority, receipt,
+        return ReadImportAsync(target, new() { Method = HttpMethod.Patch }, payload, authority, receipt,
             ImportWireContext.Default.UpdateSecretImportResult, result =>
             {
                 var item = result.SecretImport;
-                return MatchImport(address, new(item.Id, item.FolderId, item.ImportEnv.Slug, item.ImportPath, null,
-                    item.Position, item.IsReplication, item.IsReplicationSuccess, item.ReplicationStatus, item.LastReplicated),
+                return MatchImport(address, new(item.Id, item.FolderId, ObservedSource(environment: item.ImportEnv.Slug, path: item.ImportPath),
+                    item.Position, new()
+                    {
+                        Requested = item.IsReplication,
+                        ReportedSuccessful = item.IsReplicationSuccess,
+                        Status = item.ReplicationStatus,
+                        LastReplicated = item.LastReplicated
+                    }),
                     sourceEnvironment, sourcePath);
             }, cancellationToken);
     }
@@ -293,18 +305,24 @@ public sealed partial class InfisicalImportClient
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
-        return ReadImportAsync(target, new(HttpMethod.Delete), maximum => InfisicalOperationBudget.Serialize(writer =>
+        return ReadImportAsync(target, new() { Method = HttpMethod.Delete }, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("projectId", address.ProjectId);
-            writer.WriteString("environment", address.Environment);
-            writer.WriteString("path", address.Folder);
+            writer.WriteString(propertyName: "projectId", value: address.ProjectId);
+            writer.WriteString(propertyName: "environment", value: address.Environment);
+            writer.WriteString(propertyName: "path", value: address.Folder);
             writer.WriteEndObject();
         }, maximum), authority, receipt, ImportWireContext.Default.DeleteSecretImportResult, result =>
             {
                 var item = result.SecretImport;
-                return MatchImport(address, new(item.Id, item.FolderId, item.ImportEnv.Slug, item.ImportPath, null,
-                    item.Position, item.IsReplication, item.IsReplicationSuccess, item.ReplicationStatus, item.LastReplicated));
+                return MatchImport(address, new(item.Id, item.FolderId, ObservedSource(environment: item.ImportEnv.Slug, path: item.ImportPath),
+                    item.Position, new()
+                    {
+                        Requested = item.IsReplication,
+                        ReportedSuccessful = item.IsReplicationSuccess,
+                        Status = item.ReplicationStatus,
+                        LastReplicated = item.LastReplicated
+                    }));
             }, cancellationToken);
     }
 
@@ -316,7 +334,7 @@ public sealed partial class InfisicalImportClient
         InfisicalDispatch.ValidateItemLimit(maximumItems);
         if (target.Address is not InfisicalImportAddress { ImportId: null } address)
             return ValueTask.FromResult(SecretOutcome<InfisicalNativeList<InfisicalImport>>.Failure(new SecretError(SecretErrorCode.Invalid)));
-        return ReadImportAsync(target, new(HttpMethod.Get), null, null, null,
+        return ReadImportAsync(target, new() { Method = HttpMethod.Get }, payload: null, authority: null, receipt: null,
             ImportWireContext.Default.ListSecretImportsResult,
             result => ProjectListedImports(result, address, maximumItems),
             cancellationToken);
@@ -333,8 +351,8 @@ public sealed partial class InfisicalImportClient
         if (target.Address is not InfisicalImportAddress { ImportId: null })
             return ValueTask.FromResult(SecretOutcome<InfisicalImportedSecrets>.Failure(new SecretError(SecretErrorCode.Invalid)));
         return InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock, InfisicalOperation.Native,
-            operationBudget => _dispatch.NativeResponseAsync(target, new(HttpMethod.Get, InfisicalNativeOperationKind.ReadImportedSecrets),
-            null, null, null, (request, budget) => _dispatch.ReadResponseAsync<InfisicalImportedSecrets>(request, budget,
+            operationBudget => _dispatch.NativeResponseAsync(target, new() { Method = HttpMethod.Get, Kind = InfisicalNativeOperationKind.ReadImportedSecrets },
+            serialize: null, authority: null, receipt: null, (request, budget) => _dispatch.ReadResponseAsync<InfisicalImportedSecrets>(request, budget,
             async (response, limit, token) =>
             {
                 using var scope = new WireMaterialScope(32);

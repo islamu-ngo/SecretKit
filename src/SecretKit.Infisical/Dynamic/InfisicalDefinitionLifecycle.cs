@@ -2,12 +2,14 @@ using SecretKit.Core;
 
 namespace SecretKit.Infisical.Internal.Dynamic;
 
+internal enum DefinitionPermit { Child, Exclusive, Cleanup }
+
 // One parent authority per client/definition UUID. Children retain this state; the
 // parent never retains children or material. Permits span operations, not monitor locks.
-internal sealed class InfisicalDefinitionLifecycle(string name)
+internal sealed class InfisicalDefinitionLifecycle(DynamicDefinitionName name)
 {
     internal Lock Gate { get; } = new();
-    private string _currentName = name;
+    private DynamicDefinitionName _currentName = name;
     private int _activeChildPermits;
     private bool _exclusive;
     private InfisicalLeaseLocalState _materialState;
@@ -16,7 +18,7 @@ internal sealed class InfisicalDefinitionLifecycle(string name)
     internal InfisicalLeaseLocalState MaterialState => _materialState;
     internal bool CanUse => !_exclusive && _materialState == InfisicalLeaseLocalState.Active;
 
-    internal SecretErrorCode? Begin(string? selectedName, bool exclusive, bool cleanup = false)
+    internal SecretErrorCode? Begin(DynamicDefinitionName? selectedName, DefinitionPermit permit)
     {
         lock (Gate)
         {
@@ -24,11 +26,11 @@ internal sealed class InfisicalDefinitionLifecycle(string name)
                 return SecretErrorCode.Invalid;
             if (_materialState == InfisicalLeaseLocalState.Revoked)
                 return SecretErrorCode.Invalid;
-            if (_exclusive || (exclusive && _activeChildPermits != 0))
+            if (_exclusive || (permit == DefinitionPermit.Exclusive && _activeChildPermits != 0))
                 return SecretErrorCode.Conflict;
-            if (_materialState == InfisicalLeaseLocalState.EffectUnknown && !cleanup)
+            if (_materialState == InfisicalLeaseLocalState.EffectUnknown && permit != DefinitionPermit.Cleanup)
                 return SecretErrorCode.Unknown;
-            if (exclusive) _exclusive = true;
+            if (permit == DefinitionPermit.Exclusive) _exclusive = true;
             else _activeChildPermits++;
             return null;
         }
@@ -39,7 +41,7 @@ internal sealed class InfisicalDefinitionLifecycle(string name)
         lock (Gate) { _activeChildPermits--; }
     }
 
-    internal void EndExclusive(InfisicalDynamicMutationReceipt receipt, string? newName, bool deleted)
+    internal void EndExclusive(InfisicalDynamicMutationReceipt receipt, DynamicDefinitionName? newName, bool deleted)
     {
         lock (Gate)
         {

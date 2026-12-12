@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
@@ -41,6 +40,15 @@ public enum InfisicalInventoryIncompleteReason
     ImportProvenanceUnestablished
 }
 
+/// <summary>Folder coverage requested for value-free metadata inventory.</summary>
+public enum InfisicalInventoryTraversal
+{
+    /// <summary>Inspect the selected folder only.</summary>
+    Direct,
+    /// <summary>Inspect the selected folder and bounded descendants.</summary>
+    Recursive
+}
+
 /// <summary>An authority-bound, value-free selection with operation-wide resource limits.</summary>
 public sealed class InfisicalInventorySelection : SecretInventoryScope
 {
@@ -48,15 +56,13 @@ public sealed class InfisicalInventorySelection : SecretInventoryScope
     /// <remarks>Timeout defaults to the client's operation timeout and cannot exceed it.
     /// Folder count includes the selected root. Depth zero still checks for child presence.</remarks>
     public InfisicalInventorySelection(SecretAuthority authority, string projectId, string environment,
-        string folder, bool recursive = false, string? environmentId = null, bool includeImports = false,
+        string folder, InfisicalInventoryTraversal traversal = InfisicalInventoryTraversal.Direct,
+        string? environmentId = null, bool includeImports = false,
         int maximumItems = 1000, int maximumFolders = 100, int maximumRequests = 100,
         int maximumResponseBytes = 1024 * 1024, int maximumDepth = 20, TimeSpan? timeout = null) : base(authority)
     {
-        InfisicalNativeAddress.NativeText(projectId);
-        InfisicalNativeAddress.NativeText(environment);
-        if (!CanonicalPath(folder)) throw new ArgumentException("A canonical absolute folder is required.", nameof(folder));
-        if (recursive && environmentId is null || environmentId is not null && !Guid.TryParse(environmentId, out _))
-            throw new ArgumentException("Recursive inventory requires an environment UUID.", nameof(environmentId));
+        Location = new(projectId, environment, folder);
+        ValidateTraversal(traversal, environmentId);
         if (maximumItems is < 1 or > 10000) throw new ArgumentOutOfRangeException(nameof(maximumItems));
         if (maximumFolders is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(maximumFolders));
         if (maximumRequests is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(maximumRequests));
@@ -64,10 +70,7 @@ public sealed class InfisicalInventorySelection : SecretInventoryScope
         if (maximumDepth is < 0 or > 20) throw new ArgumentOutOfRangeException(nameof(maximumDepth));
         if (timeout is { } duration && (!TransferLimits.IsValidTimeout(duration)))
             throw new ArgumentOutOfRangeException(nameof(timeout));
-        ProjectId = projectId;
-        Environment = environment;
-        Folder = folder;
-        Recursive = recursive;
+        Traversal = traversal;
         EnvironmentId = environmentId;
         IncludeImports = includeImports;
         MaximumItems = maximumItems;
@@ -78,14 +81,16 @@ public sealed class InfisicalInventorySelection : SecretInventoryScope
         Timeout = timeout;
     }
 
+    internal SecretLocation Location { get; }
+
     /// <summary>The protected selected project.</summary>
-    [JsonIgnore] public string ProjectId { get; }
+    [JsonIgnore] public string ProjectId => Location.ProjectId;
     /// <summary>The protected selected environment slug.</summary>
-    [JsonIgnore] public string Environment { get; }
+    [JsonIgnore] public string Environment => Location.Environment;
     /// <summary>The protected canonical selected root.</summary>
-    [JsonIgnore] public string Folder { get; }
-    /// <summary>Whether direct-child folders are traversed serially.</summary>
-    [JsonIgnore] public bool Recursive { get; }
+    [JsonIgnore] public string Folder => Location.Folder;
+    /// <summary>Selected folder coverage, with children visited serially.</summary>
+    [JsonIgnore] public InfisicalInventoryTraversal Traversal { get; }
     /// <summary>The expected environment UUID for folder response validation.</summary>
     [JsonIgnore] public string? EnvironmentId { get; }
     /// <summary>Whether the value-free list includes unresolved import groups.</summary>
@@ -103,12 +108,12 @@ public sealed class InfisicalInventorySelection : SecretInventoryScope
     /// <summary>The optional whole-operation timeout, bounded by the client timeout.</summary>
     [JsonIgnore] public TimeSpan? Timeout { get; }
 
-    internal static bool CanonicalPath(string? path) =>
-        path is { Length: > 0 and <= 1024 } && path[0] == '/' &&
-        (path == "/" || path[1..].Split('/').All(Segment));
-
-    internal static bool Segment(string name) => !string.IsNullOrWhiteSpace(name) && name is not ("." or "..") &&
-        !name.Any(character => char.IsControl(character) || character is '/' or '\\' or '%');
+    private static void ValidateTraversal(InfisicalInventoryTraversal traversal, string? environmentId)
+    {
+        if (!Enum.IsDefined(traversal)) throw new ArgumentOutOfRangeException(nameof(traversal));
+        if (environmentId is null ? traversal == InfisicalInventoryTraversal.Recursive : !Guid.TryParse(environmentId, out _))
+            throw new ArgumentException("Recursive inventory requires an environment UUID.", nameof(environmentId));
+    }
 }
 
 /// <summary>Protected metadata only; imported candidates never contain a direct reference or revision.</summary>
@@ -245,94 +250,41 @@ public sealed partial class InfisicalInventoryClient
             return SecretOutcome<InfisicalInventory>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
         using var budget = InfisicalOperationBudget.CreateChild(parentBudget, timeout, _timing.Clock, _admission.Shutdown);
         var context = new InfisicalInventoryContext(selection, budget);
-        var pending = new Queue<InventoryFolder>();
-        var paths = new HashSet<string>(StringComparer.Ordinal) { selection.Folder };
-        var ids = new HashSet<Guid>();
-        pending.Enqueue(new(selection.Folder, null, 0));
+        var traversal = new InventoryTraversal(context);
+        var parser = new InventoryPageReader(Connection, context, InventoryEvidence.Native);
         DateTimeOffset startedAt = _timing.Clock.GetUtcNow();
-        IDisposable operationLease = _admission.Enter();
-        try
+        using IDisposable lease = _admission.Enter();
+        while (traversal.Pending.TryDequeue(out InventoryFolder? folder))
         {
-            while (pending.TryDequeue(out InventoryFolder? folder))
+            budget.Check();
+            var response = await ReadInventoryPageAsync(folder.Location, context).ConfigureAwait(false);
+            if (!response.IsSuccess)
             {
-                budget.Check();
-                SecretOutcome<ListSecretsV4Result> response = await ReadInventoryPageAsync(folder.Path, context)
-                    .ConfigureAwait(false);
-                if (!response.IsSuccess)
-                {
-                    if (context.ByteLimitExceeded || response.Error?.Code == SecretErrorCode.ResponseTooLarge)
-                        context.Reasons.Add(InfisicalInventoryIncompleteReason.ByteLimit);
-                    else if (response.Error?.Code == SecretErrorCode.UncertainResponse)
-                        return response.ConvertFailure<InfisicalInventory>();
-                    else if (folder.Depth == 0 && !context.Reasons.Contains(InfisicalInventoryIncompleteReason.RequestLimit))
-                        return response.ConvertFailure<InfisicalInventory>();
-                    else context.Reasons.Add(InfisicalInventoryIncompleteReason.FolderFailure);
-                    break;
-                }
-                budget.Check();
-                SecretErrorCode? parsed = ParseInventoryPage(response.Value, folder.Path, context);
-                if (parsed is { } parseError)
-                    return SecretOutcome<InfisicalInventory>.Failure(new SecretError(parseError));
-                if (context.Reasons.Contains(InfisicalInventoryIncompleteReason.ItemLimit)) break;
-                if (!selection.Recursive) continue;
-                var children = await ListInventoryFoldersAsync(folder.Path, context).ConfigureAwait(false);
-                budget.Check();
-                if (!children.IsSuccess)
-                {
-                    if (!context.ByteLimitExceeded && children.Error is { Category: SecretErrorCategory.Invalid, Code: not SecretErrorCode.ResponseTooLarge })
-                        return children.ConvertFailure<InfisicalInventory>();
-                    context.Reasons.Add(context.ByteLimitExceeded || children.Error?.Code == SecretErrorCode.ResponseTooLarge
-                        ? InfisicalInventoryIncompleteReason.ByteLimit : InfisicalInventoryIncompleteReason.FolderFailure);
-                    break;
-                }
-                foreach (InfisicalFolder child in children.Value)
-                {
-                    budget.Check();
-                    string expected = folder.Path == "/" ? "/" + child.Name : folder.Path + "/" + child.Name;
-                    if (!InfisicalInventorySelection.Segment(child.Name) || !InfisicalInventorySelection.CanonicalPath(expected) ||
-                        child.Path is { } path && (!InfisicalInventorySelection.CanonicalPath(path) || path != expected) ||
-                        child.ParentId is { } parentId && (!Guid.TryParse(parentId, out Guid parent) ||
-                            folder.Id is { } knownId && parent != knownId))
-                        return SecretOutcome<InfisicalInventory>.Failure(new SecretError(SecretErrorCode.InvalidResponse));
-                    bool established = child.Path is not null ||
-                        folder.Id is { } verified && Guid.TryParse(child.ParentId, out Guid returned) && returned == verified;
-                    if (!established)
-                    {
-                        context.Reasons.Add(InfisicalInventoryIncompleteReason.AncestryUnestablished);
-                        continue;
-                    }
-                    if (!ids.Add(Guid.Parse(child.Id)) || !paths.Add(expected))
-                        return SecretOutcome<InfisicalInventory>.Failure(new SecretError(SecretErrorCode.InvalidResponse));
-                    if (folder.Depth == selection.MaximumDepth)
-                    {
-                        context.Reasons.Add(InfisicalInventoryIncompleteReason.DepthLimit);
-                        continue;
-                    }
-                    if (paths.Count > selection.MaximumFolders)
-                    {
-                        context.Reasons.Add(InfisicalInventoryIncompleteReason.FolderLimit);
-                        break;
-                    }
-                    pending.Enqueue(new(expected, Guid.Parse(child.Id), folder.Depth + 1));
-                }
-                if (context.Reasons.Contains(InfisicalInventoryIncompleteReason.FolderLimit)) break;
+                if (traversal.PageFailed(folder, response.Error)) return response.ConvertFailure<InfisicalInventory>();
+                break;
             }
             budget.Check();
-            return SecretOutcome<InfisicalInventory>.Success(new(selection, context.Entries, context.Groups,
-                startedAt, _timing.Clock.GetUtcNow(), context.Reasons));
+            if (parser.Parse(response.Value, folder.Location) is { } parseError)
+                return SecretOutcome<InfisicalInventory>.Failure(new SecretError(parseError));
+            if (context.Reasons.Contains(InfisicalInventoryIncompleteReason.ItemLimit)) break;
+            if (selection.Traversal == InfisicalInventoryTraversal.Direct) continue;
+            var children = await ListInventoryFoldersAsync(folder.Location.Folder, context).ConfigureAwait(false);
+            budget.Check();
+            if (traversal.VisitChildren(folder, children) is { } failure)
+                return SecretOutcome<InfisicalInventory>.Failure(failure);
         }
-        finally { operationLease.Dispose(); }
+        budget.Check();
+        return SecretOutcome<InfisicalInventory>.Success(new(selection, context.Entries, context.Groups,
+            startedAt, completedAt: _timing.Clock.GetUtcNow(), context.Reasons));
     }
 
-    private sealed record InventoryFolder(string Path, Guid? Id, int Depth);
-
-    private async ValueTask<SecretOutcome<ListSecretsV4Result>> ReadInventoryPageAsync(string folder,
+    private async ValueTask<SecretOutcome<ListSecretsV4Result>> ReadInventoryPageAsync(SecretLocation location,
         InfisicalInventoryContext context)
     {
         var selection = context.Selection;
-        using HttpRequestMessage request = RuntimeWire.ListSecretsV4(null, selection.ProjectId,
-            selection.Environment, folder, "false", "false", "false", "false",
-            NativeWireBindings.Boolean(selection.IncludeImports), null);
+        using HttpRequestMessage request = RuntimeWire.ListSecretsV4(null, location.ProjectId,
+            location.Environment, secretPath: location.Folder, viewSecretValue: "false", expandSecretReferences: "false", recursive: "false", includePersonalOverrides: "false",
+            includeImports: NativeWireBindings.Boolean(selection.IncludeImports), null);
         return await _dispatch.ReadResponseAsync(request, context.Budget,
             (response, limit, token) => limit == 0
                 ? ReadExhaustedInventoryPageAsync(response, context, token)
@@ -363,139 +315,5 @@ public sealed partial class InfisicalInventoryClient
             return null;
         }
         finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(probe); }
-    }
-
-    private SecretErrorCode? ParseInventoryPage(ListSecretsV4Result page, string folder, InfisicalInventoryContext context,
-        bool qualifyRevisions = true)
-    {
-        if (page.Secrets is not { } rows) return SecretErrorCode.UncertainResponse;
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var observation in rows)
-        {
-            context.Budget.Check();
-            if (context.Entries.Count == context.Selection.MaximumItems)
-            {
-                context.Reasons.Add(InfisicalInventoryIncompleteReason.ItemLimit);
-                return null;
-            }
-            if (observation.Value is not { } row) return SecretErrorCode.UncertainResponse;
-            SecretErrorCode? status = ParseInventoryEntry(row, folder, context, null, null, false, out var entry);
-            if (status != null) return status;
-            if (!qualifyRevisions && ReadInventoryScope(row, context.Selection.ProjectId,
-                context.Selection.Environment, folder, false) != null) return SecretErrorCode.UncertainResponse;
-            if (!names.Add(entry!.Key)) return SecretErrorCode.InvalidResponse;
-            if (row.Id.Value is { Length: > 0 } id && !context.ResourceIds.Add(id))
-                return SecretErrorCode.InvalidResponse;
-            if (qualifyRevisions && entry.Revision is null)
-                context.Reasons.Add(InfisicalInventoryIncompleteReason.RevisionUnestablished);
-            context.Entries.Add(entry);
-        }
-        if (!context.Selection.IncludeImports) return null;
-        if (page.Imports.Value is not { } imports)
-        {
-            context.Reasons.Add(InfisicalInventoryIncompleteReason.ImportProvenanceUnestablished);
-            return null;
-        }
-        int order = 0;
-        foreach (var observation in imports)
-        {
-            context.Budget.Check();
-            // Groups are observations too: empty groups cannot create an unbounded result.
-            if (context.Groups.Count == context.Selection.MaximumItems)
-            {
-                context.Reasons.Add(InfisicalInventoryIncompleteReason.ItemLimit);
-                break;
-            }
-            if (observation.Value is not { } group) return SecretErrorCode.UncertainResponse;
-            string? sourceEnvironment = group.Environment.Value;
-            string? sourcePath = group.SecretPath.Value;
-            if (sourcePath is not null && !InfisicalInventorySelection.CanonicalPath(sourcePath))
-                return SecretErrorCode.InvalidResponse;
-            if (sourceEnvironment is not null && (string.IsNullOrWhiteSpace(sourceEnvironment) ||
-                sourceEnvironment.Length > 1024 || sourceEnvironment.Any(char.IsControl))) sourceEnvironment = null;
-            bool established = sourceEnvironment is not null && sourcePath is not null;
-            if (!established) context.Reasons.Add(InfisicalInventoryIncompleteReason.ImportProvenanceUnestablished);
-            if (group.Secrets.Value is not { } imported) return SecretErrorCode.UncertainResponse;
-            var entries = new List<InfisicalInventoryEntry>();
-            foreach (var candidate in imported)
-            {
-                context.Budget.Check();
-                if (context.Entries.Count == context.Selection.MaximumItems)
-                {
-                    context.Reasons.Add(InfisicalInventoryIncompleteReason.ItemLimit);
-                    break;
-                }
-                if (candidate.Value is not { } row) return SecretErrorCode.UncertainResponse;
-                SecretErrorCode? status = ParseInventoryEntry(row, folder, context, sourceEnvironment, sourcePath, true, out var entry);
-                if (status != null) return status;
-                entries.Add(entry!);
-                context.Entries.Add(entry!);
-            }
-            context.Groups.Add(new(order++, folder, sourceEnvironment, sourcePath, entries.AsReadOnly(), established));
-            if (context.Reasons.Contains(InfisicalInventoryIncompleteReason.ItemLimit)) break;
-        }
-        return null;
-    }
-
-    private SecretErrorCode? ParseInventoryEntry(InventoryWireRow row, string folder, InfisicalInventoryContext context,
-        string? sourceEnvironment, string? sourcePath, bool imported, out InfisicalInventoryEntry? entry)
-    {
-        entry = null;
-        string? key = row.SecretKey.Value;
-        if (string.IsNullOrWhiteSpace(key) || key is "." or ".." || key.Length > 1024 || key.Any(char.IsControl))
-            return SecretErrorCode.UncertainResponse;
-        var selection = context.Selection;
-        SecretErrorCode? scope = imported
-            ? ReadInventoryScope(row, selection.ProjectId, sourceEnvironment, sourcePath, true)
-            : ReadInventoryScope(row, selection.ProjectId, selection.Environment, folder, true);
-        if (scope == SecretErrorCode.InvalidResponse) return scope;
-        if (imported && scope == SecretErrorCode.UncertainResponse)
-            context.Reasons.Add(InfisicalInventoryIncompleteReason.ImportProvenanceUnestablished);
-        int? version = row.Version.State == InventoryFieldState.Value ? row.Version.Value : null;
-        InfisicalSecretRevision? revision = null;
-        string? id = row.Id.Value;
-        if (!imported && scope == null &&
-            id is { Length: > 0 and <= 1024 } && !string.IsNullOrWhiteSpace(id) && !id.Any(char.IsControl) &&
-            version is not null)
-            revision = new(_origin, selection.ProjectId, selection.Environment, folder, id, version.Value);
-        IReadOnlyList<string>? tagIds = null;
-        if (row.Tags.Value is { } tags)
-        {
-            var ids = new List<string>();
-            bool valid = true;
-            foreach (var tag in tags)
-            {
-                context.Budget.Check();
-                if (tag.Value?.Id.Value is not { } tagId || !Guid.TryParse(tagId, out _)) { valid = false; break; }
-                ids.Add(tagId);
-            }
-            if (valid) tagIds = ids.AsReadOnly();
-        }
-        bool? rotated = row.IsRotatedSecret.State == InventoryFieldState.Value ? row.IsRotatedSecret.Value : null;
-        DateTimeOffset? updatedAt = DateTimeOffset.TryParse(row.UpdatedAt.Value, CultureInfo.InvariantCulture,
-            DateTimeStyles.RoundtripKind, out DateTimeOffset date) ? date : null;
-        entry = new(key, folder, imported ? InfisicalInventoryOrigin.Imported : InfisicalInventoryOrigin.Direct,
-            imported ? null : new SecretReference(Authority, new InfisicalSecretAddress(selection.ProjectId,
-                selection.Environment, folder, key)), revision, version?.ToString(CultureInfo.InvariantCulture),
-            _timing.Clock.GetUtcNow(), updatedAt,
-            tagIds, rotated, sourceEnvironment, sourcePath);
-        return null;
-    }
-
-    private static SecretErrorCode? ReadInventoryScope(InventoryWireRow row, string project, string? environment,
-        string? path, bool required)
-    {
-        bool complete = true;
-        foreach ((InventoryField<string> field, string? expected) in new[]
-        {
-            (row.Workspace, project), (row.Environment, environment), (row.SecretPath, path), (row.Type, "shared")
-        })
-        {
-            if (expected is null) continue;
-            if (field.State == InventoryFieldState.Missing && !required) continue;
-            if (field.State != InventoryFieldState.Value) { complete = false; continue; }
-            if (field.Value != expected) return SecretErrorCode.InvalidResponse;
-        }
-        return complete ? null : SecretErrorCode.UncertainResponse;
     }
 }

@@ -9,6 +9,6 @@ public sealed class NativeCassandraDefinitionProfile : NativeDatabaseDefinitionP
         string? renewal = null, string? ca = null)
         : base(InfisicalDynamicProvider.Cassandra, host, port, username, password, null, creation, revocation, renewal, ca)
     {
-        Text("localDataCenter", localDataCenter); Optional("keyspace", keyspace);
+        Text(field: "localDataCenter", value: localDataCenter); Optional(field: "keyspace", value: keyspace);
     }
 }

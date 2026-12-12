@@ -121,7 +121,7 @@ SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.ClearUsernameTemplate.g
 SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.DefaultTtl.get -> SecretKit.Infisical.InfisicalLeaseDuration?
 SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.Inputs.get -> SecretKit.Infisical.Dynamic.InfisicalDynamicProfile?
 SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.MaximumTtl.get -> SecretKit.Infisical.InfisicalLeaseDuration?
-SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.NativeDynamicDefinitionPatch(SecretKit.Infisical.InfisicalLeaseDuration? defaultTtl = null, SecretKit.Infisical.InfisicalLeaseDuration? maximumTtl = null, bool clearMaximumTtl = false, SecretKit.Infisical.Dynamic.InfisicalDynamicProfile? inputs = null, string? newName = null, SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions? options = null, bool clearUsernameTemplate = false) -> void
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.NativeDynamicDefinitionPatch(SecretKit.Infisical.InfisicalLeaseDuration? defaultTtl = null, SecretKit.Infisical.InfisicalLeaseDuration? maximumTtl = null, SecretKit.Infisical.Dynamic.InfisicalDynamicProfile? inputs = null, string? newName = null, SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions? options = null, SecretKit.Infisical.Dynamic.NativeDefinitionClear clear = default(SecretKit.Infisical.Dynamic.NativeDefinitionClear)) -> void
 SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.NewName.get -> string?
 SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.Options.get -> SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions?
 SecretKit.Infisical.Dynamic.NativeDynamicMetadata
@@ -131,7 +131,7 @@ SecretKit.Infisical.Dynamic.NativeDynamicMetadata.Value.get -> string?
 SecretKit.Infisical.Dynamic.NativeElasticsearchDefinitionProfile
 SecretKit.Infisical.Dynamic.NativeElasticsearchDefinitionProfile.NativeElasticsearchDefinitionProfile(string! host, int port, string! username, string! password, System.Collections.Generic.IReadOnlyList<string!>! roles, string? ca = null) -> void
 SecretKit.Infisical.Dynamic.NativeGatewayOptions
-SecretKit.Infisical.Dynamic.NativeGatewayOptions.NativeGatewayOptions(string? gatewayId = null, string? gatewayPoolId = null, bool clearGatewayId = false, bool clearGatewayPoolId = false) -> void
+SecretKit.Infisical.Dynamic.NativeGatewayOptions.NativeGatewayOptions(string? gatewayId = null, string? gatewayPoolId = null, SecretKit.Infisical.Dynamic.NativeGatewayClear clear = default(SecretKit.Infisical.Dynamic.NativeGatewayClear)) -> void
 SecretKit.Infisical.Dynamic.NativeGcpIamDefinitionProfile
 SecretKit.Infisical.Dynamic.NativeGcpIamDefinitionProfile.NativeGcpIamDefinitionProfile(string! serviceAccountEmail, System.Collections.Generic.IReadOnlyList<string!>? tokenScopes = null) -> void
 SecretKit.Infisical.Dynamic.NativeGithubDefinitionProfile
@@ -142,7 +142,7 @@ SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication
 SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication.Api = 0 -> SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication
 SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication.Gateway = 1 -> SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication
 SecretKit.Infisical.Dynamic.NativeKubernetesDefinitionProfile
-SecretKit.Infisical.Dynamic.NativeKubernetesDefinitionProfile.NativeKubernetesDefinitionProfile(string! nameSpace, string! role, bool clusterRole, System.Collections.Generic.IReadOnlyList<string!>! audiences, string? clusterToken = null, string? url = null, string? ca = null, SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication? authentication = null, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, bool? sslEnabled = null, System.Uri? trustedEndpointOrigin = null) -> void
+SecretKit.Infisical.Dynamic.NativeKubernetesDefinitionProfile.NativeKubernetesDefinitionProfile(string! nameSpace, string! role, SecretKit.Infisical.Dynamic.NativeKubernetesRoleScope roleScope, System.Collections.Generic.IReadOnlyList<string!>! audiences, string? clusterToken = null, string? url = null, string? ca = null, SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication? authentication = null, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, bool? sslEnabled = null, System.Uri? trustedEndpointOrigin = null) -> void
 SecretKit.Infisical.Dynamic.NativeLdapDefinitionProfile
 SecretKit.Infisical.Dynamic.NativeLdapDefinitionProfile.NativeLdapDefinitionProfile(string! url, string! bindDn, string! bindPassword, string! creationLdif, string! revocationLdif, string? rollbackLdif = null, string? ca = null) -> void
 SecretKit.Infisical.Dynamic.NativeMilvusDefinitionProfile
@@ -150,7 +150,7 @@ SecretKit.Infisical.Dynamic.NativeMilvusDefinitionProfile.NativeMilvusDefinition
 SecretKit.Infisical.Dynamic.NativeMilvusPrivilege
 SecretKit.Infisical.Dynamic.NativeMilvusPrivilege.NativeMilvusPrivilege(string! objectType, string! privilege, string? objectName = null, string? dbName = null) -> void
 SecretKit.Infisical.Dynamic.NativeMongoDefinitionProfile
-SecretKit.Infisical.Dynamic.NativeMongoDefinitionProfile.NativeMongoDefinitionProfile(string! host, string! username, string! password, string! database, System.Collections.Generic.IReadOnlyList<string!>! roles, int? port = null, string? ca = null, bool clearPort = false, bool clearCa = false) -> void
+SecretKit.Infisical.Dynamic.NativeMongoDefinitionProfile.NativeMongoDefinitionProfile(string! host, string! username, string! password, string! database, System.Collections.Generic.IReadOnlyList<string!>! roles, int? port = null, string? ca = null, SecretKit.Infisical.Dynamic.NativeMongoClear clear = default(SecretKit.Infisical.Dynamic.NativeMongoClear)) -> void
 SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication
 SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication.Basic = 0 -> SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication
 SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication.Post = 1 -> SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication
@@ -180,7 +180,7 @@ SecretKit.Infisical.Dynamic.NativeSapHanaDefinitionProfile.NativeSapHanaDefiniti
 SecretKit.Infisical.Dynamic.NativeSnowflakeDefinitionProfile
 SecretKit.Infisical.Dynamic.NativeSnowflakeDefinitionProfile.NativeSnowflakeDefinitionProfile(string! accountId, string! organizationId, string! username, string! password, string! creation, string! revocation, string? renewal = null) -> void
 SecretKit.Infisical.Dynamic.NativeSqlDefinitionProfile
-SecretKit.Infisical.Dynamic.NativeSqlDefinitionProfile.NativeSqlDefinitionProfile(SecretKit.Infisical.Dynamic.NativeSqlEngine engine, string! host, int port, string! username, string! password, string! database, string! creationStatement, string! revocationStatement, string? renewalStatement = null, string? ca = null, bool? sslEnabled = null, string? gatewayId = null, string? gatewayPoolId = null, SecretKit.Infisical.Dynamic.NativePasswordRequirements? passwordRequirements = null, bool clearGatewayId = false, bool clearGatewayPoolId = false) -> void
+SecretKit.Infisical.Dynamic.NativeSqlDefinitionProfile.NativeSqlDefinitionProfile(SecretKit.Infisical.Dynamic.NativeSqlEngine engine, string! host, int port, string! username, string! password, string! database, string! creationStatement, string! revocationStatement, string? renewalStatement = null, string? ca = null, bool? sslEnabled = null, string? gatewayId = null, string? gatewayPoolId = null, SecretKit.Infisical.Dynamic.NativePasswordRequirements? passwordRequirements = null, SecretKit.Infisical.Dynamic.NativeGatewayClear clear = default(SecretKit.Infisical.Dynamic.NativeGatewayClear)) -> void
 SecretKit.Infisical.Dynamic.NativeSqlEngine
 SecretKit.Infisical.Dynamic.NativeSqlEngine.Mysql = 1 -> SecretKit.Infisical.Dynamic.NativeSqlEngine
 SecretKit.Infisical.Dynamic.NativeSqlEngine.Oracle = 2 -> SecretKit.Infisical.Dynamic.NativeSqlEngine
@@ -197,9 +197,9 @@ SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm.Ed25519 = 4 -> SecretKit.Infis
 SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm.Rsa2048 = 0 -> SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm
 SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm.Rsa4096 = 1 -> SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm
 SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile
-SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile.NativeTailscaleDefinitionProfile(string! apiKey, string? tailnet = null, bool reusable = false, bool preauthorized = false, System.Collections.Generic.IReadOnlyList<string!>? tags = null, string? description = null) -> void
+SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile.NativeTailscaleDefinitionProfile(string! apiKey, string? tailnet = null, SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings settings = default(SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings), System.Collections.Generic.IReadOnlyList<string!>? tags = null, string? description = null) -> void
 SecretKit.Infisical.Dynamic.NativeTailscaleOptions
-SecretKit.Infisical.Dynamic.NativeTailscaleOptions.NativeTailscaleOptions(string? tailnet = null, System.Collections.Generic.IReadOnlyList<string!>? tags = null, string? description = null, string? audience = null, bool? reusable = null, bool? preauthorized = null) -> void
+SecretKit.Infisical.Dynamic.NativeTailscaleOptions.NativeTailscaleOptions(string? tailnet = null, System.Collections.Generic.IReadOnlyList<string!>? tags = null, string? description = null, string? audience = null, SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings settings = default(SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings)) -> void
 SecretKit.Infisical.Dynamic.NativeTotpAlgorithm
 SecretKit.Infisical.Dynamic.NativeTotpAlgorithm.Sha1 = 0 -> SecretKit.Infisical.Dynamic.NativeTotpAlgorithm
 SecretKit.Infisical.Dynamic.NativeTotpAlgorithm.Sha256 = 1 -> SecretKit.Infisical.Dynamic.NativeTotpAlgorithm
@@ -209,7 +209,7 @@ SecretKit.Infisical.Dynamic.NativeTotpDefinitionProfile.NativeTotpDefinitionProf
 SecretKit.Infisical.Dynamic.NativeVerticaDefinitionProfile
 SecretKit.Infisical.Dynamic.NativeVerticaDefinitionProfile.NativeVerticaDefinitionProfile(string! host, int port, string! username, string! password, string! database, string! creation, string! revocation, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, SecretKit.Infisical.Dynamic.NativePasswordRequirements? passwordRequirements = null) -> void
 SecretKit.Infisical.IInfisicalTokenSource
-SecretKit.Infisical.IInfisicalTokenSource.GetTokenAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalAccessToken!>!>
+SecretKit.Infisical.IInfisicalTokenSource.GetTokenAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalAccessToken!>!>
 SecretKit.Infisical.InfisicalAccessToken
 SecretKit.Infisical.InfisicalAccessToken.Dispose() -> void
 SecretKit.Infisical.InfisicalAccessToken.ExpiresAt.get -> System.DateTimeOffset?
@@ -236,11 +236,10 @@ SecretKit.Infisical.InfisicalBulkReceipt.Evidence.get -> SecretKit.Core.Dispatch
 SecretKit.Infisical.InfisicalBulkReceipt.InfisicalBulkReceipt(SecretKit.Infisical.InfisicalConnection! connection, SecretKit.Core.SecretReference! target, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkSecret!>! inputs, SecretKit.Infisical.InfisicalBulkOperation operation, SecretKit.Infisical.InfisicalBulkUpdateMode mode = SecretKit.Infisical.InfisicalBulkUpdateMode.FailOnNotFound) -> void
 SecretKit.Infisical.InfisicalBulkReceipt.Items.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkItemObservation!>!
 SecretKit.Infisical.InfisicalBulkSecret
-SecretKit.Infisical.InfisicalBulkSecret.ClearReminderNote.get -> bool
-SecretKit.Infisical.InfisicalBulkSecret.ClearReminderRepeatDays.get -> bool
+SecretKit.Infisical.InfisicalBulkSecret.ClearReminder.get -> SecretKit.Infisical.InfisicalReminderClearFields
 SecretKit.Infisical.InfisicalBulkSecret.Comment.get -> string?
 SecretKit.Infisical.InfisicalBulkSecret.CreationMetadata.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
-SecretKit.Infisical.InfisicalBulkSecret.InfisicalBulkSecret(string! key, SecretKit.Core.SecretMaterial? material = null, string? newName = null, string? comment = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalSecretMetadata!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? tagIds = null, string? secretPath = null, bool? skipMultilineEncoding = null, string? reminderNote = null, double? reminderRepeatDays = null, bool clearReminderNote = false, bool clearReminderRepeatDays = false, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? creationMetadata = null, SecretKit.Infisical.InfisicalSecretType type = SecretKit.Infisical.InfisicalSecretType.Shared) -> void
+SecretKit.Infisical.InfisicalBulkSecret.InfisicalBulkSecret(string! key, SecretKit.Core.SecretMaterial? material = null, string? newName = null, string? comment = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalSecretMetadata!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? tagIds = null, string? secretPath = null, bool? skipMultilineEncoding = null, string? reminderNote = null, double? reminderRepeatDays = null, SecretKit.Infisical.InfisicalReminderClearFields clearReminder = SecretKit.Infisical.InfisicalReminderClearFields.None, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? creationMetadata = null, SecretKit.Infisical.InfisicalSecretType type = SecretKit.Infisical.InfisicalSecretType.Shared) -> void
 SecretKit.Infisical.InfisicalBulkSecret.Key.get -> string!
 SecretKit.Infisical.InfisicalBulkSecret.Material.get -> SecretKit.Core.SecretMaterial?
 SecretKit.Infisical.InfisicalBulkSecret.Metadata.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalSecretMetadata!>?
@@ -533,15 +532,18 @@ SecretKit.Infisical.InfisicalInventorySelection.Environment.get -> string!
 SecretKit.Infisical.InfisicalInventorySelection.EnvironmentId.get -> string?
 SecretKit.Infisical.InfisicalInventorySelection.Folder.get -> string!
 SecretKit.Infisical.InfisicalInventorySelection.IncludeImports.get -> bool
-SecretKit.Infisical.InfisicalInventorySelection.InfisicalInventorySelection(SecretKit.Core.SecretAuthority! authority, string! projectId, string! environment, string! folder, bool recursive = false, string? environmentId = null, bool includeImports = false, int maximumItems = 1000, int maximumFolders = 100, int maximumRequests = 100, int maximumResponseBytes = 1048576, int maximumDepth = 20, System.TimeSpan? timeout = null) -> void
+SecretKit.Infisical.InfisicalInventorySelection.InfisicalInventorySelection(SecretKit.Core.SecretAuthority! authority, string! projectId, string! environment, string! folder, SecretKit.Infisical.InfisicalInventoryTraversal traversal = SecretKit.Infisical.InfisicalInventoryTraversal.Direct, string? environmentId = null, bool includeImports = false, int maximumItems = 1000, int maximumFolders = 100, int maximumRequests = 100, int maximumResponseBytes = 1048576, int maximumDepth = 20, System.TimeSpan? timeout = null) -> void
 SecretKit.Infisical.InfisicalInventorySelection.MaximumDepth.get -> int
 SecretKit.Infisical.InfisicalInventorySelection.MaximumFolders.get -> int
 SecretKit.Infisical.InfisicalInventorySelection.MaximumItems.get -> int
 SecretKit.Infisical.InfisicalInventorySelection.MaximumRequests.get -> int
 SecretKit.Infisical.InfisicalInventorySelection.MaximumResponseBytes.get -> int
 SecretKit.Infisical.InfisicalInventorySelection.ProjectId.get -> string!
-SecretKit.Infisical.InfisicalInventorySelection.Recursive.get -> bool
+SecretKit.Infisical.InfisicalInventorySelection.Traversal.get -> SecretKit.Infisical.InfisicalInventoryTraversal
 SecretKit.Infisical.InfisicalInventorySelection.Timeout.get -> System.TimeSpan?
+SecretKit.Infisical.InfisicalInventoryTraversal
+SecretKit.Infisical.InfisicalInventoryTraversal.Direct = 0 -> SecretKit.Infisical.InfisicalInventoryTraversal
+SecretKit.Infisical.InfisicalInventoryTraversal.Recursive = 1 -> SecretKit.Infisical.InfisicalInventoryTraversal
 SecretKit.Infisical.InfisicalLeaseDuration
 SecretKit.Infisical.InfisicalLeaseDuration.Duration.get -> System.TimeSpan
 SecretKit.Infisical.InfisicalLeaseDuration.InfisicalLeaseDuration(System.TimeSpan duration) -> void
@@ -597,7 +599,7 @@ SecretKit.Infisical.InfisicalOrganizationSelector.Id = 0 -> SecretKit.Infisical.
 SecretKit.Infisical.InfisicalOrganizationSelector.Slug = 1 -> SecretKit.Infisical.InfisicalOrganizationSelector
 SecretKit.Infisical.InfisicalPeriodicTokenSession
 SecretKit.Infisical.InfisicalPeriodicTokenSession.DisposeAsync() -> System.Threading.Tasks.ValueTask
-SecretKit.Infisical.InfisicalPeriodicTokenSession.GetTokenAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalAccessToken!>!>
+SecretKit.Infisical.InfisicalPeriodicTokenSession.GetTokenAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalAccessToken!>!>
 SecretKit.Infisical.InfisicalPeriodicTokenSession.InfisicalPeriodicTokenSession(System.Uri! origin, SecretKit.Core.SecretMaterial? existingToken, SecretKit.Infisical.InfisicalTokenLifetimeEvidence! verifiedEvidence, System.TimeSpan renewBefore, System.TimeSpan requestTimeout, SecretKit.Infisical.InfisicalNetworkOptions? network = null, System.TimeProvider? timeProvider = null) -> void
 SecretKit.Infisical.InfisicalPeriodicTokenSession.LastRenewal.get -> SecretKit.Infisical.InfisicalTokenRenewal?
 SecretKit.Infisical.InfisicalPeriodicTokenSession.RenewalDueAt.get -> System.DateTimeOffset
@@ -646,6 +648,10 @@ SecretKit.Infisical.InfisicalRenewalEvidence.Applied = 2 -> SecretKit.Infisical.
 SecretKit.Infisical.InfisicalRenewalEvidence.NotDispatched = 0 -> SecretKit.Infisical.InfisicalRenewalEvidence
 SecretKit.Infisical.InfisicalRenewalEvidence.PossiblyDispatched = 1 -> SecretKit.Infisical.InfisicalRenewalEvidence
 SecretKit.Infisical.InfisicalRenewalEvidence.Rejected = 3 -> SecretKit.Infisical.InfisicalRenewalEvidence
+SecretKit.Infisical.InfisicalReminderClearFields
+SecretKit.Infisical.InfisicalReminderClearFields.None = 0 -> SecretKit.Infisical.InfisicalReminderClearFields
+SecretKit.Infisical.InfisicalReminderClearFields.Note = 1 -> SecretKit.Infisical.InfisicalReminderClearFields
+SecretKit.Infisical.InfisicalReminderClearFields.RepeatDays = 2 -> SecretKit.Infisical.InfisicalReminderClearFields
 SecretKit.Infisical.InfisicalResolution
 SecretKit.Infisical.InfisicalResolution.ExpandedReferences = 1 -> SecretKit.Infisical.InfisicalResolution
 SecretKit.Infisical.InfisicalResolution.Raw = 0 -> SecretKit.Infisical.InfisicalResolution
@@ -817,7 +823,7 @@ SecretKit.Infisical.InfisicalStaticChange.Disposition.get -> SecretKit.Infisical
 SecretKit.Infisical.InfisicalStaticChange.Version.get -> string?
 SecretKit.Infisical.InfisicalSuppliedTokenSource
 SecretKit.Infisical.InfisicalSuppliedTokenSource.Dispose() -> void
-SecretKit.Infisical.InfisicalSuppliedTokenSource.GetTokenAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalAccessToken!>!>
+SecretKit.Infisical.InfisicalSuppliedTokenSource.GetTokenAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalAccessToken!>!>
 SecretKit.Infisical.InfisicalSuppliedTokenSource.InfisicalSuppliedTokenSource(SecretKit.Core.SecretMaterial! material, System.DateTimeOffset? expiresAt = null, System.TimeProvider? timeProvider = null) -> void
 SecretKit.Infisical.InfisicalTag
 SecretKit.Infisical.InfisicalTag.Color.get -> string?
@@ -897,14 +903,17 @@ SecretKit.Infisical.InfisicalValidationAddress
 SecretKit.Infisical.InfisicalValidationAddress.InfisicalValidationAddress(string! projectId, SecretKit.Infisical.InfisicalValidationKind kind, string? ruleId = null, string? environment = null, string? secretPath = null) -> void
 SecretKit.Infisical.InfisicalValidationAddress.Kind.get -> SecretKit.Infisical.InfisicalValidationKind
 SecretKit.Infisical.InfisicalValidationAddress.RuleId.get -> string?
+SecretKit.Infisical.InfisicalValidationClearFields
+SecretKit.Infisical.InfisicalValidationClearFields.Description = 1 -> SecretKit.Infisical.InfisicalValidationClearFields
+SecretKit.Infisical.InfisicalValidationClearFields.Environment = 2 -> SecretKit.Infisical.InfisicalValidationClearFields
+SecretKit.Infisical.InfisicalValidationClearFields.KeyConstraints = 4 -> SecretKit.Infisical.InfisicalValidationClearFields
+SecretKit.Infisical.InfisicalValidationClearFields.None = 0 -> SecretKit.Infisical.InfisicalValidationClearFields
+SecretKit.Infisical.InfisicalValidationClearFields.ValueConstraints = 8 -> SecretKit.Infisical.InfisicalValidationClearFields
 SecretKit.Infisical.InfisicalValidationInput
-SecretKit.Infisical.InfisicalValidationInput.ClearDescription.get -> bool
-SecretKit.Infisical.InfisicalValidationInput.ClearEnvironment.get -> bool
-SecretKit.Infisical.InfisicalValidationInput.ClearKeyConstraints.get -> bool
-SecretKit.Infisical.InfisicalValidationInput.ClearValueConstraints.get -> bool
+SecretKit.Infisical.InfisicalValidationInput.Clear.get -> SecretKit.Infisical.InfisicalValidationClearFields
 SecretKit.Infisical.InfisicalValidationInput.Description.get -> string?
 SecretKit.Infisical.InfisicalValidationInput.Environment.get -> string?
-SecretKit.Infisical.InfisicalValidationInput.InfisicalValidationInput(string? name = null, string? description = null, bool? isActive = null, SecretKit.Infisical.InfisicalTextConstraints? keyConstraints = null, SecretKit.Infisical.InfisicalTextConstraints? valueConstraints = null, SecretKit.Infisical.InfisicalTextConstraints? passwordConstraints = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalValidationProvider>? providers = null, string? environment = null, string? secretPath = null, bool clearDescription = false, bool clearEnvironment = false, bool clearKeyConstraints = false, bool clearValueConstraints = false) -> void
+SecretKit.Infisical.InfisicalValidationInput.InfisicalValidationInput(string? name = null, string? description = null, bool? isActive = null, SecretKit.Infisical.InfisicalTextConstraints? keyConstraints = null, SecretKit.Infisical.InfisicalTextConstraints? valueConstraints = null, SecretKit.Infisical.InfisicalTextConstraints? passwordConstraints = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalValidationProvider>? providers = null, string? environment = null, string? secretPath = null, SecretKit.Infisical.InfisicalValidationClearFields clear = SecretKit.Infisical.InfisicalValidationClearFields.None) -> void
 SecretKit.Infisical.InfisicalValidationInput.IsActive.get -> bool?
 SecretKit.Infisical.InfisicalValidationInput.KeyConstraints.get -> SecretKit.Infisical.InfisicalTextConstraints?
 SecretKit.Infisical.InfisicalValidationInput.Name.get -> string?
@@ -977,3 +986,54 @@ static SecretKit.Infisical.InfisicalTransportOptions.HostControlled(System.Net.H
 static SecretKit.Infisical.InfisicalTransportOptions.HostControlled(System.Net.Http.HttpMessageHandler! handler) -> SecretKit.Infisical.InfisicalTransportOptions!
 static SecretKit.Infisical.InfisicalTransportOptions.SafeDefault.get -> SecretKit.Infisical.InfisicalTransportOptions!
 static SecretKit.Infisical.InfisicalTransportOptions.SafeWithPrivateTrust(params System.Security.Cryptography.X509Certificates.X509Certificate2![]! roots) -> SecretKit.Infisical.InfisicalTransportOptions!
+SecretKit.Infisical.Dynamic.NativeDefinitionClear
+SecretKit.Infisical.Dynamic.NativeDefinitionClear.MaximumTtl.get -> bool
+SecretKit.Infisical.Dynamic.NativeDefinitionClear.MaximumTtl.init -> void
+SecretKit.Infisical.Dynamic.NativeDefinitionClear.UsernameTemplate.get -> bool
+SecretKit.Infisical.Dynamic.NativeDefinitionClear.UsernameTemplate.init -> void
+SecretKit.Infisical.Dynamic.NativeGatewayClear
+SecretKit.Infisical.Dynamic.NativeGatewayClear.GatewayId.get -> bool
+SecretKit.Infisical.Dynamic.NativeGatewayClear.GatewayId.init -> void
+SecretKit.Infisical.Dynamic.NativeGatewayClear.GatewayPoolId.get -> bool
+SecretKit.Infisical.Dynamic.NativeGatewayClear.GatewayPoolId.init -> void
+SecretKit.Infisical.Dynamic.NativeMongoClear
+SecretKit.Infisical.Dynamic.NativeMongoClear.Ca.get -> bool
+SecretKit.Infisical.Dynamic.NativeMongoClear.Ca.init -> void
+SecretKit.Infisical.Dynamic.NativeMongoClear.Port.get -> bool
+SecretKit.Infisical.Dynamic.NativeMongoClear.Port.init -> void
+SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings
+SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.Preauthorized.get -> bool?
+SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.Preauthorized.init -> void
+SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.Reusable.get -> bool?
+SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.Reusable.init -> void
+SecretKit.Infisical.Dynamic.NativeKubernetesRoleScope
+SecretKit.Infisical.Dynamic.NativeKubernetesRoleScope.Namespace = 0 -> SecretKit.Infisical.Dynamic.NativeKubernetesRoleScope
+SecretKit.Infisical.Dynamic.NativeKubernetesRoleScope.Cluster = 1 -> SecretKit.Infisical.Dynamic.NativeKubernetesRoleScope
+SecretKit.Infisical.Dynamic.NativeDefinitionClear.Equals(SecretKit.Infisical.Dynamic.NativeDefinitionClear other) -> bool
+SecretKit.Infisical.Dynamic.NativeDefinitionClear.NativeDefinitionClear() -> void
+SecretKit.Infisical.Dynamic.NativeGatewayClear.Equals(SecretKit.Infisical.Dynamic.NativeGatewayClear other) -> bool
+SecretKit.Infisical.Dynamic.NativeGatewayClear.NativeGatewayClear() -> void
+SecretKit.Infisical.Dynamic.NativeMongoClear.Equals(SecretKit.Infisical.Dynamic.NativeMongoClear other) -> bool
+SecretKit.Infisical.Dynamic.NativeMongoClear.NativeMongoClear() -> void
+SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.Equals(SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings other) -> bool
+SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.NativeTailscaleKeySettings() -> void
+override SecretKit.Infisical.Dynamic.NativeDefinitionClear.GetHashCode() -> int
+override SecretKit.Infisical.Dynamic.NativeGatewayClear.GetHashCode() -> int
+override SecretKit.Infisical.Dynamic.NativeMongoClear.GetHashCode() -> int
+override SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.GetHashCode() -> int
+static SecretKit.Infisical.Dynamic.NativeDefinitionClear.operator !=(SecretKit.Infisical.Dynamic.NativeDefinitionClear left, SecretKit.Infisical.Dynamic.NativeDefinitionClear right) -> bool
+static SecretKit.Infisical.Dynamic.NativeDefinitionClear.operator ==(SecretKit.Infisical.Dynamic.NativeDefinitionClear left, SecretKit.Infisical.Dynamic.NativeDefinitionClear right) -> bool
+static SecretKit.Infisical.Dynamic.NativeGatewayClear.operator !=(SecretKit.Infisical.Dynamic.NativeGatewayClear left, SecretKit.Infisical.Dynamic.NativeGatewayClear right) -> bool
+static SecretKit.Infisical.Dynamic.NativeGatewayClear.operator ==(SecretKit.Infisical.Dynamic.NativeGatewayClear left, SecretKit.Infisical.Dynamic.NativeGatewayClear right) -> bool
+static SecretKit.Infisical.Dynamic.NativeMongoClear.operator !=(SecretKit.Infisical.Dynamic.NativeMongoClear left, SecretKit.Infisical.Dynamic.NativeMongoClear right) -> bool
+static SecretKit.Infisical.Dynamic.NativeMongoClear.operator ==(SecretKit.Infisical.Dynamic.NativeMongoClear left, SecretKit.Infisical.Dynamic.NativeMongoClear right) -> bool
+static SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.operator !=(SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings left, SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings right) -> bool
+static SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.operator ==(SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings left, SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings right) -> bool
+~override SecretKit.Infisical.Dynamic.NativeDefinitionClear.Equals(object obj) -> bool
+~override SecretKit.Infisical.Dynamic.NativeDefinitionClear.ToString() -> string
+~override SecretKit.Infisical.Dynamic.NativeGatewayClear.Equals(object obj) -> bool
+~override SecretKit.Infisical.Dynamic.NativeGatewayClear.ToString() -> string
+~override SecretKit.Infisical.Dynamic.NativeMongoClear.Equals(object obj) -> bool
+~override SecretKit.Infisical.Dynamic.NativeMongoClear.ToString() -> string
+~override SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.Equals(object obj) -> bool
+~override SecretKit.Infisical.Dynamic.NativeTailscaleKeySettings.ToString() -> string

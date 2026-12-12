@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Internal.Dynamic;
+using SecretKit.Infisical.Internal.Dynamic.Profiles;
 
 namespace SecretKit.Infisical.Dynamic;
 
@@ -31,12 +33,12 @@ public sealed class NativeDynamicDefinitionOptions
     /// <summary>Freezes optional username-template and metadata inputs; omission does not select provider policy.</summary>
     public NativeDynamicDefinitionOptions(string? usernameTemplate = null, IReadOnlyList<NativeDynamicMetadata>? metadata = null)
     {
-        if (usernameTemplate?.Length > 255 || metadata?.Count > 128 || metadata?.Any(value => value is null) == true)
+        if (usernameTemplate?.Length > 255)
         {
             throw new ArgumentException("Invalid protected definition options.");
         }
         UsernameTemplate = usernameTemplate;
-        _metadata = metadata?.ToArray();
+        _metadata = metadata is null ? null : DynamicSelection.Snapshot(metadata);
     }
     /// <summary>The optional protected native username template, not evaluated locally.</summary>
     [JsonIgnore] public string? UsernameTemplate { get; }
@@ -44,7 +46,7 @@ public sealed class NativeDynamicDefinitionOptions
     {
         if (UsernameTemplate is not null)
         {
-            writer.WriteString("usernameTemplate", UsernameTemplate);
+            writer.WriteString(propertyName: "usernameTemplate", value: UsernameTemplate);
         }
         if (_metadata is null)
         {
@@ -54,10 +56,10 @@ public sealed class NativeDynamicDefinitionOptions
         foreach (NativeDynamicMetadata item in _metadata)
         {
             writer.WriteStartObject();
-            writer.WriteString("key", item.Key);
+            writer.WriteString(propertyName: "key", value: item.Key);
             if (item.Value is not null)
             {
-                writer.WriteString("value", item.Value);
+                writer.WriteString(propertyName: "value", item.Value);
             }
             writer.WriteEndObject();
         }
@@ -67,33 +69,38 @@ public sealed class NativeDynamicDefinitionOptions
     public override string ToString() => "[NativeDynamicDefinitionOptions]";
 }
 
+/// <summary>Definition fields to remove by sending an explicit null.</summary>
+public readonly record struct NativeDefinitionClear
+{
+    /// <summary>Clear the maximum duration.</summary>
+    public bool MaximumTtl { get; init; }
+    /// <summary>Clear the username template.</summary>
+    public bool UsernameTemplate { get; init; }
+}
+
 /// <summary>Omitted versus explicitly cleared native policy fields are different.</summary>
 public sealed class NativeDynamicDefinitionPatch
 {
     /// <summary>Selects explicit native changes while rejecting conflicting values and clear flags.</summary>
     /// <remarks>Inputs remain caller-owned and must stay usable until the operation serializes them before awaiting.</remarks>
     public NativeDynamicDefinitionPatch(InfisicalLeaseDuration? defaultTtl = null,
-        InfisicalLeaseDuration? maximumTtl = null, bool clearMaximumTtl = false,
+        InfisicalLeaseDuration? maximumTtl = null,
         InfisicalDynamicProfile? inputs = null, string? newName = null,
-        NativeDynamicDefinitionOptions? options = null, bool clearUsernameTemplate = false)
+        NativeDynamicDefinitionOptions? options = null, NativeDefinitionClear clear = default)
     {
-        if (clearMaximumTtl && maximumTtl is not null ||
-            clearUsernameTemplate && options?.UsernameTemplate is not null ||
+        if (clear.MaximumTtl && maximumTtl is not null ||
+            clear.UsernameTemplate && options?.UsernameTemplate is not null ||
             (defaultTtl is not null && maximumTtl?.Duration < defaultTtl.Duration))
         {
             throw new ArgumentException("Contradictory native definition patch.");
         }
-        if (newName is not null)
-        {
-            InfisicalNativeAddress.NativeText(newName, 64);
-        }
         DefaultTtl = defaultTtl;
         MaximumTtl = maximumTtl;
-        ClearMaximumTtl = clearMaximumTtl;
+        ClearMaximumTtl = clear.MaximumTtl;
         Inputs = inputs;
-        NewName = newName;
+        RenameTo = newName is null ? null : DynamicDefinitionName.Require(newName);
         Options = options;
-        ClearUsernameTemplate = clearUsernameTemplate;
+        ClearUsernameTemplate = clear.UsernameTemplate;
     }
     /// <summary>The new default duration, or null to omit it.</summary>
     public InfisicalLeaseDuration? DefaultTtl { get; }
@@ -105,14 +112,15 @@ public sealed class NativeDynamicDefinitionPatch
     public bool ClearUsernameTemplate { get; }
     /// <summary>Borrowed typed inputs; the operation requires the existing provider family.</summary>
     [JsonIgnore] public InfisicalDynamicProfile? Inputs { get; }
+    internal DynamicDefinitionName? RenameTo { get; }
     /// <summary>The optional new protected definition name.</summary>
-    [JsonIgnore] public string? NewName { get; }
+    [JsonIgnore] public string? NewName => RenameTo?.Value;
     /// <summary>Optional typed definition fields; omitted fields remain unchanged.</summary>
     [JsonIgnore] public NativeDynamicDefinitionOptions? Options { get; }
     internal void Write(Utf8JsonWriter writer)
     {
-        if (DefaultTtl is not null) { writer.WriteString("defaultTTL", DefaultTtl.Wire); }
-        if (MaximumTtl is not null) { writer.WriteString("maxTTL", MaximumTtl.Wire); }
+        if (DefaultTtl is not null) { writer.WriteString(propertyName: "defaultTTL", value: DefaultTtl.Wire); }
+        if (MaximumTtl is not null) { writer.WriteString(propertyName: "maxTTL", value: MaximumTtl.Wire); }
         else if (ClearMaximumTtl) { writer.WriteNull("maxTTL"); }
         if (Inputs is not null)
         {
@@ -120,7 +128,7 @@ public sealed class NativeDynamicDefinitionPatch
             Inputs.WriteInputs(writer);
             writer.WriteEndObject();
         }
-        if (NewName is not null) { writer.WriteString("newName", NewName); }
+        if (NewName is not null) { writer.WriteString(propertyName: "newName", value: NewName); }
         Options?.Write(writer);
         if (ClearUsernameTemplate) { writer.WriteNull("usernameTemplate"); }
     }

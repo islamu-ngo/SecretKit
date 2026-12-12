@@ -6,8 +6,8 @@ public sealed class NativeLdapDefinitionProfile : InfisicalDynamicProfile
     private NativeLdapDefinitionProfile(string url, string bindDn, string bindPassword,
         string rotationLdif, string? ca) : base(InfisicalDynamicProvider.Ldap)
     {
-        Text("credentialType", "static"); Text("url", url); Text("binddn", bindDn);
-        Text("bindpass", bindPassword); Text("rotationLdif", rotationLdif); Optional("ca", ca);
+        Text(field: "credentialType", value: "static"); Text(field: "url", value: url); Text(field: "binddn", value: bindDn);
+        Text(field: "bindpass", value: bindPassword); Text(field: "rotationLdif", value: rotationLdif); Optional(field: "ca", value: ca);
     }
     /// <summary>Copies static-account bind credentials and rotation LDIF; LDIF is not executed locally.</summary>
     public static NativeLdapDefinitionProfile ForStaticAccount(string url, string bindDn, string bindPassword,
@@ -16,9 +16,9 @@ public sealed class NativeLdapDefinitionProfile : InfisicalDynamicProfile
     public NativeLdapDefinitionProfile(string url, string bindDn, string bindPassword, string creationLdif,
         string revocationLdif, string? rollbackLdif = null, string? ca = null) : base(InfisicalDynamicProvider.Ldap)
     {
-        Text("credentialType", "dynamic"); Text("url", url); Text("binddn", bindDn); Text("bindpass", bindPassword);
-        Text("creationLdif", creationLdif); Text("revocationLdif", revocationLdif);
-        Optional("rollbackLdif", rollbackLdif); Optional("ca", ca);
+        Text(field: "credentialType", value: "dynamic"); Text(field: "url", value: url); Text(field: "binddn", value: bindDn); Text(field: "bindpass", value: bindPassword);
+        Text(field: "creationLdif", value: creationLdif); Text(field: "revocationLdif", value: revocationLdif);
+        Optional(field: "rollbackLdif", value: rollbackLdif); Optional(field: "ca", value: ca);
     }
 }
 /// <summary>Closed native TOTP digest selection; the SDK does not generate an OTP locally.</summary>
@@ -36,9 +36,9 @@ public sealed class NativeTotpDefinitionProfile : InfisicalDynamicProfile
             NativeTotpAlgorithm.Sha512 => "sha512",
             _ => throw new ArgumentException("Unknown native TOTP algorithm.")
         };
-        Text("configType", "manual"); Text("secret", secret); Text("algorithm", wireAlgorithm);
-        if (digits is { } digitCount) { Number("digits", digitCount, 1, int.MaxValue); }
-        if (period is { } seconds) { Number("period", seconds, 1, int.MaxValue); }
+        Text(field: "configType", value: "manual"); Text(field: "secret", value: secret); Text(field: "algorithm", value: wireAlgorithm);
+        if (digits is { } digitCount) { Number("digits", value: digitCount, minimum: 1, maximum: int.MaxValue); }
+        if (period is { } seconds) { Number("period", value: seconds, minimum: 1, maximum: int.MaxValue); }
     }
     /// <summary>Copies a manual secret and selected digest, with optional positive digit count and period.</summary>
     public static NativeTotpDefinitionProfile ForManualSecret(string secret,
@@ -49,12 +49,14 @@ public sealed class NativeTotpDefinitionProfile : InfisicalDynamicProfile
     {
         if (provisioningUrl is null || provisioningUrl.Length > 2048 ||
             !Uri.TryCreate(provisioningUrl, UriKind.Absolute, out var uri) || !uri.IsWellFormedOriginalString() ||
-            uri.Scheme != "otpauth" || uri.Authority != "totp" || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
-            uri.AbsolutePath.Length < 2 || uri.AbsolutePath.IndexOf('/', 1) >= 0 ||
-            !HasProvisioningSecret(uri.Query.AsSpan()))
+            !ValidProvisioningUri(uri))
             throw new ArgumentException("Invalid protected TOTP provisioning URI.");
-        Text("configType", "url"); Text("url", provisioningUrl, 2048);
+        Text(field: "configType", value: "url"); Text(field: "url", value: provisioningUrl, 2048);
     }
+
+    private static bool ValidProvisioningUri(Uri uri) =>
+        uri.Scheme == "otpauth" && uri.Authority == "totp" && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0 &&
+        uri.AbsolutePath.Length >= 2 && uri.AbsolutePath.IndexOf('/', 1) < 0 && HasProvisioningSecret(uri.Query.AsSpan());
 
     private static bool HasProvisioningSecret(ReadOnlySpan<char> query)
     {
@@ -87,15 +89,15 @@ public sealed class NativeOauthDefinitionProfile : InfisicalDynamicProfile
         {
             throw new ArgumentException("Unknown native OAuth client authentication.");
         }
-        Text("grantType", "client-credentials"); Text("clientId", clientId, 1024);
-        Text("clientAuth.clientSecret", clientSecret, 4096); Text("clientAuth.method", method switch
+        Text(field: "grantType", value: "client-credentials"); Text(field: "clientId", value: clientId, 1024);
+        Text(field: "clientAuth.clientSecret", value: clientSecret, 4096); Text(field: "clientAuth.method", value: method switch
         {
             NativeOauthClientAuthentication.Basic => "client_secret_basic",
             NativeOauthClientAuthentication.Post => "client_secret_post",
             _ => throw new ArgumentException("Unknown native OAuth client authentication.")
         });
-        Endpoint("tokenUrl", tokenUrl, trustedEndpointOrigin); Endpoint("revocationUrl", revocationUrl, trustedEndpointOrigin);
-        Optional("scope", scope, 2048);
+        Endpoint(field: "tokenUrl", value: tokenUrl, trustedEndpointOrigin); Endpoint(field: "revocationUrl", value: revocationUrl, trustedEndpointOrigin);
+        Optional(field: "scope", value: scope, 2048);
         ObjectOptions("extraParams", extraParameters, 20);
     }
 }

@@ -28,8 +28,13 @@ public static class InfisicalContractAvailability
             throw new ArgumentOutOfRangeException(nameof(contract));
         }
 
-        return new SecretCapabilityEvidence($"infisical.{contract}",
-            CapabilityAvailability.ContractNotEstablished, SecretEffect.Administrative,
-            PermissionEvidence.NotChecked, RemotelyVerified: false);
+        return new SecretCapabilityEvidence
+        {
+            CapabilityId = $"infisical.{contract}",
+            Availability = CapabilityAvailability.ContractNotEstablished,
+            Effect = SecretEffect.Administrative,
+            Permission = PermissionEvidence.NotChecked,
+            RemotelyVerified = false
+        };
     }
 }

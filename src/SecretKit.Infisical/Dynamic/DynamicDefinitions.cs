@@ -23,7 +23,7 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
             var response = await wire.SendTypedAsync(
                 wire.ReadIntent(DynamicWire.DefinitionPath),
                 _ => RuntimeWire.ListDynamicSecrets(facade.Scope.ProjectSlug, facade.Scope.Path, facade.Scope.EnvironmentSlug),
-                null, null, budget, DynamicDefinitionWireContext.Default.ListDynamicSecretsResult).ConfigureAwait(false);
+                serialize: null, receipt: null, budget, DynamicDefinitionWireContext.Default.ListDynamicSecretsResult).ConfigureAwait(false);
             if (!response.IsSuccess)
             {
                 return response.ConvertFailure<InfisicalNativeList<InfisicalDynamicDefinition>>();
@@ -33,19 +33,19 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
                 return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             var definitions = new List<InfisicalDynamicDefinition>();
-            var ids = new HashSet<Guid>();
-            var names = new HashSet<string>(StringComparer.Ordinal);
+            var ids = new HashSet<DynamicDefinitionId>();
+            var names = new HashSet<DynamicDefinitionName>();
             foreach (var item in items)
             {
                 budget.Check();
                 var definition = item is null ? null : projection.ProjectDefinition(item);
-                if (definition is null || !ids.Add(definition.Id) || !names.Add(definition.Target.Name))
+                if (definition is null || !ids.Add(definition.DefinitionId) || !names.Add(definition.Target.DefinitionName))
                 {
                     return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Failure(new SecretError(SecretErrorCode.Invalid));
                 }
                 definitions.Add(definition);
             }
-            return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Success(new(definitions, true));
+            return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Success(new(definitions, complete: true));
         }
     }
 
@@ -69,8 +69,8 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
             var response = await wire.SendTypedAsync(
                 wire.ReadIntent(DynamicWire.DefinitionPath + "/" + Uri.EscapeDataString(target.Name)),
                 _ => RuntimeWire.GetDynamicSecret(target.Name, facade.Scope.ProjectSlug, facade.Scope.Path, facade.Scope.EnvironmentSlug),
-                null, null, budget, DynamicDefinitionWireContext.Default.GetDynamicSecretResult).ConfigureAwait(false);
-            return projection.DefinitionResult(response, static wire => wire.DynamicSecret, target, null, null);
+                serialize: null, receipt: null, budget, DynamicDefinitionWireContext.Default.GetDynamicSecretResult).ConfigureAwait(false);
+            return projection.DefinitionResult(response, static wire => wire.DynamicSecret, target, expectedId: null, receipt: null);
         }
     }
 
@@ -98,14 +98,14 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
             }
             Func<int, SecretOutcome<byte[]>> body = wire.Body(writer =>
             {
-                writer.WriteString("name", target.Name);
-                writer.WriteString("defaultTTL", defaultTtl.Wire);
+                writer.WriteString(propertyName: "name", value: target.Name);
+                writer.WriteString(propertyName: "defaultTTL", value: defaultTtl.Wire);
                 if (maximumTtl is not null)
                 {
-                    writer.WriteString("maxTTL", maximumTtl.Wire);
+                    writer.WriteString(propertyName: "maxTTL", value: maximumTtl.Wire);
                 }
                 writer.WriteStartObject("provider");
-                writer.WriteString("type", profile.WireType);
+                writer.WriteString(propertyName: "type", value: profile.WireType);
                 writer.WriteStartObject("inputs");
                 profile.WriteInputs(writer);
                 writer.WriteEndObject();
@@ -128,7 +128,7 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(defaultTtl);
         return await UpdateDefinitionAsync(definition, new NativeDynamicDefinitionPatch(defaultTtl, maximumTtl,
-            clearMaximumTtl: maximumTtl is null), receipt, cancellationToken).ConfigureAwait(false);
+            clear: new() { MaximumTtl = maximumTtl is null }), receipt, cancellationToken).ConfigureAwait(false);
     }
 
     internal async ValueTask<SecretOutcome<InfisicalDynamicDefinition>> UpdateDefinitionAsync(
@@ -139,7 +139,6 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
         using var publication = InfisicalDiagnostics.HoldPublication();
         using var operationLease = state.Enter();
         InfisicalDefinitionLifecycle? admitted = null;
-        bool exclusive = false;
         try
         {
             return await InfisicalOperationBudget.RunWithBudgetAsync(timing.Timeout, timing.Clock,
@@ -150,7 +149,7 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
         {
             if (admitted is not null)
             {
-                if (exclusive) admitted.EndExclusive(receipt, patch.NewName, false);
+                if (patch.RenameTo is not null) admitted.EndExclusive(receipt, patch.RenameTo, deleted: false);
                 else admitted.EndChild();
             }
         }
@@ -160,31 +159,44 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
             ArgumentNullException.ThrowIfNull(definition);
             ArgumentNullException.ThrowIfNull(patch);
             if (!facade.ValidMutation(definition.Target, null, receipt, InfisicalDynamicOperation.UpdateDefinition, budget.Token) ||
-                (patch.Inputs is not null && patch.Inputs.Provider != definition.Provider) ||
-                (!patch.ClearMaximumTtl &&
-                    (patch.MaximumTtl ?? definition.MaximumTtl)?.Duration < (patch.DefaultTtl ?? definition.DefaultTtl).Duration))
+                !AcceptsPatch(definition, patch))
             {
                 return SecretOutcome<InfisicalDynamicDefinition>.Failure(new SecretError(definition.Target.Owner != facade
                     ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
-            exclusive = patch.NewName is not null;
-            SecretErrorCode? admission = definition.Lifecycle.Begin(definition.Target.Name, exclusive);
+            var permit = patch.RenameTo is null ? DefinitionPermit.Child : DefinitionPermit.Exclusive;
+            SecretErrorCode? admission = definition.Lifecycle.Begin(definition.Target.DefinitionName, permit);
             if (admission is { } admissionCode)
                 return SecretOutcome<InfisicalDynamicDefinition>.Failure(new SecretError(admissionCode));
             admitted = definition.Lifecycle;
-            Func<int, SecretOutcome<byte[]>> body = wire.Body(writer =>
-            {
-                writer.WriteStartObject("data");
-                patch.Write(writer);
-                writer.WriteEndObject();
-            });
-            var response = await wire.SendTypedAsync(
-                new(HttpMethod.Patch, DynamicWire.DefinitionPath + "/" + Uri.EscapeDataString(definition.Target.Name)),
-                content => RuntimeWire.UpdateDynamicSecret(definition.Target.Name, content!),
-                body, receipt, budget, DynamicDefinitionWireContext.Default.UpdateDynamicSecretResult).ConfigureAwait(false);
-            InfisicalDynamicTarget returnedTarget = patch.NewName is null ? definition.Target : facade.Definition(patch.NewName);
-            return projection.DefinitionResult(response, static wire => wire.DynamicSecret, returnedTarget, definition.Id, receipt, definition.Provider);
+            return await SendPatchAsync(definition, patch, receipt, budget).ConfigureAwait(false);
         }
+    }
+
+    private static bool AcceptsPatch(InfisicalDynamicDefinition definition, NativeDynamicDefinitionPatch patch)
+    {
+        if (patch.Inputs is not null && patch.Inputs.Provider != definition.Provider) return false;
+        var maximum = patch.MaximumTtl ?? definition.MaximumTtl;
+        var duration = patch.DefaultTtl ?? definition.DefaultTtl;
+        return patch.ClearMaximumTtl || maximum is null || maximum.Duration >= duration.Duration;
+    }
+
+    private async ValueTask<SecretOutcome<InfisicalDynamicDefinition>> SendPatchAsync(
+        InfisicalDynamicDefinition definition, NativeDynamicDefinitionPatch patch,
+        InfisicalDynamicMutationReceipt receipt, OperationBudget budget)
+    {
+        var body = wire.Body(writer =>
+        {
+            writer.WriteStartObject("data");
+            patch.Write(writer);
+            writer.WriteEndObject();
+        });
+        var response = await wire.SendTypedAsync(
+            new(HttpMethod.Patch, DynamicWire.DefinitionPath + "/" + Uri.EscapeDataString(definition.Target.Name)),
+            content => RuntimeWire.UpdateDynamicSecret(definition.Target.Name, content!),
+            body, receipt, budget, DynamicDefinitionWireContext.Default.UpdateDynamicSecretResult).ConfigureAwait(false);
+        var returnedTarget = patch.RenameTo is null ? definition.Target : new InfisicalDynamicTarget(facade, patch.RenameTo);
+        return projection.DefinitionResult(response, static wire => wire.DynamicSecret, returnedTarget, definition.DefinitionId, receipt, definition.Provider);
     }
 
     internal async ValueTask<SecretOutcome<InfisicalDynamicDeletion>> DeleteDefinitionAsync(
@@ -201,7 +213,7 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
                 InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
                 shutdown: state.Shutdown, publication: publication, caller: cancellationToken).ConfigureAwait(false);
         }
-        finally { admitted?.EndExclusive(receipt, null, true); }
+        finally { admitted?.EndExclusive(receipt, null, deleted: true); }
 
         async ValueTask<SecretOutcome<InfisicalDynamicDeletion>> ExecuteAsync(OperationBudget budget)
         {
@@ -211,7 +223,7 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
                 return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(definition.Target.Owner != facade
                     ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
-            SecretErrorCode? admission = definition.Lifecycle.Begin(definition.Target.Name, true);
+            SecretErrorCode? admission = definition.Lifecycle.Begin(definition.Target.DefinitionName, DefinitionPermit.Exclusive);
             if (admission is { } admissionCode)
                 return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(admissionCode));
             admitted = definition.Lifecycle;
@@ -221,7 +233,7 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
                 wire.Body(writer => writer.WriteBoolean("isForced", forceRecordRemoval)), receipt,
                 budget, DynamicDefinitionWireContext.Default.DeleteDynamicSecretResult).ConfigureAwait(false);
             SecretOutcome<InfisicalDynamicDefinition> result =
-                projection.DefinitionResult(response, static wire => wire.DynamicSecret, definition.Target, definition.Id, receipt, definition.Provider);
+                projection.DefinitionResult(response, static wire => wire.DynamicSecret, definition.Target, definition.DefinitionId, receipt, definition.Provider);
             return result.IsSuccess
                 ? SecretOutcome<InfisicalDynamicDeletion>.Success(new(forceRecordRemoval, result.Value.Status))
                 : result.ConvertFailure<InfisicalDynamicDeletion>();

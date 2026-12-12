@@ -104,6 +104,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         }
         catch (OperationCanceledException) { completion.TrySetCanceled(_openingCancellation.Token); }
         catch (Exception error) when (SessionRetirement.Fatal(error) is { } fatal) { completion.TrySetException(fatal); }
+        // Bootstrap callbacks are untrusted. Keep their details out of the shared result.
         catch (Exception) { completion.TrySetResult(SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.Unavailable))); }
     }
 
@@ -112,50 +113,20 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         InfisicalPeriodicTokenSession? candidate = null;
         try
         {
-            // Keep the candidate local until the bootstrap, login and deadline are all retired.
+            // The bootstrap, login and timer must all retire before publication.
             using (var budget = new InfisicalOperationBudget(_options.Network.OperationTimeout, _time,
-                CancellationToken.None, _openingCancellation.Token))
+                caller: CancellationToken.None, shutdown: _openingCancellation.Token))
             {
                 try
                 {
+                    var result = await AcquireLoginAsync(budget, diagnostics).ConfigureAwait(false);
+                    if (!result.IsSuccess) return result.ConvertFailure<InfisicalRuntimeSession>();
+                    using var login = result.Value;
                     budget.Check();
-                    if (!AdmitsOpeningPolicy(_options))
-                    {
-                        return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
-                    }
-                    Func<CancellationToken, ValueTask<SecretMaterial>> bootstrap;
-                    lock (_gate)
-                    {
-                        if (_stopTask is not null) throw new OperationCanceledException(_openingCancellation.Token);
-                        bootstrap = _bootstrap!;
-                        _bootstrap = null;
-                    }
-                    using SecretMaterial secret = await InfisicalDiagnostics.InvokeHostAsync(diagnostics, () => bootstrap(budget.Token)).ConfigureAwait(false);
-                    budget.Check();
-                    if (!OpeningAttempt.TryBegin()) throw new InvalidOperationException();
-                    var result = await LoginOnceAsync(_options, secret, OpeningAttempt, diagnostics, budget.Token)
-                        .ConfigureAwait(false);
-                    if (!result.IsSuccess)
-                    {
-                        return result.ConvertFailure<InfisicalRuntimeSession>();
-                    }
-                    using InfisicalUniversalLogin login = result.Value;
-                    budget.Check();
-                    var evidence = login.BindLifetimeEvidence(new()
-                    {
-                        OriginalIssuedAt = _options.OriginalIssuedAt!.Value,
-                        ExpiresAt = login.Token.ExpiresAt!.Value,
-                        Lifetime = _options.Lifetime,
-                        ReportedMaximumTtl = login.AccessTokenMaxTtl,
-                        Period = _options.Period,
-                        AbsoluteLifetimeLimit = _options.AbsoluteLifetimeLimit
-                    });
-                    candidate = new(_options.Origin, login.Token.Material, evidence, _options.RenewBefore,
-                        _options.RequestTimeout, _options.Network, _time);
+                    candidate = new(_options.Origin, login.Token.Material, BindLifetime(_options, login),
+                        _options.RenewBefore, _options.RequestTimeout, _options.Network, _time);
                     if (candidate.State is InfisicalTokenSessionState.RecoveryRequired or InfisicalTokenSessionState.Expired)
-                    {
                         return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
-                    }
                     budget.Check();
                 }
                 catch (OperationCanceledException)
@@ -174,11 +145,42 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         }
         finally
         {
-            if (candidate is not null)
-                if (await RetireUnpublishedAsync(null, candidate).ConfigureAwait(false) is { } failure)
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+            if (candidate is not null &&
+                await RetireUnpublishedAsync(null, candidate).ConfigureAwait(false) is { } failure)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
     }
+
+    private async ValueTask<SecretOutcome<InfisicalUniversalLogin>> AcquireLoginAsync(
+        InfisicalOperationBudget budget, DiagnosticPublication.Scope diagnostics)
+    {
+        budget.Check();
+        if (!AdmitsOpeningPolicy(_options))
+            return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
+        Func<CancellationToken, ValueTask<SecretMaterial>> bootstrap;
+        lock (_gate)
+        {
+            if (_stopTask is not null) throw new OperationCanceledException(_openingCancellation.Token);
+            bootstrap = _bootstrap!;
+            _bootstrap = null;
+        }
+        using var secret = await InfisicalDiagnostics.InvokeHostAsync(diagnostics,
+            () => bootstrap(budget.Token)).ConfigureAwait(false);
+        budget.Check();
+        if (!OpeningAttempt.TryBegin()) throw new InvalidOperationException();
+        return await LoginOnceAsync(_options, secret, OpeningAttempt, diagnostics, budget.Token).ConfigureAwait(false);
+    }
+
+    private static InfisicalTokenLifetimeEvidence BindLifetime(InfisicalRuntimeOptions options,
+        InfisicalUniversalLogin login) => login.BindLifetimeEvidence(new()
+        {
+            OriginalIssuedAt = options.OriginalIssuedAt!.Value,
+            ExpiresAt = login.Token.ExpiresAt!.Value,
+            Lifetime = options.Lifetime,
+            ReportedMaximumTtl = login.AccessTokenMaxTtl,
+            Period = options.Period,
+            AbsoluteLifetimeLimit = options.AbsoluteLifetimeLimit
+        });
 
     /// <summary>Borrowed native access; disposing this connection joins aggregate retirement.</summary>
     [JsonIgnore]
@@ -214,7 +216,6 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         options.ValidateForBootstrap();
         using var diagnostics = InfisicalDiagnostics.HoldPublication();
-        InfisicalUniversalLogin? login = null;
         InfisicalRuntimeSession? candidate = null;
         try
         {
@@ -224,18 +225,9 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
                 .ConfigureAwait(false);
             if (!authenticated.IsSuccess)
                 return authenticated.ConvertFailure<InfisicalRuntimeSession>();
-            login = authenticated.Value;
+            using var login = authenticated.Value;
             cancellationToken.ThrowIfCancellationRequested();
-            InfisicalTokenLifetimeEvidence evidence = login.BindLifetimeEvidence(new()
-            {
-                OriginalIssuedAt = options.OriginalIssuedAt!.Value,
-                ExpiresAt = login.Token.ExpiresAt!.Value,
-                Lifetime = options.Lifetime,
-                ReportedMaximumTtl = login.AccessTokenMaxTtl,
-                Period = options.Period,
-                AbsoluteLifetimeLimit = options.AbsoluteLifetimeLimit
-            });
-            var opened = CreateOwned(options, login.Token.Material, evidence);
+            var opened = CreateOwned(options, login.Token.Material, BindLifetime(options, login));
             if (!opened.IsSuccess) return opened;
             candidate = opened.Value;
             candidate.OpeningAttempt = attempt;
@@ -244,22 +236,26 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
             candidate = null;
             return SecretOutcome<InfisicalRuntimeSession>.Success(result);
         }
-        catch (OperationCanceledException)
-        {
-            throw new OperationCanceledException("Runtime opening canceled.", cancellationToken);
-        }
         catch (Exception error) when (SessionRetirement.Fatal(error) is null)
         {
-            if (cancellationToken.IsCancellationRequested)
+            // Host exceptions can contain credential material. Keep only the cancellation signal.
+            if (error is OperationCanceledException || cancellationToken.IsCancellationRequested)
                 throw new OperationCanceledException("Runtime opening canceled.", cancellationToken);
             throw new InvalidOperationException("Runtime opening failed.");
         }
         finally
         {
-            login?.Dispose();
             if (candidate is not null)
-                try { await candidate.StopAsync().ConfigureAwait(false); }
-                catch (Exception error) when (SessionRetirement.Fatal(error) is null) { }
+                await RetireFailedOpeningAsync(candidate).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task RetireFailedOpeningAsync(InfisicalRuntimeSession candidate)
+    {
+        try { await candidate.StopAsync().ConfigureAwait(false); }
+        catch (Exception error) when (SessionRetirement.Fatal(error) is null)
+        {
+            // Preserve the opening failure. The candidate still owns eventual cleanup.
         }
     }
 
@@ -377,15 +373,14 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         Exception? failure = await SessionRetirement.JoinAsync(_openingCancellation.CancelAsync()).ConfigureAwait(false);
         failure = await SessionRetirement.JoinAsync(_authentication, failure, allowCancellation: true).ConfigureAwait(false);
         if (await children.ConfigureAwait(false) is { } childFailure)
-            failure = SessionRetirement.Combine(failure, childFailure);
+            failure = SessionRetirement.Combine(previous: failure, next: childFailure);
         try { _openingCancellation.Dispose(); }
-        catch (Exception error) { failure = SessionRetirement.Combine(failure, error); }
+        catch (Exception error) { failure = SessionRetirement.Combine(previous: failure, next: error); }
         if (_transportOwner is not null)
         {
             // A transferred owner's synchronous Dispose must not block the caller of StopAsync.
-            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            try { _transportOwner.Dispose(); }
-            catch (Exception error) { failure = SessionRetirement.Combine(failure, error); }
+            try { await Task.Run(_transportOwner.Dispose).ConfigureAwait(false); }
+            catch (Exception error) { failure = SessionRetirement.Combine(previous: failure, next: error); }
         }
         return failure;
     }
@@ -407,15 +402,15 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         Task? connectionStop = null;
         Task? sessionStop = null;
         try { connectionStop = connection?.StopConnectionAsync().AsTask(); }
-        catch (Exception error) { failure = SessionRetirement.Fatal(error) ?? failure ?? SessionRetirement.Failure(error); }
+        catch (Exception error) { failure = SessionRetirement.Combine(previous: failure, next: error); }
         try { sessionStop = session?.StopAsync(); }
-        catch (Exception error) { failure = SessionRetirement.Fatal(error) ?? failure ?? SessionRetirement.Failure(error); }
+        catch (Exception error) { failure = SessionRetirement.Combine(previous: failure, next: error); }
         failure = await SessionRetirement.JoinAsync(connectionStop, failure).ConfigureAwait(false);
         failure = await SessionRetirement.JoinAsync(sessionStop, failure).ConfigureAwait(false);
         if (connection is not null && await connection.Retirement.ConfigureAwait(false) is { } connectionFailure)
-            failure = SessionRetirement.Combine(failure, connectionFailure);
+            failure = SessionRetirement.Combine(previous: failure, next: connectionFailure);
         if (session is not null && await session.Retirement.ConfigureAwait(false) is { } sessionFailure)
-            failure = SessionRetirement.Combine(failure, sessionFailure);
+            failure = SessionRetirement.Combine(previous: failure, next: sessionFailure);
         return failure;
     }
 

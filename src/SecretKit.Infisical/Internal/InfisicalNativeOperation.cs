@@ -11,9 +11,13 @@ internal enum InfisicalNativeOperationKind
     ListValidationRules
 }
 
-internal readonly record struct InfisicalNativeOperation(
-    HttpMethod Method,
-    InfisicalNativeOperationKind Kind = InfisicalNativeOperationKind.Standard,
-    bool HardDelete = false,
-    bool Recursive = false,
-    DateTimeOffset? LastSecretModified = null);
+internal readonly record struct InfisicalNativeOperation
+{
+    internal required HttpMethod Method { get; init; }
+    internal InfisicalNativeOperationKind Kind { get; init; }
+    internal bool HardDelete { get; init; }
+    internal bool Recursive { get; init; }
+    internal DateTimeOffset? LastSecretModified { get; init; }
+
+    public override string ToString() => "[InfisicalNativeOperation]";
+}

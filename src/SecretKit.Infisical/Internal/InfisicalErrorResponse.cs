@@ -37,35 +37,41 @@ public static class InfisicalErrorResponse
         error = null;
         correlation = null;
         advice = null;
-        if (root.ValueKind != JsonValueKind.Object) return false;
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (JsonProperty property in root.EnumerateObject())
-        {
-            if (!names.Add(property.Name)) return false;
-            bool invalid = property.Name switch
-            {
-                "reqId" or "error" => property.Value.ValueKind != JsonValueKind.String,
-                "statusCode" => property.Value.ValueKind != JsonValueKind.Number ||
-                    !property.Value.TryGetInt32(out int code) || code != (int)statusCode,
-                "message" => property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Array),
-                _ => false
-            };
-            if (invalid) return false;
-        }
+        if (!ValidEnvelope(root, statusCode)) return false;
         error = root.TryGetProperty("error", out JsonElement errorField) ? errorField.GetString() : null;
-        if (root.TryGetProperty("message", out JsonElement messageShape) &&
-            messageShape.ValueKind == JsonValueKind.Array &&
+        root.TryGetProperty("message", out JsonElement message);
+        if (message.ValueKind == JsonValueKind.Array &&
             (error != "ValidationFailure" || (int)statusCode != 422))
             return false;
         if (root.TryGetProperty("reqId", out JsonElement identifier))
         {
             _ = SecretCorrelationId.TryCreate(identifier.GetString(), out correlation);
         }
-        if (statusCode == HttpStatusCode.TooManyRequests &&
-            root.TryGetProperty("message", out JsonElement message) && message.ValueKind == JsonValueKind.String)
+        if (statusCode == HttpStatusCode.TooManyRequests && message.ValueKind == JsonValueKind.String)
             advice = BodyAdvice(message.GetString()!);
         return true;
     }
+
+    private static bool ValidEnvelope(JsonElement root, HttpStatusCode statusCode)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            if (!names.Add(property.Name) || !ValidProperty(property, statusCode)) return false;
+        }
+        return true;
+    }
+
+    private static bool ValidProperty(JsonProperty property, HttpStatusCode statusCode) =>
+        property.Name switch
+        {
+            "reqId" or "error" => property.Value.ValueKind == JsonValueKind.String,
+            "statusCode" => property.Value.ValueKind == JsonValueKind.Number &&
+                property.Value.TryGetInt32(out int code) && code == (int)statusCode,
+            "message" => property.Value.ValueKind is JsonValueKind.String or JsonValueKind.Array,
+            _ => true
+        };
 
     private static TimeSpan? BodyAdvice(string message)
     {
@@ -73,9 +79,9 @@ public static class InfisicalErrorResponse
         const string suffix = " seconds";
         if (!message.StartsWith(prefix, StringComparison.Ordinal) ||
             !message.EndsWith(suffix, StringComparison.Ordinal)) return null;
-        ReadOnlySpan<char> number = message.AsSpan(prefix.Length, message.Length - prefix.Length - suffix.Length);
+        ReadOnlySpan<char> number = message.AsSpan(start: prefix.Length, length: message.Length - prefix.Length - suffix.Length);
         if (number.IsEmpty || !long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out long seconds))
             return null;
-        return TimeSpan.FromSeconds(Math.Min(seconds, 86400));
+        return TimeSpan.FromSeconds(Math.Min(val1: seconds, val2: 86400));
     }
 }

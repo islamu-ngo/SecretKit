@@ -1,4 +1,5 @@
 using SecretKit.Core;
+using SecretKit.Infisical.Internal.Secrets;
 
 namespace SecretKit.Infisical;
 
@@ -8,10 +9,10 @@ public sealed class InfisicalSecretScope
     private readonly ISecretReader _reader;
     private readonly ISecretInventory _inventory;
     private readonly SecretAuthority _owner;
-    private readonly InfisicalInventoryScope _scope;
+    private readonly SecretLocation _location;
 
     internal InfisicalSecretScope(SecretAuthority owner, ISecretReader reader, ISecretInventory inventory,
-        string projectId, string environment, string folder = "/")
+        SecretLocation location)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(inventory);
@@ -21,7 +22,7 @@ public sealed class InfisicalSecretScope
         _reader = reader;
         _inventory = inventory;
         _owner = owner;
-        _scope = new(owner, projectId, environment, folder);
+        _location = location;
     }
 
     /// <summary>Reads independently owned material; the caller disposes a successful read.</summary>
@@ -43,7 +44,7 @@ public sealed class InfisicalSecretScope
     {
         cancellationToken.ThrowIfCancellationRequested();
         SecretReference reference = Reference(key);
-        var selection = new InfisicalInventoryScope(_owner, _scope.ProjectId, _scope.Environment, _scope.Folder, maximumItems);
+        var selection = new InfisicalInventoryScope(_owner, _location, maximumItems);
         SecretOutcome<SecretInventory> outcome = await _inventory.InspectAsync(selection, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (!outcome.IsSuccess)
@@ -54,7 +55,7 @@ public sealed class InfisicalSecretScope
             cancellationToken.ThrowIfCancellationRequested();
             if (!observation.Reference.BelongsTo(_owner) ||
                 observation.Reference.Address is not InfisicalSecretAddress address ||
-                address.ProjectId != _scope.ProjectId || address.Environment != _scope.Environment || address.Folder != _scope.Folder)
+                address.Location != _location)
                 return SecretOutcome<InfisicalScopedInspection>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
             if (address.Key == key)
                 selected ??= new(reference, observation.Version, observation.ObservedAt, observation.Validity, observation.ExpiresAt);
@@ -66,7 +67,7 @@ public sealed class InfisicalSecretScope
     }
 
     private SecretReference Reference(string key) => new(_owner,
-        new InfisicalSecretAddress(_scope.ProjectId, _scope.Environment, _scope.Folder, key));
+        new InfisicalSecretAddress(_location, key));
 
     /// <summary>Returns a fixed marker without coordinates or authority details.</summary>
     public override string ToString() => "[InfisicalSecretScope]";

@@ -1,7 +1,9 @@
+using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
 using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Organization;
 
 namespace SecretKit.Infisical;
 
@@ -99,9 +101,9 @@ public sealed class InfisicalTextConstraints
         writer.WriteStartObject();
         if (MinimumLength is { } minLength) writer.WriteNumber("minLength", minLength);
         if (MaximumLength is { } maxLength) writer.WriteNumber("maxLength", maxLength);
-        InfisicalOperationBudget.WriteStringIfNotNull(writer, "regexPattern", RegexPattern);
-        InfisicalOperationBudget.WriteStringIfNotNull(writer, "requiredPrefix", RequiredPrefix);
-        InfisicalOperationBudget.WriteStringIfNotNull(writer, "requiredSuffix", RequiredSuffix);
+        InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "regexPattern", value: RegexPattern);
+        InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "requiredPrefix", value: RequiredPrefix);
+        InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "requiredSuffix", value: RequiredSuffix);
         if (UniqueAcrossLastVersions is { } uniqueVersions) writer.WriteNumber("uniqueAcrossLastVersions", uniqueVersions);
         if (UniqueWithinScope is { } uniqueScope) writer.WriteBoolean("uniqueWithinScope", uniqueScope);
         writer.WriteEndObject();
@@ -110,23 +112,39 @@ public sealed class InfisicalTextConstraints
     public override string ToString() => "[InfisicalTextConstraints]";
 }
 
-/// <summary>Absent fields stay unchanged. Explicit clear flags send null only where the contract accepts it.</summary>
+/// <summary>Fields to explicitly clear on a validation rule, subject to family and scope checks.</summary>
+[Flags]
+public enum InfisicalValidationClearFields
+{
+    /// <summary>Omit unchanged fields.</summary>
+    None = 0,
+    /// <summary>Remove the rule description.</summary>
+    Description = 1,
+    /// <summary>Remove the environment restriction, subject to authority for the resulting scope.</summary>
+    Environment = 2,
+    /// <summary>Remove static key constraints.</summary>
+    KeyConstraints = 4,
+    /// <summary>Remove static value constraints.</summary>
+    ValueConstraints = 8
+}
+
+/// <summary>Absent fields stay unchanged. Explicit clears send null only where the contract accepts it.</summary>
 public sealed class InfisicalValidationInput
 {
+    private const InfisicalValidationClearFields Supported = InfisicalValidationClearFields.Description |
+        InfisicalValidationClearFields.Environment | InfisicalValidationClearFields.KeyConstraints |
+        InfisicalValidationClearFields.ValueConstraints;
+
     /// <summary>Freezes explicitly selected rule changes, rejecting contradictory clear/value pairs.</summary>
     public InfisicalValidationInput(string? name = null, string? description = null, bool? isActive = null,
         InfisicalTextConstraints? keyConstraints = null, InfisicalTextConstraints? valueConstraints = null,
         InfisicalTextConstraints? passwordConstraints = null, IReadOnlyList<InfisicalValidationProvider>? providers = null,
-        string? environment = null, string? secretPath = null, bool clearDescription = false,
-        bool clearEnvironment = false, bool clearKeyConstraints = false, bool clearValueConstraints = false)
+        string? environment = null, string? secretPath = null, InfisicalValidationClearFields clear = InfisicalValidationClearFields.None)
     {
         if (name is not null) { InfisicalNativeAddress.NativeText(name, 64); }
         if (environment is not null) { InfisicalNativeAddress.NativeText(environment, 64); }
         if (secretPath is not null) { InfisicalNativeAddress.NativeFolder(secretPath); }
-        if (description?.Length > 500 || (description is not null && clearDescription) ||
-            (environment is not null && clearEnvironment) || (keyConstraints is not null && clearKeyConstraints) ||
-            (valueConstraints is not null && clearValueConstraints) ||
-            providers is { Count: < 1 or > 8 } || providers?.Any(provider => !Enum.IsDefined(provider)) == true)
+        if (description?.Length > 500 || (clear & ~Supported) != 0)
         {
             throw new ArgumentException("Invalid validation input.");
         }
@@ -136,14 +154,34 @@ public sealed class InfisicalValidationInput
         KeyConstraints = keyConstraints;
         ValueConstraints = valueConstraints;
         PasswordConstraints = passwordConstraints;
-        Providers = providers is null ? null : Array.AsReadOnly(providers.ToArray());
         Environment = environment;
         SecretPath = secretPath;
-        ClearDescription = clearDescription;
-        ClearEnvironment = clearEnvironment;
-        ClearKeyConstraints = clearKeyConstraints;
-        ClearValueConstraints = clearValueConstraints;
+        Clear = clear;
+        ValidateClears();
+        Providers = providers is null ? null : FreezeProviders(providers);
     }
+
+    private void ValidateClears()
+    {
+        if ((Description is not null && Clears(InfisicalValidationClearFields.Description)) ||
+            (Environment is not null && Clears(InfisicalValidationClearFields.Environment)) ||
+            (KeyConstraints is not null && Clears(InfisicalValidationClearFields.KeyConstraints)) ||
+            (ValueConstraints is not null && Clears(InfisicalValidationClearFields.ValueConstraints)))
+            throw new ArgumentException("Cannot both set and clear a validation field.");
+    }
+
+    private static ReadOnlyCollection<InfisicalValidationProvider> FreezeProviders(IReadOnlyList<InfisicalValidationProvider> providers)
+    {
+        int count = providers.Count;
+        if (count is < 1 or > 8) throw new ArgumentException("Invalid validation provider count.");
+        var owned = providers.Take(count + 1).ToArray();
+        if (owned.Length != count || owned.Any(provider => !Enum.IsDefined(provider)))
+            throw new ArgumentException("Invalid validation provider selection.");
+        return Array.AsReadOnly(owned);
+    }
+
+    private bool Clears(InfisicalValidationClearFields fields) => (Clear & fields) != 0;
+
     /// <summary>Optional protected rule name.</summary>
     [JsonIgnore]
     public string? Name { get; }
@@ -170,18 +208,83 @@ public sealed class InfisicalValidationInput
     /// <summary>Optional new absolute secret path.</summary>
     [JsonIgnore]
     public string? SecretPath { get; }
-    /// <summary>Explicitly sends null to clear the description.</summary>
+    /// <summary>Fields explicitly selected for clearing.</summary>
     [JsonIgnore]
-    public bool ClearDescription { get; }
-    /// <summary>Explicitly clears the environment, requiring authority for the resulting scope.</summary>
-    [JsonIgnore]
-    public bool ClearEnvironment { get; }
-    /// <summary>Explicitly clears static-key constraints where admitted.</summary>
-    [JsonIgnore]
-    public bool ClearKeyConstraints { get; }
-    /// <summary>Explicitly clears static-value constraints where admitted.</summary>
-    [JsonIgnore]
-    public bool ClearValueConstraints { get; }
+    public InfisicalValidationClearFields Clear { get; }
+
+    internal bool CanApply(InfisicalValidationAddress address, bool update)
+    {
+        if (update != (address.RuleId is not null)) return false;
+        if (!update && (Name is null || address.Folder is null ||
+            Clears(InfisicalValidationClearFields.Environment | InfisicalValidationClearFields.KeyConstraints |
+                InfisicalValidationClearFields.ValueConstraints))) return false;
+        return address.Kind == InfisicalValidationKind.StaticSecrets
+            ? ValidStaticConstraints()
+            : ValidPasswordConstraints(address.Kind, update);
+    }
+
+    private bool ValidStaticConstraints() =>
+        PasswordConstraints is null && Providers is null &&
+        KeyConstraints?.ValidFor(InfisicalValidationKind.StaticSecrets, value: false) != false &&
+        ValueConstraints?.ValidFor(InfisicalValidationKind.StaticSecrets, value: true) != false;
+
+    private bool ValidPasswordConstraints(InfisicalValidationKind kind, bool update)
+    {
+        if (KeyConstraints is not null || ValueConstraints is not null ||
+            Clears(InfisicalValidationClearFields.KeyConstraints | InfisicalValidationClearFields.ValueConstraints)) return false;
+        if (!update && (PasswordConstraints is null || Providers is null)) return false;
+        return PasswordConstraints?.ValidFor(kind, value: false) != false &&
+            Providers?.All(provider => ValidationProjection.ValidationProviderValid(kind, provider)) != false;
+    }
+
+    internal InfisicalValidationAddress ResultingScope(InfisicalValidationAddress address) =>
+        new(address.ProjectId, address.Kind,
+            environment: Clears(InfisicalValidationClearFields.Environment) ? null : Environment ?? address.Environment,
+            secretPath: SecretPath ?? address.Folder);
+
+    internal void WriteTo(Utf8JsonWriter writer, InfisicalValidationAddress address, bool update)
+    {
+        writer.WriteStartObject();
+        WriteScope(writer, address, update);
+        InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "name", value: Name);
+        if (Description is not null || Clears(InfisicalValidationClearFields.Description))
+            writer.WriteString(propertyName: "description", value: Description);
+        if (IsActive is { } isActive) writer.WriteBoolean("isActive", isActive);
+        WriteConstraintsProperty(writer, "keyConstraints", KeyConstraints, Clears(InfisicalValidationClearFields.KeyConstraints));
+        WriteConstraintsProperty(writer, "valueConstraints", ValueConstraints, Clears(InfisicalValidationClearFields.ValueConstraints));
+        WriteConstraintsProperty(writer, "passwordConstraints", PasswordConstraints, clear: false);
+        if (Providers is not null)
+        {
+            writer.WriteStartArray("providers");
+            foreach (InfisicalValidationProvider provider in Providers)
+                writer.WriteStringValue(ValidationProjection.ValidationProviderWire(provider));
+            writer.WriteEndArray();
+        }
+        writer.WriteEndObject();
+    }
+
+    private void WriteScope(Utf8JsonWriter writer, InfisicalValidationAddress address, bool update)
+    {
+        if (!update) writer.WriteString(propertyName: "projectId", value: address.ProjectId);
+        InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "secretPath", value: SecretPath ?? (update ? null : address.Folder));
+        if (Clears(InfisicalValidationClearFields.Environment)) writer.WriteNull("environment");
+        else InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "environment", value: Environment ?? (update ? null : address.Environment));
+    }
+
+    private static void WriteConstraintsProperty(Utf8JsonWriter writer, string propertyName,
+        InfisicalTextConstraints? constraints, bool clear)
+    {
+        if (constraints is not null)
+        {
+            writer.WritePropertyName(propertyName);
+            constraints.WriteTo(writer);
+        }
+        else if (clear)
+        {
+            writer.WriteNull(propertyName);
+        }
+    }
+
     /// <summary>Returns a fixed label without rule fields.</summary>
     public override string ToString() => "[InfisicalValidationInput]";
 }
@@ -250,7 +353,7 @@ public sealed partial class InfisicalPolicyClient
     /// <summary>Inspects one native validation rule without executing its constraints locally.</summary>
     public ValueTask<SecretOutcome<InfisicalValidationRule>> GetValidationRuleAsync(SecretReference target,
         CancellationToken cancellationToken = default) =>
-        ValidationOperationAsync(target, HttpMethod.Get, null, null, null, cancellationToken);
+        _validation.ValidationOperationAsync(target, HttpMethod.Get, payload: null, authority: null, receipt: null, cancellationToken);
 
     /// <summary>Creates a family-valid rule under explicit native authority with caller-held dispatch evidence.</summary>
     /// <remarks>Invalid selection is rejected locally; missing or unvalidated response evidence is Unknown.
@@ -258,127 +361,22 @@ public sealed partial class InfisicalPolicyClient
     public ValueTask<SecretOutcome<InfisicalValidationRule>> CreateValidationRuleAsync(SecretReference target,
         InfisicalValidationInput input, InfisicalNativeAuthority authority, MutationReceipt receipt,
         CancellationToken cancellationToken = default) =>
-        ChangeValidationRuleAsync(target, input, authority, receipt, false, cancellationToken);
+        _validation.ChangeValidationRuleAsync(target, input, authority, receipt, update: false, cancellationToken);
 
     /// <summary>Applies explicit rule changes and validates resulting scope against the selected authority.</summary>
     public ValueTask<SecretOutcome<InfisicalValidationRule>> UpdateValidationRuleAsync(SecretReference target,
         InfisicalValidationInput input, InfisicalNativeAuthority authority, MutationReceipt receipt,
         CancellationToken cancellationToken = default) =>
-        ChangeValidationRuleAsync(target, input, authority, receipt, true, cancellationToken);
+        _validation.ChangeValidationRuleAsync(target, input, authority, receipt, update: true, cancellationToken);
 
     /// <summary>Deletes the selected rule with retained receipt evidence; cancellation is not rollback.</summary>
     public ValueTask<SecretOutcome<InfisicalValidationRule>> DeleteValidationRuleAsync(SecretReference target,
         InfisicalNativeAuthority authority, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
-        ValidationOperationAsync(target, HttpMethod.Delete, null, authority, receipt, cancellationToken);
-
-    private ValueTask<SecretOutcome<InfisicalValidationRule>> ChangeValidationRuleAsync(SecretReference target,
-        InfisicalValidationInput input, InfisicalNativeAuthority authority, MutationReceipt receipt, bool update,
-        CancellationToken cancellationToken)
-    {
-        _admission.Check(cancellationToken);
-        ArgumentNullException.ThrowIfNull(input);
-        if (target.Address is not InfisicalValidationAddress address ||
-            (update ? address.RuleId is null : address.RuleId is not null) ||
-            (!update && (input.Name is null || address.Folder is null || input.ClearEnvironment ||
-                input.ClearKeyConstraints || input.ClearValueConstraints)) ||
-            !_dispatch.NativeTargetValid(target, authority, receipt) ||
-            (input.Environment is not null && !authority.Matches(Authority,
-                new InfisicalValidationAddress(address.ProjectId, address.Kind, environment: input.Environment,
-                    secretPath: input.SecretPath ?? address.Folder))) ||
-            (input.ClearEnvironment && !authority.Matches(Authority,
-                new InfisicalValidationAddress(address.ProjectId, address.Kind, secretPath: input.SecretPath ?? address.Folder))) ||
-            (input.SecretPath is not null && !authority.Matches(Authority,
-                new InfisicalValidationAddress(address.ProjectId, address.Kind,
-                    environment: input.Environment ?? address.Environment, secretPath: input.SecretPath))) ||
-            !ValidationInputValid(input, address.Kind, update))
-        {
-            return ValueTask.FromResult(SecretOutcome<InfisicalValidationRule>.Failure(new SecretError(SecretErrorCode.Invalid)));
-        }
-        return ValidationOperationAsync(target, update ? HttpMethod.Patch : HttpMethod.Post,
-            maximum => InfisicalOperationBudget.Serialize(writer =>
-            {
-                writer.WriteStartObject();
-                string? secretPath = input.SecretPath ?? (!update ? address.Folder : null);
-                bool writeEnvironment = input.Environment is not null || input.ClearEnvironment || (!update && address.Environment is not null);
-                string? environment = input.ClearEnvironment ? null : input.Environment ?? address.Environment;
-                if (!update) writer.WriteString("projectId", address.ProjectId);
-                if (secretPath is not null) writer.WriteString("secretPath", secretPath);
-                if (writeEnvironment) writer.WriteString("environment", environment);
-                if (input.Name is not null) writer.WriteString("name", input.Name);
-                if (input.Description is not null || input.ClearDescription) writer.WriteString("description", input.Description);
-                if (input.IsActive is { } isActive) writer.WriteBoolean("isActive", isActive);
-                WriteConstraintsProperty(writer, "keyConstraints", input.KeyConstraints, input.ClearKeyConstraints);
-                WriteConstraintsProperty(writer, "valueConstraints", input.ValueConstraints, input.ClearValueConstraints);
-                if (input.PasswordConstraints is not null)
-                {
-                    writer.WritePropertyName("passwordConstraints");
-                    input.PasswordConstraints.WriteTo(writer);
-                }
-                if (input.Providers is not null)
-                {
-                    writer.WriteStartArray("providers");
-                    foreach (InfisicalValidationProvider provider in input.Providers)
-                        writer.WriteStringValue(ValidationProviderWire(provider));
-                    writer.WriteEndArray();
-                }
-                writer.WriteEndObject();
-            }, maximum), authority, receipt, cancellationToken);
-    }
-
-    private static void WriteConstraintsProperty(Utf8JsonWriter writer, string propertyName,
-        InfisicalTextConstraints? constraints, bool clear)
-    {
-        if (constraints is not null)
-        {
-            writer.WritePropertyName(propertyName);
-            constraints.WriteTo(writer);
-        }
-        else if (clear)
-        {
-            writer.WriteNull(propertyName);
-        }
-    }
-
-    private static bool ValidationInputValid(InfisicalValidationInput input, InfisicalValidationKind kind, bool update)
-    {
-        if (kind == InfisicalValidationKind.StaticSecrets)
-        {
-            return input.PasswordConstraints is null && input.Providers is null &&
-                (input.KeyConstraints?.ValidFor(kind, false) ?? true) &&
-                (input.ValueConstraints?.ValidFor(kind, true) ?? true);
-        }
-        return input.KeyConstraints is null && input.ValueConstraints is null &&
-            !input.ClearKeyConstraints && !input.ClearValueConstraints &&
-            (update || (input.PasswordConstraints is not null && input.Providers is not null)) &&
-            (input.PasswordConstraints?.ValidFor(kind, false) ?? true) &&
-            (input.Providers?.All(provider => ValidationProviderValid(kind, provider)) ?? true);
-    }
+        _validation.ValidationOperationAsync(target, HttpMethod.Delete, null, authority, receipt, cancellationToken);
 
     /// <summary>Lists bounded project rules for the selected family, or all admitted families when explicitly requested.</summary>
     /// <remarks>Requires an unselected project-wide address; completeness is response coverage, not a transaction.</remarks>
     public ValueTask<SecretOutcome<InfisicalNativeList<InfisicalValidationRule>>> ListValidationRulesAsync(
-        SecretReference target, int maximumItems = 1000, bool allKinds = false, CancellationToken cancellationToken = default)
-    {
-        _admission.Check(cancellationToken);
-        return InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock, InfisicalOperation.Native,
-            budget => ReadValidationListAsync(target, maximumItems, allKinds, budget),
-            shutdown: _admission.Shutdown, caller: cancellationToken);
-    }
-
-    private static string ValidationProviderWire(InfisicalValidationProvider provider) => provider switch
-    {
-        InfisicalValidationProvider.SqlDatabase => "sql-database",
-        InfisicalValidationProvider.Milvus => "milvus",
-        InfisicalValidationProvider.PostgresCredentials => "postgres-credentials",
-        InfisicalValidationProvider.MysqlCredentials => "mysql-credentials",
-        InfisicalValidationProvider.MssqlCredentials => "mssql-credentials",
-        InfisicalValidationProvider.OracleCredentials => "oracledb-credentials",
-        InfisicalValidationProvider.UnixLinuxLocalAccount => "unix-linux-local-account",
-        InfisicalValidationProvider.LdapPassword => "ldap-password",
-        _ => throw new ArgumentOutOfRangeException(nameof(provider))
-    };
-    private static bool ValidationProviderValid(InfisicalValidationKind kind, InfisicalValidationProvider provider) =>
-        kind == InfisicalValidationKind.DynamicSecrets
-            ? provider is InfisicalValidationProvider.SqlDatabase or InfisicalValidationProvider.Milvus
-            : kind == InfisicalValidationKind.SecretRotations && provider is not (InfisicalValidationProvider.SqlDatabase or InfisicalValidationProvider.Milvus);
+        SecretReference target, int maximumItems = 1000, bool allKinds = false, CancellationToken cancellationToken = default) =>
+        _validation.ListValidationRulesAsync(target, maximumItems, allKinds, cancellationToken);
 }

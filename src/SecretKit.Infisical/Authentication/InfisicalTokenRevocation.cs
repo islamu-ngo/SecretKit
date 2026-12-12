@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Authentication;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -30,64 +31,74 @@ public sealed partial class InfisicalProofAuthentication
         try
         {
             return await InfisicalOperationBudget.RunWithBudgetAsync(_operationTimeout, _time,
-                InfisicalOperation.Revocation, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                InfisicalOperation.Revocation, budget => ExecuteRevocationAsync(token, receipt, budget),
+                () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
                 caller: cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _lease.EndOperation();
         }
+    }
 
-        async ValueTask<SecretOutcome<InfisicalTokenRevocationReceipt>> ExecuteAsync(OperationBudget budget)
+    private async ValueTask<SecretOutcome<InfisicalTokenRevocationReceipt>> ExecuteRevocationAsync(
+        SecretMaterial token, InfisicalTokenRevocationReceipt receipt, OperationBudget budget)
+    {
+        CancellationToken operationToken = budget.Token;
+        ArgumentNullException.ThrowIfNull(token);
+        ArgumentNullException.ThrowIfNull(receipt);
+        operationToken.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(receipt.Owner, this) || receipt.Evidence != DispatchEvidence.NotDispatched)
+            return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(SecretErrorCode.Invalid));
+        var serialized = InfisicalOperationBudget.SerializeAccessToken(token, _requestLimit);
+        if (!serialized.IsSuccess) return serialized.ConvertFailure<InfisicalTokenRevocationReceipt>();
+        byte[] payload = serialized.Value;
+        try
         {
-            CancellationToken operationToken = budget.Token;
-            ArgumentNullException.ThrowIfNull(token);
-            ArgumentNullException.ThrowIfNull(receipt);
-            operationToken.ThrowIfCancellationRequested();
-            if (!ReferenceEquals(receipt.Owner, this) || receipt.Evidence != DispatchEvidence.NotDispatched)
-                return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(SecretErrorCode.Invalid));
-            var serialized = InfisicalOperationBudget.SerializeAccessToken(token, _requestLimit);
-            if (!serialized.IsSuccess) return serialized.ConvertFailure<InfisicalTokenRevocationReceipt>();
-            byte[] payload = serialized.Value;
-            try
-            {
-                using var content = new ByteArrayContent(payload);
-                content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using var request = RuntimeWire.RevokeIdentityAccessToken(content);
-                _binding.BindRequest(request);
-                budget.Check();
-                HttpOperationMetadata.MarkMutation(request);
-                if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(SecretErrorCode.Invalid));
-                using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
-                using var response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
-                if (response.StatusCode != HttpStatusCode.OK)
-                {
-                    SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
-                    if ((int)response.StatusCode is >= 400 and < 500 && code != SecretErrorCode.Unknown)
-                        receipt.Record(DispatchEvidence.Rejected);
-                    return await InfisicalFailureResponse.ReadAsync<InfisicalTokenRevocationReceipt>(response,
-                        _responseLimit, _time, code, cancellationToken: operationToken).ConfigureAwait(false);
-                }
-                using var custody = new RuntimeWireMaterialScope(8);
-                var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
-                    custody.Context.RevokeIdentityAccessTokenResult, operationToken).ConfigureAwait(false);
-                if (dto is null)
-                    return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(SecretErrorCode.UncertainResponseTooLarge));
-                receipt.Record(DispatchEvidence.Applied);
-                operationToken.ThrowIfCancellationRequested();
-                return SecretOutcome<InfisicalTokenRevocationReceipt>.Success(receipt);
-            }
-            catch (OperationCanceledException) { throw new OperationCanceledException("Token revocation canceled.", operationToken); }
-            catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidOperationException or NotSupportedException)
-            {
-                return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(
-                    error is HttpRequestException or IOException ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse));
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(payload);
-            }
+            return await DispatchRevocationAsync(payload, receipt, budget).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            throw new OperationCanceledException("Token revocation canceled.", operationToken);
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
+            InvalidOperationException or NotSupportedException)
+        {
+            return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(
+                error is HttpRequestException or IOException ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(payload);
+        }
+    }
+
+    private async ValueTask<SecretOutcome<InfisicalTokenRevocationReceipt>> DispatchRevocationAsync(
+        byte[] payload, InfisicalTokenRevocationReceipt receipt, OperationBudget budget)
+    {
+        CancellationToken operationToken = budget.Token;
+        using var content = new ByteArrayContent(payload);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using var request = RuntimeWire.RevokeIdentityAccessToken(content);
+        _binding.BindRequest(request);
+        budget.Check();
+        HttpOperationMetadata.MarkMutation(request);
+        if (!receipt.TryBeginDispatch())
+            return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(SecretErrorCode.Invalid));
+        using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
+        using var response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK)
+            return await InfisicalAuthenticationResponse.ReadFailureAsync<InfisicalTokenRevocationReceipt>(
+                response, _responseLimit, _time, receipt.Record, operationToken).ConfigureAwait(false);
+
+        using var custody = new RuntimeWireMaterialScope(8);
+        var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
+            custody.Context.RevokeIdentityAccessTokenResult, operationToken).ConfigureAwait(false);
+        if (dto is null)
+            return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(SecretErrorCode.UncertainResponseTooLarge));
+        receipt.Record(DispatchEvidence.Applied);
+        operationToken.ThrowIfCancellationRequested();
+        return SecretOutcome<InfisicalTokenRevocationReceipt>.Success(receipt);
     }
 }
 
@@ -99,9 +110,9 @@ public sealed class InfisicalTokenRevocationReceipt
     private int _evidence;
     /// <summary>Local dispatch or acknowledgement evidence; retain it after cancellation or transport loss.</summary>
     public DispatchEvidence Evidence => (DispatchEvidence)Volatile.Read(ref _evidence);
-    internal bool TryBeginDispatch() => Interlocked.CompareExchange(ref _evidence,
-        (int)DispatchEvidence.PossiblyDispatched, (int)DispatchEvidence.NotDispatched) == (int)DispatchEvidence.NotDispatched;
-    internal void Record(DispatchEvidence evidence) => Volatile.Write(ref _evidence, (int)evidence);
+    internal bool TryBeginDispatch() => Interlocked.CompareExchange(location1: ref _evidence,
+        value: (int)DispatchEvidence.PossiblyDispatched, comparand: (int)DispatchEvidence.NotDispatched) == (int)DispatchEvidence.NotDispatched;
+    internal void Record(DispatchEvidence evidence) => Volatile.Write(location: ref _evidence, value: (int)evidence);
     /// <summary>Returns evidence without token material.</summary>
     public override string ToString() => $"[InfisicalTokenRevocationReceipt:{Evidence}]";
 }

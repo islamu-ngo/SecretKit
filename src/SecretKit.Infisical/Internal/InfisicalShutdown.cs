@@ -19,11 +19,11 @@ internal static class InfisicalShutdown
                 await drained.ConfigureAwait(false);
                 release?.Invoke();
             }
-            catch (Exception error) { failure = SessionRetirement.Combine(failure, error); }
+            catch (Exception error) { failure = SessionRetirement.Combine(previous: failure, next: error); }
             finally
             {
                 try { shutdown.Dispose(); }
-                catch (Exception error) { failure = SessionRetirement.Combine(failure, error); }
+                catch (Exception error) { failure = SessionRetirement.Combine(previous: failure, next: error); }
                 retired?.TrySetResult(failure);
             }
             return failure;

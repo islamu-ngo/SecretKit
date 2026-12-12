@@ -63,7 +63,7 @@ public sealed class InfisicalConnection : IAsyncDisposable
         Timing = new(network.OperationTimeout, timeProvider ?? TimeProvider.System);
         ShutdownTimeout = network.ShutdownTimeout;
         _binding = new(origin, network, testHandler, ownsHandler);
-        Transport = new(origin, _binding, network.MaximumRequestBytes, network.MaximumResponseBytes);
+        Transport = new(origin, _binding, requestLimit: network.MaximumRequestBytes, responseLimit: network.MaximumResponseBytes);
         Admission = new(_drain, () => IsClosed, _shutdown.Token);
         Dispatch = new(Transport, tokens, Receipts, Authority, Admission, Timing);
     }
@@ -87,7 +87,7 @@ public sealed class InfisicalConnection : IAsyncDisposable
 
     /// <summary>Binds read and inventory access to reusable coordinates without performing I/O.</summary>
     public InfisicalSecretScope CreateScope(string projectId, string environment, string folder = "/") =>
-        new(Authority, new InfisicalSecretClient(this), new InfisicalInventoryClient(this), projectId, environment, folder);
+        new(Authority, new InfisicalSecretClient(this), new InfisicalInventoryClient(this), new(projectId, environment, folder));
 
     internal InfisicalDispatch Dispatch { get; }
     private bool IsClosed { get { lock (_gate) return _disposed; } }

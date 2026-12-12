@@ -8,8 +8,8 @@ public sealed class NativeCouchbaseDefinitionProfile : InfisicalDynamicProfile
         string clusterId, IReadOnlyList<string> roles, NativeCouchbaseBuckets? buckets = null,
         NativePasswordRequirements? passwordRequirements = null, Uri? trustedEndpointOrigin = null) : base(InfisicalDynamicProvider.Couchbase)
     {
-        Endpoint("url", url, trustedEndpointOrigin); Text("auth.apiKey", apiKey); Text("orgId", organizationId);
-        Text("projectId", projectId); Text("clusterId", clusterId); Strings("roles", roles);
+        Endpoint(field: "url", value: url, trustedEndpointOrigin); Text(field: "auth.apiKey", value: apiKey); Text(field: "orgId", value: organizationId);
+        Text(field: "projectId", value: projectId); Text(field: "clusterId", value: clusterId); Strings("roles", roles);
         Options(buckets); PasswordRequirements(passwordRequirements, couchbase: true);
     }
 }
@@ -20,7 +20,7 @@ public sealed class NativeCouchbaseScope : NativeProfileOptions
     /// <summary>Copies a nonempty scope name and a bounded collection list.</summary>
     public NativeCouchbaseScope(string name, IReadOnlyList<string>? collections = null)
     {
-        Text("name", name, required: true); Strings("collections", collections);
+        Text(field: "name", value: name, required: true); Strings("collections", collections);
     }
 }
 
@@ -30,14 +30,14 @@ public sealed class NativeCouchbaseBucket : NativeProfileOptions
     /// <summary>Copies the bucket name and nested scopes; callers retain their original scope objects.</summary>
     public NativeCouchbaseBucket(string name, IReadOnlyList<NativeCouchbaseScope>? scopes = null)
     {
-        Text("name", name, required: true); Objects("scopes", scopes);
+        Text(field: "name", value: name, required: true); Objects("scopes", scopes);
     }
 }
 
 /// <summary>Explicit native text or structured bucket selection, never an arbitrary object map.</summary>
 public sealed class NativeCouchbaseBuckets : NativeProfileOptions
 {
-    private NativeCouchbaseBuckets(string value) => Text("buckets", value, required: true);
+    private NativeCouchbaseBuckets(string value) => Text(field: "buckets", value, required: true);
     private NativeCouchbaseBuckets(IReadOnlyList<NativeCouchbaseBucket> values)
     {
         ArgumentNullException.ThrowIfNull(values); Objects("buckets", values);

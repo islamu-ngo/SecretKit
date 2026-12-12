@@ -8,8 +8,8 @@ public sealed class NativeMilvusDefinitionProfile : InfisicalDynamicProfile
         string? database = null, string? ca = null, NativeGatewayOptions? gateway = null,
         IReadOnlyList<NativeMilvusPrivilege>? privileges = null) : base(InfisicalDynamicProvider.Milvus)
     {
-        Text("host", host); Number("port", port, 1, 65535); Text("username", username); Text("password", password);
-        Optional("database", database); Optional("ca", ca);
+        Text(field: "host", value: host); Number("port", value: port, minimum: 1, maximum: 65535); Text(field: "username", value: username); Text(field: "password", value: password);
+        Optional(field: "database", value: database); Optional(field: "ca", value: ca);
         Options(gateway); ObjectOptions("privileges", privileges);
     }
 }
@@ -20,8 +20,8 @@ public sealed class NativeMilvusPrivilege : NativeProfileOptions
     /// <summary>Copies object type, privilege and optional object/database names.</summary>
     public NativeMilvusPrivilege(string objectType, string privilege, string? objectName = null, string? dbName = null)
     {
-        Text("objectType", objectType, required: true); Text("privilege", privilege, required: true);
-        if (objectName is not null) Text("objectName", objectName, required: true);
-        if (dbName is not null) Text("dbName", dbName, required: true);
+        Text(field: "objectType", value: objectType, required: true); Text(field: "privilege", value: privilege, required: true);
+        if (objectName is not null) Text(field: "objectName", value: objectName, required: true);
+        if (dbName is not null) Text(field: "dbName", value: dbName, required: true);
     }
 }

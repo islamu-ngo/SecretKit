@@ -12,7 +12,7 @@ namespace SecretKit.Infisical.Internal;
 [JsonSerializable(typeof(LoginWithUniversalAuthInput))]
 [JsonSerializable(typeof(RenewIdentityAccessTokenInput))]
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
-internal partial class RuntimeWireContext : JsonSerializerContext;
+internal sealed partial class RuntimeWireContext : JsonSerializerContext;
 
 // Keep one shared converter and one typed context inside the runtime operation's lifetime.
 internal sealed class RuntimeWireMaterialScope(int depth, bool credentialWrites = false) : IDisposable

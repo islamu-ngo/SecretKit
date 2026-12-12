@@ -10,7 +10,7 @@ public sealed partial class InfisicalPolicyClient
     private readonly InfisicalOperationTiming _timing;
     private readonly InfisicalOperationAdmission _admission;
     private readonly InfisicalDispatch _dispatch;
-    private readonly MutationReceiptIssuer _receipts;
+    private readonly ValidationOperations _validation;
     private readonly OrganizationOperations _organization;
 
     /// <summary>The borrowed connection responsible for transport and shutdown.</summary>
@@ -26,7 +26,7 @@ public sealed partial class InfisicalPolicyClient
         _timing = connection.Timing;
         _admission = connection.Admission;
         _dispatch = connection.Dispatch;
-        _receipts = connection.Receipts;
+        _validation = new(connection);
         _organization = new(connection.Admission, connection.Timing, connection.Dispatch);
     }
 

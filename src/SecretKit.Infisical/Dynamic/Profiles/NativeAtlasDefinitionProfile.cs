@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Internal.Dynamic.Profiles;
 
 namespace SecretKit.Infisical.Dynamic;
 
@@ -50,14 +51,9 @@ public sealed class NativeAtlasDefinitionProfile : InfisicalDynamicProfile
         IReadOnlyList<NativeAtlasRole> roles, IReadOnlyList<NativeAtlasScope> scopes)
         : base(InfisicalDynamicProvider.MongoDbAtlas)
     {
-        ArgumentNullException.ThrowIfNull(roles); ArgumentNullException.ThrowIfNull(scopes);
-        if (roles.Count is < 1 or > 128 || scopes.Count > 128 ||
-            roles.Any(value => value is null) || scopes.Any(value => value is null))
-        {
-            throw new ArgumentException("Invalid native Atlas array budget.");
-        }
-        _roles = roles.ToArray(); _scopes = scopes.ToArray();
-        Text("adminPublicKey", adminPublicKey); Text("adminPrivateKey", adminPrivateKey); Text("groupId", groupId);
+        _roles = DynamicSelection.Snapshot(roles, minimum: 1);
+        _scopes = DynamicSelection.Snapshot(scopes);
+        Text(field: "adminPublicKey", value: adminPublicKey); Text(field: "adminPrivateKey", value: adminPrivateKey); Text(field: "groupId", value: groupId);
     }
     private protected override void WriteAdditional(Utf8JsonWriter writer, string prefix)
     {
@@ -65,15 +61,15 @@ public sealed class NativeAtlasDefinitionProfile : InfisicalDynamicProfile
         writer.WriteStartArray("roles");
         foreach (NativeAtlasRole role in _roles)
         {
-            writer.WriteStartObject(); writer.WriteString("databaseName", role.DatabaseName);
-            writer.WriteString("roleName", role.RoleName);
-            if (role.CollectionName is not null) { writer.WriteString("collectionName", role.CollectionName); }
+            writer.WriteStartObject(); writer.WriteString(propertyName: "databaseName", value: role.DatabaseName);
+            writer.WriteString(propertyName: "roleName", value: role.RoleName);
+            if (role.CollectionName is not null) { writer.WriteString(propertyName: "collectionName", value: role.CollectionName); }
             writer.WriteEndObject();
         }
         writer.WriteEndArray(); writer.WriteStartArray("scopes");
         foreach (NativeAtlasScope scope in _scopes)
         {
-            writer.WriteStartObject(); writer.WriteString("name", scope.Name); writer.WriteString("type", scope.Type);
+            writer.WriteStartObject(); writer.WriteString(propertyName: "name", value: scope.Name); writer.WriteString(propertyName: "type", value: scope.Type);
             writer.WriteEndObject();
         }
         writer.WriteEndArray();

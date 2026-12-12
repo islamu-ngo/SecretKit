@@ -7,8 +7,8 @@ public sealed class NativeGithubDefinitionProfile : InfisicalDynamicProfile
     public NativeGithubDefinitionProfile(long applicationId, long installationId, string privateKey)
         : base(InfisicalDynamicProvider.Github)
     {
-        Number("appId", applicationId, 1, long.MaxValue); Number("installationId", installationId, 1, long.MaxValue);
-        Text("privateKey", privateKey);
+        Number("appId", value: applicationId, minimum: 1, maximum: long.MaxValue); Number("installationId", value: installationId, minimum: 1, maximum: long.MaxValue);
+        Text(field: "privateKey", value: privateKey);
     }
 }
 /// <summary>Owned RabbitMQ connection and virtual-host permission inputs, not a local authorization policy.</summary>
@@ -19,12 +19,21 @@ public sealed class NativeRabbitDefinitionProfile : InfisicalDynamicProfile
         string virtualHost, string configurePermission, string writePermission, string readPermission,
         IReadOnlyList<string>? tags = null, string? ca = null) : base(InfisicalDynamicProvider.RabbitMq)
     {
-        Text("host", host); Number("port", port, 1, 65535); Text("username", username); Text("password", password);
-        Text("virtualHost.name", virtualHost); Text("virtualHost.permissions.configure", configurePermission);
-        Text("virtualHost.permissions.write", writePermission); Text("virtualHost.permissions.read", readPermission);
-        Optional("ca", ca); if (tags is not null) { Strings("tags", tags, true); }
+        Text(field: "host", value: host); Number("port", value: port, minimum: 1, maximum: 65535); Text(field: "username", value: username); Text(field: "password", value: password);
+        Text(field: "virtualHost.name", value: virtualHost); Text(field: "virtualHost.permissions.configure", value: configurePermission);
+        Text(field: "virtualHost.permissions.write", value: writePermission); Text(field: "virtualHost.permissions.read", value: readPermission);
+        Optional(field: "ca", value: ca); if (tags is not null) { Strings("tags", tags, allowEmptyArray: true); }
     }
 }
+/// <summary>The native Kubernetes role type selected for a dynamic credential.</summary>
+public enum NativeKubernetesRoleScope
+{
+    /// <summary>A namespaced Role.</summary>
+    Namespace,
+    /// <summary>A ClusterRole.</summary>
+    Cluster
+}
+
 /// <summary>Owned Kubernetes definition inputs for explicit static-service-account or dynamic-role selection.</summary>
 public sealed class NativeKubernetesDefinitionProfile : InfisicalDynamicProfile
 {
@@ -33,9 +42,9 @@ public sealed class NativeKubernetesDefinitionProfile : InfisicalDynamicProfile
         NativeKubernetesAuthentication? authentication, NativeGatewayOptions? gateway, bool? sslEnabled, Uri? trustedEndpointOrigin)
         : base(InfisicalDynamicProvider.Kubernetes)
     {
-        Text("credentialType", "static"); Text("namespace", nameSpace); Text("serviceAccountName", serviceAccountName);
-        Strings("audiences", audiences, true); ClusterAuthority(clusterToken, url, authentication, gateway, sslEnabled, trustedEndpointOrigin);
-        Optional("ca", ca); Flag("sslRejectUnauthorized", true);
+        Text(field: "credentialType", value: "static"); Text(field: "namespace", value: nameSpace); Text(field: "serviceAccountName", value: serviceAccountName);
+        Strings("audiences", audiences, allowEmptyArray: true); ClusterAuthority(clusterToken, url, authentication, gateway, sslEnabled, trustedEndpointOrigin);
+        Optional(field: "ca", value: ca); Flag("sslRejectUnauthorized", value: true);
     }
     /// <summary>Copies service-account/audience and optional cluster/gateway/TLS inputs without reading host cluster credentials.</summary>
     public static NativeKubernetesDefinitionProfile ForStaticAccount(string nameSpace, string serviceAccountName,
@@ -44,16 +53,22 @@ public sealed class NativeKubernetesDefinitionProfile : InfisicalDynamicProfile
         Uri? trustedEndpointOrigin = null) =>
         new(nameSpace, serviceAccountName, audiences, clusterToken, url, ca, authentication, gateway, sslEnabled, trustedEndpointOrigin);
     /// <summary>Copies dynamic role or cluster-role selectors and explicit native authentication inputs.</summary>
-    public NativeKubernetesDefinitionProfile(string nameSpace, string role, bool clusterRole,
+    public NativeKubernetesDefinitionProfile(string nameSpace, string role, NativeKubernetesRoleScope roleScope,
         IReadOnlyList<string> audiences, string? clusterToken = null, string? url = null, string? ca = null,
         NativeKubernetesAuthentication? authentication = null, NativeGatewayOptions? gateway = null, bool? sslEnabled = null,
         Uri? trustedEndpointOrigin = null)
         : base(InfisicalDynamicProvider.Kubernetes)
     {
-        Text("credentialType", "dynamic"); Text("namespace", nameSpace); Text("role", role);
-        Text("roleType", clusterRole ? "cluster-role" : "role"); Strings("audiences", audiences, true);
-        ClusterAuthority(clusterToken, url, authentication, gateway, sslEnabled, trustedEndpointOrigin); Optional("ca", ca);
-        Flag("sslRejectUnauthorized", true);
+        string roleType = roleScope switch
+        {
+            NativeKubernetesRoleScope.Namespace => "role",
+            NativeKubernetesRoleScope.Cluster => "cluster-role",
+            _ => throw new ArgumentOutOfRangeException(nameof(roleScope))
+        };
+        Text(field: "credentialType", value: "dynamic"); Text(field: "namespace", value: nameSpace); Text(field: "role", value: role);
+        Text(field: "roleType", value: roleType); Strings("audiences", audiences, allowEmptyArray: true);
+        ClusterAuthority(clusterToken, url, authentication, gateway, sslEnabled, trustedEndpointOrigin); Optional(field: "ca", value: ca);
+        Flag("sslRejectUnauthorized", value: true);
     }
     private void ClusterAuthority(string? clusterToken, string? url, NativeKubernetesAuthentication? authentication,
         NativeGatewayOptions? gateway, bool? sslEnabled, Uri? trustedEndpointOrigin)
@@ -63,14 +78,14 @@ public sealed class NativeKubernetesDefinitionProfile : InfisicalDynamicProfile
             Dispose(); throw new ArgumentException("Unknown native Kubernetes authentication.");
         }
         if (authentication is { } method)
-            Text("authMethod", method switch
+            Text(field: "authMethod", value: method switch
             {
                 NativeKubernetesAuthentication.Api => "api",
                 NativeKubernetesAuthentication.Gateway => "gateway",
                 _ => throw new ArgumentException("Unknown native Kubernetes authentication.")
             });
-        Optional("clusterToken", clusterToken);
-        Endpoint("url", url, trustedEndpointOrigin, optional: true);
+        Optional(field: "clusterToken", value: clusterToken);
+        Endpoint(field: "url", value: url, trustedEndpointOrigin, optional: true);
         Options(gateway);
         if (sslEnabled is { } enabled) Flag("sslEnabled", enabled);
     }
@@ -85,7 +100,7 @@ public sealed class NativeSshDefinitionProfile : InfisicalDynamicProfile
         // Validate both enum values before allocating protected principals.
         string? key = keyAlgorithm is { } algorithm ? Algorithm(algorithm) : null;
         string? ca = caKeyAlgorithm is { } caAlgorithm ? Algorithm(caAlgorithm) : null;
-        Strings("principals", principals); Optional("keyAlgorithm", key); Optional("caKeyAlgorithm", ca);
+        Strings("principals", principals); Optional(field: "keyAlgorithm", value: key); Optional(field: "caKeyAlgorithm", value: ca);
     }
     private static string Algorithm(NativeSshKeyAlgorithm value) => value switch
     {
@@ -106,68 +121,83 @@ public sealed class NativeIbmApiDefinitionProfile : InfisicalDynamicProfile
         NativeGatewayOptions? gateway = null, Uri? trustedEndpointOrigin = null)
         : base(InfisicalDynamicProvider.IbmApiConnect)
     {
-        Text("apiKey", apiKey); Text("appId", applicationId); Text("clientId", clientId); Text("clientSecret", clientSecret);
-        Text("orgId", organizationId); Text("catalogId", catalogId); Text("consumerOrgId", consumerOrganizationId);
-        Endpoint("instanceUrl", instanceUrl, trustedEndpointOrigin);
+        Text(field: "apiKey", value: apiKey); Text(field: "appId", value: applicationId); Text(field: "clientId", value: clientId); Text(field: "clientSecret", value: clientSecret);
+        Text(field: "orgId", value: organizationId); Text(field: "catalogId", value: catalogId); Text(field: "consumerOrgId", value: consumerOrganizationId);
+        Endpoint(field: "instanceUrl", value: instanceUrl, trustedEndpointOrigin);
         Options(gateway);
     }
 }
 /// <summary>Owned Tailscale inputs with explicit authority and auth-key, federated-key or OAuth-key branches.</summary>
 public sealed class NativeTailscaleDefinitionProfile : InfisicalDynamicProfile
 {
-    private NativeTailscaleDefinitionProfile(string authType, string? apiKey, string? clientId,
+    private enum KeyKind { Auth, Federated, OAuth }
+
+    private NativeTailscaleDefinitionProfile(KeyKind kind, string? apiKey, string? clientId,
         string? clientSecret, string? issuer, string? subject, IReadOnlyList<string>? scopes, NativeTailscaleOptions? options)
         : base(InfisicalDynamicProvider.Tailscale)
     {
-        if (options?.HasAuthKeyFlags == true && authType != "auth_keys" ||
-            options?.HasAudience == true && authType != "federated_keys")
-            throw new ArgumentException("Unsupported native Tailscale branch options.");
-        if ((authType != "auth_keys" && scopes is null) ||
-            (authType == "federated_keys" && (issuer is null || subject is null)))
+        ValidateBranch(kind, issuer, subject, scopes, options);
+        Text(field: "authType", value: kind switch
         {
-            throw new ArgumentException("Required native Tailscale fields are missing.");
-        }
-        Text("authType", authType);
+            KeyKind.Auth => "auth_keys",
+            KeyKind.Federated => "federated_keys",
+            KeyKind.OAuth => "oauth_keys",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        });
         if (apiKey is not null)
         {
-            Text("auth.method", "api_key"); Text("auth.apiKey", apiKey);
+            Text(field: "auth.method", value: "api_key"); Text(field: "auth.apiKey", value: apiKey);
         }
         else
         {
-            Text("auth.method", "oauth"); Text("auth.clientId", clientId!); Text("auth.clientSecret", clientSecret!);
+            Text(field: "auth.method", value: "oauth"); Text("auth.clientId", clientId!); Text("auth.clientSecret", clientSecret!);
         }
-        if (issuer is not null) { Text("issuer", issuer); }
-        if (subject is not null) { Text("subject", subject); }
+        if (issuer is not null) { Text(field: "issuer", value: issuer); }
+        if (subject is not null) { Text(field: "subject", value: subject); }
         if (scopes is not null) { Strings("scopes", scopes); }
         Options(options);
+    }
+
+    private static void ValidateBranch(KeyKind kind, string? issuer, string? subject,
+        IReadOnlyList<string>? scopes, NativeTailscaleOptions? options)
+    {
+        if (options is { HasAuthKeyFlags: true } && kind != KeyKind.Auth ||
+            options is { HasAudience: true } && kind != KeyKind.Federated)
+            throw new ArgumentException("Unsupported native Tailscale branch options.");
+        if ((kind != KeyKind.Auth && scopes is null) ||
+            (kind == KeyKind.Federated && (issuer is null || subject is null)))
+            throw new ArgumentException("Required native Tailscale fields are missing.");
     }
     /// <summary>Copies OAuth authority for native auth-key creation, including optional auth-key flags.</summary>
     public static NativeTailscaleDefinitionProfile ForOAuthAuthority(string clientId, string clientSecret,
         NativeTailscaleOptions? options = null) =>
-        new("auth_keys", null, clientId, clientSecret, null, null, null, options);
+        new(KeyKind.Auth, null, clientId, clientSecret, issuer: null, subject: null, scopes: null, options);
     /// <summary>Copies API-key authority and explicit issuer/subject/scopes for native federated keys.</summary>
     public static NativeTailscaleDefinitionProfile ForFederatedApiKey(string apiKey, string issuer, string subject,
         IReadOnlyList<string> scopes, NativeTailscaleOptions? options = null) =>
-        new("federated_keys", apiKey, null, null, issuer, subject, scopes, options);
+        new(KeyKind.Federated, apiKey, clientId: null, clientSecret: null, issuer, subject, scopes, options);
     /// <summary>Copies OAuth authority and issuer/subject/scopes for native federated keys.</summary>
     public static NativeTailscaleDefinitionProfile ForFederatedOAuth(string clientId, string clientSecret,
         string issuer, string subject, IReadOnlyList<string> scopes, NativeTailscaleOptions? options = null) =>
-        new("federated_keys", null, clientId, clientSecret, issuer, subject, scopes, options);
+        new(KeyKind.Federated, null, clientId, clientSecret, issuer, subject, scopes, options);
     /// <summary>Copies API-key authority and scopes for native OAuth-key creation.</summary>
     public static NativeTailscaleDefinitionProfile ForOAuthKeyApiKey(string apiKey, IReadOnlyList<string> scopes,
         NativeTailscaleOptions? options = null) =>
-        new("oauth_keys", apiKey, null, null, null, null, scopes, options);
+        new(KeyKind.OAuth, apiKey, clientId: null, clientSecret: null, issuer: null, subject: null, scopes, options);
     /// <summary>Copies OAuth authority and scopes for native OAuth-key creation.</summary>
     public static NativeTailscaleDefinitionProfile ForOAuthKeyOAuth(string clientId, string clientSecret,
         IReadOnlyList<string> scopes, NativeTailscaleOptions? options = null) =>
-        new("oauth_keys", null, clientId, clientSecret, null, null, scopes, options);
+        new(KeyKind.OAuth, null, clientId, clientSecret, issuer: null, subject: null, scopes, options);
     /// <summary>Copies API-key authority and explicit auth-key selectors/flags; no key is created by construction.</summary>
-    public NativeTailscaleDefinitionProfile(string apiKey, string? tailnet = null, bool reusable = false,
-        bool preauthorized = false, IReadOnlyList<string>? tags = null, string? description = null)
+    /// <remarks>The direct API-key profile sends false for each unspecified auth-key setting.</remarks>
+    public NativeTailscaleDefinitionProfile(string apiKey, string? tailnet = null, NativeTailscaleKeySettings settings = default,
+        IReadOnlyList<string>? tags = null, string? description = null)
         : base(InfisicalDynamicProvider.Tailscale)
     {
-        Text("authType", "auth_keys"); Text("auth.method", "api_key"); Text("auth.apiKey", apiKey);
-        Optional("tailnet", tailnet); Flag("reusable", reusable); Flag("preauthorized", preauthorized);
-        Optional("description", description, 50); if (tags is not null) { Strings("tags", tags, true); }
+        Text(field: "authType", value: "auth_keys"); Text(field: "auth.method", value: "api_key"); Text(field: "auth.apiKey", value: apiKey);
+        Optional(field: "tailnet", value: tailnet);
+        Flag("reusable", settings.Reusable ?? false);
+        Flag("preauthorized", settings.Preauthorized ?? false);
+        Optional(field: "description", value: description, 50); if (tags is not null) { Strings("tags", tags, allowEmptyArray: true); }
     }
 }

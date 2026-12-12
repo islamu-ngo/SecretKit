@@ -11,10 +11,10 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
     CancellationToken shutdown = default) : OperationBudget(timeout, time, caller, shutdown)
 {
     internal static readonly SearchValues<char> ControlCharacters =
-        SearchValues.Create(Enumerable.Range(0, 0x20).Concat(Enumerable.Range(0x7F, 0x21)).Select(static c => (char)c).ToArray());
+        SearchValues.Create(Enumerable.Range(start: 0, count: 0x20).Concat(Enumerable.Range(start: 0x7F, count: 0x21)).Select(static c => (char)c).ToArray());
 
     internal static readonly SearchValues<char> VisibleAsciiCharacters =
-        SearchValues.Create(Enumerable.Range(0x21, 0x7E - 0x21 + 1).Select(static c => (char)c).ToArray());
+        SearchValues.Create(Enumerable.Range(start: 0x21, count: 0x7E - 0x21 + 1).Select(static c => (char)c).ToArray());
     internal static SecretOutcome<byte[]> Serialize(Action<Utf8JsonWriter> write, int maximum) =>
         BoundedJson.Serialize(write, maximum);
 
@@ -53,7 +53,7 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
     // Keep an inner deadline where required without dropping the outer publication owner.
     internal static InfisicalOperationBudget CreateChild(OperationBudget parent, TimeSpan timeout, TimeProvider time,
         CancellationToken shutdown) =>
-        new(timeout, time, parent.Token, shutdown) { CallbackObservations = parent.CallbackObservations };
+        new(timeout, time, caller: parent.Token, shutdown) { CallbackObservations = parent.CallbackObservations };
 
     internal static async ValueTask<SecretOutcome<T>> RunWithBudgetAsync<T>(TimeSpan timeout, TimeProvider time,
         InfisicalOperation? operation, Func<OperationBudget, ValueTask<SecretOutcome<T>>> execute,
@@ -74,17 +74,12 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
         finally
         {
             OperationDiagnosticInterval? interval = InfisicalDiagnostics.Complete(started, time, out var timingFailure);
-            Exception? exportFailure = null;
-            Exception? callbackFailure;
-            if (operation is { } selected && observation.Completion is { } completion)
-            {
-                // Leave a synchronous shutdown notification before listeners can join disposal.
-                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-                callbackFailure = callbacks.Finish(publication);
-                exportFailure = InfisicalDiagnostics.Emit(selected, completion, interval, publication);
-            }
-            else callbackFailure = callbacks.Finish(publication);
-            if ((timingFailure ?? callbackFailure ?? exportFailure) is { } fatal && result is not null)
+            // A cancellation callback can complete a host ValueTask inline. Join export on
+            // a separate stack only in this case, so a listener can wait on notification.
+            Exception? Publish() => PublishDiagnostics(callbacks, publication, operation, observation, interval);
+            Exception? exportFailure = shutdown.IsCancellationRequested || caller.IsCancellationRequested ||
+                observation.Cancellation is not null ? await Task.Run(Publish).ConfigureAwait(false) : Publish();
+            if ((timingFailure ?? exportFailure) is { } fatal && result is not null)
             {
                 if (result.IsSuccess && result.Value is IDisposable owned) owned.Dispose();
                 ExceptionDispatchInfo.Throw(fatal);
@@ -97,5 +92,15 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
             budget.CallbackObservations = callbacks;
             return execute(budget);
         }
+    }
+
+    private static Exception? PublishDiagnostics(DiagnosticPublication.Scope callbacks,
+        DiagnosticPublication.Scope? publication, InfisicalOperation? operation, OperationObservation observation,
+        OperationDiagnosticInterval? interval)
+    {
+        var callbackFailure = callbacks.Finish(publication);
+        if (operation is not { } selected || observation.Completion is not { } completion) return callbackFailure;
+        var exportFailure = InfisicalDiagnostics.Emit(selected, completion, interval, publication);
+        return callbackFailure ?? exportFailure;
     }
 }

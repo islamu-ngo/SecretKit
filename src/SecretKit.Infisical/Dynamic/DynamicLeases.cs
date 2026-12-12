@@ -22,13 +22,12 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
             budget.Check();
             if (definition.Target.Owner != facade)
             {
-                return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(new SecretError(definition.Target.Owner != facade
-                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
+                return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
             }
             var response = await wire.SendTypedAsync(
                 wire.ReadIntent(DynamicWire.DefinitionPath + "/" + Uri.EscapeDataString(definition.Target.Name) + "/leases"),
                 _ => RuntimeWire.ListDynamicSecretLeases(definition.Target.Name, facade.Scope.ProjectSlug, facade.Scope.Path, facade.Scope.EnvironmentSlug),
-                null, null, budget, DynamicDefinitionWireContext.Default.ListDynamicSecretLeasesResult).ConfigureAwait(false);
+                serialize: null, receipt: null, budget, DynamicDefinitionWireContext.Default.ListDynamicSecretLeasesResult).ConfigureAwait(false);
             if (!response.IsSuccess)
             {
                 return response.ConvertFailure<InfisicalNativeList<InfisicalLeaseObservation>>();
@@ -38,12 +37,12 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
                 return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             var observations = new List<InfisicalLeaseObservation>();
-            var ids = new HashSet<Guid>();
+            var ids = new HashSet<DynamicLeaseId>();
             foreach (var item in items)
             {
                 budget.Check();
                 if (item is null || !projection.TryLease(item, definition, null, out InfisicalLeaseObservation? observation) ||
-                    !ids.Add(observation!.Reference.Id))
+                    !ids.Add(observation!.Reference.LeaseId))
                 {
                     return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(new SecretError(SecretErrorCode.Invalid));
                 }
@@ -51,7 +50,7 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
             }
             foreach (InfisicalLeaseObservation observation in observations)
                 observation.Reference.Lifecycle.ObserveRead(observation);
-            return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Success(new(observations, true));
+            return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Success(new(observations, complete: true));
         }
     }
 
@@ -70,19 +69,18 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
             budget.Check();
             if (reference.Definition.Target.Owner != facade)
             {
-                return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(reference.Definition.Target.Owner != facade
-                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
+                return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
             }
             var response = await wire.SendTypedAsync(
                 wire.ReadIntent(DynamicWire.LeasePath + "/" + reference.Id.ToString("D")),
-                _ => RuntimeWire.GetDynamicSecretLease(reference.Id.ToString("D"), facade.Scope.ProjectSlug, facade.Scope.Path, facade.Scope.EnvironmentSlug),
-                null, null, budget, DynamicDefinitionWireContext.Default.GetDynamicSecretLeaseResult).ConfigureAwait(false);
+                _ => RuntimeWire.GetDynamicSecretLease(leaseId: reference.Id.ToString("D"), facade.Scope.ProjectSlug, facade.Scope.Path, facade.Scope.EnvironmentSlug),
+                serialize: null, receipt: null, budget, DynamicDefinitionWireContext.Default.GetDynamicSecretLeaseResult).ConfigureAwait(false);
             if (!response.IsSuccess)
             {
                 return response.ConvertFailure<InfisicalLeaseObservation>();
             }
             if (response.Value.Lease is not { } lease ||
-                projection.ProjectDefinition(lease.DynamicSecret, reference.Definition.Target, reference.Definition.Id) is null ||
+                projection.ProjectDefinition(lease.DynamicSecret, reference.Definition.Target, reference.Definition.DefinitionId) is null ||
                 !projection.TryLease(lease, reference.Definition, reference, out InfisicalLeaseObservation? observation))
             {
                 return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
@@ -139,45 +137,51 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
                 {
                     if (materialOwner?.IsDisposed == true)
                         return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
-                    SecretErrorCode? parentAdmission = lifecycle.Parent.Begin(null, false);
+                    SecretErrorCode? parentAdmission = lifecycle.Parent.Begin(null, DefinitionPermit.Child);
                     if (parentAdmission is { } parentCode)
                         return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(parentCode));
                     admitted = lifecycle.Parent;
-                    SecretErrorCode? admission = lifecycle.BeginMutation(true, now, out baseline);
+                    SecretErrorCode? admission = lifecycle.BeginMutation(renewal: true, now, out baseline);
                     if (admission is { } admissionCode)
                         return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(admissionCode));
                 }
             try
             {
-                var response = await wire.SendTypedAsync(
-                    new(HttpMethod.Post, DynamicWire.LeasePath + "/" + reference.Id.ToString("D") + "/renew"),
-                    content => RuntimeWire.RenewDynamicSecretLease(reference.Id.ToString("D"), content!),
-                    wire.Body(writer =>
-                    {
-                        if (ttl is not null)
-                        {
-                            writer.WriteString("ttl", ttl.Wire);
-                        }
-                    }), receipt, budget, DynamicDefinitionWireContext.Default.RenewDynamicSecretLeaseResult).ConfigureAwait(false);
-                if (!response.IsSuccess)
-                {
-                    return response.ConvertFailure<InfisicalLeaseObservation>();
-                }
-                if (response.Value.Lease is not { } returned ||
-                    !projection.TryLease(returned, reference.Definition, reference, out InfisicalLeaseObservation? observation) ||
-                    observation!.ExpiresAt <= timing.Clock.GetUtcNow() ||
-                    !lifecycle.ApplyRenewal(observation, baseline, receipt))
-                {
-                    return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-                }
-                return SecretOutcome<InfisicalLeaseObservation>.Success(observation);
+                return await SendRenewalAsync(reference, receipt, ttl, baseline, budget).ConfigureAwait(false);
             }
             finally
             {
-                lifecycle.FinishMutation(receipt, false);
+                lifecycle.FinishMutation(receipt, revoked: false);
             }
         }
+    }
 
+    private async ValueTask<SecretOutcome<InfisicalLeaseObservation>> SendRenewalAsync(
+        InfisicalLeaseReference reference, InfisicalDynamicMutationReceipt receipt, InfisicalLeaseDuration? ttl,
+        (DateTimeOffset CreatedAt, decimal Version) baseline, OperationBudget budget)
+    {
+        var response = await wire.SendTypedAsync(
+            new(HttpMethod.Post, DynamicWire.LeasePath + "/" + reference.Id.ToString("D") + "/renew"),
+            content => RuntimeWire.RenewDynamicSecretLease(reference.Id.ToString("D"), content!),
+            wire.Body(writer =>
+            {
+                if (ttl is not null)
+                {
+                    writer.WriteString(propertyName: "ttl", value: ttl.Wire);
+                }
+            }), receipt, budget, DynamicDefinitionWireContext.Default.RenewDynamicSecretLeaseResult).ConfigureAwait(false);
+        if (!response.IsSuccess)
+        {
+            return response.ConvertFailure<InfisicalLeaseObservation>();
+        }
+        if (response.Value.Lease is not { } returned ||
+            !projection.TryLease(returned, reference.Definition, reference, out InfisicalLeaseObservation? observation) ||
+            observation!.ExpiresAt <= timing.Clock.GetUtcNow() ||
+            !reference.Lifecycle.ApplyRenewal(observation, baseline, receipt))
+        {
+            return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
+        }
+        return SecretOutcome<InfisicalLeaseObservation>.Success(observation);
     }
 
     internal ValueTask<SecretOutcome<InfisicalDynamicDeletion>> RevokeAsync(
@@ -221,36 +225,43 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
                     ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
             InfisicalLeaseLifecycle lifecycle = reference.Lifecycle;
-            SecretErrorCode? parentAdmission = lifecycle.Parent.Begin(null, false, cleanup: true);
+            SecretErrorCode? parentAdmission = lifecycle.Parent.Begin(null, DefinitionPermit.Cleanup);
             if (parentAdmission is { } parentCode)
                 return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(parentCode));
             admitted = lifecycle.Parent;
-            SecretErrorCode? admission = lifecycle.BeginMutation(false, timing.Clock.GetUtcNow(), out _);
+            SecretErrorCode? admission = lifecycle.BeginMutation(renewal: false, timing.Clock.GetUtcNow(), out _);
             if (admission is { } admissionCode)
                 return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(admissionCode));
             try
             {
-                var response = await wire.SendTypedAsync(
-                    new(HttpMethod.Delete, DynamicWire.LeasePath + "/" + reference.Id.ToString("D")),
-                    content => RuntimeWire.RevokeDynamicSecretLease(reference.Id.ToString("D"), content!),
-                    wire.Body(writer => writer.WriteBoolean("isForced", forceRecordRemoval)), receipt,
-                    budget, DynamicDefinitionWireContext.Default.RevokeDynamicSecretLeaseResult).ConfigureAwait(false);
-                if (!response.IsSuccess)
-                {
-                    return response.ConvertFailure<InfisicalDynamicDeletion>();
-                }
-                if (response.Value.Lease is not { } returned ||
-                    !projection.TryLease(returned, reference.Definition, reference, out InfisicalLeaseObservation? observation))
-                {
-                    return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-                }
-                receipt.Record(DispatchEvidence.Applied);
-                return SecretOutcome<InfisicalDynamicDeletion>.Success(new(forceRecordRemoval, observation!.NativeStatus));
+                return await SendRevocationAsync(reference, receipt, forceRecordRemoval, budget).ConfigureAwait(false);
             }
             finally
             {
-                lifecycle.FinishMutation(receipt, true);
+                lifecycle.FinishMutation(receipt, revoked: true);
             }
         }
+    }
+
+    private async ValueTask<SecretOutcome<InfisicalDynamicDeletion>> SendRevocationAsync(
+        InfisicalLeaseReference reference, InfisicalDynamicMutationReceipt receipt, bool forceRecordRemoval,
+        OperationBudget budget)
+    {
+        var response = await wire.SendTypedAsync(
+            new(HttpMethod.Delete, DynamicWire.LeasePath + "/" + reference.Id.ToString("D")),
+            content => RuntimeWire.RevokeDynamicSecretLease(reference.Id.ToString("D"), content!),
+            wire.Body(writer => writer.WriteBoolean("isForced", forceRecordRemoval)), receipt,
+            budget, DynamicDefinitionWireContext.Default.RevokeDynamicSecretLeaseResult).ConfigureAwait(false);
+        if (!response.IsSuccess)
+        {
+            return response.ConvertFailure<InfisicalDynamicDeletion>();
+        }
+        if (response.Value.Lease is not { } returned ||
+            !projection.TryLease(returned, reference.Definition, reference, out InfisicalLeaseObservation? observation))
+        {
+            return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
+        }
+        receipt.Record(DispatchEvidence.Applied);
+        return SecretOutcome<InfisicalDynamicDeletion>.Success(new(forceRecordRemoval, observation!.NativeStatus));
     }
 }

@@ -9,8 +9,8 @@ namespace SecretKit.Infisical;
 /// <summary>Controls deferred export of completed Infisical runtime diagnostics.</summary>
 public static class InfisicalDiagnostics
 {
-    private static readonly SecretKitTelemetry Telemetry = new("SecretKit.Infisical",
-        "infisical.operation", "infisical.operations", "infisical.duration");
+    private static readonly SecretKitTelemetry Telemetry = new(sourceName: "SecretKit.Infisical",
+        activityName: "infisical.operation", counterName: "infisical.operations", durationName: "infisical.duration");
     private static readonly DiagnosticPublication Publication = new(Telemetry);
 
     internal static OperationDiagnosticStart? Capture(TimeProvider time) => OperationTiming.Capture(time);

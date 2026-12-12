@@ -26,11 +26,11 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
 
     /// <summary>Creates a fixed-origin bootstrap client without logging in; selected borrowed transports remain host-owned.</summary>
     public InfisicalUniversalAuthentication(Uri origin, InfisicalNetworkOptions? network = null,
-        TimeProvider? timeProvider = null) : this(origin, network ?? new(), timeProvider, null, true) { }
+        TimeProvider? timeProvider = null) : this(origin, network ?? new(), timeProvider, handler: null, ownsHandler: true) { }
 
     internal InfisicalUniversalAuthentication(Uri origin, HttpMessageHandler handler,
         InfisicalNetworkOptions? network = null, TimeProvider? timeProvider = null)
-        : this(origin, network ?? new(), timeProvider, handler, false) { }
+        : this(origin, network ?? new(), timeProvider, handler, ownsHandler: false) { }
 
     private InfisicalUniversalAuthentication(Uri origin, InfisicalNetworkOptions network,
         TimeProvider? timeProvider, HttpMessageHandler? handler, bool ownsHandler)
@@ -72,94 +72,103 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
         try
         {
             return await InfisicalOperationBudget.RunWithBudgetAsync(_operationTimeout, _time,
-                InfisicalOperation.UniversalLogin, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                InfisicalOperation.UniversalLogin,
+                budget => ExecuteLoginAsync(clientId, clientSecret, receipt, organizationSlug, budget),
+                () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
                 publication: publication, caller: cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _lease.EndOperation();
         }
+    }
 
-        async ValueTask<SecretOutcome<InfisicalUniversalLogin>> ExecuteAsync(OperationBudget budget)
+    private async ValueTask<SecretOutcome<InfisicalUniversalLogin>> ExecuteLoginAsync(string clientId,
+        SecretMaterial clientSecret, InfisicalUniversalLoginReceipt receipt, string? organizationSlug, OperationBudget budget)
+    {
+        CancellationToken operationToken = budget.Token;
+        ArgumentNullException.ThrowIfNull(clientSecret);
+        ArgumentNullException.ThrowIfNull(receipt);
+        operationToken.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(receipt.Owner, this) || receipt.Evidence != DispatchEvidence.NotDispatched)
+            return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
+        ValidateSelection(clientId, organizationSlug);
+
+        using var custody = new RuntimeWireMaterialScope(8, credentialWrites: true);
+        var input = new LoginWithUniversalAuthInput { ClientId = clientId, ClientSecret = clientSecret };
+        if (organizationSlug is not null) input.OrganizationSlug = organizationSlug;
+        var serialized = BoundedJson.Serialize(
+            writer => JsonSerializer.Serialize(writer, input, custody.Context.LoginWithUniversalAuthInput), _requestLimit);
+        if (!serialized.IsSuccess) return serialized.ConvertFailure<InfisicalUniversalLogin>();
+        byte[] payload = serialized.Value;
+        try
         {
-            CancellationToken operationToken = budget.Token;
-            ArgumentNullException.ThrowIfNull(clientSecret);
-            ArgumentNullException.ThrowIfNull(receipt);
-            operationToken.ThrowIfCancellationRequested();
-            if (!ReferenceEquals(receipt.Owner, this) || receipt.Evidence != DispatchEvidence.NotDispatched)
-                return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
-            if (string.IsNullOrWhiteSpace(clientId) || clientId.Length > 1024 ||
-                clientId.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters) ||
-                organizationSlug is not null && (organizationSlug.Length < LoginWithUniversalAuthInput.OrganizationSlugMinimumLength ||
-                    organizationSlug.Length > LoginWithUniversalAuthInput.OrganizationSlugMaximumLength ||
-                    organizationSlug.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters)))
-                throw new ArgumentException("Invalid protected login selection.");
-
-            using var custody = new RuntimeWireMaterialScope(8, credentialWrites: true);
-            var input = new LoginWithUniversalAuthInput { ClientId = clientId, ClientSecret = clientSecret };
-            if (organizationSlug is not null) input.OrganizationSlug = organizationSlug;
-            var serialized = BoundedJson.Serialize(writer => JsonSerializer.Serialize(writer, input, custody.Context.LoginWithUniversalAuthInput), _requestLimit);
-            if (!serialized.IsSuccess) return serialized.ConvertFailure<InfisicalUniversalLogin>();
-            byte[] payload = serialized.Value;
-            try
-            {
-                using var content = new ByteArrayContent(payload);
-                content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using HttpRequestMessage request = RuntimeWire.LoginWithUniversalAuth(content);
-                _binding.BindRequest(request);
-                operationToken.ThrowIfCancellationRequested();
-                DateTimeOffset sentAt = _time.GetUtcNow();
-                budget.Check();
-                HttpOperationMetadata.MarkMutation(request);
-                if (!receipt.TryBeginDispatch())
-                    return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.Invalid));
-                using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
-                using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
-                if (response.StatusCode != HttpStatusCode.OK)
-                {
-                    SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
-                    if ((int)response.StatusCode is >= 400 and < 500 && code != SecretErrorCode.Unknown)
-                        receipt.Record(DispatchEvidence.Rejected);
-                    return await InfisicalFailureResponse.ReadAsync<InfisicalUniversalLogin>(response,
-                        _responseLimit, _time, code, cancellationToken: operationToken).ConfigureAwait(false);
-                }
-                var dto = await WireMaterialScope.ReadAsync(response, _responseLimit, custody.Context.LoginWithUniversalAuthResult, operationToken).ConfigureAwait(false);
-                if (dto is null)
-                    return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponseTooLarge));
-                double seconds = dto.ExpiresIn, max = dto.AccessTokenMaxTTL;
-                if (dto.TokenType != "Bearer" ||
-                    !double.IsFinite(seconds) || seconds < 0.0000001 || seconds > 315360000 ||
-                    !double.IsFinite(max) || max < 0 || max > 315360000 ||
-                    !dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
-                        !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters)))
-                    return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-                DateTimeOffset expiresAt = sentAt.AddSeconds(seconds);
-                var result = new InfisicalUniversalLogin(new(dto.AccessToken, expiresAt),
-                    seconds, max, _origin, sentAt, _time);
-                receipt.Record(DispatchEvidence.Applied);
-                if (operationToken.IsCancellationRequested)
-                {
-                    result.Dispose();
-                    operationToken.ThrowIfCancellationRequested();
-                }
-                custody.Transfer();
-                return SecretOutcome<InfisicalUniversalLogin>.Success(result);
-            }
-            catch (OperationCanceledException)
-            {
-                throw new OperationCanceledException("Universal login canceled.", operationToken);
-            }
-            catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
-                InvalidOperationException or ArgumentOutOfRangeException or NotSupportedException)
-            {
-                return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(error is HttpRequestException or IOException
-                    ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse));
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(payload);
-            }
+            return await DispatchLoginAsync(payload, receipt, custody, budget).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            throw new OperationCanceledException("Universal login canceled.", operationToken);
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
+            InvalidOperationException or ArgumentOutOfRangeException or NotSupportedException)
+        {
+            return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(error is HttpRequestException or IOException
+                ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(payload);
+        }
+    }
+
+    private static void ValidateSelection(string clientId, string? organizationSlug)
+    {
+        if (string.IsNullOrWhiteSpace(clientId) || clientId.Length > 1024 ||
+            clientId.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters) ||
+            organizationSlug is not null && (string.IsNullOrWhiteSpace(organizationSlug) ||
+                organizationSlug.Length < LoginWithUniversalAuthInput.OrganizationSlugMinimumLength ||
+                organizationSlug.Length > LoginWithUniversalAuthInput.OrganizationSlugMaximumLength ||
+                organizationSlug.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters)))
+            throw new ArgumentException("Invalid protected login selection.");
+    }
+
+    private async ValueTask<SecretOutcome<InfisicalUniversalLogin>> DispatchLoginAsync(byte[] payload,
+        InfisicalUniversalLoginReceipt receipt, RuntimeWireMaterialScope custody, OperationBudget budget)
+    {
+        CancellationToken operationToken = budget.Token;
+        using var content = new ByteArrayContent(payload);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using HttpRequestMessage request = RuntimeWire.LoginWithUniversalAuth(content);
+        _binding.BindRequest(request);
+        operationToken.ThrowIfCancellationRequested();
+        DateTimeOffset sentAt = _time.GetUtcNow();
+        budget.Check();
+        HttpOperationMetadata.MarkMutation(request);
+        if (!receipt.TryBeginDispatch())
+            return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.Invalid));
+        using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
+        using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK)
+            return await InfisicalAuthenticationResponse.ReadFailureAsync<InfisicalUniversalLogin>(
+                response, _responseLimit, _time, receipt.Record, operationToken).ConfigureAwait(false);
+
+        var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
+            custody.Context.LoginWithUniversalAuthResult, operationToken).ConfigureAwait(false);
+        if (dto is null)
+            return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponseTooLarge));
+        if (!InfisicalAuthenticationResponse.IsValidLogin(dto))
+            return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
+        DateTimeOffset expiresAt = sentAt.AddSeconds(dto.ExpiresIn);
+        var result = new InfisicalUniversalLogin(new(dto.AccessToken, expiresAt),
+            dto.ExpiresIn, maximum: dto.AccessTokenMaxTTL, _origin, sentAt, _time);
+        receipt.Record(DispatchEvidence.Applied);
+        if (operationToken.IsCancellationRequested)
+        {
+            result.Dispose();
+            operationToken.ThrowIfCancellationRequested();
+        }
+        custody.Transfer();
+        return SecretOutcome<InfisicalUniversalLogin>.Success(result);
     }
 
     /// <summary>Disposes owned transport resources without revoking issued tokens or disposing borrowed pipelines.</summary>
@@ -176,9 +185,9 @@ public sealed class InfisicalUniversalLoginReceipt
     private int _evidence;
     /// <summary>Latest local dispatch evidence; PossiblyDispatched preserves uncertainty across failure.</summary>
     public DispatchEvidence Evidence => (DispatchEvidence)Volatile.Read(ref _evidence);
-    internal bool TryBeginDispatch() => Interlocked.CompareExchange(ref _evidence,
-        (int)DispatchEvidence.PossiblyDispatched, (int)DispatchEvidence.NotDispatched) == (int)DispatchEvidence.NotDispatched;
-    internal void Record(DispatchEvidence evidence) => Volatile.Write(ref _evidence, (int)evidence);
+    internal bool TryBeginDispatch() => Interlocked.CompareExchange(location1: ref _evidence,
+        value: (int)DispatchEvidence.PossiblyDispatched, comparand: (int)DispatchEvidence.NotDispatched) == (int)DispatchEvidence.NotDispatched;
+    internal void Record(DispatchEvidence evidence) => Volatile.Write(location: ref _evidence, value: (int)evidence);
     /// <summary>Returns dispatch evidence without bootstrap or token material.</summary>
     public override string ToString() => $"[InfisicalUniversalLoginReceipt:{Evidence}]";
 }

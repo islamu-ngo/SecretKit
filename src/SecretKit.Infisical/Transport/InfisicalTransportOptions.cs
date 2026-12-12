@@ -50,7 +50,7 @@ public sealed class InfisicalTransportOptions
     public static InfisicalTransportOptions HostControlled(HttpClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
-        return new(client: client);
+        return new(client);
     }
 
     /// <summary>Borrows this handler through an SDK-owned client that does not dispose the handler.</summary>
@@ -77,6 +77,7 @@ public sealed class InfisicalTransportOptions
         }
         catch
         {
+            // The caller can only dispose a complete set. Reclaim any copies made before loading failed.
             for (int i = 0; i < count; i++) copies[i].Dispose();
             throw;
         }

@@ -1,12 +1,7 @@
-using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Internal;
 using SecretKit.Infisical.Internal.Organization;
-using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 using static SecretKit.Infisical.Internal.Organization.OrganizationProjection;
 
@@ -29,16 +24,16 @@ public sealed partial class InfisicalPolicyClient
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalEnvironment>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
-        return _organization.EnvironmentOperationAsync(target, HttpMethod.Post,
+        return _organization.EnvironmentOperationAsync(target, new() { Method = HttpMethod.Post },
             maximum => InfisicalOperationBudget.Serialize(writer =>
             {
                 writer.WriteStartObject();
-                writer.WriteString("name", name);
-                InfisicalOperationBudget.WriteStringIfNotNull(writer, "slug", address.Selector);
+                writer.WriteString(propertyName: "name", value: name);
+                InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "slug", value: address.Selector);
                 InfisicalOperationBudget.WriteOptionalNumber(writer, "position", position);
                 writer.WriteEndObject();
             }, maximum),
-            authority, receipt, false, false, cancellationToken);
+            authority, receipt, cancellationToken);
     }
 
     /// <summary>Updates supplied environment fields by native ID; cancellation does not undo a dispatched change.</summary>
@@ -53,28 +48,31 @@ public sealed partial class InfisicalPolicyClient
         {
             throw new ArgumentException("Invalid environment position.");
         }
-        return _organization.EnvironmentOperationAsync(target, HttpMethod.Patch,
+        return _organization.EnvironmentOperationAsync(target, new() { Method = HttpMethod.Patch },
             maximum => InfisicalOperationBudget.Serialize(writer =>
             {
                 writer.WriteStartObject();
-                InfisicalOperationBudget.WriteStringIfNotNull(writer, "name", name);
-                InfisicalOperationBudget.WriteStringIfNotNull(writer, "slug", slug);
+                InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "name", value: name);
+                InfisicalOperationBudget.WriteStringIfNotNull(writer, propertyName: "slug", value: slug);
                 InfisicalOperationBudget.WriteOptionalNumber(writer, "position", position);
                 writer.WriteEndObject();
             }, maximum),
-            authority, receipt, false, false, cancellationToken);
+            authority, receipt, cancellationToken);
     }
 
     /// <summary>Deletes by native ID, with hard deletion only when explicitly selected; retain receipt uncertainty.</summary>
     public ValueTask<SecretOutcome<InfisicalEnvironment>> DeleteEnvironmentAsync(SecretReference target,
         InfisicalNativeAuthority authority, MutationReceipt receipt, bool hardDelete = false,
         CancellationToken cancellationToken = default) =>
-        _organization.EnvironmentOperationAsync(target, HttpMethod.Delete, null, authority, receipt, false, hardDelete, cancellationToken);
+        _organization.EnvironmentOperationAsync(target, new() { Method = HttpMethod.Delete, HardDelete = hardDelete },
+            null, authority, receipt, cancellationToken);
 
     /// <summary>Explicitly restores a selected native environment; no automatic recovery or mutation replay occurs.</summary>
     public ValueTask<SecretOutcome<InfisicalEnvironment>> RestoreEnvironmentAsync(SecretReference target,
         InfisicalNativeAuthority authority, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
-        _organization.EnvironmentOperationAsync(target, HttpMethod.Post, null, authority, receipt, true, false, cancellationToken);
+        _organization.EnvironmentOperationAsync(target,
+            new() { Method = HttpMethod.Post, Kind = InfisicalNativeOperationKind.RestoreEnvironment },
+            null, authority, receipt, cancellationToken);
 
     /// <summary>Creates a slug-selected tag using explicit native authority and a caller-held mutation receipt.</summary>
     public ValueTask<SecretOutcome<InfisicalTag>> CreateTagAsync(SecretReference target, string color,
@@ -89,8 +87,8 @@ public sealed partial class InfisicalPolicyClient
         return _organization.TagOperationAsync(target, HttpMethod.Post, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("slug", address.Selector);
-            writer.WriteString("color", color);
+            writer.WriteString(propertyName: "slug", value: address.Selector);
+            writer.WriteString(propertyName: "color", value: color);
             writer.WriteEndObject();
         }, maximum), authority, receipt, cancellationToken);
     }
@@ -105,8 +103,8 @@ public sealed partial class InfisicalPolicyClient
         return _organization.TagOperationAsync(target, HttpMethod.Patch, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("slug", slug);
-            writer.WriteString("color", color);
+            writer.WriteString(propertyName: "slug", value: slug);
+            writer.WriteString(propertyName: "color", value: color);
             writer.WriteEndObject();
         }, maximum), authority, receipt, cancellationToken);
     }
@@ -120,7 +118,7 @@ public sealed partial class InfisicalPolicyClient
     public ValueTask<SecretOutcome<InfisicalFolder>> CreateFolderAsync(SecretReference target,
         InfisicalNativeAuthority authority, MutationReceipt receipt, string? description = null,
         CancellationToken cancellationToken = default) =>
-        ChangeFolderAsync(target, authority, receipt, HttpMethod.Post, description, false, cancellationToken);
+        ChangeFolderAsync(target, authority, receipt, HttpMethod.Post, description, clearDescription: false, cancellationToken);
 
     /// <summary>Updates an ID-selected named folder, distinguishing omitted and explicitly cleared description.</summary>
     public ValueTask<SecretOutcome<InfisicalFolder>> UpdateFolderAsync(SecretReference target,
@@ -144,11 +142,11 @@ public sealed partial class InfisicalPolicyClient
         return _organization.FolderOperationAsync(target, method, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("projectId", address.ProjectId);
-            writer.WriteString("environment", address.Environment);
-            writer.WriteString("path", address.Folder);
-            writer.WriteString("name", address.Name);
-            if (description is not null || clearDescription) writer.WriteString("description", description);
+            writer.WriteString(propertyName: "projectId", value: address.ProjectId);
+            writer.WriteString(propertyName: "environment", value: address.Environment);
+            writer.WriteString(propertyName: "path", value: address.Folder);
+            writer.WriteString(propertyName: "name", value: address.Name);
+            if (description is not null || clearDescription) writer.WriteString(propertyName: "description", value: description);
             writer.WriteEndObject();
         }, maximum), authority, receipt, cancellationToken);
     }
@@ -166,9 +164,9 @@ public sealed partial class InfisicalPolicyClient
         return _organization.FolderOperationAsync(target, HttpMethod.Delete, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("projectId", address.ProjectId);
-            writer.WriteString("environment", address.Environment);
-            writer.WriteString("path", address.Folder);
+            writer.WriteString(propertyName: "projectId", value: address.ProjectId);
+            writer.WriteString(propertyName: "environment", value: address.Environment);
+            writer.WriteString(propertyName: "path", value: address.Folder);
             writer.WriteBoolean("forceDelete", forceDelete);
             writer.WriteEndObject();
         }, maximum), authority, receipt, cancellationToken);
@@ -177,61 +175,10 @@ public sealed partial class InfisicalPolicyClient
     /// <summary>Updates bounded distinct folder IDs while retaining partial response coverage.</summary>
     /// <remarks>A successful list can be incomplete; only complete correspondence marks the envelope Applied.
     /// Retain the receipt after Unknown or cancellation; this is not an atomic batch or a replay guarantee.</remarks>
-    public async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalFolder>>> UpdateFoldersAsync(SecretReference target,
+    public ValueTask<SecretOutcome<InfisicalNativeList<InfisicalFolder>>> UpdateFoldersAsync(SecretReference target,
         IReadOnlyList<InfisicalFolderUpdate> updates, InfisicalNativeAuthority authority, MutationReceipt receipt,
-        CancellationToken cancellationToken = default)
-    {
-        _admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
-            shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
-
-        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalFolder>>> ExecuteAsync(OperationBudget budget)
-        {
-            ArgumentNullException.ThrowIfNull(updates);
-            if (updates.Count is < 1 or > 128 || updates.Any(item => item is null) ||
-                updates.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() != updates.Count ||
-                target.Address is not InfisicalFolderAddress address)
-            {
-                return SecretOutcome<InfisicalNativeList<InfisicalFolder>>.Failure(new SecretError(SecretErrorCode.Invalid));
-            }
-            InfisicalFolderUpdate[] owned = updates.ToArray();
-            return await ReadOrganizationAsync(_dispatch, target,
-                new(HttpMethod.Patch, InfisicalNativeOperationKind.UpdateFolders),
-                maximum => InfisicalOperationBudget.Serialize(writer =>
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("projectId", address.ProjectId);
-                    writer.WriteStartArray("folders");
-                    foreach (InfisicalFolderUpdate update in owned)
-                    {
-                        writer.WriteStartObject();
-                        writer.WriteString("id", update.Id);
-                        writer.WriteString("name", update.Name);
-                        writer.WriteString("environment", address.Environment);
-                        writer.WriteString("path", address.Folder);
-                        if (update.Description is not null || update.ClearDescription)
-                            writer.WriteString("description", update.Description);
-                        writer.WriteEndObject();
-                    }
-                    writer.WriteEndArray();
-                    writer.WriteEndObject();
-                }, maximum),
-                authority, receipt, OrganizationWireContext.Default.UpdateSecretFoldersBatchResult, (value, token) =>
-                {
-                    if (value.Folders.Length > owned.Length) throw new JsonException();
-                    var observed = new HashSet<string>(StringComparer.Ordinal);
-                    var folders = ProjectOrganizationList(value.Folders, owned.Length, item =>
-                    {
-                        var folder = ProjectFolder(address, item.EnvId, item.Id, item.Name, item.ParentId, null, item.Description);
-                        if (!owned.Any(update => update.Id == folder.Id && update.Name == folder.Name) || !observed.Add(folder.Id))
-                            throw new JsonException();
-                        return folder;
-                    }, token);
-                    return new InfisicalNativeList<InfisicalFolder>(folders.Items, folders.Items.Count == owned.Length);
-                }, budget, isApplied: static result => result.IsComplete).ConfigureAwait(false);
-        }
-    }
+        CancellationToken cancellationToken = default) =>
+        _organization.UpdateFoldersAsync(target, updates, authority, receipt, cancellationToken);
 
     /// <summary>Moves a selected folder only within the explicit authority's source and destination scope.</summary>
     /// <remarks>Applied evidence requires a correlated response; a lost response remains uncertain without replay.</remarks>
@@ -253,14 +200,14 @@ public sealed partial class InfisicalPolicyClient
                 return SecretOutcome<InfisicalFolderMove>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             return await ReadOrganizationAsync(_dispatch, target,
-                new(HttpMethod.Post, InfisicalNativeOperationKind.MoveFolder),
+                new() { Method = HttpMethod.Post, Kind = InfisicalNativeOperationKind.MoveFolder },
                 maximum => InfisicalOperationBudget.Serialize(writer =>
                 {
                     writer.WriteStartObject();
-                    writer.WriteString("projectId", address.ProjectId);
-                    writer.WriteString("folderId", address.Id);
-                    writer.WriteString("destinationEnvironment", destination.Environment);
-                    writer.WriteString("destinationPath", destination.Folder);
+                    writer.WriteString(propertyName: "projectId", value: address.ProjectId);
+                    writer.WriteString(propertyName: "folderId", value: address.Id);
+                    writer.WriteString(propertyName: "destinationEnvironment", value: destination.Environment);
+                    writer.WriteString(propertyName: "destinationPath", value: destination.Folder);
                     writer.WriteEndObject();
                 }, maximum),
                 authority, receipt, OrganizationWireContext.Default.MoveSecretFolderResult, (item, _) =>
@@ -268,7 +215,7 @@ public sealed partial class InfisicalPolicyClient
                     if (item.FolderId != address.Id || item.SourceEnvironment != address.Environment ||
                         item.DestinationEnvironment != destination.Environment || item.DestinationPath != destination.Folder)
                         throw new JsonException();
-                    return new InfisicalFolderMove(item.FolderId, item.SourceEnvironment, item.SourcePath,
+                    return new InfisicalFolderMove(id: item.FolderId, item.SourceEnvironment, item.SourcePath,
                         item.DestinationEnvironment, item.DestinationPath);
                 }, budget).ConfigureAwait(false);
         }

@@ -1,6 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Rotation;
 using SecretKit.Infisical.Internal.Transport;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
@@ -13,7 +15,7 @@ namespace SecretKit.Infisical;
 /// HTTP, TLS, retries and logging policy is not enforced by the SDK.
 /// Construction performs no I/O. No polling, runtime refresh or consumer activation is performed.
 /// </summary>
-public sealed partial class InfisicalRotationClient : IAsyncDisposable
+public sealed class InfisicalRotationClient : IAsyncDisposable
 {
     private readonly InfisicalRequestChannel _transport;
     private readonly InfisicalOperationAdmission _admission;
@@ -83,15 +85,15 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
                 return SecretOutcome<InfisicalNativeList<InfisicalRotationProgress>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             return await ReadWireAsync(address, RuntimeWire.ListSecretRotations(address.ProjectId), scope,
-                null, null, budget, static c => c.ListSecretRotationsResult, wire =>
+                action: null, receipt: null, budget, static c => c.ListSecretRotationsResult, wire =>
                 {
                     var items = wire.SecretRotations;
-                    var result = new List<InfisicalRotationProgress>(Math.Min(maximumItems, items.Length));
+                    var result = new List<InfisicalRotationProgress>(Math.Min(val1: maximumItems, val2: items.Length));
                     var ids = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var item in items)
                     {
                         budget.Check();
-                        var progress = Project(item?.Metadata, address.ProjectId, null);
+                        var progress = RotationProjection.Project(item?.Metadata, address.ProjectId, null);
                         if (!ids.Add(progress.Address.RotationId)) throw new JsonException();
                         if (result.Count < maximumItems) result.Add(progress);
                     }
@@ -103,7 +105,7 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
     /// <summary>Observes the latest native state once, not an attributable operation completion.</summary>
     public ValueTask<SecretOutcome<InfisicalRotationProgress>> GetAsync(SecretReference target,
         CancellationToken cancellationToken = default) =>
-        OperationAsync(target, null, null, InfisicalRotationPrecondition.None, cancellationToken);
+        OperationAsync(target, action: null, receipt: null, InfisicalRotationPrecondition.None, cancellationToken);
 
     /// <summary>Triggers one native rotation with retained dispatch evidence; acceptance remains pending, not completion.</summary>
     /// <remarks>Cancellation or response loss preserves uncertainty. No automatic retry, polling or consumer activation occurs.</remarks>
@@ -121,48 +123,58 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
         OperationAsync(target, enabled ? InfisicalRotationAction.EnableAutomaticRotation :
             InfisicalRotationAction.DisableAutomaticRotation, receipt, precondition, cancellationToken);
 
-    private async ValueTask<SecretOutcome<InfisicalRotationProgress>> OperationAsync(SecretReference target,
+    private ValueTask<SecretOutcome<InfisicalRotationProgress>> OperationAsync(SecretReference target,
         InfisicalRotationAction? action, InfisicalRotationReceipt? receipt,
-        InfisicalRotationPrecondition precondition, CancellationToken cancellationToken)
-    {
-        return await RunAsync(ExecuteAsync,
-            () => receipt?.Dispatch switch { InfisicalRotationDispatch.ResponseUnknown => DispatchEvidence.PossiblyDispatched, InfisicalRotationDispatch.ResponseObserved => DispatchEvidence.Applied, InfisicalRotationDispatch.Rejected => DispatchEvidence.Rejected, _ => DispatchEvidence.NotDispatched },
-            cancellationToken).ConfigureAwait(false);
+        InfisicalRotationPrecondition precondition, CancellationToken cancellationToken) =>
+        RunAsync(budget => ExecuteAsync(target, action, receipt, precondition, budget),
+            () => receipt?.Dispatch switch
+            {
+                InfisicalRotationDispatch.ResponseUnknown => DispatchEvidence.PossiblyDispatched,
+                InfisicalRotationDispatch.ResponseObserved => DispatchEvidence.Applied,
+                InfisicalRotationDispatch.Rejected => DispatchEvidence.Rejected,
+                _ => DispatchEvidence.NotDispatched
+            }, cancellationToken);
 
-        async ValueTask<SecretOutcome<InfisicalRotationProgress>> ExecuteAsync(OperationBudget budget)
+    private async ValueTask<SecretOutcome<InfisicalRotationProgress>> ExecuteAsync(SecretReference target,
+        InfisicalRotationAction? action, InfisicalRotationReceipt? receipt, InfisicalRotationPrecondition precondition,
+        OperationBudget budget)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        budget.Check();
+        if (target.Address is not InfisicalRotationAddress address || !target.BelongsTo(Authority) ||
+            !_administration.Matches(Authority, address) || !ReceiptMatches(target, action, receipt))
+            return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
+        if (!Enum.IsDefined(precondition))
+            return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.Invalid));
+        if (precondition != InfisicalRotationPrecondition.None)
+            return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.UnsupportedContract));
+
+        var detail = new RotationDetail(this, address, target, action, receipt, budget);
+        var outcome = await detail.SendAsync().ConfigureAwait(false);
+        return Observe(outcome, action, receipt, budget);
+    }
+
+    private static bool ReceiptMatches(SecretReference target, InfisicalRotationAction? action,
+        InfisicalRotationReceipt? receipt) =>
+        action is null || receipt is not null && receipt.Available(target, action.Value);
+
+    private static SecretOutcome<InfisicalRotationProgress> Observe(SecretOutcome<InfisicalRotationProgress> outcome,
+        InfisicalRotationAction? action, InfisicalRotationReceipt? receipt, OperationBudget budget)
+    {
+        if (!outcome.IsSuccess) return outcome;
+        var progress = outcome.Value;
+        bool? enabled = action switch
         {
-            ArgumentNullException.ThrowIfNull(target);
-            budget.Check();
-            if (target.Address is not InfisicalRotationAddress address || !target.BelongsTo(Authority) ||
-                !_administration.Matches(Authority, address) ||
-                (action is { } selected && (receipt is null || !receipt.Available(target, selected))))
-            {
-                return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
-            }
-            if (!Enum.IsDefined(precondition))
-            {
-                return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.Invalid));
-            }
-            if (precondition != InfisicalRotationPrecondition.None)
-            {
-                return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.UnsupportedContract));
-            }
-            bool? enabled = action switch
-            {
-                InfisicalRotationAction.EnableAutomaticRotation => true,
-                InfisicalRotationAction.DisableAutomaticRotation => false,
-                _ => null
-            };
-            var outcome = await SendDetailAsync(address, target, action, receipt, budget).ConfigureAwait(false);
-            if (!outcome.IsSuccess) return outcome;
-            var progress = outcome.Value;
-            if (enabled is not null && progress.AutoRotationEnabled != enabled)
-                return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-            budget.Check();
-            receipt?.Observe(progress, enabled is null ? InfisicalRotationEffect.AcceptedPending :
-                InfisicalRotationEffect.AutomaticRotationSettingApplied);
-            return outcome;
-        }
+            InfisicalRotationAction.EnableAutomaticRotation => true,
+            InfisicalRotationAction.DisableAutomaticRotation => false,
+            _ => null
+        };
+        if (enabled is not null && progress.AutoRotationEnabled != enabled)
+            return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
+        budget.Check();
+        receipt?.Observe(progress, enabled is null ? InfisicalRotationEffect.AcceptedPending :
+            InfisicalRotationEffect.AutomaticRotationSettingApplied);
+        return outcome;
     }
 
     private async ValueTask<SecretOutcome<T>> RunAsync<T>(
@@ -190,217 +202,92 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
     {
         using var ownedRequest = request;
         var cancellationToken = budget.Token;
-        HttpResponseMessage? response = null;
-        IDisposable? responseCallbacks = null;
-        using var admission = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        using var admission = CancellationTokenSource.CreateLinkedTokenSource(token1: cancellationToken, token2: _shutdown.Token);
         bool reserved = false;
         try
         {
-            lock (_gate)
-            {
-                if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
-            }
-            InfisicalNativeRequestIntent intent;
-            const string collection = "/api/v2/secret-rotations";
-            if (address is InfisicalRotationScope scope)
-            {
-                intent = new(HttpMethod.Get, collection,
-                    new Dictionary<string, string> { ["projectId"] = scope.ProjectId });
-            }
-            else
-            {
-                var rotation = (InfisicalRotationAddress)address;
-                string path = collection + "/" + Uri.EscapeDataString(WireProfile(rotation.Profile)) +
-                    "/" + Uri.EscapeDataString(rotation.RotationId);
-                HttpMethod method = action switch
-                {
-                    InfisicalRotationAction.RotateSecrets => HttpMethod.Post,
-                    InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation => HttpMethod.Patch,
-                    _ => HttpMethod.Get
-                };
-                intent = new(method, action == InfisicalRotationAction.RotateSecrets ? path + "/rotate-secrets" : path);
-            }
-            if (!intent.TryBind(request, _transport.Origin))
+            if (IsClosed() || !RotationTransport.Intent(address, action).TryBind(request, _transport.Origin))
                 return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
             budget.Check();
-            var tokenOutcome = await InfisicalDiagnostics.InvokeHostAsync(budget, () => _administration.Tokens.GetTokenAsync(admission.Token)).ConfigureAwait(false);
-            if (!tokenOutcome.IsSuccess)
-            {
-                budget.Check();
-                lock (_gate)
-                {
-                    if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
-                }
-                return tokenOutcome.ConvertFailure<HttpResponseMessage>();
-            }
-            using var token = tokenOutcome.Value;
+            var tokenOutcome = await InfisicalDiagnostics.InvokeHostAsync(budget,
+                () => _administration.Tokens.GetTokenAsync(admission.Token)).ConfigureAwait(false);
+            using var token = tokenOutcome.IsSuccess ? tokenOutcome.Value : null;
             budget.Check();
-            lock (_gate)
-            {
-                if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
-            }
+            if (IsClosed()) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
+            if (token is null) return tokenOutcome.ConvertFailure<HttpResponseMessage>();
             if (token.ExpiresAt <= _timing.Clock.GetUtcNow())
-            {
                 return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Expired));
-            }
             if (InfisicalBearer.CreateHeader(token.Material) is not { } authorization)
                 return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
             request.Headers.Authorization = authorization;
             budget.Check();
-            lock (_gate)
-            {
-                budget.Check();
-                if (_disposed || _admission.IsClosed || action is { } selected && !receipt!.Begin(target, selected))
-                    return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
-                reserved = true;
-            }
-            if (action is not null) HttpOperationMetadata.MarkMutation(request);
-            responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
-            response = await _transport.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (response.RequestMessage?.RequestUri is { } final && final != request.RequestUri)
-            {
-                return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-            }
-            if (response.IsSuccessStatusCode)
-            {
-                // The generated response type owns the exact success code, checked before body ingress.
-                var completed = SecretOutcome<HttpResponseMessage>.Success(response);
-                response = null;
-                return completed;
-            }
-            SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalRotation);
-            if (action is not null && code is SecretErrorCode.Invalid or SecretErrorCode.Denied or
-                SecretErrorCode.Conflict or SecretErrorCode.NotFoundOrInaccessible)
-            {
-                receipt!.Reject();
-            }
-            if (receipt?.Dispatch == InfisicalRotationDispatch.ResponseUnknown) code = SecretErrorCode.Unknown;
-            return await InfisicalFailureResponse.ReadAsync<HttpResponseMessage>(response, _transport.ResponseLimit,
-                _timing.Clock, code, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!reserved && !cancellationToken.IsCancellationRequested &&
-            _shutdown.IsCancellationRequested)
-        {
-            return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
+            reserved = TryReserve(target, action, receipt, budget);
+            if (!reserved) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
+            return await RotationTransport.SendAsync(_transport, _timing.Clock, request, receipt, budget).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw new OperationCanceledException("Native rotation operation canceled.", cancellationToken);
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or
-            JsonException or FormatException or OperationCanceledException)
+        catch (Exception exception) when (RotationTransport.IsTransportFailure(exception))
+        {
+            return TransportFailure(exception, reserved, budget);
+        }
+    }
+
+    private bool IsClosed()
+    {
+        lock (_gate) return _disposed || _admission.IsClosed;
+    }
+
+    private SecretOutcome<HttpResponseMessage> TransportFailure(Exception exception, bool reserved, OperationBudget budget)
+    {
+        if (!reserved && exception is OperationCanceledException && _shutdown.IsCancellationRequested)
+            return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
+        budget.Check();
+        if (!reserved && IsClosed())
+            return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
+        return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(exception is JsonException
+            ? SecretErrorCode.UncertainResponse : SecretErrorCode.DispatchTransportFailure));
+    }
+
+    private bool TryReserve(SecretReference target, InfisicalRotationAction? action, InfisicalRotationReceipt? receipt,
+        OperationBudget budget)
+    {
+        lock (_gate)
         {
             budget.Check();
-            if (!reserved)
-            {
-                lock (_gate)
-                {
-                    if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
-                }
-            }
-            return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(exception is JsonException
-                    ? SecretErrorCode.UncertainResponse : SecretErrorCode.DispatchTransportFailure));
-        }
-        finally
-        {
-            try { response?.Dispose(); }
-            finally { responseCallbacks?.Dispose(); }
+            return !_disposed && !_admission.IsClosed && (action is null || receipt!.Begin(target, action.Value));
         }
     }
 
-    private static InfisicalRotationProgress Project(IWireRotationMetadata? item, string project,
-        InfisicalRotationAddress? expected)
+    internal async ValueTask<SecretOutcome<T>> ReadWireAsync<TWire, T>(InfisicalNativeAddress address,
+        HttpRequestMessage request, SecretReference target, InfisicalRotationAction? action,
+        InfisicalRotationReceipt? receipt, OperationBudget budget,
+        Func<RotationWireContext, JsonTypeInfo<TWire>> metadata, Func<TWire, T> project)
+        where TWire : class, IWireResponse where T : notnull
     {
-        if (item is null || !Guid.TryParseExact(item.Id, "D", out _) || item.ProjectId != project ||
-            !ValidText(item.ProjectId) || !TryProfile(item.Type, out var profile) || !ValidText(item.EnvironmentSlug) ||
-            !ValidText(item.FolderPath) || !ValidText(item.RotationStatus) ||
-            (item.LastRotationJobId is { } job && !ValidText(job)) ||
-            (expected is not null && (item.Id != expected.RotationId || profile != expected.Profile ||
-                item.EnvironmentSlug != expected.Environment || item.FolderPath != expected.Folder)))
-            throw new JsonException();
+        var sent = await SendConstructedAsync(address, request, target, action, receipt, budget).ConfigureAwait(false);
+        if (!sent.IsSuccess) return sent.ConvertFailure<T>();
+        using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
+        using var response = sent.Value;
+        using var custody = new RuntimeWireMaterialScope(32);
+        var context = new RotationWireContext(new JsonSerializerOptions(custody.Context.Options));
         try
         {
-            var address = new InfisicalRotationAddress(project, item.EnvironmentSlug, item.FolderPath, profile, item.Id);
-            return new(address, item.RotationStatus, item.AutomaticEnabled, item.LastManual, item.LastRotationAttemptedAt,
-                item.LastRotatedAt, item.NextRotationAt, item.LastRotationJobId);
+            var wire = await WireMaterialScope.ReadAsync(response, _transport.ResponseLimit, metadata(context), budget.Token)
+                .ConfigureAwait(false);
+            budget.Check();
+            return wire is null
+                ? SecretOutcome<T>.Failure(new SecretError(action is null
+                    ? SecretErrorCode.ResponseTooLarge : SecretErrorCode.UncertainResponseTooLarge))
+                : SecretOutcome<T>.Success(project(wire));
         }
-        catch (ArgumentException) { throw new JsonException(); }
-
-        static bool ValidText(string text) => !string.IsNullOrWhiteSpace(text) && text.Length <= 1024 && !text.Any(char.IsControl);
-    }
-
-    internal static bool TryProfile(string wire, out InfisicalRotationProfile profile)
-    {
-        InfisicalRotationProfile? selected = wire switch
+        catch (Exception exception) when (exception is JsonException or IOException or HttpRequestException or OperationCanceledException)
         {
-            "auth0-client-secret" => InfisicalRotationProfile.Auth0ClientSecret,
-            "aws-iam-user-secret" => InfisicalRotationProfile.AwsIamUserSecret,
-            "azure-client-secret" => InfisicalRotationProfile.AzureClientSecret,
-            "cloudflare-api-token" => InfisicalRotationProfile.CloudflareApiToken,
-            "cloudflare-r2-access-key" => InfisicalRotationProfile.CloudflareR2AccessKey,
-            "convex-access-key" => InfisicalRotationProfile.ConvexAccessKey,
-            "databricks-service-principal-secret" => InfisicalRotationProfile.DatabricksServicePrincipalSecret,
-            "datadog-api-key" => InfisicalRotationProfile.DatadogApiKey,
-            "datadog-application-key-secret" => InfisicalRotationProfile.DatadogApplicationKeySecret,
-            "dbt-service-token" => InfisicalRotationProfile.DbtServiceToken,
-            "fireworks-api-key" => InfisicalRotationProfile.FireworksApiKey,
-            "gcp-service-account-key" => InfisicalRotationProfile.GcpServiceAccountKey,
-            "hp-ilo-local-account" => InfisicalRotationProfile.HpIloLocalAccount,
-            "ldap-password" => InfisicalRotationProfile.LdapPassword,
-            "litellm-api-key" => InfisicalRotationProfile.LitellmApiKey,
-            "mongodb-credentials" => InfisicalRotationProfile.MongodbCredentials,
-            "mssql-credentials" => InfisicalRotationProfile.MssqlCredentials,
-            "mysql-credentials" => InfisicalRotationProfile.MysqlCredentials,
-            "okta-client-secret" => InfisicalRotationProfile.OktaClientSecret,
-            "open-router-api-key" => InfisicalRotationProfile.OpenRouterApiKey,
-            "openai-service-account" => InfisicalRotationProfile.OpenaiServiceAccount,
-            "oracledb-credentials" => InfisicalRotationProfile.OracledbCredentials,
-            "postgres-credentials" => InfisicalRotationProfile.PostgresCredentials,
-            "redis-credentials" => InfisicalRotationProfile.RedisCredentials,
-            "salesforce-oauth-credentials" => InfisicalRotationProfile.SalesforceOauthCredentials,
-            "snowflake-user-key-pair" => InfisicalRotationProfile.SnowflakeUserKeyPair,
-            "stripe-api-key" => InfisicalRotationProfile.StripeApiKey,
-            "supabase-api-key" => InfisicalRotationProfile.SupabaseApiKey,
-            "unix-linux-local-account" => InfisicalRotationProfile.UnixLinuxLocalAccount,
-            "windows-local-account" => InfisicalRotationProfile.WindowsLocalAccount,
-            _ => null
-        };
-        profile = selected.GetValueOrDefault();
-        return selected.HasValue;
+            budget.Check();
+            return SecretOutcome<T>.Failure(new SecretError(exception is JsonException
+                ? SecretErrorCode.UncertainResponse : SecretErrorCode.DispatchTransportFailure));
+        }
     }
-
-    internal static string WireProfile(InfisicalRotationProfile profile) => profile switch
-    {
-        InfisicalRotationProfile.Auth0ClientSecret => "auth0-client-secret",
-        InfisicalRotationProfile.AwsIamUserSecret => "aws-iam-user-secret",
-        InfisicalRotationProfile.AzureClientSecret => "azure-client-secret",
-        InfisicalRotationProfile.CloudflareApiToken => "cloudflare-api-token",
-        InfisicalRotationProfile.CloudflareR2AccessKey => "cloudflare-r2-access-key",
-        InfisicalRotationProfile.ConvexAccessKey => "convex-access-key",
-        InfisicalRotationProfile.DatabricksServicePrincipalSecret => "databricks-service-principal-secret",
-        InfisicalRotationProfile.DatadogApiKey => "datadog-api-key",
-        InfisicalRotationProfile.DatadogApplicationKeySecret => "datadog-application-key-secret",
-        InfisicalRotationProfile.DbtServiceToken => "dbt-service-token",
-        InfisicalRotationProfile.FireworksApiKey => "fireworks-api-key",
-        InfisicalRotationProfile.GcpServiceAccountKey => "gcp-service-account-key",
-        InfisicalRotationProfile.HpIloLocalAccount => "hp-ilo-local-account",
-        InfisicalRotationProfile.LdapPassword => "ldap-password",
-        InfisicalRotationProfile.LitellmApiKey => "litellm-api-key",
-        InfisicalRotationProfile.MongodbCredentials => "mongodb-credentials",
-        InfisicalRotationProfile.MssqlCredentials => "mssql-credentials",
-        InfisicalRotationProfile.MysqlCredentials => "mysql-credentials",
-        InfisicalRotationProfile.OktaClientSecret => "okta-client-secret",
-        InfisicalRotationProfile.OpenRouterApiKey => "open-router-api-key",
-        InfisicalRotationProfile.OpenaiServiceAccount => "openai-service-account",
-        InfisicalRotationProfile.OracledbCredentials => "oracledb-credentials",
-        InfisicalRotationProfile.PostgresCredentials => "postgres-credentials",
-        InfisicalRotationProfile.RedisCredentials => "redis-credentials",
-        InfisicalRotationProfile.SalesforceOauthCredentials => "salesforce-oauth-credentials",
-        InfisicalRotationProfile.SnowflakeUserKeyPair => "snowflake-user-key-pair",
-        InfisicalRotationProfile.StripeApiKey => "stripe-api-key",
-        InfisicalRotationProfile.SupabaseApiKey => "supabase-api-key",
-        InfisicalRotationProfile.UnixLinuxLocalAccount => "unix-linux-local-account",
-        InfisicalRotationProfile.WindowsLocalAccount => "windows-local-account",
-        _ => throw new ArgumentException("Invalid native rotation profile.")
-    };
 }

@@ -7,7 +7,7 @@ namespace SecretKit.Infisical;
 public interface IInfisicalTokenSource
 {
     /// <summary>Returns a caller-owned token copy; cancellation must propagate without exposing credentials.</summary>
-    ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken);
+    ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>Owns a token copy. The caller-provided source retains its own credentials.</summary>

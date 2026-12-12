@@ -1,10 +1,7 @@
-using System.Text.Json;
+using System.Collections.ObjectModel;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
-using SecretKit.Infisical.Internal;
 using SecretKit.Infisical.Internal.Secrets;
-using SecretKit.Infisical.Wire;
-using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
 
@@ -60,16 +57,24 @@ public sealed class InfisicalBulkReceipt
         ArgumentNullException.ThrowIfNull(inputs);
         if (!target.BelongsTo(connection.Authority) || target.Address is not InfisicalBulkAddress ||
             !Enum.IsDefined(operation) || !Enum.IsDefined(mode) ||
-            inputs.Count > 128 || inputs.Any(input => input is null))
+            Snapshot(inputs) is not { } snapshot)
             throw new ArgumentException("Invalid bulk receipt selection.");
         _owner = connection;
         _target = target;
         _operation = operation;
         _mode = mode;
-        _selectors = inputs.Select(Select).ToArray();
-        _items = Enumerable.Range(0, inputs.Count)
+        _selectors = snapshot.Select(Select).ToArray();
+        _items = Enumerable.Range(start: 0, count: snapshot.Length)
             .Select(index => new InfisicalBulkItemObservation(index, DispatchEvidence.NotDispatched, null)).ToArray();
         Envelope = connection.CreateReceipt(target);
+    }
+
+    internal static InfisicalBulkSecret[]? Snapshot(IReadOnlyList<InfisicalBulkSecret> inputs)
+    {
+        int count = inputs.Count;
+        if (count is < 0 or > 128) return null;
+        var snapshot = inputs.Take(count + 1).ToArray();
+        return snapshot.Length == count && !snapshot.Contains(null) ? snapshot : null;
     }
 
     /// <summary>Envelope evidence does not imply all individual items were applied.</summary>
@@ -143,6 +148,18 @@ public sealed class InfisicalSecretMetadata
     public override string ToString() => "[InfisicalSecretMetadata]";
 }
 
+/// <summary>Reminder fields explicitly cleared on update. Unselected fields without values are omitted.</summary>
+[Flags]
+public enum InfisicalReminderClearFields
+{
+    /// <summary>Leave unspecified fields unchanged.</summary>
+    None = 0,
+    /// <summary>Clear the reminder text.</summary>
+    Note = 1,
+    /// <summary>Clear the repeat interval.</summary>
+    RepeatDays = 2
+}
+
 /// <summary>Host-owned input material is copied before the first await.</summary>
 public sealed class InfisicalBulkSecret
 {
@@ -152,47 +169,66 @@ public sealed class InfisicalBulkSecret
         string? comment = null, IReadOnlyList<InfisicalSecretMetadata>? metadata = null,
         IReadOnlyList<string>? tagIds = null, string? secretPath = null, bool? skipMultilineEncoding = null,
         string? reminderNote = null, double? reminderRepeatDays = null,
-        bool clearReminderNote = false, bool clearReminderRepeatDays = false,
+        InfisicalReminderClearFields clearReminder = InfisicalReminderClearFields.None,
         IReadOnlyDictionary<string, string>? creationMetadata = null, InfisicalSecretType type = InfisicalSecretType.Shared)
     {
         InfisicalNativeAddress.NativeText(key);
         if (newName is not null) { InfisicalNativeAddress.NativeText(newName); }
         if (secretPath is not null) { InfisicalNativeAddress.NativeFolder(secretPath); }
-        if (comment?.Length > 65536 || reminderNote?.Length > 1024 ||
-            (reminderNote is not null && clearReminderNote) || (reminderRepeatDays is not null && clearReminderRepeatDays) ||
-            (reminderRepeatDays is { } days && !double.IsFinite(days)) || !Enum.IsDefined(type) ||
-            metadata is { Count: > 128 } || metadata?.Any(item => item is null) == true ||
-            tagIds is { Count: > 128 } || creationMetadata is { Count: > 128 })
-        {
+        if (comment?.Length > 65536 || !Enum.IsDefined(type))
             throw new ArgumentException("Invalid bounded bulk input.");
-        }
-        if (tagIds is not null)
-        {
-            foreach (string id in tagIds) { InfisicalNativeAddress.NativeText(id); }
-        }
-        if (creationMetadata is not null)
-        {
-            foreach (KeyValuePair<string, string> pair in creationMetadata)
-            {
-                InfisicalNativeAddress.NativeText(pair.Key, 255);
-                if (pair.Value is null || pair.Value.Length > 65536) { throw new ArgumentException("Invalid metadata input."); }
-            }
-        }
+        ValidateReminder(reminderNote, reminderRepeatDays, clearReminder);
         Key = key;
         Material = material;
         NewName = newName;
         Comment = comment;
-        Metadata = metadata is null ? null : Array.AsReadOnly(metadata.ToArray());
-        TagIds = tagIds is null ? null : Array.AsReadOnly(tagIds.ToArray());
+        Metadata = Freeze(metadata);
+        TagIds = Freeze(tagIds);
+        if (TagIds is not null)
+            foreach (string id in TagIds) InfisicalNativeAddress.NativeText(id);
         SecretPath = secretPath;
         SkipMultilineEncoding = skipMultilineEncoding;
         ReminderNote = reminderNote;
         ReminderRepeatDays = reminderRepeatDays;
-        ClearReminderNote = clearReminderNote;
-        ClearReminderRepeatDays = clearReminderRepeatDays;
-        CreationMetadata = creationMetadata is null ? null :
-            new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(new Dictionary<string, string>(creationMetadata, StringComparer.Ordinal));
+        ClearReminder = clearReminder;
+        CreationMetadata = FreezeCreationMetadata(creationMetadata);
         Type = type;
+    }
+
+    private static void ValidateReminder(string? note, double? interval, InfisicalReminderClearFields clear)
+    {
+        const InfisicalReminderClearFields allowed = InfisicalReminderClearFields.Note | InfisicalReminderClearFields.RepeatDays;
+        if ((clear & ~allowed) != 0 || note?.Length > 1024 ||
+            (note is not null && clear.HasFlag(InfisicalReminderClearFields.Note)) ||
+            (interval is { } days && (!double.IsFinite(days) || clear.HasFlag(InfisicalReminderClearFields.RepeatDays))))
+            throw new ArgumentException("Invalid bounded bulk input.");
+    }
+
+    private static ReadOnlyCollection<T>? Freeze<T>(IReadOnlyList<T>? items) where T : class
+    {
+        if (items is null) return null;
+        int count = items.Count;
+        if (count is < 0 or > 128) throw new ArgumentException("Invalid bounded bulk input.");
+        T[] snapshot = items.Take(count + 1).ToArray();
+        if (snapshot.Length != count || snapshot.Contains(null))
+            throw new ArgumentException("Invalid bounded bulk input.");
+        return Array.AsReadOnly(snapshot);
+    }
+
+    private static ReadOnlyDictionary<string, string>? FreezeCreationMetadata(IReadOnlyDictionary<string, string>? metadata)
+    {
+        if (metadata is null) return null;
+        int count = metadata.Count;
+        if (count is < 0 or > 128) throw new ArgumentException("Invalid metadata input.");
+        var snapshot = new Dictionary<string, string>(count, StringComparer.Ordinal);
+        foreach (var (name, value) in metadata)
+        {
+            InfisicalNativeAddress.NativeText(name, 255);
+            if (value is null || value.Length > 65536 || snapshot.Count == count || !snapshot.TryAdd(key: name, value))
+                throw new ArgumentException("Invalid metadata input.");
+        }
+        if (snapshot.Count != count) throw new ArgumentException("Invalid metadata input.");
+        return snapshot.AsReadOnly();
     }
     /// <summary>The existing or new secret key.</summary>
     [JsonIgnore]
@@ -224,12 +260,9 @@ public sealed class InfisicalBulkSecret
     /// <summary>Optional finite native reminder repeat interval in days.</summary>
     [JsonIgnore]
     public double? ReminderRepeatDays { get; }
-    /// <summary>Explicitly clears the reminder note rather than omitting it.</summary>
+    /// <summary>Reminder fields explicitly cleared on update.</summary>
     [JsonIgnore]
-    public bool ClearReminderNote { get; }
-    /// <summary>Explicitly clears the reminder interval rather than omitting it.</summary>
-    [JsonIgnore]
-    public bool ClearReminderRepeatDays { get; }
+    public InfisicalReminderClearFields ClearReminder { get; }
     /// <summary>Frozen creation-only metadata, not receipt intent or a value hash.</summary>
     [JsonIgnore]
     public IReadOnlyDictionary<string, string>? CreationMetadata { get; }
@@ -290,7 +323,7 @@ public sealed partial class InfisicalSecretClient
     public ValueTask<SecretOutcome<InfisicalBulkObservation>> CreateSecretsAsync(SecretReference target,
         IReadOnlyList<InfisicalBulkSecret> inputs, InfisicalNativeAuthority authority, InfisicalBulkReceipt receipt,
         CancellationToken cancellationToken = default) =>
-        BulkSecretsAsync(target, inputs, authority, receipt, HttpMethod.Post, InfisicalBulkUpdateMode.FailOnNotFound, cancellationToken);
+        new BulkSecretOperation(Connection, InfisicalBulkOperation.Create).ExecuteAsync(target, inputs, authority, receipt, cancellationToken);
 
     /// <summary>Updates a bounded batch using the exact mode and ordered selectors frozen by its receipt.</summary>
     /// <remarks>A reused, foreign or changed-intent receipt is Invalid before dispatch.
@@ -298,261 +331,12 @@ public sealed partial class InfisicalSecretClient
     public ValueTask<SecretOutcome<InfisicalBulkObservation>> UpdateSecretsAsync(SecretReference target,
         IReadOnlyList<InfisicalBulkSecret> inputs, InfisicalNativeAuthority authority, InfisicalBulkReceipt receipt,
         InfisicalBulkUpdateMode mode = InfisicalBulkUpdateMode.FailOnNotFound, CancellationToken cancellationToken = default) =>
-        BulkSecretsAsync(target, inputs, authority, receipt, HttpMethod.Patch, mode, cancellationToken);
+        new BulkSecretOperation(Connection, InfisicalBulkOperation.Update, mode).ExecuteAsync(target, inputs, authority, receipt, cancellationToken);
 
     /// <summary>Deletes selected batch items with explicit native authority and a matching Delete receipt.</summary>
     /// <remarks>Cancellation does not undo deletion; caller-held immutable snapshots preserve each observed item.</remarks>
     public ValueTask<SecretOutcome<InfisicalBulkObservation>> DeleteSecretsAsync(SecretReference target,
         IReadOnlyList<InfisicalBulkSecret> inputs, InfisicalNativeAuthority authority, InfisicalBulkReceipt receipt,
         CancellationToken cancellationToken = default) =>
-        BulkSecretsAsync(target, inputs, authority, receipt, HttpMethod.Delete, InfisicalBulkUpdateMode.FailOnNotFound, cancellationToken);
-
-    private async ValueTask<SecretOutcome<InfisicalBulkObservation>> BulkSecretsAsync(SecretReference target,
-        IReadOnlyList<InfisicalBulkSecret> inputs, InfisicalNativeAuthority authority, InfisicalBulkReceipt receipt,
-        HttpMethod method, InfisicalBulkUpdateMode mode, CancellationToken cancellationToken)
-    {
-        _admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Envelope.Evidence ?? DispatchEvidence.NotDispatched,
-            shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
-
-        async ValueTask<SecretOutcome<InfisicalBulkObservation>> ExecuteAsync(OperationBudget budget)
-        {
-            ArgumentNullException.ThrowIfNull(inputs);
-            budget.Check();
-            if (!Enum.IsDefined(mode) || inputs.Count is < 1 or > 128 || inputs.Any(input => input is null) ||
-                receipt is null || target.Address is not InfisicalBulkAddress address ||
-                !_dispatch.NativeTargetValid(target, authority, receipt.Envelope))
-            {
-                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
-            }
-            InfisicalBulkSecret[] owned = inputs.ToArray();
-            if (owned.Select(input => (input.Key.ToUpperInvariant(), input.Type)).Distinct().Count() != owned.Length ||
-                owned.Select(input => ((input.NewName ?? input.Key).ToUpperInvariant(), input.Type)).Distinct().Count() != owned.Length)
-            {
-                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
-            }
-            var copiedMaterials = new SecretMaterial?[owned.Length];
-            try
-            {
-                long inputCharacters = 0;
-                for (int index = 0; index < owned.Length; index++)
-                {
-                    InfisicalBulkSecret input = owned[index];
-                    budget.Check();
-                    inputCharacters += input.Key.Length + (input.NewName?.Length ?? 0) + (input.Comment?.Length ?? 0) +
-                        (input.SecretPath?.Length ?? 0) + (input.ReminderNote?.Length ?? 0) +
-                        (input.Metadata?.Sum(item => (long)item.Key.Length + (item.Value?.Length ?? 0)) ?? 0) +
-                        (input.TagIds?.Sum(id => (long)id.Length) ?? 0) +
-                        (input.CreationMetadata?.Sum(pair => (long)pair.Key.Length + pair.Value.Length) ?? 0);
-                    if (inputCharacters > _requestLimit)
-                    {
-                        return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
-                    }
-                    // The bulk result does not identify row paths. Do not manufacture per-path correlation.
-                    if (input.SecretPath is not null && input.SecretPath != address.Folder)
-                    {
-                        return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UnsupportedContract));
-                    }
-                    if (method == HttpMethod.Post && (input.Material is null || input.NewName is not null ||
-                            input.SecretPath is not null || input.ReminderNote is not null || input.ReminderRepeatDays is not null ||
-                            input.ClearReminderNote || input.ClearReminderRepeatDays || input.Type != InfisicalSecretType.Shared) ||
-                        method == HttpMethod.Patch && (input.CreationMetadata is not null || input.Type != InfisicalSecretType.Shared) ||
-                        method == HttpMethod.Delete && (input.Material is not null || input.NewName is not null ||
-                            input.Comment is not null || input.Metadata is not null || input.TagIds is not null ||
-                            input.SecretPath is not null || input.SkipMultilineEncoding is not null ||
-                            input.ReminderNote is not null || input.ReminderRepeatDays is not null ||
-                            input.ClearReminderNote || input.ClearReminderRepeatDays || input.CreationMetadata is not null))
-                    {
-                        return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
-                    }
-                    if (input.Material is not null)
-                    {
-                        int materialBytes = input.Material.GetUtf8ByteCount();
-                        if (materialBytes > _requestLimit - inputCharacters)
-                        {
-                            return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
-                        }
-                        inputCharacters += materialBytes;
-                        copiedMaterials[index] = input.Material.Copy();
-                    }
-                }
-                InfisicalBulkOperation operation = method == HttpMethod.Post ? InfisicalBulkOperation.Create :
-                    method == HttpMethod.Patch ? InfisicalBulkOperation.Update : InfisicalBulkOperation.Delete;
-                if (!receipt.Claim(Connection, target, owned, operation, mode))
-                    return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
-                return await ReadBulkAcknowledgementAsync(target, method,
-                    SerializeBulkPayload(address, owned, copiedMaterials, method, mode),
-                    authority, receipt, budget,
-                    read => ObserveBulkAcknowledgement(read, address, owned, receipt)).ConfigureAwait(false);
-            }
-            finally
-            {
-                DisposeBulkMaterials(copiedMaterials);
-            }
-        }
-    }
-
-    private SecretOutcome<InfisicalBulkObservation> ObserveBulkAcknowledgement(BulkRead read,
-        InfisicalBulkAddress address, InfisicalBulkSecret[] owned, InfisicalBulkReceipt receipt)
-    {
-        BulkAcknowledgement root = read.Acknowledgement;
-        if (root.HasApproval)
-        {
-            if (root.Approval is not { } approval || root.HasSecrets ||
-                !Guid.TryParse(approval.Id, out _) || address.FolderId is null ||
-                approval.FolderId != address.FolderId || !Guid.TryParse(approval.PolicyId, out _) ||
-                approval.HasMergedField && approval.HasMerged is not false)
-            {
-                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-            }
-            _receipts.Record(receipt.Envelope, DispatchEvidence.Pending);
-            for (int index = 0; index < owned.Length; index++)
-                receipt.RecordItem(index, DispatchEvidence.Pending, null);
-            return SecretOutcome<InfisicalBulkObservation>.Success(new(receipt.Items, approval.Id));
-        }
-        if (root.Secrets is not { } items)
-        {
-            return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-        }
-        var seen = new HashSet<int>();
-        // The complete envelope is already admitted. Preserve its bounded
-        // row evidence before RunWithBudgetAsync checks publication cancellation.
-        for (int row = 0; row < items.Length; row++)
-        {
-            if (read.FirstDuplicateRow == row || items[row]?.Value is not { } item)
-                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-            string key = item.SecretKey;
-            string? type = item.Type;
-            int index = Array.FindIndex(owned, input => (input.NewName ?? input.Key) == key &&
-                (input.Type == InfisicalSecretType.Shared ? "shared" : "personal") == type);
-            if (index < 0 || !seen.Add(index) ||
-                item.Workspace != address.ProjectId || item.Environment != address.Environment ||
-                item.HasSecretPath && item.SecretPath != address.Folder ||
-                item.Version.PositiveInt32 is not { } version)
-            {
-                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-            }
-            receipt.RecordItem(index, DispatchEvidence.Applied,
-                version.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
-        var result = new InfisicalBulkObservation(receipt.Items, null);
-        if (result.AllApplied) { _receipts.Record(receipt.Envelope, DispatchEvidence.Applied); }
-        return SecretOutcome<InfisicalBulkObservation>.Success(result);
-    }
-
-    private sealed record BulkRead(BulkAcknowledgement Acknowledgement, int? FirstDuplicateRow);
-
-    private ValueTask<SecretOutcome<InfisicalBulkObservation>> ReadBulkAcknowledgementAsync(SecretReference target,
-        HttpMethod method, Func<int, SecretOutcome<byte[]>> serialize, InfisicalNativeAuthority authority,
-        InfisicalBulkReceipt receipt, OperationBudget budget,
-        Func<BulkRead, SecretOutcome<InfisicalBulkObservation>> observe) =>
-        _dispatch.NativeResponseAsync(target, new(method), serialize, authority, receipt.Envelope,
-            (request, dispatchBudget) => _dispatch.ReadResponseAsync<BulkRead, InfisicalBulkObservation>(request, dispatchBudget,
-                async (response, limit, token) =>
-                {
-                    var rows = new JsonRowEvidence("secrets");
-                    BulkAcknowledgement? acknowledgement;
-                    if (method == HttpMethod.Post)
-                        acknowledgement = await WireMaterialScope.ReadAcknowledgementAsync(response, limit,
-                            BulkWireContext.Default.CreateManySecretsV4Result, token, rows: rows).ConfigureAwait(false);
-                    else if (method == HttpMethod.Patch)
-                        acknowledgement = await WireMaterialScope.ReadAcknowledgementAsync(response, limit,
-                            BulkWireContext.Default.UpdateManySecretsV4Result, token, rows: rows).ConfigureAwait(false);
-                    else
-                        acknowledgement = await WireMaterialScope.ReadAcknowledgementAsync(response, limit,
-                            BulkWireContext.Default.DeleteManySecretsV4Result, token, rows: rows).ConfigureAwait(false);
-                    return acknowledgement is null ? null : new(acknowledgement, rows.FirstDuplicateRow);
-                }, observe, receipt.Envelope, target, authority.Tokens, receipt, typedResponse: true), budget);
-
-    private static Func<int, SecretOutcome<byte[]>> SerializeBulkPayload(InfisicalBulkAddress address, InfisicalBulkSecret[] owned,
-        SecretMaterial?[] copiedMaterials, HttpMethod method, InfisicalBulkUpdateMode mode) =>
-        maximum =>
-        {
-            try
-            {
-                return InfisicalOperationBudget.Serialize(writer =>
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("projectId", address.ProjectId);
-                    writer.WriteString("environment", address.Environment);
-                    writer.WriteString("secretPath", address.Folder);
-                    writer.WriteStartArray("secrets");
-                    for (int index = 0; index < owned.Length; index++)
-                    {
-                        WriteBulkSecretItem(writer, owned[index], copiedMaterials[index], method);
-                    }
-                    writer.WriteEndArray();
-                    if (method == HttpMethod.Patch)
-                    {
-                        writer.WriteString("mode", mode switch
-                        {
-                            InfisicalBulkUpdateMode.Ignore => "ignore",
-                            InfisicalBulkUpdateMode.Upsert => "upsert",
-                            _ => "failOnNotFound"
-                        });
-                    }
-                    writer.WriteEndObject();
-                }, maximum);
-            }
-            finally
-            {
-                DisposeBulkMaterials(copiedMaterials);
-            }
-        };
-
-    private static void WriteBulkSecretItem(Utf8JsonWriter writer, InfisicalBulkSecret input,
-        SecretMaterial? material, HttpMethod method)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("secretKey", input.Key);
-        material?.Use(writer, static (chars, w) => w.WriteString("secretValue", chars));
-        if (method == HttpMethod.Delete)
-        {
-            writer.WriteString("type", input.Type == InfisicalSecretType.Shared ? "shared" : "personal");
-        }
-        InfisicalOperationBudget.WriteStringIfNotNull(writer, "newSecretName", input.NewName);
-        InfisicalOperationBudget.WriteStringIfNotNull(writer, "secretComment", input.Comment);
-        if (input.Metadata is not null)
-        {
-            writer.WriteStartArray("secretMetadata");
-            foreach (InfisicalSecretMetadata item in input.Metadata)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("key", item.Key);
-                writer.WriteBoolean("isEncrypted", item.IsEncrypted);
-                InfisicalOperationBudget.WriteStringIfNotNull(writer, "value", item.Value);
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
-        }
-        if (input.TagIds is not null)
-        {
-            writer.WriteStartArray("tagIds");
-            foreach (string tagId in input.TagIds) writer.WriteStringValue(tagId);
-            writer.WriteEndArray();
-        }
-        InfisicalOperationBudget.WriteStringIfNotNull(writer, "secretPath", input.SecretPath);
-        if (input.SkipMultilineEncoding is { } skip) writer.WriteBoolean("skipMultilineEncoding", skip);
-        if (input.ReminderNote is not null || input.ClearReminderNote) writer.WriteString("secretReminderNote", input.ReminderNote);
-        if (input.ReminderRepeatDays is not null || input.ClearReminderRepeatDays)
-        {
-            if (input.ReminderRepeatDays is { } days) writer.WriteNumber("secretReminderRepeatDays", days);
-            else writer.WriteNull("secretReminderRepeatDays");
-        }
-        if (input.CreationMetadata is not null)
-        {
-            writer.WriteStartObject("metadata");
-            foreach (KeyValuePair<string, string> pair in input.CreationMetadata)
-                writer.WriteString(pair.Key, pair.Value);
-            writer.WriteEndObject();
-        }
-        writer.WriteEndObject();
-    }
-
-    private static void DisposeBulkMaterials(SecretMaterial?[] copiedMaterials)
-    {
-        foreach (SecretMaterial? material in copiedMaterials) material?.Dispose();
-    }
-
+        new BulkSecretOperation(Connection, InfisicalBulkOperation.Delete).ExecuteAsync(target, inputs, authority, receipt, cancellationToken);
 }

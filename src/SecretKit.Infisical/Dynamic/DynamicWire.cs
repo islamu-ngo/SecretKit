@@ -20,9 +20,9 @@ internal sealed class DynamicWire(InfisicalDynamicScope scope, DynamicClientStat
         InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("projectSlug", scope.ProjectSlug);
-            writer.WriteString("environmentSlug", scope.EnvironmentSlug);
-            writer.WriteString("path", scope.Path);
+            writer.WriteString(propertyName: "projectSlug", value: scope.ProjectSlug);
+            writer.WriteString(propertyName: "environmentSlug", value: scope.EnvironmentSlug);
+            writer.WriteString(propertyName: "path", value: scope.Path);
             fields(writer);
             writer.WriteEndObject();
         }, maximum);
@@ -47,12 +47,12 @@ internal sealed class DynamicWire(InfisicalDynamicScope scope, DynamicClientStat
         {
             try
             {
-                var limits = new StreamingJsonLimits(MaximumSchemaMembers, 1024, 65536);
+                var limits = new StreamingJsonLimits(MaximumMembers: MaximumSchemaMembers, MaximumPropertyLength: 1024, MaximumStringLength: 65536);
                 T? parsed = receipt is null
                     ? await WireMaterialScope.ReadAsync(response, transport.ResponseLimit, metadata, token, limits).ConfigureAwait(false)
                     : await WireMaterialScope.ReadAcknowledgementAsync(response, transport.ResponseLimit, metadata, token, limits).ConfigureAwait(false);
                 return parsed is null
-                    ? Failure<T>(receipt, SecretErrorCode.ResponseTooLarge, SecretErrorCode.UncertainResponseTooLarge)
+                    ? Failure<T>(receipt, code: SecretErrorCode.ResponseTooLarge, uncertainCode: SecretErrorCode.UncertainResponseTooLarge)
                     : SecretOutcome<T>.Success(parsed);
             }
             catch (JsonException error) when (error is not StructuralJsonException &&
@@ -60,7 +60,7 @@ internal sealed class DynamicWire(InfisicalDynamicScope scope, DynamicClientStat
             {
                 return receipt is null
                     ? SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid))
-                    : Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
+                    : Failure<T>(receipt, code: SecretErrorCode.InvalidResponse, uncertainCode: SecretErrorCode.UncertainResponse);
             }
         }
     }
@@ -79,79 +79,89 @@ internal sealed class DynamicWire(InfisicalDynamicScope scope, DynamicClientStat
             if (serialized is { IsSuccess: true }) payload = serialized.Value;
             linked.Check();
             if (serialized is { IsSuccess: false }) return serialized.ConvertFailure<T>();
-            using ByteArrayContent? content = payload is null ? null : new ByteArrayContent(payload);
-            if (payload is not null)
-            {
-                content!.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            }
-            linked.Check();
-            using HttpRequestMessage request = operation(content);
-            if (!intent.TryBind(request, transport.Origin))
-                return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
-            SecretOutcome<InfisicalAccessToken> supplied =
-                await InfisicalDiagnostics.InvokeHostAsync(linked, () => runtimeTokens.GetTokenAsync(linked.Token)).ConfigureAwait(false);
-            if (!supplied.IsSuccess)
-            {
-                linked.Check();
-                return supplied.ConvertFailure<T>();
-            }
-            using InfisicalAccessToken access = supplied.Value;
-            linked.Check();
-            if (access.ExpiresAt <= clock.GetUtcNow())
-                return Failure<T>(receipt, SecretErrorCode.Expired, SecretErrorCode.Unknown);
-            if (InfisicalBearer.CreateHeader(access.Material) is not { } authorization)
-                return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
-            request.Headers.Authorization = authorization;
-            linked.Check();
-            if (receipt is not null) HttpOperationMetadata.MarkMutation(request);
-            if (receipt is not null && !receipt.Begin())
-                return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
-            using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(linked.CallbackObservations);
-            using HttpResponseMessage response = await transport.SendAsync(request, linked.Token).ConfigureAwait(false);
-            if (response.RequestMessage?.RequestUri is { } returnedUri &&
-                returnedUri != request.RequestUri)
-            {
-                return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
-            }
-            if (!response.IsSuccessStatusCode)
-            {
-                SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalDynamic);
-                if (receipt is not null && (int)response.StatusCode is >= 400 and < 500)
-                {
-                    receipt.Record(code == SecretErrorCode.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
-                }
-                if (Uncertain(receipt)) code = SecretErrorCode.Unknown;
-                return await InfisicalFailureResponse.ReadAsync<T>(response, transport.ResponseLimit, clock,
-                    code, cancellationToken: linked.Token).ConfigureAwait(false);
-            }
-            return await readBody(response, linked.Token).ConfigureAwait(false);
+            return await SendPayloadAsync(intent, operation, payload, receipt, linked, readBody).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             return SecretOutcome<T>.Failure(new SecretError(linked.CancellationCode(Uncertain(receipt))));
         }
-        catch (HttpRequestException)
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
             linked.Check();
-            return Failure<T>(receipt, SecretErrorCode.TransportFailure, SecretErrorCode.DispatchTransportFailure);
-        }
-        catch (IOException)
-        {
-            linked.Check();
-            return Failure<T>(receipt, SecretErrorCode.TransportFailure, SecretErrorCode.DispatchTransportFailure);
+            return Failure<T>(receipt, code: SecretErrorCode.TransportFailure, uncertainCode: SecretErrorCode.DispatchTransportFailure);
         }
         catch (JsonException)
         {
             linked.Check();
-            return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
+            return Failure<T>(receipt, code: SecretErrorCode.InvalidResponse, uncertainCode: SecretErrorCode.UncertainResponse);
         }
         finally
         {
-            if (payload is not null)
-            {
-                CryptographicOperations.ZeroMemory(payload);
-            }
+            if (payload is not null) CryptographicOperations.ZeroMemory(payload);
         }
+    }
+
+    private async ValueTask<SecretOutcome<T>> SendPayloadAsync<T>(InfisicalNativeRequestIntent intent,
+        Func<HttpContent?, HttpRequestMessage> operation, byte[]? payload,
+        InfisicalDynamicMutationReceipt? receipt, OperationBudget linked,
+        Func<HttpResponseMessage, CancellationToken, ValueTask<SecretOutcome<T>>> readBody) where T : notnull
+    {
+        using ByteArrayContent? content = payload is null ? null : new ByteArrayContent(payload);
+        if (payload is not null)
+        {
+            content!.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        }
+        linked.Check();
+        using HttpRequestMessage request = operation(content);
+        if (!intent.TryBind(request, transport.Origin))
+            return Failure<T>(receipt, code: SecretErrorCode.InvalidResponse, uncertainCode: SecretErrorCode.UncertainResponse);
+        SecretOutcome<InfisicalAccessToken> supplied =
+            await InfisicalDiagnostics.InvokeHostAsync(linked, () => runtimeTokens.GetTokenAsync(linked.Token)).ConfigureAwait(false);
+        if (!supplied.IsSuccess)
+        {
+            linked.Check();
+            return supplied.ConvertFailure<T>();
+        }
+        using InfisicalAccessToken access = supplied.Value;
+        linked.Check();
+        if (access.ExpiresAt <= clock.GetUtcNow())
+            return Failure<T>(receipt, code: SecretErrorCode.Expired, uncertainCode: SecretErrorCode.Unknown);
+        if (InfisicalBearer.CreateHeader(access.Material) is not { } authorization)
+            return Failure<T>(receipt, code: SecretErrorCode.InvalidResponse, uncertainCode: SecretErrorCode.UncertainResponse);
+        request.Headers.Authorization = authorization;
+        linked.Check();
+        if (receipt is not null)
+        {
+            HttpOperationMetadata.MarkMutation(request);
+            if (!receipt.Begin())
+                return Failure<T>(receipt, code: SecretErrorCode.InvalidResponse, uncertainCode: SecretErrorCode.UncertainResponse);
+        }
+        return await DispatchAsync(request, receipt, linked, readBody).ConfigureAwait(false);
+    }
+
+    private async ValueTask<SecretOutcome<T>> DispatchAsync<T>(HttpRequestMessage request,
+        InfisicalDynamicMutationReceipt? receipt, OperationBudget linked,
+        Func<HttpResponseMessage, CancellationToken, ValueTask<SecretOutcome<T>>> readBody) where T : notnull
+    {
+        using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(linked.CallbackObservations);
+        using HttpResponseMessage response = await transport.SendAsync(request, linked.Token).ConfigureAwait(false);
+        if (response.RequestMessage?.RequestUri is { } returnedUri &&
+            returnedUri != request.RequestUri)
+        {
+            return Failure<T>(receipt, code: SecretErrorCode.InvalidResponse, uncertainCode: SecretErrorCode.UncertainResponse);
+        }
+        if (!response.IsSuccessStatusCode)
+        {
+            SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalDynamic);
+            if (receipt is not null && (int)response.StatusCode is >= 400 and < 500)
+            {
+                receipt.Record(code == SecretErrorCode.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
+            }
+            if (Uncertain(receipt)) code = SecretErrorCode.Unknown;
+            return await InfisicalFailureResponse.ReadAsync<T>(response, transport.ResponseLimit, clock,
+                code, cancellationToken: linked.Token).ConfigureAwait(false);
+        }
+        return await readBody(response, linked.Token).ConfigureAwait(false);
     }
 
     private static bool Uncertain(InfisicalDynamicMutationReceipt? receipt) =>

@@ -74,8 +74,7 @@ public sealed class NativePasswordRequirements : IDisposable
 /// <summary>Copied SQL definition inputs for provider-side execution; does not connect to a database.</summary>
 public sealed class NativeSqlDefinitionProfile : InfisicalDynamicProfile
 {
-    private readonly bool _clearGatewayId;
-    private readonly bool _clearGatewayPoolId;
+    private readonly NativeGatewayClear _clear;
     /// <summary>Copies explicit engine, credentials, statements and TLS/gateway inputs; statements are never executed locally.</summary>
     /// <remarks>Nested password requirements are copied. The caller retains all original strings/options;
     /// disposal erases only SDK-owned copies, not the caller's strings.</remarks>
@@ -84,13 +83,11 @@ public sealed class NativeSqlDefinitionProfile : InfisicalDynamicProfile
         string? renewalStatement = null, string? ca = null, bool? sslEnabled = null,
         string? gatewayId = null, string? gatewayPoolId = null,
         NativePasswordRequirements? passwordRequirements = null,
-        bool clearGatewayId = false, bool clearGatewayPoolId = false) : base(InfisicalDynamicProvider.SqlDatabase)
+        NativeGatewayClear clear = default) : base(InfisicalDynamicProvider.SqlDatabase)
     {
-        if (clearGatewayId && gatewayId is not null || clearGatewayPoolId && gatewayPoolId is not null)
-            throw new ArgumentException("Contradictory native gateway selection.");
-        _clearGatewayId = clearGatewayId;
-        _clearGatewayPoolId = clearGatewayPoolId;
-        Text("client", engine switch
+        clear.Validate(gatewayId, gatewayPoolId);
+        _clear = clear;
+        Text(field: "client", value: engine switch
         {
             NativeSqlEngine.Postgres => "postgres",
             NativeSqlEngine.Mysql => "mysql2",
@@ -100,21 +97,21 @@ public sealed class NativeSqlDefinitionProfile : InfisicalDynamicProfile
             NativeSqlEngine.Vertica => "vertica",
             _ => throw new ArgumentException("Unknown native SQL engine.")
         });
-        Text("host", host); Number("port", port, 1, 65535); Text("username", username);
-        Text("password", password); Text("database", database);
-        Text("creationStatement", creationStatement, allowEmpty: true);
-        Text("revocationStatement", revocationStatement, allowEmpty: true);
-        Optional("renewStatement", renewalStatement);
-        Optional("ca", ca);
+        Text(field: "host", value: host); Number("port", value: port, minimum: 1, maximum: 65535); Text(field: "username", value: username);
+        Text(field: "password", value: password); Text(field: "database", value: database);
+        Text(field: "creationStatement", value: creationStatement, allowEmpty: true);
+        Text(field: "revocationStatement", value: revocationStatement, allowEmpty: true);
+        Optional(field: "renewStatement", value: renewalStatement);
+        Optional(field: "ca", value: ca);
         if (sslEnabled is { } enabled) Flag("sslEnabled", enabled);
-        Optional("gatewayId", gatewayId);
-        Optional("gatewayPoolId", gatewayPoolId);
+        Optional(field: "gatewayId", value: gatewayId);
+        Optional(field: "gatewayPoolId", value: gatewayPoolId);
         PasswordRequirements(passwordRequirements);
     }
     private protected override void WriteAdditional(Utf8JsonWriter writer, string prefix)
     {
         if (prefix.Length != 0) return;
-        if (_clearGatewayId) writer.WriteNull("gatewayId");
-        if (_clearGatewayPoolId) writer.WriteNull("gatewayPoolId");
+        if (_clear.GatewayId) writer.WriteNull("gatewayId");
+        if (_clear.GatewayPoolId) writer.WriteNull("gatewayPoolId");
     }
 }

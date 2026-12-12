@@ -56,7 +56,7 @@ public sealed class InfisicalLeaseDuration
     internal static InfisicalLeaseDuration? Parse(string? wire)
     {
         if (wire is null || wire.Length is < 2 or > 32 ||
-            !long.TryParse(wire.AsSpan(0, wire.Length - 1), NumberStyles.None,
+            !long.TryParse(wire.AsSpan(start: 0, length: wire.Length - 1), NumberStyles.None,
                 CultureInfo.InvariantCulture, out long amount) || amount <= 0)
         {
             return null;
@@ -88,15 +88,15 @@ public enum InfisicalDynamicProvider
 /// <summary>Bound to exactly one client and one name. Inspection never mints a lease.</summary>
 public sealed class InfisicalDynamicTarget
 {
-    internal InfisicalDynamicTarget(InfisicalDynamicClient owner, string name)
+    internal InfisicalDynamicTarget(InfisicalDynamicClient owner, DynamicDefinitionName name)
     {
-        InfisicalNativeAddress.NativeText(name, 64);
         Owner = owner;
-        Name = name;
+        DefinitionName = name;
     }
     internal InfisicalDynamicClient Owner { get; }
+    internal DynamicDefinitionName DefinitionName { get; }
     /// <summary>The protected definition name bound to its creating client.</summary>
-    [JsonIgnore] public string Name { get; }
+    [JsonIgnore] public string Name => DefinitionName.Value;
     /// <summary>Returns a fixed label without the definition name.</summary>
     public override string ToString() => "[InfisicalDynamicTarget]";
 }
@@ -104,12 +104,12 @@ public sealed class InfisicalDynamicTarget
 /// <summary>Validated native definition metadata; inspection does not mint credentials or a lease.</summary>
 public sealed class InfisicalDynamicDefinition
 {
-    internal InfisicalDynamicDefinition(InfisicalDynamicTarget target, Guid id,
+    internal InfisicalDynamicDefinition(InfisicalDynamicTarget target, DynamicDefinitionId id,
         InfisicalDynamicProvider provider, InfisicalLeaseDuration defaultTtl,
         InfisicalLeaseDuration? maximumTtl, decimal version, string? status, InfisicalDefinitionLifecycle lifecycle)
     {
         Target = target;
-        Id = id;
+        DefinitionId = id;
         Provider = provider;
         DefaultTtl = defaultTtl;
         MaximumTtl = maximumTtl;
@@ -121,7 +121,8 @@ public sealed class InfisicalDynamicDefinition
     /// <summary>The client-bound target validated for this definition.</summary>
     [JsonIgnore] public InfisicalDynamicTarget Target { get; }
     /// <summary>The observed native definition UUID.</summary>
-    [JsonIgnore] public Guid Id { get; }
+    [JsonIgnore] public Guid Id => DefinitionId.Value;
+    internal DynamicDefinitionId DefinitionId { get; }
     /// <summary>The admitted native provider discriminator.</summary>
     public InfisicalDynamicProvider Provider { get; }
     /// <summary>The observed default issuance duration.</summary>

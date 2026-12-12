@@ -19,7 +19,13 @@ public abstract class NativeProfileOptions : IDisposable
         {
             Dispose(); throw new ArgumentException("Invalid protected native option.");
         }
-        _data.Text.Add(field, SecretMaterial.FromText(value));
+        SecretMaterial? material = null;
+        try
+        {
+            material = SecretMaterial.FromText(value);
+            _data.Text.Add(field, material);
+        }
+        catch { material?.Dispose(); Dispose(); throw; }
     }
     private protected void Null(string field) => _data.Text.Add(field, null);
     private protected void Flag(string field, bool? value)
@@ -29,31 +35,15 @@ public abstract class NativeProfileOptions : IDisposable
     private protected void Strings(string field, IReadOnlyList<string>? values)
     {
         if (values is null) return;
-        if (values.Count > 128 || values.Any(value => value is null || value.Length is < 1 or > 4096))
-        {
-            Dispose(); throw new ArgumentException("Invalid protected native array.");
-        }
-        _data.Strings.Add(field, values.Select(value => SecretMaterial.FromText(value)).ToArray());
+        try { NativeProfileOptionData.AddStrings(_data.Strings, field, values, allowEmpty: true); }
+        catch { Dispose(); throw; }
     }
     private protected void Objects<T>(string field, IReadOnlyList<T>? values, int maximum = 128)
         where T : NativeProfileOptions
     {
         if (values is null) return;
-        if (values.Count > maximum || values.Any(value => value is null))
-        {
-            Dispose(); throw new ArgumentException("Invalid protected native object array.");
-        }
-        var copies = new List<NativeProfileOptionData>();
-        try
-        {
-            foreach (var value in values) copies.Add(value.Copy());
-            _data.Objects.Add(field, copies.ToArray());
-        }
-        catch
-        {
-            foreach (var copy in copies) copy.Dispose();
-            Dispose(); throw;
-        }
+        try { NativeProfileOptionData.AddCopies(_data.Objects, field, values, maximum, static value => value.Copy()); }
+        catch { Dispose(); throw; }
     }
     internal NativeProfileOptionData Copy()
     {

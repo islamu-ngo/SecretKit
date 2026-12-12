@@ -45,7 +45,7 @@ internal static class SessionRetirement
         if (pending is not null)
             try { await pending.ConfigureAwait(false); }
             catch (OperationCanceledException) when (allowCancellation) { }
-            catch (Exception error) { return Combine(previous, error); }
+            catch (Exception error) { return Combine(previous, next: error); }
         return previous;
     }
 }

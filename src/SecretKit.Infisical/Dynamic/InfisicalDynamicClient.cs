@@ -35,7 +35,7 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
     /// <summary>The immutable host-selected scope used for request and response correlation.</summary>
     [JsonIgnore] public InfisicalDynamicScope Scope { get; }
     /// <summary>Creates a locally client-bound definition selector without inspecting or issuing anything.</summary>
-    public InfisicalDynamicTarget Definition(string name) => new(this, name);
+    public InfisicalDynamicTarget Definition(string name) => new(this, DynamicDefinitionName.Require(name));
 
     /// <summary>Lists bounded validated definitions without issuing leases; malformed or duplicate entries are Invalid.</summary>
     public ValueTask<SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>> ListDefinitionsAsync(

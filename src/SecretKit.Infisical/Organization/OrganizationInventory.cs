@@ -18,12 +18,12 @@ public sealed partial class InfisicalInventoryClient
     /// <summary>Inspects an environment using this client's selected identity; unvalidated correspondence yields Unknown.</summary>
     public ValueTask<SecretOutcome<InfisicalEnvironment>> GetEnvironmentAsync(SecretReference target,
         CancellationToken cancellationToken = default) =>
-        _organization.EnvironmentOperationAsync(target, HttpMethod.Get, null, null, null, false, false, cancellationToken);
+        _organization.EnvironmentOperationAsync(target, new() { Method = HttpMethod.Get }, payload: null, authority: null, receipt: null, cancellationToken);
 
     /// <summary>Inspects the selected native tag without acquiring secret material.</summary>
     public ValueTask<SecretOutcome<InfisicalTag>> GetTagAsync(SecretReference target,
         CancellationToken cancellationToken = default) =>
-        _organization.TagOperationAsync(target, HttpMethod.Get, null, null, null, cancellationToken);
+        _organization.TagOperationAsync(target, HttpMethod.Get, payload: null, authority: null, receipt: null, cancellationToken);
 
     /// <summary>Lists bounded project tag metadata using an address without an individual selector.</summary>
     public async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalTag>>> ListTagsAsync(SecretReference target,
@@ -40,9 +40,9 @@ public sealed partial class InfisicalInventoryClient
             {
                 return SecretOutcome<InfisicalNativeList<InfisicalTag>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
-            return await ReadOrganizationAsync(_dispatch, target, new(HttpMethod.Get), null, null, null,
+            return await ReadOrganizationAsync(_dispatch, target, new() { Method = HttpMethod.Get }, payload: null, authority: null, receipt: null,
                 OrganizationWireContext.Default.ListSecretTagsResult, (value, token) => ProjectOrganizationList(value.Tags,
-                    maximumItems, item => ProjectTag(address, item.ProjectId, item.Id, item.Slug, item.Color), token),
+                    maximumItems, item => ProjectTag(address, project: item.ProjectId, item.Id, item.Slug, item.Color), token),
                 budget).ConfigureAwait(false);
         }
     }
@@ -64,9 +64,14 @@ public sealed partial class InfisicalInventoryClient
             {
                 return SecretOutcome<InfisicalNativeList<InfisicalFolder>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
-            var operation = new InfisicalNativeOperation(HttpMethod.Get, InfisicalNativeOperationKind.ListFolders,
-                Recursive: recursive, LastSecretModified: lastSecretModified);
-            return await ReadOrganizationAsync(_dispatch, target, operation, null, null, null,
+            var operation = new InfisicalNativeOperation
+            {
+                Method = HttpMethod.Get,
+                Kind = InfisicalNativeOperationKind.ListFolders,
+                Recursive = recursive,
+                LastSecretModified = lastSecretModified
+            };
+            return await ReadOrganizationAsync(_dispatch, target, operation, payload: null, authority: null, receipt: null,
                 OrganizationWireContext.Default.ListSecretFoldersResult, (value, token) => ProjectOrganizationList(value.Folders,
                     maximumItems, item => ProjectListedFolder(address, item), token), budget).ConfigureAwait(false);
         }
@@ -78,8 +83,12 @@ public sealed partial class InfisicalInventoryClient
         var selection = context.Selection;
         var address = new InfisicalFolderAddress(selection.ProjectId, selection.Environment,
             selection.EnvironmentId!, path);
-        var operation = new InfisicalNativeOperation(HttpMethod.Get, InfisicalNativeOperationKind.ListFolders,
-            Recursive: false);
+        var operation = new InfisicalNativeOperation
+        {
+            Method = HttpMethod.Get,
+            Kind = InfisicalNativeOperationKind.ListFolders,
+            Recursive = false
+        };
         using HttpRequestMessage request = NativeWireBindings.BuildNativeRequest(_origin, address, operation, null, context.Budget.Token);
         var outcome = await _dispatch.ReadResponseAsync(request, context.Budget,
             (response, limit, token) => limit == 0
@@ -103,7 +112,7 @@ public sealed partial class InfisicalInventoryClient
                 return SecretOutcome<IReadOnlyList<InfisicalFolder>>.Failure(new SecretError(SecretErrorCode.InvalidResponse));
             if (!Guid.TryParse(item.Id, out _))
                 return SecretOutcome<IReadOnlyList<InfisicalFolder>>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-            folders.Add(new(item.Id, item.EnvId, item.Name, item.ParentId, item.RelativePath, item.Description));
+            folders.Add(new(item.Id, environmentId: item.EnvId, item.Name, item.ParentId, path: item.RelativePath, item.Description));
             if (folders.Count > selection.MaximumFolders)
             {
                 context.Reasons.Add(InfisicalInventoryIncompleteReason.FolderLimit);
@@ -116,5 +125,5 @@ public sealed partial class InfisicalInventoryClient
     /// <summary>Inspects an ID-selected folder and validates its native environment correspondence.</summary>
     public ValueTask<SecretOutcome<InfisicalFolder>> GetFolderAsync(SecretReference target,
         CancellationToken cancellationToken = default) =>
-        _organization.FolderOperationAsync(target, HttpMethod.Get, null, null, null, cancellationToken);
+        _organization.FolderOperationAsync(target, HttpMethod.Get, payload: null, authority: null, receipt: null, cancellationToken);
 }

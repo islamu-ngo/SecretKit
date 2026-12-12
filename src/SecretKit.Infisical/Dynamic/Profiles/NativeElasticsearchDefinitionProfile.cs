@@ -6,9 +6,9 @@ public sealed class NativeElasticsearchDefinitionProfile : InfisicalDynamicProfi
     private NativeElasticsearchDefinitionProfile(string host, int port, IReadOnlyList<string> roles,
         string apiKeyId, string apiKey, string? ca) : base(InfisicalDynamicProvider.ElasticSearch)
     {
-        Text("host", host); Number("port", port, 1, 65535); Text("auth.type", "api-key");
-        Text("auth.apiKeyId", apiKeyId, allowEmpty: true); Text("auth.apiKey", apiKey, allowEmpty: true);
-        Strings("roles", roles); Optional("ca", ca);
+        Text(field: "host", value: host); Number("port", value: port, minimum: 1, maximum: 65535); Text(field: "auth.type", value: "api-key");
+        Text(field: "auth.apiKeyId", value: apiKeyId, allowEmpty: true); Text(field: "auth.apiKey", value: apiKey, allowEmpty: true);
+        Strings("roles", roles); Optional(field: "ca", value: ca);
     }
     /// <summary>Copies API-key authority, roles and optional CA without sending an Elasticsearch request.</summary>
     public static NativeElasticsearchDefinitionProfile ForApiKey(string host, int port, string apiKeyId,
@@ -17,8 +17,8 @@ public sealed class NativeElasticsearchDefinitionProfile : InfisicalDynamicProfi
     public NativeElasticsearchDefinitionProfile(string host, int port, string username, string password,
         IReadOnlyList<string> roles, string? ca = null) : base(InfisicalDynamicProvider.ElasticSearch)
     {
-        Text("host", host); Number("port", port, 1, 65535); Text("auth.type", "user");
-        Text("auth.username", username, allowEmpty: true); Text("auth.password", password, allowEmpty: true);
-        Strings("roles", roles); Optional("ca", ca);
+        Text(field: "host", value: host); Number("port", value: port, minimum: 1, maximum: 65535); Text(field: "auth.type", value: "user");
+        Text(field: "auth.username", value: username, allowEmpty: true); Text(field: "auth.password", value: password, allowEmpty: true);
+        Strings("roles", roles); Optional(field: "ca", value: ca);
     }
 }

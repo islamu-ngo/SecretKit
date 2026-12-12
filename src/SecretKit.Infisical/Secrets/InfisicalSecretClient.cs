@@ -1,8 +1,4 @@
-using System.Buffers;
 using System.Globalization;
-using System.Net;
-using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical.Internal;
@@ -21,8 +17,6 @@ public sealed partial class InfisicalSecretClient : ISecretReader
     internal bool HasSameOrigin(Uri origin) => origin.Scheme == _origin.Scheme &&
         origin.Port == _origin.Port && origin.DnsSafeHost == _origin.DnsSafeHost;
     private readonly InfisicalDispatch _dispatch;
-    private readonly MutationReceiptIssuer _receipts;
-    private readonly int _requestLimit;
 
     /// <summary>The borrowed connection responsible for transport and shutdown.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -38,8 +32,6 @@ public sealed partial class InfisicalSecretClient : ISecretReader
         _admission = connection.Admission;
         _origin = connection.Transport.Origin;
         _dispatch = connection.Dispatch;
-        _receipts = connection.Receipts;
-        _requestLimit = connection.Transport.RequestLimit;
     }
 
     /// <summary>The connection's local authority for references; it grants no permissions.</summary>
@@ -57,7 +49,7 @@ public sealed partial class InfisicalSecretClient : ISecretReader
 
         async ValueTask<SecretOutcome<SecretRead>> ExecuteAsync(OperationBudget budget)
         {
-            SecretOutcome<AcquiredRead> outcome = await AcquireReadAsync(reference, false, budget)
+            SecretOutcome<AcquiredRead> outcome = await AcquireReadAsync(reference, ReadEvidence.Portable, budget)
                 .ConfigureAwait(false);
             return outcome.IsSuccess
                 ? SecretOutcome<SecretRead>.Success(new SecretRead(outcome.Value.Material, outcome.Value.Observation))
@@ -77,7 +69,7 @@ public sealed partial class InfisicalSecretClient : ISecretReader
 
         async ValueTask<SecretOutcome<InfisicalSecretRead>> ExecuteAsync(OperationBudget budget)
         {
-            SecretOutcome<AcquiredRead> outcome = await AcquireReadAsync(reference, true, budget)
+            SecretOutcome<AcquiredRead> outcome = await AcquireReadAsync(reference, ReadEvidence.NativeRevision, budget)
                 .ConfigureAwait(false);
             return outcome.IsSuccess
                 ? SecretOutcome<InfisicalSecretRead>.Success(new InfisicalSecretRead(
@@ -90,23 +82,23 @@ public sealed partial class InfisicalSecretClient : ISecretReader
         InfisicalSecretRevision? Revision);
 
     private async ValueTask<SecretOutcome<AcquiredRead>> AcquireReadAsync(
-        SecretReference reference, bool qualifyRevision, OperationBudget budget)
+        SecretReference reference, ReadEvidence evidence, OperationBudget budget)
     {
         ArgumentNullException.ThrowIfNull(reference);
         budget.Check();
         if (!reference.BelongsTo(Authority) || reference.Address is not InfisicalSecretAddress address ||
-            qualifyRevision && (address.Resolution != InfisicalResolution.Raw || address.IncludeImports))
+            evidence == ReadEvidence.NativeRevision && (address.Resolution != InfisicalResolution.Raw || address.IncludeImports))
         {
             return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
         }
 
-        IDisposable operationLease = _admission.Enter();
+        using IDisposable operationLease = _admission.Enter();
         try
         {
-            using HttpRequestMessage request = RuntimeWire.GetSecretByNameV4(address.Key, address.ProjectId,
-                address.Environment, address.Folder, address.Version?.ToString(CultureInfo.InvariantCulture), "shared", "true",
-                NativeWireBindings.Boolean(address.Resolution == InfisicalResolution.ExpandedReferences),
-                NativeWireBindings.Boolean(address.IncludeImports));
+            using HttpRequestMessage request = RuntimeWire.GetSecretByNameV4(secretName: address.Key, address.ProjectId,
+                address.Environment, secretPath: address.Folder, version: address.Version?.ToString(CultureInfo.InvariantCulture), type: "shared", viewSecretValue: "true",
+                expandSecretReferences: NativeWireBindings.Boolean(address.Resolution == InfisicalResolution.ExpandedReferences),
+                includeImports: NativeWireBindings.Boolean(address.IncludeImports));
             using var custody = new RuntimeWireMaterialScope(32);
             SecretOutcome<GetSecretByNameV4Result> outcome = await _dispatch.ReadResponseAsync(request, budget,
                 (response, limit, token) => WireMaterialScope.ReadAsync(response, limit,
@@ -116,46 +108,8 @@ public sealed partial class InfisicalSecretClient : ISecretReader
                 return outcome.ConvertFailure<AcquiredRead>();
             }
 
-            Secret secret = outcome.Value.Secret;
-            if (secret.SecretKey != address.Key)
-                return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.Invalid));
-            if (secret.SecretValueHidden)
-                return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.Denied));
-            if (secret.Workspace != address.ProjectId || secret.Type != "shared" ||
-                !address.IncludeImports && (secret.Environment != address.Environment || secret.SecretPath != address.Folder))
-                return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.Invalid));
-            if (secret.Tags?.Any(static tag => tag is null) == true ||
-                secret.SecretMetadata?.Any(static pair => pair is null ||
-                    pair.Key.Scalars < SecretMetadata.KeyMinimumLength ||
-                    pair.Key.Scalars > SecretMetadata.KeyMaximumLength ||
-                    pair.Value.Scalars < SecretMetadata.ValueMinimumLength ||
-                    pair.Value.Scalars > SecretMetadata.ValueMaximumLength) == true)
-                throw new JsonException();
-
-            budget.Check();
-            string? observedVersion = secret.Version.PositiveInt32?.ToString(CultureInfo.InvariantCulture);
-            if (address.Version is { } requestedVersion &&
-                observedVersion != requestedVersion.ToString(CultureInfo.InvariantCulture))
-            {
-                return SecretOutcome<AcquiredRead>.Failure(new SecretError(observedVersion is null
-                    ? SecretErrorCode.Unknown : SecretErrorCode.Invalid));
-            }
-
-            InfisicalSecretRevision? revision = null;
-            if (qualifyRevision)
-            {
-                string resource = secret.Id;
-                if (string.IsNullOrWhiteSpace(resource) || resource.Length > 1024 ||
-                    resource.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters) ||
-                    secret.Version.PositiveInt32 is not { } version)
-                    return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-                revision = new(_origin, address.ProjectId, address.Environment, address.Folder, resource, version);
-            }
-
-            var observation = new SecretObservation(reference, observedVersion, _timing.Clock.GetUtcNow(), SecretValidity.Valid);
-            budget.Check();
-            var result = SecretOutcome<AcquiredRead>.Success(new(secret.SecretValue, observation, revision));
-            custody.Transfer();
+            var result = ObserveRead(outcome.Value.Secret, address, reference, evidence, budget);
+            if (result.IsSuccess) custody.Transfer();
             return result;
         }
         catch (JsonException)
@@ -167,9 +121,55 @@ public sealed partial class InfisicalSecretClient : ISecretReader
         {
             return SecretOutcome<AcquiredRead>.Failure(new SecretError(budget.CancellationCode()));
         }
-        finally
+    }
+
+    private enum ReadEvidence { Portable, NativeRevision }
+
+    private SecretOutcome<AcquiredRead> ObserveRead(Secret secret, InfisicalSecretAddress address,
+        SecretReference reference, ReadEvidence evidence, OperationBudget budget)
+    {
+        if (ValidateRead(secret, address) is { } error)
+            return SecretOutcome<AcquiredRead>.Failure(new SecretError(error));
+
+        budget.Check();
+        int? version = secret.Version.PositiveInt32;
+        if (address.Version is { } requested && version != requested)
+            return SecretOutcome<AcquiredRead>.Failure(new SecretError(version is null
+                ? SecretErrorCode.Unknown : SecretErrorCode.Invalid));
+
+        InfisicalSecretRevision? revision = null;
+        if (evidence == ReadEvidence.NativeRevision)
         {
-            operationLease.Dispose();
+            revision = InfisicalSecretRevision.Observe(_origin, address.Location, secret.Id, version);
+            if (revision is null)
+                return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
         }
+
+        var observation = new SecretObservation(reference, version?.ToString(CultureInfo.InvariantCulture),
+            _timing.Clock.GetUtcNow(), SecretValidity.Valid);
+        budget.Check();
+        return SecretOutcome<AcquiredRead>.Success(new(secret.SecretValue, observation, revision));
+    }
+
+    private static SecretErrorCode? ValidateRead(Secret secret, InfisicalSecretAddress address)
+    {
+        if (secret.SecretKey != address.Key) return SecretErrorCode.Invalid;
+        if (secret.SecretValueHidden) return SecretErrorCode.Denied;
+        if (secret.Workspace != address.ProjectId || secret.Type != "shared" ||
+            !address.IncludeImports && (secret.Environment != address.Environment || secret.SecretPath != address.Folder))
+            return SecretErrorCode.Invalid;
+        ValidateReadMetadata(secret);
+        return null;
+    }
+
+    private static void ValidateReadMetadata(Secret secret)
+    {
+        if (secret.Tags?.Any(static tag => tag is null) == true ||
+            secret.SecretMetadata?.Any(static pair => pair is null ||
+                pair.Key.Scalars < SecretMetadata.KeyMinimumLength ||
+                pair.Key.Scalars > SecretMetadata.KeyMaximumLength ||
+                pair.Value.Scalars < SecretMetadata.ValueMinimumLength ||
+                pair.Value.Scalars > SecretMetadata.ValueMaximumLength) == true)
+            throw new JsonException();
     }
 }

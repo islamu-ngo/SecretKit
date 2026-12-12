@@ -6,8 +6,8 @@ internal sealed class DynamicClientState : IAsyncDisposable
 {
     private readonly InfisicalDynamicClient _facade;
     private readonly Lock _gate = new();
-    private readonly Dictionary<(Guid DefinitionId, Guid LeaseId), WeakReference<InfisicalLeaseLifecycle>> _leases = [];
-    private readonly Dictionary<Guid, WeakReference<InfisicalDefinitionLifecycle>> _definitions = [];
+    private readonly Dictionary<(DynamicDefinitionId DefinitionId, DynamicLeaseId LeaseId), WeakReference<InfisicalLeaseLifecycle>> _leases = [];
+    private readonly Dictionary<DynamicDefinitionId, WeakReference<InfisicalDefinitionLifecycle>> _definitions = [];
     private readonly CancellationTokenSource _shutdown;
     private readonly AsyncOperationDrain.Scope _operations;
     private Task? _disposeTask;
@@ -37,12 +37,12 @@ internal sealed class DynamicClientState : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_disposed, _facade);
             foreach (var key in _leases.Where(pair => !pair.Value.TryGetTarget(out _)).Select(pair => pair.Key).ToArray())
                 _leases.Remove(key);
-            foreach (Guid key in _definitions.Where(pair => !pair.Value.TryGetTarget(out _)).Select(pair => pair.Key).ToArray())
+            foreach (var key in _definitions.Where(pair => !pair.Value.TryGetTarget(out _)).Select(pair => pair.Key).ToArray())
                 _definitions.Remove(key);
         }
     }
 
-    internal InfisicalDynamicDefinition ObserveDefinition(InfisicalDynamicTarget target, Guid id,
+    internal InfisicalDynamicDefinition ObserveDefinition(InfisicalDynamicTarget target, DynamicDefinitionId id,
         InfisicalDynamicProvider provider, InfisicalLeaseDuration ttl, InfisicalLeaseDuration? max, decimal version,
         string? status)
     {
@@ -52,23 +52,23 @@ internal sealed class DynamicClientState : IAsyncDisposable
             if (!_definitions.TryGetValue(id, out WeakReference<InfisicalDefinitionLifecycle>? weak) ||
                 !weak.TryGetTarget(out lifecycle))
             {
-                lifecycle = new(target.Name);
+                lifecycle = new(target.DefinitionName);
                 if (!_disposed) _definitions[id] = new(lifecycle);
             }
         }
-        return new(target, id, provider, ttl, max, version, status, lifecycle);
+        return new(target, id, provider, defaultTtl: ttl, maximumTtl: max, version, status, lifecycle);
     }
 
-    internal InfisicalLeaseReference ObserveLease(InfisicalDynamicDefinition definition, Guid id,
+    internal InfisicalLeaseReference ObserveLease(InfisicalDynamicDefinition definition, DynamicLeaseId id,
         DateTimeOffset created, DateTimeOffset expires, decimal version, string? status)
     {
         lock (_gate)
         {
-            var key = (definition.Id, id);
+            var key = (definition.DefinitionId, id);
             if (!_leases.TryGetValue(key, out WeakReference<InfisicalLeaseLifecycle>? weak) ||
                 !weak.TryGetTarget(out InfisicalLeaseLifecycle? lifecycle))
             {
-                lifecycle = new(definition.Lifecycle, _time, created, expires, version, status);
+                lifecycle = new(definition.Lifecycle, _time, createdAt: created, expiresAt: expires, version, status);
                 if (!_disposed) _leases[key] = new(lifecycle);
             }
             return new(definition, id, lifecycle);

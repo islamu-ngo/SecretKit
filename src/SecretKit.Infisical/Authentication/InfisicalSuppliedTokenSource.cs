@@ -29,7 +29,7 @@ public sealed class InfisicalSuppliedTokenSource : IInfisicalTokenSource, IDispo
     /// a published copy survives source disposal. The host clock runs outside the lock.</remarks>
     /// <exception cref="OperationCanceledException">Cancellation was observed before copying.</exception>
     /// <exception cref="ObjectDisposedException">The source was disposed before copying.</exception>
-    public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken)
+    public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)

@@ -50,12 +50,13 @@ internal static class OrganizationProjection
                     dispatch.RecordApplied(receipt);
                 return result;
             }, receipt, target, authority?.Tokens, typedResponse: true),
-            parent: parent);
+            parent);
 
     internal static InfisicalEnvironment ProjectEnvironment(InfisicalEnvironmentAddress address, string project,
         string id, string name, string slug, double position, DateTimeOffset? softDeletedAt,
-        DateTimeOffset? deleteAfter)
+        DateTimeOffset? deleteAfter, string? responseProject = null)
     {
+        if (responseProject is not null) RequireOrganizationProject(actual: responseProject, expected: address.ProjectId);
         if (project != address.ProjectId || !Guid.TryParse(id, out _) || !double.IsFinite(position) ||
             (address.Selection == InfisicalOrganizationSelector.Id ? id != address.Selector : slug != address.Selector))
             throw new JsonException();
@@ -89,13 +90,13 @@ internal static class OrganizationProjection
 
     internal static InfisicalFolder ProjectListedFolder(InfisicalFolderAddress address,
         ListSecretFoldersResultFoldersItem item) =>
-        ProjectFolder(address, item.EnvId, item.Id, item.Name, item.ParentId, item.RelativePath, item.Description);
+        ProjectFolder(address, environmentId: item.EnvId, item.Id, item.Name, item.ParentId, path: item.RelativePath, item.Description);
 
     internal static InfisicalNativeList<TResult> ProjectOrganizationList<TItem, TResult>(
         TItem[] items, int maximumItems, Func<TItem, TResult> project, CancellationToken cancellationToken)
         where TItem : class where TResult : notnull
     {
-        int count = Math.Min(items.Length, maximumItems);
+        int count = Math.Min(val1: items.Length, val2: maximumItems);
         var result = new List<TResult>(count);
         for (int i = 0; i < count; ++i)
         {

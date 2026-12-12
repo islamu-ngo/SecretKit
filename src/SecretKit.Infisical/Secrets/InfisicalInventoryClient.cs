@@ -66,33 +66,30 @@ public sealed partial class InfisicalInventoryClient : ISecretInventory
             var selection = new InfisicalInventorySelection(Authority, folder.ProjectId, folder.Environment,
                 folder.Folder, maximumItems: folder.MaximumItems, maximumResponseBytes: _responseLimit);
             var inventory = new InfisicalInventoryContext(selection, linked);
-            IDisposable operationLease = _admission.Enter();
+            using IDisposable operationLease = _admission.Enter();
             try
             {
                 DateTimeOffset startedAt = _timing.Clock.GetUtcNow();
-                SecretOutcome<ListSecretsV4Result> outcome = await ReadInventoryPageAsync(folder.Folder, inventory)
+                SecretOutcome<ListSecretsV4Result> outcome = await ReadInventoryPageAsync(folder.Location, inventory)
                     .ConfigureAwait(false);
                 if (!outcome.IsSuccess)
                 {
                     return outcome.ConvertFailure<SecretInventory>();
                 }
 
-                SecretErrorCode? parsed = ParseInventoryPage(outcome.Value, folder.Folder, inventory, qualifyRevisions: false);
+                var parser = new InventoryPageReader(Connection, inventory, InventoryEvidence.Portable);
+                SecretErrorCode? parsed = parser.Parse(outcome.Value, folder.Location);
                 if (parsed is { } parseError)
                     return SecretOutcome<SecretInventory>.Failure(new SecretError(parseError));
 
                 linked.Check();
                 return SecretOutcome<SecretInventory>.Success(new SecretInventory(inventory.Entries.Select(entry =>
                     new SecretObservation(entry.Reference!, entry.Version, entry.ObservedAt, SecretValidity.Unknown)),
-                    startedAt, _timing.Clock.GetUtcNow(), inventory.Reasons.Count == 0));
+                    startedAt, completedAt: _timing.Clock.GetUtcNow(), inventory.Reasons.Count == 0));
             }
             catch (OperationCanceledException)
             {
                 return SecretOutcome<SecretInventory>.Failure(new SecretError(linked.CancellationCode()));
-            }
-            finally
-            {
-                operationLease.Dispose();
             }
         }
     }

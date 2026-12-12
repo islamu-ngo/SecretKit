@@ -12,9 +12,9 @@ public sealed class InfisicalRuntimeOpenAttempt
     [JsonIgnore]
     public InfisicalUniversalLoginReceipt? LoginReceipt => Volatile.Read(ref _loginReceipt);
 
-    internal bool TryBegin() => Interlocked.CompareExchange(ref _started, 1, 0) == 0;
+    internal bool TryBegin() => Interlocked.CompareExchange(location1: ref _started, value: 1, comparand: 0) == 0;
 
-    internal void Record(InfisicalUniversalLoginReceipt receipt) => Volatile.Write(ref _loginReceipt, receipt);
+    internal void Record(InfisicalUniversalLoginReceipt receipt) => Volatile.Write(location: ref _loginReceipt, value: receipt);
 
     /// <summary>Returns a fixed label without bootstrap material, token or coordinates.</summary>
     public override string ToString() => "[InfisicalRuntimeOpenAttempt]";

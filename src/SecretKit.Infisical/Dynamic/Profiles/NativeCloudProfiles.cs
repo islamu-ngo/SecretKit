@@ -15,9 +15,9 @@ public sealed class NativeAwsIamDefinitionProfile : InfisicalDynamicProfile
         {
             throw new ArgumentException("Unknown native AWS credential kind.");
         }
-        Text("method", method == RoleMethod.AssumeRole ? "assume-role" : "irsa"); Text("region", region);
+        Text(field: "method", value: method == RoleMethod.AssumeRole ? "assume-role" : "irsa"); Text(field: "region", value: region);
         if (method == RoleMethod.AssumeRole) { Text("roleArn", roleArn!); }
-        Text("credentialType", credentialKind == NativeAwsCredentialKind.IamUser ? "iam-user" : "temporary-credentials");
+        Text(field: "credentialType", value: credentialKind == NativeAwsCredentialKind.IamUser ? "iam-user" : "temporary-credentials");
         Options(options);
     }
     /// <summary>Copies assume-role selectors and optional session policy; does not assume a role locally.</summary>
@@ -39,8 +39,8 @@ public sealed class NativeAwsIamDefinitionProfile : InfisicalDynamicProfile
         {
             throw new ArgumentException("Unknown native AWS credential kind.");
         }
-        Text("method", "access-key"); Text("accessKey", accessKey); Text("secretAccessKey", secretAccessKey);
-        Text("region", region); Text("credentialType", credentialKind switch
+        Text(field: "method", value: "access-key"); Text(field: "accessKey", value: accessKey); Text(field: "secretAccessKey", value: secretAccessKey);
+        Text(field: "region", value: region); Text(field: "credentialType", value: credentialKind switch
         {
             NativeAwsCredentialKind.IamUser => "iam-user",
             NativeAwsCredentialKind.Temporary => "temporary-credentials",
@@ -56,9 +56,9 @@ public sealed class NativeAwsElasticacheDefinitionProfile : InfisicalDynamicProf
     public NativeAwsElasticacheDefinitionProfile(string accessKeyId, string secretAccessKey, string region,
         string clusterName, string creation, string revocation) : base(InfisicalDynamicProvider.AwsElasticache)
     {
-        Text("accessKeyId", accessKeyId); Text("secretAccessKey", secretAccessKey); Text("region", region);
-        Text("clusterName", clusterName); Text("creationStatement", creation, allowEmpty: true);
-        Text("revocationStatement", revocation, allowEmpty: true);
+        Text(field: "accessKeyId", value: accessKeyId); Text(field: "secretAccessKey", value: secretAccessKey); Text(field: "region", value: region);
+        Text(field: "clusterName", value: clusterName); Text(field: "creationStatement", value: creation, allowEmpty: true);
+        Text(field: "revocationStatement", value: revocation, allowEmpty: true);
     }
 }
 /// <summary>Owned AWS MemoryDB definition inputs using the native IAM authentication shape.</summary>
@@ -68,9 +68,9 @@ public sealed class NativeAwsMemorydbDefinitionProfile : InfisicalDynamicProfile
     public NativeAwsMemorydbDefinitionProfile(string accessKeyId, string secretAccessKey, string region,
         string clusterName, string creation, string revocation) : base(InfisicalDynamicProvider.AwsMemorydb)
     {
-        Text("auth.type", "iam"); Text("auth.accessKeyId", accessKeyId); Text("auth.secretAccessKey", secretAccessKey);
-        Text("region", region); Text("clusterName", clusterName);
-        Text("creationStatement", creation, allowEmpty: true); Text("revocationStatement", revocation, allowEmpty: true);
+        Text(field: "auth.type", value: "iam"); Text(field: "auth.accessKeyId", value: accessKeyId); Text(field: "auth.secretAccessKey", value: secretAccessKey);
+        Text(field: "region", value: region); Text(field: "clusterName", value: clusterName);
+        Text(field: "creationStatement", value: creation, allowEmpty: true); Text(field: "revocationStatement", value: revocation, allowEmpty: true);
     }
 }
 /// <summary>Owned native Entra ID definition inputs with explicit application and user coordinates.</summary>
@@ -80,8 +80,8 @@ public sealed class NativeAzureEntraDefinitionProfile : InfisicalDynamicProfile
     public NativeAzureEntraDefinitionProfile(string tenantId, string applicationId, string clientSecret,
         string userId, string email) : base(InfisicalDynamicProvider.AzureEntraId)
     {
-        Text("tenantId", tenantId); Text("applicationId", applicationId); Text("clientSecret", clientSecret);
-        Text("userId", userId); Text("email", email);
+        Text(field: "tenantId", value: tenantId); Text(field: "applicationId", value: applicationId); Text(field: "clientSecret", value: clientSecret);
+        Text(field: "userId", value: userId); Text(field: "email", value: email);
     }
 }
 /// <summary>Owned GCP IAM definition selectors; no host credential discovery is performed.</summary>
@@ -91,11 +91,11 @@ public sealed class NativeGcpIamDefinitionProfile : InfisicalDynamicProfile
     public NativeGcpIamDefinitionProfile(string serviceAccountEmail, IReadOnlyList<string>? tokenScopes = null)
         : base(InfisicalDynamicProvider.GcpIam)
     {
-        if (!serviceAccountEmail.Contains('@'))
+        if (serviceAccountEmail is null || !serviceAccountEmail.Contains('@'))
         {
             throw new ArgumentException("A native service-account email is required.");
         }
-        Text("serviceAccountEmail", serviceAccountEmail, 128);
+        Text(field: "serviceAccountEmail", value: serviceAccountEmail, 128);
         if (tokenScopes is not null) { Strings("tokenScopes", tokenScopes); }
     }
 }

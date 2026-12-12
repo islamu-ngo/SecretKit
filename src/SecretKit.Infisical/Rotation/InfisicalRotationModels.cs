@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical;
 
@@ -38,7 +39,7 @@ public sealed class InfisicalRotationAddress : InfisicalNativeAddress
     public InfisicalRotationAddress(string projectId, string environment, string path,
         InfisicalRotationProfile profile, string rotationId) : base(projectId, environment, path)
     {
-        if (!Enum.IsDefined(profile) || !Guid.TryParseExact(rotationId, "D", out _))
+        if (!Enum.IsDefined(profile) || !WireUuidFormat.IsValid(rotationId))
         {
             throw new ArgumentException("Invalid native rotation selection.");
         }
@@ -61,18 +62,16 @@ public sealed class InfisicalRotationAddress : InfisicalNativeAddress
 /// </summary>
 public sealed class InfisicalRotationProgress
 {
-    internal InfisicalRotationProgress(InfisicalRotationAddress address, string nativeStatus,
-        bool? autoRotationEnabled, bool? lastRotationManual, DateTimeOffset attemptedAt,
-        DateTimeOffset rotatedAt, DateTimeOffset? nextRotationAt, string? jobId)
+    internal InfisicalRotationProgress(InfisicalRotationAddress address, IWireRotationMetadata item)
     {
         Address = address;
-        NativeStatus = nativeStatus;
-        AutoRotationEnabled = autoRotationEnabled;
-        LastRotationManual = lastRotationManual;
-        LastAttemptedAt = attemptedAt;
-        LastRotatedAt = rotatedAt;
-        NextRotationAt = nextRotationAt;
-        LastJobId = jobId;
+        NativeStatus = item.RotationStatus;
+        AutoRotationEnabled = item.AutomaticEnabled;
+        LastRotationManual = item.LastManual;
+        LastAttemptedAt = item.LastRotationAttemptedAt;
+        LastRotatedAt = item.LastRotatedAt;
+        NextRotationAt = item.NextRotationAt;
+        LastJobId = item.LastRotationJobId;
     }
 
     /// <summary>The validated native rotation coordinates.</summary>

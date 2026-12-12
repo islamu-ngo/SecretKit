@@ -1,12 +1,6 @@
-using System.Globalization;
-using System.Security.Cryptography;
 using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
-using SecretKit.Infisical.Internal;
 using SecretKit.Infisical.Internal.Secrets;
-using SecretKit.Infisical.Wire;
-using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
 
@@ -49,124 +43,12 @@ public sealed partial class InfisicalSecretClient
     /// Neither result authorizes replay.</remarks>
     public ValueTask<SecretOutcome<InfisicalStaticChange>> CreateAsync(SecretReference target,
         SecretMaterial material, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
-        ChangeValueAsync(target, material, receipt, HttpMethod.Post, cancellationToken);
+        new StaticSecretMutation(Connection, target, material, receipt, HttpMethod.Post).ExecuteAsync(cancellationToken);
 
     /// <summary>Updates a selected shared secret without pretending to provide compare-and-swap.</summary>
     /// <remarks>The caller retains its input material and receipt. Approval is not application;
     /// a lost response or cancellation does not undo a possibly dispatched write.</remarks>
     public ValueTask<SecretOutcome<InfisicalStaticChange>> UpdateValueAsync(SecretReference target,
         SecretMaterial material, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
-        ChangeValueAsync(target, material, receipt, HttpMethod.Patch, cancellationToken);
-
-    private async ValueTask<SecretOutcome<InfisicalStaticChange>> ChangeValueAsync(SecretReference target,
-        SecretMaterial material, MutationReceipt receipt, HttpMethod method, CancellationToken cancellationToken)
-    {
-        _admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
-            InfisicalOperation.StaticMutation, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
-            shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
-
-        async ValueTask<SecretOutcome<InfisicalStaticChange>> ExecuteAsync(OperationBudget budget)
-        {
-            ArgumentNullException.ThrowIfNull(target);
-            ArgumentNullException.ThrowIfNull(material);
-            ArgumentNullException.ThrowIfNull(receipt);
-            budget.Check();
-            if (!target.BelongsTo(Authority) || target.Address is not InfisicalSecretAddress address ||
-                !_receipts.Owns(receipt) || !receipt.IsFor(target) || receipt.Evidence != DispatchEvidence.NotDispatched)
-            {
-                return SecretOutcome<InfisicalStaticChange>.Failure(new SecretError(SecretErrorCode.Invalid));
-            }
-
-            if (address.Version is not null || address.IncludeImports ||
-                address.Resolution != InfisicalResolution.Raw)
-            {
-                return SecretOutcome<InfisicalStaticChange>.Failure(new SecretError(SecretErrorCode.UnsupportedContract));
-            }
-
-            // Copy before awaiting token/network work; the caller continues owning its original.
-            if (material.GetUtf8ByteCount() > _requestLimit)
-                return SecretOutcome<InfisicalStaticChange>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
-            SecretOutcome<byte[]> serialized;
-            using (SecretMaterial owned = material.Copy())
-            {
-                serialized = InfisicalOperationBudget.Serialize(writer =>
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("projectId", address.ProjectId);
-                    writer.WriteString("environment", address.Environment);
-                    writer.WriteString("secretPath", address.Folder);
-                    owned.Use(writer, static (chars, w) => w.WriteString("secretValue", chars));
-                    writer.WriteString("type", "shared");
-                    writer.WriteBoolean("skipMultilineEncoding", true);
-                    writer.WriteEndObject();
-                }, _requestLimit);
-            }
-            if (!serialized.IsSuccess) return serialized.ConvertFailure<InfisicalStaticChange>();
-            byte[] payload = serialized.Value;
-
-            IDisposable operationLease;
-            try
-            {
-                operationLease = _admission.Enter();
-            }
-            catch
-            {
-                CryptographicOperations.ZeroMemory(payload);
-                throw;
-            }
-
-            try
-            {
-                using var content = new ByteArrayContent(payload);
-                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-                using HttpRequestMessage request = method == HttpMethod.Post
-                    ? RuntimeWire.CreateSecretV4(address.Key, content)
-                    : RuntimeWire.UpdateSecretV4(address.Key, content);
-                var context = StaticMutationWireContext.Default;
-                return method == HttpMethod.Post
-                    ? await ReadChangeAsync(context.CreateSecretV4Result).ConfigureAwait(false)
-                    : await ReadChangeAsync(context.UpdateSecretV4Result).ConfigureAwait(false);
-
-                ValueTask<SecretOutcome<InfisicalStaticChange>> ReadChangeAsync<T>(JsonTypeInfo<T> metadata)
-                    where T : StaticMutationAcknowledgement, IWireResponse =>
-                    _dispatch.ReadResponseAsync(request, budget,
-                        (response, limit, token) => WireMaterialScope.ReadAcknowledgementAsync(response, limit, metadata, token),
-                        acknowledgement => ObserveStaticChange(acknowledgement, address, receipt),
-                        receipt, target, typedResponse: true);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(payload);
-                operationLease.Dispose();
-            }
-        }
-    }
-
-    private SecretOutcome<InfisicalStaticChange> ObserveStaticChange(StaticMutationAcknowledgement acknowledgement,
-        InfisicalSecretAddress address, MutationReceipt receipt)
-    {
-        if (acknowledgement.Approval is { } approval)
-        {
-            if (!acknowledgement.HasSecret && approval.IsUnmerged && Guid.TryParse(approval.Id, out _))
-            {
-                _receipts.Record(receipt, DispatchEvidence.Pending);
-                return SecretOutcome<InfisicalStaticChange>.Success(new(
-                    InfisicalChangeDisposition.SubmittedForApproval, null, approval.Id));
-            }
-        }
-        else if (acknowledgement.Secret is { } secret &&
-            secret.SecretKey == address.Key && secret.Workspace == address.ProjectId &&
-            secret.Environment == address.Environment &&
-            (!secret.HasSecretPath || secret.SecretPath == address.Folder) &&
-            (!secret.HasType || secret.Type == "shared") &&
-            secret.Version.PositiveInt32 is { } version)
-        {
-            _receipts.Record(receipt, DispatchEvidence.Applied);
-            return SecretOutcome<InfisicalStaticChange>.Success(new(
-                InfisicalChangeDisposition.Applied, version.ToString(CultureInfo.InvariantCulture), null));
-        }
-
-        return SecretOutcome<InfisicalStaticChange>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
-    }
+        new StaticSecretMutation(Connection, target, material, receipt, HttpMethod.Patch).ExecuteAsync(cancellationToken);
 }

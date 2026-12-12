@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal.Secrets;
 
 namespace SecretKit.Infisical;
 
@@ -18,45 +19,38 @@ public sealed class InfisicalSecretAddress : SecretAddress
     /// <summary>Selects canonical protected coordinates of at most 1,024 characters, optional positive version and explicit expansion/import behavior.</summary>
     public InfisicalSecretAddress(string projectId, string environment, string folder, string key,
         int? version = null, InfisicalResolution resolution = InfisicalResolution.Raw,
-        bool includeImports = false)
+        bool includeImports = false) : this(new SecretLocation(projectId, environment, folder), key)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(environment);
-        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        if (!InfisicalInventorySelection.CanonicalPath(folder))
-        {
-            throw new ArgumentException("A canonical absolute provider folder is required.", nameof(folder));
-        }
-
-        if (projectId.Length > 1024 || environment.Length > 1024 || key.Length > 1024 ||
-            !InfisicalInventorySelection.Segment(projectId) ||
-            !InfisicalInventorySelection.Segment(environment) ||
-            !InfisicalInventorySelection.Segment(key))
-            throw new ArgumentException("Canonical protected coordinates are required.");
         if (version is <= 0)
-            throw new ArgumentOutOfRangeException(nameof(version), "A positive version is required.");
+            throw new ArgumentOutOfRangeException(paramName: nameof(version), message: "A positive version is required.");
         if (!Enum.IsDefined(resolution))
-            throw new ArgumentOutOfRangeException(nameof(resolution), "A defined resolution is required.");
+            throw new ArgumentOutOfRangeException(paramName: nameof(resolution), message: "A defined resolution is required.");
 
-        ProjectId = projectId;
-        Environment = environment;
-        Folder = folder;
-        Key = key;
         Version = version;
         Resolution = resolution;
         IncludeImports = includeImports;
     }
 
+    internal InfisicalSecretAddress(SecretLocation location, string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (!SecretLocation.Segment(key))
+            throw new ArgumentException("Canonical protected coordinates are required.", nameof(key));
+        Location = location;
+        Key = key;
+    }
+
+    internal SecretLocation Location { get; }
+
     /// <summary>The selected project identifier; do not include it in diagnostics.</summary>
     [JsonIgnore]
-    public string ProjectId { get; }
+    public string ProjectId => Location.ProjectId;
     /// <summary>The selected environment slug.</summary>
     [JsonIgnore]
-    public string Environment { get; }
+    public string Environment => Location.Environment;
     /// <summary>The absolute provider folder without traversal segments.</summary>
     [JsonIgnore]
-    public string Folder { get; }
+    public string Folder => Location.Folder;
     /// <summary>The protected secret key, not an endpoint selector.</summary>
     [JsonIgnore]
     public string Key { get; }
@@ -78,35 +72,32 @@ public sealed class InfisicalInventoryScope : SecretInventoryScope
     /// <remarks>Project, environment and folder are limited to 1,024 characters. Folder segments
     /// cannot contain traversal, encoded separators, empty segments or backslashes.</remarks>
     public InfisicalInventoryScope(SecretAuthority authority, string projectId, string environment,
-        string folder, int maximumItems = 1000) : base(authority)
+        string folder, int maximumItems = 1000) : this(authority, new SecretLocation(projectId, environment, folder), maximumItems)
     {
-        InfisicalNativeAddress.NativeText(projectId);
-        InfisicalNativeAddress.NativeText(environment);
-        if (!InfisicalInventorySelection.CanonicalPath(folder))
-        {
-            throw new ArgumentException("A canonical absolute folder is required.", nameof(folder));
-        }
+    }
 
+    internal InfisicalInventoryScope(SecretAuthority authority, SecretLocation location, int maximumItems) : base(authority)
+    {
         if (maximumItems is < 1 or > 10000)
         {
             throw new ArgumentOutOfRangeException(nameof(maximumItems));
         }
 
-        ProjectId = projectId;
-        Environment = environment;
-        Folder = folder;
+        Location = location;
         MaximumItems = maximumItems;
     }
 
+    internal SecretLocation Location { get; }
+
     /// <summary>The protected project identifier.</summary>
     [JsonIgnore]
-    public string ProjectId { get; }
+    public string ProjectId => Location.ProjectId;
     /// <summary>The selected environment slug.</summary>
     [JsonIgnore]
-    public string Environment { get; }
+    public string Environment => Location.Environment;
     /// <summary>The absolute direct-folder path; inventory does not recurse.</summary>
     [JsonIgnore]
-    public string Folder { get; }
+    public string Folder => Location.Folder;
     /// <summary>The local item limit; truncation is reported by the inventory's completeness evidence.</summary>
     [JsonIgnore]
     public int MaximumItems { get; }

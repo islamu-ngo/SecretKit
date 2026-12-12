@@ -1,272 +1,283 @@
 using System.Net.Http.Json;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
-using SecretKit.Infisical.Internal;
-using SecretKit.Infisical.Internal.Rotation;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
+using RotationResult = System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalRotationProgress>>;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal.Rotation;
 
-public sealed partial class InfisicalRotationClient
+internal sealed class RotationDetail(InfisicalRotationClient owner, InfisicalRotationAddress address,
+    SecretReference target, InfisicalRotationAction? action, InfisicalRotationReceipt? receipt, OperationBudget budget)
 {
-    private ValueTask<SecretOutcome<InfisicalRotationProgress>> SendDetailAsync(InfisicalRotationAddress address,
-        SecretReference target, InfisicalRotationAction? action, InfisicalRotationReceipt? receipt, OperationBudget budget)
+    internal RotationResult SendAsync() => address.Profile switch
+    {
+        InfisicalRotationProfile.Auth0ClientSecret => Auth0ClientSecret(),
+        InfisicalRotationProfile.AwsIamUserSecret => AwsIamUserSecret(),
+        InfisicalRotationProfile.AzureClientSecret => AzureClientSecret(),
+        InfisicalRotationProfile.CloudflareApiToken => CloudflareApiToken(),
+        InfisicalRotationProfile.CloudflareR2AccessKey => CloudflareR2AccessKey(),
+        InfisicalRotationProfile.ConvexAccessKey => ConvexAccessKey(),
+        InfisicalRotationProfile.DatabricksServicePrincipalSecret => DatabricksServicePrincipalSecret(),
+        InfisicalRotationProfile.DatadogApiKey => DatadogApiKey(),
+        InfisicalRotationProfile.DatadogApplicationKeySecret => DatadogApplicationKeySecret(),
+        InfisicalRotationProfile.DbtServiceToken => DbtServiceToken(),
+        InfisicalRotationProfile.FireworksApiKey => FireworksApiKey(),
+        InfisicalRotationProfile.GcpServiceAccountKey => GcpServiceAccountKey(),
+        InfisicalRotationProfile.HpIloLocalAccount => HpIloLocalAccount(),
+        InfisicalRotationProfile.LdapPassword => LdapPassword(),
+        InfisicalRotationProfile.LitellmApiKey => LitellmApiKey(),
+        InfisicalRotationProfile.MongodbCredentials => MongodbCredentials(),
+        InfisicalRotationProfile.MssqlCredentials => MssqlCredentials(),
+        InfisicalRotationProfile.MysqlCredentials => MysqlCredentials(),
+        InfisicalRotationProfile.OktaClientSecret => OktaClientSecret(),
+        InfisicalRotationProfile.OpenRouterApiKey => OpenRouterApiKey(),
+        InfisicalRotationProfile.OpenaiServiceAccount => OpenaiServiceAccount(),
+        InfisicalRotationProfile.OracledbCredentials => OracledbCredentials(),
+        InfisicalRotationProfile.PostgresCredentials => PostgresCredentials(),
+        InfisicalRotationProfile.RedisCredentials => RedisCredentials(),
+        InfisicalRotationProfile.SalesforceOauthCredentials => SalesforceOauthCredentials(),
+        InfisicalRotationProfile.SnowflakeUserKeyPair => SnowflakeUserKeyPair(),
+        InfisicalRotationProfile.StripeApiKey => StripeApiKey(),
+        InfisicalRotationProfile.SupabaseApiKey => SupabaseApiKey(),
+        InfisicalRotationProfile.UnixLinuxLocalAccount => UnixLinuxLocalAccount(),
+        InfisicalRotationProfile.WindowsLocalAccount => WindowsLocalAccount(),
+        _ => throw new InvalidOperationException("Unknown rotation profile.")
+    };
+
+    private delegate HttpRequestMessage UpdateRotation(string id, bool enabled);
+
+    private RotationResult Select<TGet, TRotate, TUpdate>(
+        Func<string, HttpRequestMessage> get, Func<RotationWireContext, JsonTypeInfo<TGet>> getMetadata,
+        Func<string, HttpRequestMessage> rotate, Func<RotationWireContext, JsonTypeInfo<TRotate>> rotateMetadata,
+        UpdateRotation update, Func<RotationWireContext, JsonTypeInfo<TUpdate>> updateMetadata)
+        where TGet : class, IWireRotationResponse
+        where TRotate : class, IWireRotationResponse
+        where TUpdate : class, IWireRotationResponse
     {
         string id = address.RotationId;
-        bool enabled = action == InfisicalRotationAction.EnableAutomaticRotation;
-        return (address.Profile, action) switch
+        return action switch
         {
-            (InfisicalRotationProfile.Auth0ClientSecret, null) =>
-                Read(RuntimeWire.GetAuth0ClientSecretRotation(id), static c => c.GetAuth0ClientSecretRotationResult),
-            (InfisicalRotationProfile.Auth0ClientSecret, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateAuth0ClientSecretRotation(id), static c => c.RotateAuth0ClientSecretRotationResult),
-            (InfisicalRotationProfile.Auth0ClientSecret, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateAuth0ClientSecretRotation(id,
-                    Patch(new UpdateAuth0ClientSecretRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateAuth0ClientSecretRotationInput)), static c => c.UpdateAuth0ClientSecretRotationResult),
-            (InfisicalRotationProfile.AwsIamUserSecret, null) =>
-                Read(RuntimeWire.GetAWSIAMUserSecretRotation(id), static c => c.GetAWSIAMUserSecretRotationResult),
-            (InfisicalRotationProfile.AwsIamUserSecret, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateAWSIAMUserSecretRotation(id), static c => c.RotateAWSIAMUserSecretRotationResult),
-            (InfisicalRotationProfile.AwsIamUserSecret, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateAWSIAMUserSecretRotation(id,
-                    Patch(new UpdateAWSIAMUserSecretRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateAWSIAMUserSecretRotationInput)), static c => c.UpdateAWSIAMUserSecretRotationResult),
-            (InfisicalRotationProfile.AzureClientSecret, null) =>
-                Read(RuntimeWire.GetAzureClientSecretRotation(id), static c => c.GetAzureClientSecretRotationResult),
-            (InfisicalRotationProfile.AzureClientSecret, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateAzureClientSecretRotation(id), static c => c.RotateAzureClientSecretRotationResult),
-            (InfisicalRotationProfile.AzureClientSecret, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateAzureClientSecretRotation(id,
-                    Patch(new UpdateAzureClientSecretRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateAzureClientSecretRotationInput)), static c => c.UpdateAzureClientSecretRotationResult),
-            (InfisicalRotationProfile.CloudflareApiToken, null) =>
-                Read(RuntimeWire.GetCloudflareAPITokenRotation(id), static c => c.GetCloudflareAPITokenRotationResult),
-            (InfisicalRotationProfile.CloudflareApiToken, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateCloudflareAPITokenRotation(id), static c => c.RotateCloudflareAPITokenRotationResult),
-            (InfisicalRotationProfile.CloudflareApiToken, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateCloudflareAPITokenRotation(id,
-                    Patch(new UpdateCloudflareAPITokenRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateCloudflareAPITokenRotationInput)), static c => c.UpdateCloudflareAPITokenRotationResult),
-            (InfisicalRotationProfile.CloudflareR2AccessKey, null) =>
-                Read(RuntimeWire.GetCloudflareR2AccessKeyRotation(id), static c => c.GetCloudflareR2AccessKeyRotationResult),
-            (InfisicalRotationProfile.CloudflareR2AccessKey, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateCloudflareR2AccessKeyRotation(id), static c => c.RotateCloudflareR2AccessKeyRotationResult),
-            (InfisicalRotationProfile.CloudflareR2AccessKey, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateCloudflareR2AccessKeyRotation(id,
-                    Patch(new UpdateCloudflareR2AccessKeyRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateCloudflareR2AccessKeyRotationInput)), static c => c.UpdateCloudflareR2AccessKeyRotationResult),
-            (InfisicalRotationProfile.ConvexAccessKey, null) =>
-                Read(RuntimeWire.GetConvexAccessKeyRotation(id), static c => c.GetConvexAccessKeyRotationResult),
-            (InfisicalRotationProfile.ConvexAccessKey, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateConvexAccessKeyRotation(id), static c => c.RotateConvexAccessKeyRotationResult),
-            (InfisicalRotationProfile.ConvexAccessKey, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateConvexAccessKeyRotation(id,
-                    Patch(new UpdateConvexAccessKeyRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateConvexAccessKeyRotationInput)), static c => c.UpdateConvexAccessKeyRotationResult),
-            (InfisicalRotationProfile.DatabricksServicePrincipalSecret, null) =>
-                Read(RuntimeWire.GetDatabricksServicePrincipalSecretRotation(id), static c => c.GetDatabricksServicePrincipalSecretRotationResult),
-            (InfisicalRotationProfile.DatabricksServicePrincipalSecret, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateDatabricksServicePrincipalSecretRotation(id), static c => c.RotateDatabricksServicePrincipalSecretRotationResult),
-            (InfisicalRotationProfile.DatabricksServicePrincipalSecret, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateDatabricksServicePrincipalSecretRotation(id,
-                    Patch(new UpdateDatabricksServicePrincipalSecretRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateDatabricksServicePrincipalSecretRotationInput)), static c => c.UpdateDatabricksServicePrincipalSecretRotationResult),
-            (InfisicalRotationProfile.DatadogApiKey, null) =>
-                Read(RuntimeWire.GetDatadogAPIKeyRotation(id), static c => c.GetDatadogAPIKeyRotationResult),
-            (InfisicalRotationProfile.DatadogApiKey, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateDatadogAPIKeyRotation(id), static c => c.RotateDatadogAPIKeyRotationResult),
-            (InfisicalRotationProfile.DatadogApiKey, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateDatadogAPIKeyRotation(id,
-                    Patch(new UpdateDatadogAPIKeyRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateDatadogAPIKeyRotationInput)), static c => c.UpdateDatadogAPIKeyRotationResult),
-            (InfisicalRotationProfile.DatadogApplicationKeySecret, null) =>
-                Read(RuntimeWire.GetDatadogApplicationKeyRotation(id), static c => c.GetDatadogApplicationKeyRotationResult),
-            (InfisicalRotationProfile.DatadogApplicationKeySecret, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateDatadogApplicationKeyRotation(id), static c => c.RotateDatadogApplicationKeyRotationResult),
-            (InfisicalRotationProfile.DatadogApplicationKeySecret, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateDatadogApplicationKeyRotation(id,
-                    Patch(new UpdateDatadogApplicationKeyRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateDatadogApplicationKeyRotationInput)), static c => c.UpdateDatadogApplicationKeyRotationResult),
-            (InfisicalRotationProfile.DbtServiceToken, null) =>
-                Read(RuntimeWire.GetDBTServiceTokenRotation(id), static c => c.GetDBTServiceTokenRotationResult),
-            (InfisicalRotationProfile.DbtServiceToken, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateDBTServiceTokenRotation(id), static c => c.RotateDBTServiceTokenRotationResult),
-            (InfisicalRotationProfile.DbtServiceToken, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateDBTServiceTokenRotation(id,
-                    Patch(new UpdateDBTServiceTokenRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateDBTServiceTokenRotationInput)), static c => c.UpdateDBTServiceTokenRotationResult),
-            (InfisicalRotationProfile.FireworksApiKey, null) =>
-                Read(RuntimeWire.GetFireworksSecretRotation(id), static c => c.GetFireworksSecretRotationResult),
-            (InfisicalRotationProfile.FireworksApiKey, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateFireworksSecretRotation(id), static c => c.RotateFireworksSecretRotationResult),
-            (InfisicalRotationProfile.FireworksApiKey, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateFireworksSecretRotation(id,
-                    Patch(new UpdateFireworksSecretRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateFireworksSecretRotationInput)), static c => c.UpdateFireworksSecretRotationResult),
-            (InfisicalRotationProfile.GcpServiceAccountKey, null) =>
-                Read(RuntimeWire.GetGCPServiceAccountKeyRotation(id), static c => c.GetGCPServiceAccountKeyRotationResult),
-            (InfisicalRotationProfile.GcpServiceAccountKey, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateGCPServiceAccountKeyRotation(id), static c => c.RotateGCPServiceAccountKeyRotationResult),
-            (InfisicalRotationProfile.GcpServiceAccountKey, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateGCPServiceAccountKeyRotation(id,
-                    Patch(new UpdateGCPServiceAccountKeyRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateGCPServiceAccountKeyRotationInput)), static c => c.UpdateGCPServiceAccountKeyRotationResult),
-            (InfisicalRotationProfile.HpIloLocalAccount, null) =>
-                Read(RuntimeWire.GetHPiLOLocalAccountRotation(id), static c => c.GetHPiLOLocalAccountRotationResult),
-            (InfisicalRotationProfile.HpIloLocalAccount, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateHPiLOLocalAccountRotation(id), static c => c.RotateHPiLOLocalAccountRotationResult),
-            (InfisicalRotationProfile.HpIloLocalAccount, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateHPiLOLocalAccountRotation(id,
-                    Patch(new UpdateHPiLOLocalAccountRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateHPiLOLocalAccountRotationInput)), static c => c.UpdateHPiLOLocalAccountRotationResult),
-            (InfisicalRotationProfile.LdapPassword, null) =>
-                Read(RuntimeWire.GetLDAPPasswordRotation(id), static c => c.GetLDAPPasswordRotationResult),
-            (InfisicalRotationProfile.LdapPassword, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateLDAPPasswordRotation(id), static c => c.RotateLDAPPasswordRotationResult),
-            (InfisicalRotationProfile.LdapPassword, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateLDAPPasswordRotation(id,
-                    Patch(new UpdateLDAPPasswordRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateLDAPPasswordRotationInput)), static c => c.UpdateLDAPPasswordRotationResult),
-            (InfisicalRotationProfile.LitellmApiKey, null) =>
-                Read(RuntimeWire.GetLiteLLMAPIKeyRotation(id), static c => c.GetLiteLLMAPIKeyRotationResult),
-            (InfisicalRotationProfile.LitellmApiKey, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateLiteLLMAPIKeyRotation(id), static c => c.RotateLiteLLMAPIKeyRotationResult),
-            (InfisicalRotationProfile.LitellmApiKey, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateLiteLLMAPIKeyRotation(id,
-                    Patch(new UpdateLiteLLMAPIKeyRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateLiteLLMAPIKeyRotationInput)), static c => c.UpdateLiteLLMAPIKeyRotationResult),
-            (InfisicalRotationProfile.MongodbCredentials, null) =>
-                Read(RuntimeWire.GetMongoDBCredentialsRotation(id), static c => c.GetMongoDBCredentialsRotationResult),
-            (InfisicalRotationProfile.MongodbCredentials, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateMongoDBCredentialsRotation(id), static c => c.RotateMongoDBCredentialsRotationResult),
-            (InfisicalRotationProfile.MongodbCredentials, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateMongoDBCredentialsRotation(id,
-                    Patch(new UpdateMongoDBCredentialsRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateMongoDBCredentialsRotationInput)), static c => c.UpdateMongoDBCredentialsRotationResult),
-            (InfisicalRotationProfile.MssqlCredentials, null) =>
-                Read(RuntimeWire.GetMicrosoftSQLServerCredentialsRotation(id), static c => c.GetMicrosoftSQLServerCredentialsRotationResult),
-            (InfisicalRotationProfile.MssqlCredentials, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateMicrosoftSQLServerCredentialsRotation(id), static c => c.RotateMicrosoftSQLServerCredentialsRotationResult),
-            (InfisicalRotationProfile.MssqlCredentials, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateMicrosoftSQLServerCredentialsRotation(id,
-                    Patch(new UpdateMicrosoftSQLServerCredentialsRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateMicrosoftSQLServerCredentialsRotationInput)), static c => c.UpdateMicrosoftSQLServerCredentialsRotationResult),
-            (InfisicalRotationProfile.MysqlCredentials, null) =>
-                Read(RuntimeWire.GetMySQLCredentialsRotation(id), static c => c.GetMySQLCredentialsRotationResult),
-            (InfisicalRotationProfile.MysqlCredentials, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateMySQLCredentialsRotation(id), static c => c.RotateMySQLCredentialsRotationResult),
-            (InfisicalRotationProfile.MysqlCredentials, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateMySQLCredentialsRotation(id,
-                    Patch(new UpdateMySQLCredentialsRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateMySQLCredentialsRotationInput)), static c => c.UpdateMySQLCredentialsRotationResult),
-            (InfisicalRotationProfile.OktaClientSecret, null) =>
-                Read(RuntimeWire.GetOktaClientSecretRotation(id), static c => c.GetOktaClientSecretRotationResult),
-            (InfisicalRotationProfile.OktaClientSecret, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateOktaClientSecretRotation(id), static c => c.RotateOktaClientSecretRotationResult),
-            (InfisicalRotationProfile.OktaClientSecret, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateOktaClientSecretRotation(id,
-                    Patch(new UpdateOktaClientSecretRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateOktaClientSecretRotationInput)), static c => c.UpdateOktaClientSecretRotationResult),
-            (InfisicalRotationProfile.OpenRouterApiKey, null) =>
-                Read(RuntimeWire.GetOpenRouterAPIKeyRotation(id), static c => c.GetOpenRouterAPIKeyRotationResult),
-            (InfisicalRotationProfile.OpenRouterApiKey, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateOpenRouterAPIKeyRotation(id), static c => c.RotateOpenRouterAPIKeyRotationResult),
-            (InfisicalRotationProfile.OpenRouterApiKey, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateOpenRouterAPIKeyRotation(id,
-                    Patch(new UpdateOpenRouterAPIKeyRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateOpenRouterAPIKeyRotationInput)), static c => c.UpdateOpenRouterAPIKeyRotationResult),
-            (InfisicalRotationProfile.OpenaiServiceAccount, null) =>
-                Read(RuntimeWire.GetOpenAIServiceAccountRotation(id), static c => c.GetOpenAIServiceAccountRotationResult),
-            (InfisicalRotationProfile.OpenaiServiceAccount, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateOpenAIServiceAccountRotation(id), static c => c.RotateOpenAIServiceAccountRotationResult),
-            (InfisicalRotationProfile.OpenaiServiceAccount, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateOpenAIServiceAccountRotation(id,
-                    Patch(new UpdateOpenAIServiceAccountRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateOpenAIServiceAccountRotationInput)), static c => c.UpdateOpenAIServiceAccountRotationResult),
-            (InfisicalRotationProfile.OracledbCredentials, null) =>
-                Read(RuntimeWire.GetOracleDBCredentialsRotation(id), static c => c.GetOracleDBCredentialsRotationResult),
-            (InfisicalRotationProfile.OracledbCredentials, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateOracleDBCredentialsRotation(id), static c => c.RotateOracleDBCredentialsRotationResult),
-            (InfisicalRotationProfile.OracledbCredentials, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateOracleDBCredentialsRotation(id,
-                    Patch(new UpdateOracleDBCredentialsRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateOracleDBCredentialsRotationInput)), static c => c.UpdateOracleDBCredentialsRotationResult),
-            (InfisicalRotationProfile.PostgresCredentials, null) =>
-                Read(RuntimeWire.GetPostgreSQLCredentialsRotation(id), static c => c.GetPostgreSQLCredentialsRotationResult),
-            (InfisicalRotationProfile.PostgresCredentials, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotatePostgreSQLCredentialsRotation(id), static c => c.RotatePostgreSQLCredentialsRotationResult),
-            (InfisicalRotationProfile.PostgresCredentials, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdatePostgreSQLCredentialsRotation(id,
-                    Patch(new UpdatePostgreSQLCredentialsRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdatePostgreSQLCredentialsRotationInput)), static c => c.UpdatePostgreSQLCredentialsRotationResult),
-            (InfisicalRotationProfile.RedisCredentials, null) =>
-                Read(RuntimeWire.GetRedisCredentialsRotation(id), static c => c.GetRedisCredentialsRotationResult),
-            (InfisicalRotationProfile.RedisCredentials, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateRedisCredentialsRotation(id), static c => c.RotateRedisCredentialsRotationResult),
-            (InfisicalRotationProfile.RedisCredentials, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateRedisCredentialsRotation(id,
-                    Patch(new UpdateRedisCredentialsRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateRedisCredentialsRotationInput)), static c => c.UpdateRedisCredentialsRotationResult),
-            (InfisicalRotationProfile.SalesforceOauthCredentials, null) =>
-                Read(RuntimeWire.GetSalesforceOAuthCredentialsRotation(id), static c => c.GetSalesforceOAuthCredentialsRotationResult),
-            (InfisicalRotationProfile.SalesforceOauthCredentials, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateSalesforceOAuthCredentialsRotation(id), static c => c.RotateSalesforceOAuthCredentialsRotationResult),
-            (InfisicalRotationProfile.SalesforceOauthCredentials, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateSalesforceOAuthCredentialsRotation(id,
-                    Patch(new UpdateSalesforceOAuthCredentialsRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateSalesforceOAuthCredentialsRotationInput)), static c => c.UpdateSalesforceOAuthCredentialsRotationResult),
-            (InfisicalRotationProfile.SnowflakeUserKeyPair, null) =>
-                Read(RuntimeWire.GetSnowflakeUserKeyPairRotation(id), static c => c.GetSnowflakeUserKeyPairRotationResult),
-            (InfisicalRotationProfile.SnowflakeUserKeyPair, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateSnowflakeUserKeyPairRotation(id), static c => c.RotateSnowflakeUserKeyPairRotationResult),
-            (InfisicalRotationProfile.SnowflakeUserKeyPair, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateSnowflakeUserKeyPairRotation(id,
-                    Patch(new UpdateSnowflakeUserKeyPairRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateSnowflakeUserKeyPairRotationInput)), static c => c.UpdateSnowflakeUserKeyPairRotationResult),
-            (InfisicalRotationProfile.StripeApiKey, null) =>
-                Read(RuntimeWire.GetStripeAPIKeyRotation(id), static c => c.GetStripeAPIKeyRotationResult),
-            (InfisicalRotationProfile.StripeApiKey, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateStripeAPIKeyRotation(id), static c => c.RotateStripeAPIKeyRotationResult),
-            (InfisicalRotationProfile.StripeApiKey, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateStripeAPIKeyRotation(id,
-                    Patch(new UpdateStripeAPIKeyRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateStripeAPIKeyRotationInput)), static c => c.UpdateStripeAPIKeyRotationResult),
-            (InfisicalRotationProfile.SupabaseApiKey, null) =>
-                Read(RuntimeWire.GetSupabaseAPIKeyRotation(id), static c => c.GetSupabaseAPIKeyRotationResult),
-            (InfisicalRotationProfile.SupabaseApiKey, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateSupabaseAPIKeyRotation(id), static c => c.RotateSupabaseAPIKeyRotationResult),
-            (InfisicalRotationProfile.SupabaseApiKey, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateSupabaseAPIKeyRotation(id,
-                    Patch(new UpdateSupabaseAPIKeyRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateSupabaseAPIKeyRotationInput)), static c => c.UpdateSupabaseAPIKeyRotationResult),
-            (InfisicalRotationProfile.UnixLinuxLocalAccount, null) =>
-                Read(RuntimeWire.GetUnixLinuxLocalAccountRotation(id), static c => c.GetUnixLinuxLocalAccountRotationResult),
-            (InfisicalRotationProfile.UnixLinuxLocalAccount, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateUnixLinuxLocalAccountRotation(id), static c => c.RotateUnixLinuxLocalAccountRotationResult),
-            (InfisicalRotationProfile.UnixLinuxLocalAccount, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateUnixLinuxLocalAccountRotation(id,
-                    Patch(new UpdateUnixLinuxLocalAccountRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateUnixLinuxLocalAccountRotationInput)), static c => c.UpdateUnixLinuxLocalAccountRotationResult),
-            (InfisicalRotationProfile.WindowsLocalAccount, null) =>
-                Read(RuntimeWire.GetWindowsLocalAccountRotation(id), static c => c.GetWindowsLocalAccountRotationResult),
-            (InfisicalRotationProfile.WindowsLocalAccount, InfisicalRotationAction.RotateSecrets) =>
-                Read(RuntimeWire.RotateWindowsLocalAccountRotation(id), static c => c.RotateWindowsLocalAccountRotationResult),
-            (InfisicalRotationProfile.WindowsLocalAccount, InfisicalRotationAction.EnableAutomaticRotation or InfisicalRotationAction.DisableAutomaticRotation) =>
-                Read(RuntimeWire.UpdateWindowsLocalAccountRotation(id,
-                    Patch(new UpdateWindowsLocalAccountRotationInput { IsAutoRotationEnabled = enabled }, RotationWireContext.Default.UpdateWindowsLocalAccountRotationInput)), static c => c.UpdateWindowsLocalAccountRotationResult),
-            _ => throw new ArgumentOutOfRangeException(nameof(action))
+            null => Read(get(id), getMetadata),
+            InfisicalRotationAction.RotateSecrets => Read(rotate(id), rotateMetadata),
+            InfisicalRotationAction.EnableAutomaticRotation => Read(update(id, enabled: true), updateMetadata),
+            InfisicalRotationAction.DisableAutomaticRotation => Read(update(id, enabled: false), updateMetadata),
+            _ => throw new InvalidOperationException("Unknown rotation action.")
         };
-
-        ValueTask<SecretOutcome<InfisicalRotationProgress>> Read<TWire>(HttpRequestMessage request,
-            Func<RotationWireContext, JsonTypeInfo<TWire>> metadata) where TWire : class, IWireRotationResponse =>
-            ReadWireAsync(address, request, target, action, receipt, budget, metadata,
-                wire => Project(wire.Metadata, address.ProjectId, address));
     }
 
-    private static JsonContent Patch<T>(T input, JsonTypeInfo<T> metadata) => JsonContent.Create(input, metadata);
+    private RotationResult Read<TWire>(HttpRequestMessage request, Func<RotationWireContext, JsonTypeInfo<TWire>> metadata)
+        where TWire : class, IWireRotationResponse =>
+        owner.ReadWireAsync(address, request, target, action, receipt, budget, metadata,
+            wire => RotationProjection.Project(wire.Metadata, address.ProjectId, address));
 
-    private async ValueTask<SecretOutcome<T>> ReadWireAsync<TWire, T>(InfisicalNativeAddress address,
-        HttpRequestMessage request, SecretReference target, InfisicalRotationAction? action,
-        InfisicalRotationReceipt? receipt, OperationBudget budget,
-        Func<RotationWireContext, JsonTypeInfo<TWire>> metadata, Func<TWire, T> project)
-        where TWire : class, IWireResponse where T : notnull
-    {
-        var sent = await SendConstructedAsync(address, request, target, action, receipt, budget).ConfigureAwait(false);
-        if (!sent.IsSuccess) return sent.ConvertFailure<T>();
-        using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
-        using var response = sent.Value;
-        using var custody = new RuntimeWireMaterialScope(32);
-        var context = new RotationWireContext(new JsonSerializerOptions(custody.Context.Options));
-        try
-        {
-            var wire = await WireMaterialScope.ReadAsync(response, _transport.ResponseLimit, metadata(context), budget.Token)
-                .ConfigureAwait(false);
-            budget.Check();
-            return wire is null
-                ? SecretOutcome<T>.Failure(new SecretError(action is null
-                    ? SecretErrorCode.ResponseTooLarge : SecretErrorCode.UncertainResponseTooLarge))
-                : SecretOutcome<T>.Success(project(wire));
-        }
-        catch (Exception exception) when (exception is JsonException or IOException or HttpRequestException or OperationCanceledException)
-        {
-            budget.Check();
-            return SecretOutcome<T>.Failure(new SecretError(exception is JsonException
-                ? SecretErrorCode.UncertainResponse : SecretErrorCode.DispatchTransportFailure));
-        }
-    }
+    private RotationResult Auth0ClientSecret() => Select(
+        RuntimeWire.GetAuth0ClientSecretRotation, static c => c.GetAuth0ClientSecretRotationResult,
+        RuntimeWire.RotateAuth0ClientSecretRotation, static c => c.RotateAuth0ClientSecretRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateAuth0ClientSecretRotation(id,
+            JsonContent.Create(new UpdateAuth0ClientSecretRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateAuth0ClientSecretRotationInput)), static c => c.UpdateAuth0ClientSecretRotationResult);
+
+    private RotationResult AwsIamUserSecret() => Select(
+        RuntimeWire.GetAWSIAMUserSecretRotation, static c => c.GetAWSIAMUserSecretRotationResult,
+        RuntimeWire.RotateAWSIAMUserSecretRotation, static c => c.RotateAWSIAMUserSecretRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateAWSIAMUserSecretRotation(id,
+            JsonContent.Create(new UpdateAWSIAMUserSecretRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateAWSIAMUserSecretRotationInput)), static c => c.UpdateAWSIAMUserSecretRotationResult);
+
+    private RotationResult AzureClientSecret() => Select(
+        RuntimeWire.GetAzureClientSecretRotation, static c => c.GetAzureClientSecretRotationResult,
+        RuntimeWire.RotateAzureClientSecretRotation, static c => c.RotateAzureClientSecretRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateAzureClientSecretRotation(id,
+            JsonContent.Create(new UpdateAzureClientSecretRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateAzureClientSecretRotationInput)), static c => c.UpdateAzureClientSecretRotationResult);
+
+    private RotationResult CloudflareApiToken() => Select(
+        RuntimeWire.GetCloudflareAPITokenRotation, static c => c.GetCloudflareAPITokenRotationResult,
+        RuntimeWire.RotateCloudflareAPITokenRotation, static c => c.RotateCloudflareAPITokenRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateCloudflareAPITokenRotation(id,
+            JsonContent.Create(new UpdateCloudflareAPITokenRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateCloudflareAPITokenRotationInput)), static c => c.UpdateCloudflareAPITokenRotationResult);
+
+    private RotationResult CloudflareR2AccessKey() => Select(
+        RuntimeWire.GetCloudflareR2AccessKeyRotation, static c => c.GetCloudflareR2AccessKeyRotationResult,
+        RuntimeWire.RotateCloudflareR2AccessKeyRotation, static c => c.RotateCloudflareR2AccessKeyRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateCloudflareR2AccessKeyRotation(id,
+            JsonContent.Create(new UpdateCloudflareR2AccessKeyRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateCloudflareR2AccessKeyRotationInput)), static c => c.UpdateCloudflareR2AccessKeyRotationResult);
+
+    private RotationResult ConvexAccessKey() => Select(
+        RuntimeWire.GetConvexAccessKeyRotation, static c => c.GetConvexAccessKeyRotationResult,
+        RuntimeWire.RotateConvexAccessKeyRotation, static c => c.RotateConvexAccessKeyRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateConvexAccessKeyRotation(id,
+            JsonContent.Create(new UpdateConvexAccessKeyRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateConvexAccessKeyRotationInput)), static c => c.UpdateConvexAccessKeyRotationResult);
+
+    private RotationResult DatabricksServicePrincipalSecret() => Select(
+        RuntimeWire.GetDatabricksServicePrincipalSecretRotation, static c => c.GetDatabricksServicePrincipalSecretRotationResult,
+        RuntimeWire.RotateDatabricksServicePrincipalSecretRotation, static c => c.RotateDatabricksServicePrincipalSecretRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateDatabricksServicePrincipalSecretRotation(id,
+            JsonContent.Create(new UpdateDatabricksServicePrincipalSecretRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateDatabricksServicePrincipalSecretRotationInput)), static c => c.UpdateDatabricksServicePrincipalSecretRotationResult);
+
+    private RotationResult DatadogApiKey() => Select(
+        RuntimeWire.GetDatadogAPIKeyRotation, static c => c.GetDatadogAPIKeyRotationResult,
+        RuntimeWire.RotateDatadogAPIKeyRotation, static c => c.RotateDatadogAPIKeyRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateDatadogAPIKeyRotation(id,
+            JsonContent.Create(new UpdateDatadogAPIKeyRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateDatadogAPIKeyRotationInput)), static c => c.UpdateDatadogAPIKeyRotationResult);
+
+    private RotationResult DatadogApplicationKeySecret() => Select(
+        RuntimeWire.GetDatadogApplicationKeyRotation, static c => c.GetDatadogApplicationKeyRotationResult,
+        RuntimeWire.RotateDatadogApplicationKeyRotation, static c => c.RotateDatadogApplicationKeyRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateDatadogApplicationKeyRotation(id,
+            JsonContent.Create(new UpdateDatadogApplicationKeyRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateDatadogApplicationKeyRotationInput)), static c => c.UpdateDatadogApplicationKeyRotationResult);
+
+    private RotationResult DbtServiceToken() => Select(
+        RuntimeWire.GetDBTServiceTokenRotation, static c => c.GetDBTServiceTokenRotationResult,
+        RuntimeWire.RotateDBTServiceTokenRotation, static c => c.RotateDBTServiceTokenRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateDBTServiceTokenRotation(id,
+            JsonContent.Create(new UpdateDBTServiceTokenRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateDBTServiceTokenRotationInput)), static c => c.UpdateDBTServiceTokenRotationResult);
+
+    private RotationResult FireworksApiKey() => Select(
+        RuntimeWire.GetFireworksSecretRotation, static c => c.GetFireworksSecretRotationResult,
+        RuntimeWire.RotateFireworksSecretRotation, static c => c.RotateFireworksSecretRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateFireworksSecretRotation(id,
+            JsonContent.Create(new UpdateFireworksSecretRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateFireworksSecretRotationInput)), static c => c.UpdateFireworksSecretRotationResult);
+
+    private RotationResult GcpServiceAccountKey() => Select(
+        RuntimeWire.GetGCPServiceAccountKeyRotation, static c => c.GetGCPServiceAccountKeyRotationResult,
+        RuntimeWire.RotateGCPServiceAccountKeyRotation, static c => c.RotateGCPServiceAccountKeyRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateGCPServiceAccountKeyRotation(id,
+            JsonContent.Create(new UpdateGCPServiceAccountKeyRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateGCPServiceAccountKeyRotationInput)), static c => c.UpdateGCPServiceAccountKeyRotationResult);
+
+    private RotationResult HpIloLocalAccount() => Select(
+        RuntimeWire.GetHPiLOLocalAccountRotation, static c => c.GetHPiLOLocalAccountRotationResult,
+        RuntimeWire.RotateHPiLOLocalAccountRotation, static c => c.RotateHPiLOLocalAccountRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateHPiLOLocalAccountRotation(id,
+            JsonContent.Create(new UpdateHPiLOLocalAccountRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateHPiLOLocalAccountRotationInput)), static c => c.UpdateHPiLOLocalAccountRotationResult);
+
+    private RotationResult LdapPassword() => Select(
+        RuntimeWire.GetLDAPPasswordRotation, static c => c.GetLDAPPasswordRotationResult,
+        RuntimeWire.RotateLDAPPasswordRotation, static c => c.RotateLDAPPasswordRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateLDAPPasswordRotation(id,
+            JsonContent.Create(new UpdateLDAPPasswordRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateLDAPPasswordRotationInput)), static c => c.UpdateLDAPPasswordRotationResult);
+
+    private RotationResult LitellmApiKey() => Select(
+        RuntimeWire.GetLiteLLMAPIKeyRotation, static c => c.GetLiteLLMAPIKeyRotationResult,
+        RuntimeWire.RotateLiteLLMAPIKeyRotation, static c => c.RotateLiteLLMAPIKeyRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateLiteLLMAPIKeyRotation(id,
+            JsonContent.Create(new UpdateLiteLLMAPIKeyRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateLiteLLMAPIKeyRotationInput)), static c => c.UpdateLiteLLMAPIKeyRotationResult);
+
+    private RotationResult MongodbCredentials() => Select(
+        RuntimeWire.GetMongoDBCredentialsRotation, static c => c.GetMongoDBCredentialsRotationResult,
+        RuntimeWire.RotateMongoDBCredentialsRotation, static c => c.RotateMongoDBCredentialsRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateMongoDBCredentialsRotation(id,
+            JsonContent.Create(new UpdateMongoDBCredentialsRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateMongoDBCredentialsRotationInput)), static c => c.UpdateMongoDBCredentialsRotationResult);
+
+    private RotationResult MssqlCredentials() => Select(
+        RuntimeWire.GetMicrosoftSQLServerCredentialsRotation, static c => c.GetMicrosoftSQLServerCredentialsRotationResult,
+        RuntimeWire.RotateMicrosoftSQLServerCredentialsRotation, static c => c.RotateMicrosoftSQLServerCredentialsRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateMicrosoftSQLServerCredentialsRotation(id,
+            JsonContent.Create(new UpdateMicrosoftSQLServerCredentialsRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateMicrosoftSQLServerCredentialsRotationInput)), static c => c.UpdateMicrosoftSQLServerCredentialsRotationResult);
+
+    private RotationResult MysqlCredentials() => Select(
+        RuntimeWire.GetMySQLCredentialsRotation, static c => c.GetMySQLCredentialsRotationResult,
+        RuntimeWire.RotateMySQLCredentialsRotation, static c => c.RotateMySQLCredentialsRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateMySQLCredentialsRotation(id,
+            JsonContent.Create(new UpdateMySQLCredentialsRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateMySQLCredentialsRotationInput)), static c => c.UpdateMySQLCredentialsRotationResult);
+
+    private RotationResult OktaClientSecret() => Select(
+        RuntimeWire.GetOktaClientSecretRotation, static c => c.GetOktaClientSecretRotationResult,
+        RuntimeWire.RotateOktaClientSecretRotation, static c => c.RotateOktaClientSecretRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateOktaClientSecretRotation(id,
+            JsonContent.Create(new UpdateOktaClientSecretRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateOktaClientSecretRotationInput)), static c => c.UpdateOktaClientSecretRotationResult);
+
+    private RotationResult OpenRouterApiKey() => Select(
+        RuntimeWire.GetOpenRouterAPIKeyRotation, static c => c.GetOpenRouterAPIKeyRotationResult,
+        RuntimeWire.RotateOpenRouterAPIKeyRotation, static c => c.RotateOpenRouterAPIKeyRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateOpenRouterAPIKeyRotation(id,
+            JsonContent.Create(new UpdateOpenRouterAPIKeyRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateOpenRouterAPIKeyRotationInput)), static c => c.UpdateOpenRouterAPIKeyRotationResult);
+
+    private RotationResult OpenaiServiceAccount() => Select(
+        RuntimeWire.GetOpenAIServiceAccountRotation, static c => c.GetOpenAIServiceAccountRotationResult,
+        RuntimeWire.RotateOpenAIServiceAccountRotation, static c => c.RotateOpenAIServiceAccountRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateOpenAIServiceAccountRotation(id,
+            JsonContent.Create(new UpdateOpenAIServiceAccountRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateOpenAIServiceAccountRotationInput)), static c => c.UpdateOpenAIServiceAccountRotationResult);
+
+    private RotationResult OracledbCredentials() => Select(
+        RuntimeWire.GetOracleDBCredentialsRotation, static c => c.GetOracleDBCredentialsRotationResult,
+        RuntimeWire.RotateOracleDBCredentialsRotation, static c => c.RotateOracleDBCredentialsRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateOracleDBCredentialsRotation(id,
+            JsonContent.Create(new UpdateOracleDBCredentialsRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateOracleDBCredentialsRotationInput)), static c => c.UpdateOracleDBCredentialsRotationResult);
+
+    private RotationResult PostgresCredentials() => Select(
+        RuntimeWire.GetPostgreSQLCredentialsRotation, static c => c.GetPostgreSQLCredentialsRotationResult,
+        RuntimeWire.RotatePostgreSQLCredentialsRotation, static c => c.RotatePostgreSQLCredentialsRotationResult,
+        static (id, enabled) => RuntimeWire.UpdatePostgreSQLCredentialsRotation(id,
+            JsonContent.Create(new UpdatePostgreSQLCredentialsRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdatePostgreSQLCredentialsRotationInput)), static c => c.UpdatePostgreSQLCredentialsRotationResult);
+
+    private RotationResult RedisCredentials() => Select(
+        RuntimeWire.GetRedisCredentialsRotation, static c => c.GetRedisCredentialsRotationResult,
+        RuntimeWire.RotateRedisCredentialsRotation, static c => c.RotateRedisCredentialsRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateRedisCredentialsRotation(id,
+            JsonContent.Create(new UpdateRedisCredentialsRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateRedisCredentialsRotationInput)), static c => c.UpdateRedisCredentialsRotationResult);
+
+    private RotationResult SalesforceOauthCredentials() => Select(
+        RuntimeWire.GetSalesforceOAuthCredentialsRotation, static c => c.GetSalesforceOAuthCredentialsRotationResult,
+        RuntimeWire.RotateSalesforceOAuthCredentialsRotation, static c => c.RotateSalesforceOAuthCredentialsRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateSalesforceOAuthCredentialsRotation(id,
+            JsonContent.Create(new UpdateSalesforceOAuthCredentialsRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateSalesforceOAuthCredentialsRotationInput)), static c => c.UpdateSalesforceOAuthCredentialsRotationResult);
+
+    private RotationResult SnowflakeUserKeyPair() => Select(
+        RuntimeWire.GetSnowflakeUserKeyPairRotation, static c => c.GetSnowflakeUserKeyPairRotationResult,
+        RuntimeWire.RotateSnowflakeUserKeyPairRotation, static c => c.RotateSnowflakeUserKeyPairRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateSnowflakeUserKeyPairRotation(id,
+            JsonContent.Create(new UpdateSnowflakeUserKeyPairRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateSnowflakeUserKeyPairRotationInput)), static c => c.UpdateSnowflakeUserKeyPairRotationResult);
+
+    private RotationResult StripeApiKey() => Select(
+        RuntimeWire.GetStripeAPIKeyRotation, static c => c.GetStripeAPIKeyRotationResult,
+        RuntimeWire.RotateStripeAPIKeyRotation, static c => c.RotateStripeAPIKeyRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateStripeAPIKeyRotation(id,
+            JsonContent.Create(new UpdateStripeAPIKeyRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateStripeAPIKeyRotationInput)), static c => c.UpdateStripeAPIKeyRotationResult);
+
+    private RotationResult SupabaseApiKey() => Select(
+        RuntimeWire.GetSupabaseAPIKeyRotation, static c => c.GetSupabaseAPIKeyRotationResult,
+        RuntimeWire.RotateSupabaseAPIKeyRotation, static c => c.RotateSupabaseAPIKeyRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateSupabaseAPIKeyRotation(id,
+            JsonContent.Create(new UpdateSupabaseAPIKeyRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateSupabaseAPIKeyRotationInput)), static c => c.UpdateSupabaseAPIKeyRotationResult);
+
+    private RotationResult UnixLinuxLocalAccount() => Select(
+        RuntimeWire.GetUnixLinuxLocalAccountRotation, static c => c.GetUnixLinuxLocalAccountRotationResult,
+        RuntimeWire.RotateUnixLinuxLocalAccountRotation, static c => c.RotateUnixLinuxLocalAccountRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateUnixLinuxLocalAccountRotation(id,
+            JsonContent.Create(new UpdateUnixLinuxLocalAccountRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateUnixLinuxLocalAccountRotationInput)), static c => c.UpdateUnixLinuxLocalAccountRotationResult);
+
+    private RotationResult WindowsLocalAccount() => Select(
+        RuntimeWire.GetWindowsLocalAccountRotation, static c => c.GetWindowsLocalAccountRotationResult,
+        RuntimeWire.RotateWindowsLocalAccountRotation, static c => c.RotateWindowsLocalAccountRotationResult,
+        static (id, enabled) => RuntimeWire.UpdateWindowsLocalAccountRotation(id,
+            JsonContent.Create(new UpdateWindowsLocalAccountRotationInput { IsAutoRotationEnabled = enabled },
+                RotationWireContext.Default.UpdateWindowsLocalAccountRotationInput)), static c => c.UpdateWindowsLocalAccountRotationResult);
 }

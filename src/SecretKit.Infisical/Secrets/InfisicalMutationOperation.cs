@@ -25,7 +25,7 @@ public sealed class InfisicalMutationOperation
     /// <exception cref="InvalidOperationException">Another execution is active or dispatch has already begun.</exception>
     public async ValueTask<SecretOutcome<InfisicalStaticChange>> ExecuteAsync(CancellationToken cancellationToken = default)
     {
-        if (Interlocked.CompareExchange(ref _executing, 1, 0) != 0)
+        if (Interlocked.CompareExchange(location1: ref _executing, value: 1, comparand: 0) != 0)
             throw new InvalidOperationException("Mutation execution is already active.");
         try
         {
@@ -33,7 +33,7 @@ public sealed class InfisicalMutationOperation
                 throw new InvalidOperationException("A dispatched mutation cannot be replayed.");
             return await _execute(Receipt, cancellationToken).ConfigureAwait(false);
         }
-        finally { Volatile.Write(ref _executing, 0); }
+        finally { Volatile.Write(location: ref _executing, value: 0); }
     }
 
     /// <summary>Returns a fixed marker without coordinates, material or correlation identifiers.</summary>

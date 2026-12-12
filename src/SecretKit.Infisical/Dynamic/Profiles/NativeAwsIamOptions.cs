@@ -6,7 +6,7 @@ public sealed class NativeAwsTag : NativeProfileOptions
     /// <summary>Copies a bounded nonempty tag key and optional value.</summary>
     public NativeAwsTag(string key, string? value = null)
     {
-        Text("key", key, 255, true); Text("value", value, 1020);
+        Text(field: "key", value: key, 255, required: true); Text(field: "value", value, 1020);
     }
 }
 
@@ -21,9 +21,9 @@ public sealed class NativeAwsIamOptions : NativeProfileOptions
         string? sessionPolicyDocument = null)
     {
         HasSessionPolicy = sessionPolicyArns is not null || sessionPolicyDocument is not null;
-        Text("awsPath", awsPath); Text("permissionBoundaryPolicyArn", permissionBoundaryPolicyArn);
-        Text("policyArns", policyArns); Text("policyDocument", policyDocument); Text("userGroups", userGroups);
-        Text("sessionPolicyArns", sessionPolicyArns); Text("sessionPolicyDocument", sessionPolicyDocument);
+        Text(field: "awsPath", value: awsPath); Text(field: "permissionBoundaryPolicyArn", value: permissionBoundaryPolicyArn);
+        Text(field: "policyArns", value: policyArns); Text(field: "policyDocument", value: policyDocument); Text(field: "userGroups", value: userGroups);
+        Text(field: "sessionPolicyArns", value: sessionPolicyArns); Text(field: "sessionPolicyDocument", value: sessionPolicyDocument);
         Objects("tags", tags);
     }
 }

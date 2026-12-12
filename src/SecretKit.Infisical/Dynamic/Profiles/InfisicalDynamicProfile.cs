@@ -94,13 +94,19 @@ public abstract class InfisicalDynamicProfile : IDisposable
             Dispose();
             throw new ArgumentException("Invalid protected profile field.");
         }
-        _text.Add(field, SecretMaterial.FromText(value));
+        SecretMaterial? material = null;
+        try
+        {
+            material = SecretMaterial.FromText(value);
+            _text.Add(field, material);
+        }
+        catch { material?.Dispose(); Dispose(); throw; }
     }
     private protected void Optional(string field, string? value, int maximum = 65536)
     {
         if (value is not null)
         {
-            Text(field, value, maximum, true);
+            Text(field, value, maximum, allowEmpty: true);
         }
     }
     private protected void Number(string field, decimal value, decimal minimum, decimal maximum)
@@ -117,50 +123,50 @@ public abstract class InfisicalDynamicProfile : IDisposable
     private protected void Options(NativeProfileOptions? options)
     {
         if (options is null) return;
-        try { _options.Add(options.Copy()); }
-        catch { Dispose(); throw; }
+        NativeProfileOptionData? copy = null;
+        try
+        {
+            copy = options.Copy();
+            _options.Add(copy);
+        }
+        catch { copy?.Dispose(); Dispose(); throw; }
     }
     private protected void ObjectOptions<T>(string field, IReadOnlyList<T>? values, int maximum = 128)
         where T : NativeProfileOptions
     {
         if (values is null) return;
-        if (values.Count > maximum || values.Any(value => value is null))
-        {
-            Dispose(); throw new ArgumentException("Invalid native object array budget.");
-        }
         var data = new NativeProfileOptionData();
-        var copies = new List<NativeProfileOptionData>();
         try
         {
-            foreach (var value in values) copies.Add(value.Copy());
-            data.Objects.Add(field, copies.ToArray());
+            NativeProfileOptionData.AddCopies(data.Objects, field, values, maximum, static value => value.Copy());
             _options.Add(data);
         }
-        catch
-        {
-            foreach (var copy in copies) copy.Dispose();
-            Dispose(); throw;
-        }
+        catch { data.Dispose(); Dispose(); throw; }
     }
+    private static bool MeetsCouchbaseRequirements(NativePasswordRequirements policy) =>
+        policy.Length is >= 8 and <= 128 &&
+        policy.Lowercase >= 1 && policy.Uppercase >= 1 && policy.Digits >= 1 && policy.Symbols >= 1;
+
     private protected void PasswordRequirements(NativePasswordRequirements? policy, bool couchbase = false)
     {
         if (policy is null) return;
-        if (couchbase && (policy.Length is < 8 or > 128 ||
-            policy.Lowercase < 1 || policy.Uppercase < 1 || policy.Digits < 1 || policy.Symbols < 1))
+        if (couchbase && !MeetsCouchbaseRequirements(policy))
         {
             Dispose(); throw new ArgumentException("Invalid native Couchbase password requirements.");
         }
+        SecretMaterial? symbols = null;
         try
         {
-            SecretMaterial? symbols = policy.CopyAllowedSymbols();
+            symbols = policy.CopyAllowedSymbols();
             if (symbols is not null) _text.Add("passwordRequirements.allowedSymbols", symbols);
-            Number("passwordRequirements.length", policy.Length, 1, couchbase ? 128 : 250);
-            Number("passwordRequirements.required.lowercase", policy.Lowercase, 0, 250);
-            Number("passwordRequirements.required.uppercase", policy.Uppercase, 0, 250);
-            Number("passwordRequirements.required.digits", policy.Digits, 0, 250);
-            Number("passwordRequirements.required.symbols", policy.Symbols, 0, 250);
+            symbols = null;
+            Number("passwordRequirements.length", value: policy.Length, minimum: 1, maximum: couchbase ? 128 : 250);
+            Number("passwordRequirements.required.lowercase", value: policy.Lowercase, minimum: 0, maximum: 250);
+            Number("passwordRequirements.required.uppercase", value: policy.Uppercase, minimum: 0, maximum: 250);
+            Number("passwordRequirements.required.digits", value: policy.Digits, minimum: 0, maximum: 250);
+            Number("passwordRequirements.required.symbols", value: policy.Symbols, minimum: 0, maximum: 250);
         }
-        catch { Dispose(); throw; }
+        catch { symbols?.Dispose(); Dispose(); throw; }
     }
     private protected void Strings(string field, IReadOnlyList<string> values, bool allowEmptyArray = false)
     {
@@ -169,13 +175,8 @@ public abstract class InfisicalDynamicProfile : IDisposable
             Dispose();
             throw new ArgumentException("Required native array is missing.");
         }
-        if (values.Count > 128 || (!allowEmptyArray && values.Count == 0) ||
-            values.Any(value => value is null || value.Length is < 1 or > 4096))
-        {
-            Dispose();
-            throw new ArgumentException("Invalid native array budget.");
-        }
-        _arrays.Add(field, values.Select(value => SecretMaterial.FromText(value)).ToArray());
+        try { NativeProfileOptionData.AddStrings(_arrays, field, values, allowEmptyArray); }
+        catch { Dispose(); throw; }
     }
     private protected void Endpoint(string field, string? value, Uri? trustedEndpointOrigin, bool optional = false)
     {
@@ -186,9 +187,9 @@ public abstract class InfisicalDynamicProfile : IDisposable
                 (value is null || value.Length > 2048 || !Uri.TryCreate(value, UriKind.Absolute, out uri) ||
                  !uri.IsWellFormedOriginalString()))
                 throw new ArgumentException("Invalid protected native endpoint.");
-            OriginPolicy.ValidateDownstreamEndpoint(uri, trustedEndpointOrigin);
+            OriginPolicy.ValidateDownstreamEndpoint(endpoint: uri, trustedEndpointOrigin);
         }
-        catch (ArgumentException) { Dispose(); throw; }
+        catch { Dispose(); throw; }
         if (optional) Optional(field, value, 2048);
         else Text(field, value!, 2048);
     }
@@ -203,39 +204,8 @@ public abstract class InfisicalDynamicProfile : IDisposable
     // Dot paths are private implementation details, supplied only by handwritten typed constructors.
     private void WriteFields(Utf8JsonWriter writer, string prefix)
     {
-        foreach ((string name, SecretMaterial value) in _text)
-        {
-            if (name.StartsWith(prefix, StringComparison.Ordinal) && !name[prefix.Length..].Contains('.'))
-            {
-                value.Use((writer, key: name[prefix.Length..]), static (chars, s) => s.writer.WriteString(s.key, chars));
-            }
-        }
-        foreach ((string name, decimal value) in _numbers)
-        {
-            if (name.StartsWith(prefix, StringComparison.Ordinal) && !name[prefix.Length..].Contains('.'))
-            {
-                writer.WriteNumber(name[prefix.Length..], value);
-            }
-        }
-        foreach ((string name, bool value) in _booleans)
-        {
-            if (name.StartsWith(prefix, StringComparison.Ordinal) && !name[prefix.Length..].Contains('.'))
-            {
-                writer.WriteBoolean(name[prefix.Length..], value);
-            }
-        }
-        foreach ((string name, SecretMaterial[] values) in _arrays)
-        {
-            if (name.StartsWith(prefix, StringComparison.Ordinal) && !name[prefix.Length..].Contains('.'))
-            {
-                writer.WriteStartArray(name[prefix.Length..]);
-                foreach (SecretMaterial value in values)
-                {
-                    value.Use(writer, static (chars, w) => w.WriteStringValue(chars));
-                }
-                writer.WriteEndArray();
-            }
-        }
+        WriteScalars(writer, prefix);
+        WriteArrays(writer, prefix);
         IEnumerable<string> fields = _text.Keys.Concat(_numbers.Keys).Concat(_booleans.Keys).Concat(_arrays.Keys);
         foreach (string child in fields.Where(name => name.StartsWith(prefix, StringComparison.Ordinal))
             .Select(name => name[prefix.Length..]).Where(name => name.Contains('.'))
@@ -252,6 +222,38 @@ public abstract class InfisicalDynamicProfile : IDisposable
         }
         WriteAdditional(writer, prefix);
     }
+
+    private static bool IsDirectField(string name, string prefix) =>
+        name.StartsWith(prefix, StringComparison.Ordinal) && !name.AsSpan(prefix.Length).Contains('.');
+
+    private void WriteScalars(Utf8JsonWriter writer, string prefix)
+    {
+        foreach ((string name, SecretMaterial value) in _text)
+        {
+            if (IsDirectField(name, prefix))
+                value.Use((writer, key: name[prefix.Length..]), static (chars, s) => s.writer.WriteString(s.key, chars));
+        }
+        foreach ((string name, decimal value) in _numbers)
+        {
+            if (IsDirectField(name, prefix)) writer.WriteNumber(name.AsSpan(prefix.Length), value);
+        }
+        foreach ((string name, bool value) in _booleans)
+        {
+            if (IsDirectField(name, prefix)) writer.WriteBoolean(name.AsSpan(prefix.Length), value);
+        }
+    }
+
+    private void WriteArrays(Utf8JsonWriter writer, string prefix)
+    {
+        foreach ((string name, SecretMaterial[] values) in _arrays)
+        {
+            if (!IsDirectField(name, prefix)) continue;
+            writer.WriteStartArray(name.AsSpan(prefix.Length));
+            foreach (SecretMaterial value in values)
+                value.Use(writer, static (chars, w) => w.WriteStringValue(chars));
+            writer.WriteEndArray();
+        }
+    }
     private protected virtual void WriteAdditional(Utf8JsonWriter writer, string prefix) { }
     /// <summary>Erases this profile's owned field and nested-option copies without provider I/O.</summary>
     public void Dispose()
@@ -263,10 +265,9 @@ public abstract class InfisicalDynamicProfile : IDisposable
                 return;
             }
             _disposed = true;
-            foreach (SecretMaterial value in _text.Values.Concat(_arrays.Values.SelectMany(values => values)))
-            {
-                value.Dispose();
-            }
+            foreach (SecretMaterial value in _text.Values) value.Dispose();
+            foreach (SecretMaterial[] values in _arrays.Values)
+                foreach (SecretMaterial value in values) value.Dispose();
             foreach (var options in _options) options.Dispose();
             DisposeAdditional();
         }

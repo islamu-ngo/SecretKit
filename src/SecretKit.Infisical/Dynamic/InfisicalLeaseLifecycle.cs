@@ -44,7 +44,7 @@ internal sealed class InfisicalLeaseLifecycle
 
     internal InfisicalLeaseObservation Observation(InfisicalLeaseReference reference)
     {
-        lock (Gate) { return new(reference, _createdAt, _expiresAt, _version, _nativeStatus); }
+        lock (Gate) { return new(reference, createdAt: _createdAt, expiresAt: _expiresAt, _version, _nativeStatus); }
     }
 
     internal void ObserveRead(InfisicalLeaseObservation observation)
@@ -54,7 +54,7 @@ internal sealed class InfisicalLeaseLifecycle
             if (_state == InfisicalLeaseLocalState.Revoked) return;
             if (observation.CreatedAt != _createdAt || observation.NativeStatus is not null)
                 _state = InfisicalLeaseLocalState.EffectUnknown;
-            _version = Math.Max(_version, observation.Version);
+            _version = Math.Max(val1: _version, val2: observation.Version);
             // Reads can tighten the mutation baseline, but never extend usability or clear uncertainty.
         }
     }
@@ -85,7 +85,7 @@ internal sealed class InfisicalLeaseLifecycle
         lock (Gate)
         {
             if (observation.CreatedAt != baseline.CreatedAt ||
-                observation.Version < Math.Max(baseline.Version, _version))
+                observation.Version < Math.Max(val1: baseline.Version, val2: _version))
                 return false;
             _expiresAt = observation.ExpiresAt;
             _version = observation.Version;

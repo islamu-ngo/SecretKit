@@ -53,23 +53,40 @@ public sealed class InfisicalRuntimeOptions
     /// <summary>Validates bootstrap context, origin and budgets without acquiring credentials or performing I/O.</summary>
     /// <remarks>Opening still requires separately admitted lifetime evidence and provider authorization.</remarks>
     /// <exception cref="ArgumentException">The context, transport selection or budgets are invalid.</exception>
-    public void ValidateForBootstrap() => ValidateContext(bootstrap: true);
+    public void ValidateForBootstrap()
+    {
+        ValidateTransport();
+        ValidateIdentifier(ClientId);
+        ValidateContext();
+    }
 
     /// <summary>Validates supplied-token context without requiring a bootstrap client identity or acquiring credentials.</summary>
     /// <remarks>The token's admitted lifetime evidence is validated separately.</remarks>
     /// <exception cref="ArgumentException">The context, transport selection or budgets are invalid.</exception>
-    public void ValidateForTokenHandoff() => ValidateContext(bootstrap: false);
+    public void ValidateForTokenHandoff()
+    {
+        ValidateTransport();
+        ValidateContext();
+    }
 
-    private void ValidateContext(bool bootstrap)
+    private void ValidateTransport()
     {
         ArgumentNullException.ThrowIfNull(Origin);
         ArgumentNullException.ThrowIfNull(Network);
         ArgumentNullException.ThrowIfNull(TimeProvider);
         InfisicalTransportBinding.ValidateOrigin(Origin, Network);
-        if (bootstrap && (string.IsNullOrWhiteSpace(ClientId) || ClientId.Length > 1024 ||
-            ClientId.Any(char.IsControl)) || string.IsNullOrWhiteSpace(ProjectId) ||
-            ProjectId.Length > 1024 || ProjectId.Any(char.IsControl) ||
-            OrganizationSlug is { } organization &&
+    }
+
+    private static void ValidateIdentifier(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 1024 || value.Any(char.IsControl))
+            throw new ArgumentException("Invalid runtime context or budget.");
+    }
+
+    private void ValidateContext()
+    {
+        ValidateIdentifier(ProjectId);
+        if (OrganizationSlug is { } organization &&
                 (organization.Length is < 1 or > 64 || organization.Any(char.IsControl)) ||
             RenewBefore <= TimeSpan.Zero || RenewBefore > TimeSpan.FromDays(1) ||
             !TransferLimits.IsValidTimeout(RequestTimeout) ||

@@ -64,11 +64,8 @@ public sealed partial class InfisicalImportClient
         ArgumentNullException.ThrowIfNull(intendedReader);
         ArgumentNullException.ThrowIfNull(intendedSecret);
         // Origins are already validated. DnsSafeHost retains IPv6 scope IDs.
-        if (!_dispatch.NativeTargetValid(target, null) || target.Address is not InfisicalImportAddress { ImportId: not null } address ||
-            !intendedSecret.BelongsTo(intendedReader.Authority) || intendedSecret.Address is not InfisicalSecretAddress secret ||
-            secret.ProjectId != address.ProjectId || secret.Environment != address.Environment ||
-            secret.Folder != address.Folder || secret.Version is not null ||
-            !intendedReader.HasSameOrigin(_origin))
+        if (!_dispatch.NativeTargetValid(target, null) || !intendedReader.HasSameOrigin(_origin) ||
+            !intendedSecret.BelongsTo(intendedReader.Authority) || !MatchesDestination(target, intendedSecret))
         {
             return SecretOutcome<InfisicalImportEffectObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
@@ -83,7 +80,12 @@ public sealed partial class InfisicalImportClient
             deliveredAt = read.Observation.ObservedAt;
             version = read.Observation.Version;
         }
-        return SecretOutcome<InfisicalImportEffectObservation>.Success(new(visibility.Error, delivery.Error,
+        return SecretOutcome<InfisicalImportEffectObservation>.Success(new(visibilityError: visibility.Error, deliveryError: delivery.Error,
             visibility.IsSuccess ? visibility.Value : null, deliveredAt, version));
     }
+
+    private static bool MatchesDestination(SecretReference target, SecretReference intendedSecret) =>
+        target.Address is InfisicalImportAddress { ImportId: not null } address &&
+        intendedSecret.Address is InfisicalSecretAddress { Version: null } secret &&
+        secret.ProjectId == address.ProjectId && secret.Environment == address.Environment && secret.Folder == address.Folder;
 }

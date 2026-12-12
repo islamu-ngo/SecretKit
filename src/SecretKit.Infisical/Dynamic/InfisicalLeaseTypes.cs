@@ -7,16 +7,17 @@ namespace SecretKit.Infisical;
 /// <summary>Protected lease identity bound to its validated definition; retained for explicit remote cleanup.</summary>
 public sealed class InfisicalLeaseReference
 {
-    internal InfisicalLeaseReference(InfisicalDynamicDefinition definition, Guid id, InfisicalLeaseLifecycle lifecycle)
+    internal InfisicalLeaseReference(InfisicalDynamicDefinition definition, DynamicLeaseId id, InfisicalLeaseLifecycle lifecycle)
     {
         Definition = definition;
-        Id = id;
+        LeaseId = id;
         Lifecycle = lifecycle;
     }
     /// <summary>The definition establishing client, scope and native resource identity.</summary>
     [JsonIgnore] public InfisicalDynamicDefinition Definition { get; }
     /// <summary>The observed native lease UUID.</summary>
-    [JsonIgnore] public Guid Id { get; }
+    [JsonIgnore] public Guid Id => LeaseId.Value;
+    internal DynamicLeaseId LeaseId { get; }
     internal InfisicalLeaseLifecycle Lifecycle { get; }
     /// <summary>Returns a fixed label without native identifiers.</summary>
     public override string ToString() => "[InfisicalLeaseReference]";
@@ -67,7 +68,7 @@ public sealed class InfisicalDatabaseCredentials : IDisposable
     // The lease gate protects admission through both material copies.
     internal InfisicalDatabaseCredentials Copy()
     {
-        lock (_gate) { return new(_username.Copy(), _password.Copy(), _lifecycle); }
+        lock (_gate) { return new(username: _username.Copy(), password: _password.Copy(), _lifecycle); }
     }
     /// <summary>Exports an ordinary plaintext username only while the shared observed lifecycle permits use.</summary>
     public string RevealUsername()

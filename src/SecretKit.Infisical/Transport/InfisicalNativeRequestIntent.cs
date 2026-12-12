@@ -18,21 +18,34 @@ internal sealed class InfisicalNativeRequestIntent
     // The caller owns request/content disposal on either outcome.
     internal bool TryBind(HttpRequestMessage request, Uri origin)
     {
-        if (_method is null || request.Method != _method || !ValidPath(_escapedPath) ||
-            !origin.IsAbsoluteUri || origin.Scheme is not ("https" or "http") ||
-            origin.UserInfo.Length != 0 || !TryCoordinates(origin, out string originPath, out string originQuery) ||
-            originPath != "/" || originQuery.Length != 0 || origin.Query.Length != 0 ||
+        if (!MatchesIntent(request) || !ValidOrigin(origin) ||
             request.RequestUri is not { } selected ||
-            !TryCoordinates(selected, out string path, out string query) ||
-            !ValidPath(path) || path != _escapedPath)
+            !TryCoordinates(selected, path: out string path, query: out string query) ||
+            path != _escapedPath)
             return false;
 
-        if (!Uri.TryCreate(origin, selected, out Uri? absolute) ||
-            absolute.Scheme != origin.Scheme || absolute.Host != origin.Host ||
-            absolute.Port != origin.Port || absolute.UserInfo.Length != 0 ||
-            absolute.Fragment.Length != 0 || absolute.AbsolutePath != _escapedPath)
+        if (!Uri.TryCreate(baseUri: origin, relativeUri: selected, result: out Uri? absolute) ||
+            !MatchesDestination(absolute, origin) || !MatchesQuery(query))
             return false;
 
+        request.RequestUri = absolute;
+        return true;
+    }
+
+    private bool MatchesIntent(HttpRequestMessage request) =>
+        _method is not null && request.Method == _method && ValidPath(_escapedPath);
+
+    private static bool ValidOrigin(Uri origin) =>
+        origin.IsAbsoluteUri && origin.Scheme is "https" or "http" && origin.UserInfo.Length == 0 &&
+        TryCoordinates(origin, path: out string path, query: out string query) && path == "/" && query.Length == 0 &&
+        origin.Query.Length == 0;
+
+    private bool MatchesDestination(Uri absolute, Uri origin) =>
+        absolute.Scheme == origin.Scheme && absolute.Host == origin.Host && absolute.Port == origin.Port &&
+        absolute.UserInfo.Length == 0 && absolute.Fragment.Length == 0 && absolute.AbsolutePath == _escapedPath;
+
+    private bool MatchesQuery(string query)
+    {
         var expected = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var pair in _query)
         {
@@ -41,37 +54,51 @@ internal sealed class InfisicalNativeRequestIntent
                 !expected.TryAdd(pair.Key, pair.Value))
                 return false;
         }
-        var actual = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (query.Length != 0)
-        {
-            foreach (string component in query.Split('&'))
-            {
-                string[] pair = component.Split('=', 2);
-                if (pair.Length != 2)
-                    return false;
-                string key = Uri.UnescapeDataString(pair[0]);
-                string value = Uri.UnescapeDataString(pair[1]);
-                if (!actual.TryAdd(key, value))
-                    return false;
-            }
-        }
-        if (actual.Count != expected.Count ||
-            expected.Any(pair => !actual.TryGetValue(pair.Key, out string? value) || value != pair.Value))
-            return false;
+        return MatchesComponents(query, expected);
+    }
 
-        request.RequestUri = absolute;
-        return true;
+    private static bool MatchesComponents(string query, Dictionary<string, string> expected)
+    {
+        if (query.Length == 0) return expected.Count == 0;
+        foreach (string component in query.Split('&'))
+        {
+            string[] pair = component.Split('=', 2);
+            if (pair.Length != 2)
+                return false;
+            // Removing each expected name rejects both duplicates and unselected fields.
+            if (!expected.Remove(key: Uri.UnescapeDataString(pair[0]), value: out string? value) ||
+                value != Uri.UnescapeDataString(pair[1]))
+                return false;
+        }
+        return expected.Count == 0;
     }
 
     private static bool TryCoordinates(Uri uri, out string path, out string query)
     {
         path = query = "";
         string original = uri.OriginalString;
-        if (!uri.IsWellFormedOriginalString() || original.Contains('#') || original.Contains('\\') ||
-            original.Any(char.IsControl) || !ValidEscapes(original))
+        if (!ValidOriginalString(uri) || !TryPathStart(uri, out int start))
             return false;
 
-        int start = 0;
+        int queryStart = original.IndexOf('?', start);
+        path = queryStart < 0 ? original[start..] : original[start..queryStart];
+        if (!path.StartsWith('/'))
+            path = "/" + path;
+        query = queryStart < 0 ? "" : original[(queryStart + 1)..];
+        return true;
+    }
+
+    private static bool ValidOriginalString(Uri uri)
+    {
+        string original = uri.OriginalString;
+        return uri.IsWellFormedOriginalString() && !original.Contains('#') && !original.Contains('\\') &&
+            !original.Any(char.IsControl) && ValidEscapes(original);
+    }
+
+    private static bool TryPathStart(Uri uri, out int start)
+    {
+        start = 0;
+        string original = uri.OriginalString;
         if (uri.IsAbsoluteUri)
         {
             int separator = original.IndexOf("://", StringComparison.Ordinal);
@@ -80,7 +107,7 @@ internal sealed class InfisicalNativeRequestIntent
             int authorityStart = separator + 3;
             start = original.IndexOfAny(['/', '?'], authorityStart);
             int authorityEnd = start < 0 ? original.Length : start;
-            if (original.AsSpan(authorityStart, authorityEnd - authorityStart).Contains('@'))
+            if (original.AsSpan(start: authorityStart, length: authorityEnd - authorityStart).Contains('@'))
                 return false;
             if (start < 0)
                 start = original.Length;
@@ -88,13 +115,6 @@ internal sealed class InfisicalNativeRequestIntent
         else if (original.StartsWith("//", StringComparison.Ordinal))
             return false;
 
-        int queryStart = original.IndexOf('?', start);
-        path = queryStart < 0 ? original[start..] : original[start..queryStart];
-        if (path.Length == 0)
-            path = "/";
-        else if (!path.StartsWith('/'))
-            path = "/" + path;
-        query = queryStart < 0 ? "" : original[(queryStart + 1)..];
         return true;
     }
 
@@ -104,15 +124,15 @@ internal sealed class InfisicalNativeRequestIntent
             path.StartsWith("//", StringComparison.Ordinal) || path.Contains('?') || path.Contains('#') ||
             path.Contains('\\') || !ValidEscapes(path))
             return false;
-        foreach (string segment in path.Split('/'))
-        {
-            string decoded = Uri.UnescapeDataString(segment);
-            if (decoded.Any(char.IsControl) || decoded.Contains('\\') ||
-                decoded.Split('/').Any(part => part is "." or "..") ||
-                Uri.EscapeDataString(decoded) != segment)
-                return false;
-        }
-        return true;
+        return path.Split('/').All(ValidSegment);
+    }
+
+    private static bool ValidSegment(string segment)
+    {
+        string decoded = Uri.UnescapeDataString(segment);
+        return !decoded.Any(char.IsControl) && !decoded.Contains('\\') &&
+            !decoded.Split('/').Any(part => part is "." or "..") &&
+            Uri.EscapeDataString(decoded) == segment;
     }
 
     private static bool ValidEscapes(string value)

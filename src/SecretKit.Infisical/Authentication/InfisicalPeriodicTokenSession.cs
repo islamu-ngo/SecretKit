@@ -86,7 +86,15 @@ public sealed class InfisicalTokenRenewal
     private int _evidence;
     /// <summary>Latest evidence retained even when a waiter cancels or shutdown begins.</summary>
     public InfisicalRenewalEvidence Evidence => (InfisicalRenewalEvidence)Volatile.Read(ref _evidence);
-    internal void Record(InfisicalRenewalEvidence evidence) => Volatile.Write(ref _evidence, (int)evidence);
+    internal void Record(InfisicalRenewalEvidence evidence) => Volatile.Write(location: ref _evidence, value: (int)evidence);
+    internal DispatchEvidence Dispatch => Evidence switch
+    {
+        InfisicalRenewalEvidence.Applied => DispatchEvidence.Applied,
+        InfisicalRenewalEvidence.Rejected => DispatchEvidence.Rejected,
+        InfisicalRenewalEvidence.PossiblyDispatched => DispatchEvidence.PossiblyDispatched,
+        _ => DispatchEvidence.NotDispatched
+    };
+
     /// <summary>Returns evidence without token material.</summary>
     public override string ToString() => $"[InfisicalTokenRenewal:{Evidence}]";
 }
@@ -129,7 +137,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         TimeSpan requestTimeout, InfisicalNetworkOptions? network = null, TimeProvider? timeProvider = null) =>
         new((login ?? throw new ArgumentNullException(nameof(login))).Origin,
             login.Token.Material, ValidateLoginEvidence(login, verifiedEvidence),
-            renewBefore, requestTimeout, network ?? new(), timeProvider ?? login.TimeProvider, null, true);
+            renewBefore, requestTimeout, network ?? new(), timeProvider ?? login.TimeProvider, null, ownsTransport: true);
 
     private static InfisicalTokenLifetimeEvidence ValidateLoginEvidence(InfisicalUniversalLogin login,
         InfisicalTokenLifetimeEvidence evidence)
@@ -158,15 +166,9 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         ArgumentNullException.ThrowIfNull(origin);
         ArgumentNullException.ThrowIfNull(verifiedEvidence);
         ArgumentNullException.ThrowIfNull(network);
-        if (verifiedEvidence.Login is { } login &&
-            (!ReferenceEquals(existingToken, login.Token.Material) || origin != login.Origin))
-            throw new ArgumentException("Lifetime evidence cannot authorize another token or origin.", nameof(verifiedEvidence));
+        ValidateLoginBinding(origin, existingToken, verifiedEvidence);
         InfisicalTransportBinding.ValidateOrigin(origin, network);
-        if (renewBefore <= TimeSpan.Zero || renewBefore > TimeSpan.FromDays(1) ||
-            !TransferLimits.IsValidTimeout(requestTimeout) ||
-            !TransferLimits.IsValidByteBudget(network.MaximumResponseBytes) ||
-            !TransferLimits.IsValidTimeout(network.ShutdownTimeout))
-            throw new ArgumentException("Invalid renewal or network budget.");
+        ValidateBudgets(renewBefore, requestTimeout, network);
 
         _time = timeProvider ?? TimeProvider.System;
         _lifetime = verifiedEvidence;
@@ -189,6 +191,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         }
         catch
         {
+            // Construction failed after binding. Release local custody before propagating.
             _token?.Dispose();
             _binding.Dispose();
             throw;
@@ -196,6 +199,23 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
     }
 
     private readonly InfisicalTransportBinding _binding;
+
+    private static void ValidateLoginBinding(Uri origin, SecretMaterial? existingToken,
+        InfisicalTokenLifetimeEvidence verifiedEvidence)
+    {
+        if (verifiedEvidence.Login is { } login &&
+            (!ReferenceEquals(existingToken, login.Token.Material) || origin != login.Origin))
+            throw new ArgumentException("Lifetime evidence cannot authorize another token or origin.", nameof(verifiedEvidence));
+    }
+
+    private static void ValidateBudgets(TimeSpan renewBefore, TimeSpan requestTimeout, InfisicalNetworkOptions network)
+    {
+        if (renewBefore <= TimeSpan.Zero || renewBefore > TimeSpan.FromDays(1) ||
+            !TransferLimits.IsValidTimeout(requestTimeout) ||
+            !TransferLimits.IsValidByteBudget(network.MaximumResponseBytes) ||
+            !TransferLimits.IsValidTimeout(network.ShutdownTimeout))
+            throw new ArgumentException("Invalid renewal or network budget.");
+    }
 
     private DateTimeOffset? LifetimeLimit => _lifetime.Lifetime == InfisicalTokenLifetime.Finite
         ? _lifetime.OriginalIssuedAt.ToUniversalTime() + _lifetime.ReportedMaximumTtl
@@ -208,25 +228,20 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
             _lifetime.ReportedMaximumTtl < TimeSpan.Zero ||
             _lifetime.ReportedMaximumTtl > TimeSpan.FromDays(36500))
             return false;
-        if (_lifetime.Lifetime == InfisicalTokenLifetime.Finite)
-        {
-            if (_lifetime.ReportedMaximumTtl <= TimeSpan.Zero || _lifetime.Period is not null ||
-                _lifetime.AbsoluteLifetimeLimit is not null ||
-                _lifetime.ReportedMaximumTtl > DateTimeOffset.MaxValue - _lifetime.OriginalIssuedAt)
-                return false;
-        }
-        else if (_lifetime.Lifetime == InfisicalTokenLifetime.Periodic)
-        {
-            if (_lifetime.Period is not { } period || period <= _renewBefore ||
-                period > TimeSpan.FromDays(36500) ||
-                _expiresAt - now > period)
-                return false;
-        }
-        else
-            return false;
+        if (!HasLifetimeEvidence(now)) return false;
         return (LifetimeLimit is not { } limit || (_expiresAt <= limit && limit > now)) &&
             _expiresAt > now;
     }
+
+    private bool HasLifetimeEvidence(DateTimeOffset now) => _lifetime.Lifetime switch
+    {
+        InfisicalTokenLifetime.Finite => _lifetime.ReportedMaximumTtl > TimeSpan.Zero &&
+            _lifetime.Period is null && _lifetime.AbsoluteLifetimeLimit is null &&
+            _lifetime.ReportedMaximumTtl <= DateTimeOffset.MaxValue - _lifetime.OriginalIssuedAt,
+        InfisicalTokenLifetime.Periodic => _lifetime.Period is { } period && period > _renewBefore &&
+            period <= TimeSpan.FromDays(36500) && _expiresAt - now <= period,
+        _ => false
+    };
 
     /// <summary>The clock governing expiry, renewal and the original shutdown deadline.</summary>
     public TimeProvider TimeProvider => _time;
@@ -280,7 +295,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
 
     /// <summary>Returns a caller-owned copy without renewing; expired/lost sessions report RecoveryRequired.</summary>
     /// <exception cref="ObjectDisposedException">The session has stopped accepting token reads.</exception>
-    public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken)
+    public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         DateTimeOffset now = _time.GetUtcNow();
@@ -339,48 +354,58 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
     {
         using var deferred = InfisicalDiagnostics.HoldPublication();
         var observation = new OperationObservation();
-        SecretOutcome<InfisicalTokenRenewal> result = SecretOutcome<InfisicalTokenRenewal>.Failure(new SecretError(SecretErrorCode.Unknown));
-        CancellationToken canceled = default;
-        bool wasCanceled = false;
+        var result = SecretOutcome<InfisicalTokenRenewal>.Failure(new SecretError(SecretErrorCode.Unknown));
+        CancellationToken? canceled = null;
         Exception? fault = null;
         using (ownedToken)
         {
             try { result = await RenewCoreAsync(receipt, ownedToken, expiresAt, observation, deferred).ConfigureAwait(false); }
-            catch (OperationCanceledException exception) { canceled = exception.CancellationToken; wasCanceled = true; }
-            catch (Exception error)
-            {
-                // Do not consult a failing host clock again while invalidating the credential.
-                lock (_gate)
-                {
-                    _token?.Dispose();
-                    _token = null;
-                    if (_state is not InfisicalTokenSessionState.Stopped and not InfisicalTokenSessionState.Expired)
-                        _state = InfisicalTokenSessionState.RecoveryRequired;
-                }
-                fault = SessionRetirement.Fatal(error) ?? new InvalidOperationException("Token renewal failed.");
-            }
+            catch (OperationCanceledException exception) { canceled = exception.CancellationToken; }
+            catch (Exception error) { fault = InvalidateAfterFault(error); }
         }
         OperationTermination termination = fault is not null ? OperationTermination.Faulted :
             observation.Cancellation ?? OperationTermination.Completed;
-        var diagnostic = new OperationCompletion(result.Error?.Code, receipt.Evidence switch
-        {
-            InfisicalRenewalEvidence.Applied => DispatchEvidence.Applied,
-            InfisicalRenewalEvidence.Rejected => DispatchEvidence.Rejected,
-            InfisicalRenewalEvidence.PossiblyDispatched => DispatchEvidence.PossiblyDispatched,
-            _ => DispatchEvidence.NotDispatched
-        }, termination, result.Error?.ResponseDetailLimitExceeded == true);
+        var diagnostic = new OperationCompletion(result.Error?.Code, receipt.Dispatch,
+            termination, result.Error?.ResponseDetailLimitExceeded == true);
         OperationDiagnosticInterval? interval = InfisicalDiagnostics.Complete(started, _time, out var timingFailure);
+        // Register export before signaling the shared asynchronous completion.
+        // Even an inline transport must let the hosting worker leave RenewAsync
+        // before a listener can synchronously wait for that worker to stop.
+        Task export = ExportRenewalAsync(completion.Task, diagnostic, interval, deferred);
+        SettleRenewal(completion, result, canceled, fault, timingFailure);
+        await export.ConfigureAwait(false);
+    }
+
+    private static async Task ExportRenewalAsync(Task settled, OperationCompletion diagnostic,
+        OperationDiagnosticInterval? interval, DiagnosticPublication.Scope deferred)
+    {
+        // Waiters retain the original result, cancellation or fault. Export only observes settlement.
+        await settled.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        InfisicalDiagnostics.Emit(InfisicalOperation.Renewal, diagnostic, interval, deferred);
+        deferred.Finish();
+    }
+
+    private static void SettleRenewal(TaskCompletionSource<SecretOutcome<InfisicalTokenRenewal>> completion,
+        SecretOutcome<InfisicalTokenRenewal> result, CancellationToken? canceled, Exception? fault, Exception? timingFailure)
+    {
         if (timingFailure is not null && (fault is null || SessionRetirement.Fatal(fault) is null))
             fault = timingFailure;
-        // Leave any synchronous cancellation-notification stack before export.
-        // StopAsync drains that notification as well as this shared completion.
-        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-        // Settle owned material before releasing waiters. Signal before invoking
-        // listeners so a reentrant caller cannot wait on this same completion.
-        if (wasCanceled) completion.TrySetCanceled(canceled);
+        if (canceled is { } token) completion.TrySetCanceled(token);
         else if (fault is not null) completion.TrySetException(fault);
         else completion.TrySetResult(result);
-        InfisicalDiagnostics.Emit(InfisicalOperation.Renewal, diagnostic, interval, deferred);
+    }
+
+    private Exception InvalidateAfterFault(Exception error)
+    {
+        // Do not consult a failing host clock again while invalidating the credential.
+        lock (_gate)
+        {
+            _token?.Dispose();
+            _token = null;
+            if (_state is not InfisicalTokenSessionState.Stopped and not InfisicalTokenSessionState.Expired)
+                _state = InfisicalTokenSessionState.RecoveryRequired;
+        }
+        return SessionRetirement.Fatal(error) ?? new InvalidOperationException("Token renewal failed.");
     }
 
     private async Task<SecretOutcome<InfisicalTokenRenewal>> RenewCoreAsync(InfisicalTokenRenewal receipt,
@@ -391,93 +416,18 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         if (remaining <= TimeSpan.Zero) return FailRecovery(SecretErrorCode.Expired);
         TimeSpan timeout = remaining < _requestTimeout ? remaining : _requestTimeout;
         if (_operationTimeout < timeout) timeout = _operationTimeout;
-        using var linked = new InfisicalOperationBudget(timeout, _time, CancellationToken.None,
-            _shutdown.Token);
-        SecretMaterial? candidate = null;
-        byte[]? payloadBytes = null;
+        using var linked = new InfisicalOperationBudget(timeout, _time, caller: CancellationToken.None, shutdown: _shutdown.Token);
         try
         {
             using var custody = new RuntimeWireMaterialScope(8, credentialWrites: true);
-            var input = new RenewIdentityAccessTokenInput { AccessToken = ownedToken };
+            var serialized = SerializeRenewal(ownedToken, custody);
+            if (!serialized.IsSuccess) return FailRecovery(serialized.Error!.Code);
             try
             {
-                var serialized = BoundedJson.Serialize(writer => JsonSerializer.Serialize(writer, input, custody.Context.RenewIdentityAccessTokenInput), _requestLimit);
-                if (!serialized.IsSuccess)
-                    return serialized.Error?.Code == SecretErrorCode.RequestTooLarge
-                        ? FailRecovery(SecretErrorCode.UncertainResponse)
-                        : FailRecovery(SecretErrorCode.Invalid);
-                payloadBytes = serialized.Value;
+                return await SendRenewalAsync(receipt, serialized.Value, custody, linked, sentAt, observation, deferred)
+                    .ConfigureAwait(false);
             }
-            catch (ArgumentException)
-            {
-                return FailRecovery(SecretErrorCode.CredentialUnavailable);
-            }
-            try
-            {
-                using var content = new ByteArrayContent(payloadBytes);
-                content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using HttpRequestMessage request = RuntimeWire.RenewIdentityAccessToken(content);
-                HttpOperationMetadata.MarkMutation(request);
-                _binding.BindRequest(request);
-                linked.Check();
-                receipt.Record(InfisicalRenewalEvidence.PossiblyDispatched);
-                using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(deferred);
-                using HttpResponseMessage response = await _wire.SendAsync(request, linked.Token).ConfigureAwait(false);
-                if (response.StatusCode != HttpStatusCode.OK)
-                {
-                    // The response does not prove this mutation is safely repeatable.
-                    if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or
-                        HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
-                        receipt.Record(InfisicalRenewalEvidence.Rejected);
-                    SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
-                    FailRecovery();
-                    var failure = await InfisicalFailureResponse.ReadAsync<InfisicalTokenRenewal>(response,
-                        _responseLimit, _time, code, cancellationToken: linked.Token).ConfigureAwait(false);
-                    _shutdown.Token.ThrowIfCancellationRequested();
-                    if (linked.Expired) observation.ObserveCancellation(OperationTermination.DeadlineExceeded);
-                    return failure;
-                }
-                var dto = await WireMaterialScope.ReadAsync(response, _responseLimit, custody.Context.RenewIdentityAccessTokenResult, linked.Token).ConfigureAwait(false);
-                if (dto is null) return FailRecovery(SecretErrorCode.UncertainResponseTooLarge);
-                double seconds = dto.ExpiresIn, maximumSeconds = dto.AccessTokenMaxTTL;
-                if (dto.TokenType != "Bearer" ||
-                    !double.IsFinite(seconds) || seconds <= _renewBefore.TotalSeconds || seconds > 3153600000 ||
-                    !double.IsFinite(maximumSeconds) || maximumSeconds < 0 ||
-                    Math.Abs(maximumSeconds - _lifetime.ReportedMaximumTtl.TotalSeconds) > 1e-6 ||
-                    (_lifetime.Lifetime == InfisicalTokenLifetime.Periodic && seconds > _lifetime.Period!.Value.TotalSeconds))
-                    return FailRecovery();
-                if (!dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
-                    !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters)))
-                    return FailRecovery();
-                DateTimeOffset expires = sentAt.AddSeconds(seconds);
-                if (LifetimeLimit is { } limit && expires > limit)
-                    expires = limit;
-                if (expires - _time.GetUtcNow() <= _renewBefore)
-                    return FailRecovery();
-                candidate = dto.AccessToken;
-                custody.Transfer();
-                DateTimeOffset observedAt = _time.GetUtcNow();
-                linked.Check();
-                lock (_gate)
-                {
-                    linked.Token.ThrowIfCancellationRequested();
-                    UpdateDeadline(observedAt);
-                    if (_state is InfisicalTokenSessionState.Expired or InfisicalTokenSessionState.RecoveryRequired or
-                        InfisicalTokenSessionState.Stopped)
-                        return FailRecovery();
-                    _token!.Dispose();
-                    _token = candidate;
-                    candidate = null;
-                    _expiresAt = expires;
-                    receipt.Record(InfisicalRenewalEvidence.Applied);
-                    _state = InfisicalTokenSessionState.Ready;
-                }
-                return SecretOutcome<InfisicalTokenRenewal>.Success(receipt);
-            }
-            finally
-            {
-                if (payloadBytes is not null) CryptographicOperations.ZeroMemory(payloadBytes);
-            }
+            finally { CryptographicOperations.ZeroMemory(serialized.Value); }
         }
         catch (OperationCanceledException)
         {
@@ -493,7 +443,104 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
             return FailRecovery(exception is HttpRequestException or IOException
                 ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse);
         }
-        finally { candidate?.Dispose(); }
+    }
+
+    private SecretOutcome<byte[]> SerializeRenewal(SecretMaterial token, RuntimeWireMaterialScope custody)
+    {
+        var input = new RenewIdentityAccessTokenInput { AccessToken = token };
+        try
+        {
+            var serialized = BoundedJson.Serialize(writer =>
+                JsonSerializer.Serialize(writer, input, custody.Context.RenewIdentityAccessTokenInput), _requestLimit);
+            if (serialized.IsSuccess) return serialized;
+            return SecretOutcome<byte[]>.Failure(new SecretError(serialized.Error?.Code == SecretErrorCode.RequestTooLarge
+                ? SecretErrorCode.UncertainResponse : SecretErrorCode.Invalid));
+        }
+        catch (ArgumentException)
+        {
+            return SecretOutcome<byte[]>.Failure(new SecretError(SecretErrorCode.CredentialUnavailable));
+        }
+    }
+
+    private async Task<SecretOutcome<InfisicalTokenRenewal>> SendRenewalAsync(InfisicalTokenRenewal receipt,
+        byte[] payload, RuntimeWireMaterialScope custody, InfisicalOperationBudget budget, DateTimeOffset sentAt,
+        OperationObservation observation, DiagnosticPublication.Scope deferred)
+    {
+        using var content = new ByteArrayContent(payload);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using var request = RuntimeWire.RenewIdentityAccessToken(content);
+        HttpOperationMetadata.MarkMutation(request);
+        _binding.BindRequest(request);
+        budget.Check();
+        receipt.Record(InfisicalRenewalEvidence.PossiblyDispatched);
+        using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(deferred);
+        using var response = await _wire.SendAsync(request, budget.Token).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK)
+            return await RejectRenewalAsync(receipt, response, budget, observation).ConfigureAwait(false);
+        var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
+            custody.Context.RenewIdentityAccessTokenResult, budget.Token).ConfigureAwait(false);
+        if (dto is null) return FailRecovery(SecretErrorCode.UncertainResponseTooLarge);
+        if (!IsValidRenewal(dto)) return FailRecovery();
+        DateTimeOffset expires = sentAt.AddSeconds(dto.ExpiresIn);
+        if (LifetimeLimit is { } limit && expires > limit) expires = limit;
+        if (expires - _time.GetUtcNow() <= _renewBefore) return FailRecovery();
+        return PublishRenewal(receipt, dto.AccessToken, custody, budget, expires);
+    }
+
+    private async Task<SecretOutcome<InfisicalTokenRenewal>> RejectRenewalAsync(InfisicalTokenRenewal receipt,
+        HttpResponseMessage response, InfisicalOperationBudget budget, OperationObservation observation)
+    {
+        // Even a rejection does not establish that the mutation can safely be replayed.
+        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or
+            HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
+            receipt.Record(InfisicalRenewalEvidence.Rejected);
+        var code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
+        FailRecovery();
+        var failure = await InfisicalFailureResponse.ReadAsync<InfisicalTokenRenewal>(response,
+            _responseLimit, _time, code, cancellationToken: budget.Token).ConfigureAwait(false);
+        _shutdown.Token.ThrowIfCancellationRequested();
+        if (budget.Expired) observation.ObserveCancellation(OperationTermination.DeadlineExceeded);
+        return failure;
+    }
+
+    private bool IsValidRenewal(RenewIdentityAccessTokenResult dto)
+    {
+        double seconds = dto.ExpiresIn, maximumSeconds = dto.AccessTokenMaxTTL;
+        if (dto.TokenType != "Bearer" ||
+            !double.IsFinite(seconds) || seconds <= _renewBefore.TotalSeconds || seconds > 3153600000 ||
+            !MatchesMaximumTtl(maximumSeconds) ||
+            (_lifetime.Lifetime == InfisicalTokenLifetime.Periodic && seconds > _lifetime.Period!.Value.TotalSeconds))
+            return false;
+        return dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
+            !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters));
+    }
+
+    private bool MatchesMaximumTtl(double seconds) => double.IsFinite(seconds) && seconds >= 0 &&
+        Math.Abs(seconds - _lifetime.ReportedMaximumTtl.TotalSeconds) <= 1e-6;
+
+    private SecretOutcome<InfisicalTokenRenewal> PublishRenewal(InfisicalTokenRenewal receipt,
+        SecretMaterial candidate, RuntimeWireMaterialScope custody, InfisicalOperationBudget budget, DateTimeOffset expires)
+    {
+        DateTimeOffset observedAt = _time.GetUtcNow();
+        budget.Check();
+        lock (_gate)
+        {
+            budget.Token.ThrowIfCancellationRequested();
+            UpdateDeadline(observedAt);
+            if (_state is not (InfisicalTokenSessionState.Expired or InfisicalTokenSessionState.RecoveryRequired or
+                InfisicalTokenSessionState.Stopped))
+            {
+                _token!.Dispose();
+                // The wire scope retains every rejected candidate. Only publication transfers it.
+                custody.Transfer();
+                _token = candidate;
+                _expiresAt = expires;
+                receipt.Record(InfisicalRenewalEvidence.Applied);
+                _state = InfisicalTokenSessionState.Ready;
+                return SecretOutcome<InfisicalTokenRenewal>.Success(receipt);
+            }
+        }
+        return FailRecovery();
     }
 
     private SecretOutcome<InfisicalTokenRenewal> FailRecovery(SecretErrorCode code = SecretErrorCode.UncertainResponse)
@@ -544,14 +591,13 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
     private async Task<Exception?> DrainAsync(Task? pending)
     {
         var cancellation = _shutdown.CancelAsync();
-        // Leave any cancellation callback's stack before retiring its transport.
-        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         try
         {
             var failure = await SessionRetirement.JoinAsync(cancellation).ConfigureAwait(false);
             failure = await SessionRetirement.JoinAsync(pending, failure, allowCancellation: true).ConfigureAwait(false);
-            try { _binding.Dispose(); }
-            catch (Exception error) { failure = SessionRetirement.Combine(failure, error); }
+            // A synchronous owned handler may block. Keep it inside the latched drain task.
+            try { await Task.Run(_binding.Dispose).ConfigureAwait(false); }
+            catch (Exception error) { failure = SessionRetirement.Combine(previous: failure, next: error); }
             return failure;
         }
         finally { _shutdown.Dispose(); }

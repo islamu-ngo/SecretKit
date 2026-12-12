@@ -7,8 +7,8 @@ public sealed class NativeSnowflakeDefinitionProfile : InfisicalDynamicProfile
     public NativeSnowflakeDefinitionProfile(string accountId, string organizationId, string username, string password,
         string creation, string revocation, string? renewal = null) : base(InfisicalDynamicProvider.Snowflake)
     {
-        Text("accountId", accountId); Text("orgId", organizationId); Text("username", username);
-        Text("password", password); Text("creationStatement", creation); Text("revocationStatement", revocation);
-        Optional("renewStatement", renewal);
+        Text(field: "accountId", value: accountId); Text(field: "orgId", value: organizationId); Text(field: "username", value: username);
+        Text(field: "password", value: password); Text(field: "creationStatement", value: creation); Text(field: "revocationStatement", value: revocation);
+        Optional(field: "renewStatement", value: renewal);
     }
 }

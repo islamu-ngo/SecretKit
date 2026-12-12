@@ -1,7 +1,4 @@
-using System.Buffers;
-using System.Globalization;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -41,22 +38,15 @@ internal sealed class InfisicalDispatch(InfisicalRequestChannel transport, IInfi
             budget.Check();
             if (!token.IsSuccess)
                 return token.ConvertFailure<T>();
-            if (access!.ExpiresAt <= timing.Clock.GetUtcNow())
-                return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.CredentialExpired));
-            if (InfisicalBearer.CreateHeader(access.Material) is not { } authorization)
-                return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.CredentialUnavailable));
-            request.Headers.Authorization = authorization;
+            if (Authorize(request, access!) is { } failure)
+                return SecretOutcome<T>.Failure(failure);
             budget.Check();
-            if (inventory is not null && !inventory.TryBeginRequest())
+            if (!TryBeginDispatch(request, receipt, target, bulkReceipt, inventory))
                 return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.CollectionResultUnknown));
-            if (inventory is not null) request.Options.Set(HttpAttemptLimit.CountedByCaller, true);
-            if (receipt is not null || bulkReceipt is not null) HttpOperationMetadata.MarkMutation(request);
-            if (bulkReceipt is not null) bulkReceipt.BeginDispatch(receipts);
-            else if (receipt is not null) receipts.BeginDispatch(receipt, target!);
             using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
             HttpResponseMessage response = await (typedResponse
                 ? transport.SendTypedAsync(request, cancellationToken) : transport.SendAsync(request, cancellationToken)).ConfigureAwait(false);
-            return await SettleResponseAsync(response).ConfigureAwait(false);
+            return await SettleResponseAsync(response, budget, receipt, inventory, readBody, observe).ConfigureAwait(false);
         }
         catch (Exception error) when (FatalException.Find(error) is { } fatal)
         {
@@ -69,82 +59,129 @@ internal sealed class InfisicalDispatch(InfisicalRequestChannel transport, IInfi
         }
         catch (Exception error) when (error is HttpRequestException or IOException)
         {
-            return TransportFailure();
+            return TransportFailure<T>(budget, receipt);
         }
         catch (JsonException error)
         {
             budget.Check();
-            return SecretOutcome<T>.Failure(new SecretError(Uncertain(receipt) || typedResponse && error is not StructuralJsonException
-                ? SecretErrorCode.UncertainResponse : SecretErrorCode.InvalidResponse));
+            return SecretOutcome<T>.Failure(JsonFailure(error, receipt, typedResponse));
+        }
+    }
+
+    private SecretError? Authorize(HttpRequestMessage request, InfisicalAccessToken access)
+    {
+        if (access.ExpiresAt <= timing.Clock.GetUtcNow())
+            return new SecretError(SecretErrorCode.CredentialExpired);
+        if (InfisicalBearer.CreateHeader(access.Material) is not { } authorization)
+            return new SecretError(SecretErrorCode.CredentialUnavailable);
+        request.Headers.Authorization = authorization;
+        return null;
+    }
+
+    private bool TryBeginDispatch(HttpRequestMessage request, MutationReceipt? receipt, SecretReference? target,
+        InfisicalBulkReceipt? bulkReceipt, InfisicalInventoryContext? inventory)
+    {
+        if (inventory is not null && !inventory.TryBeginRequest())
+            return false;
+        if (inventory is not null) request.Options.Set(HttpAttemptLimit.CountedByCaller, value: true);
+        if (receipt is not null || bulkReceipt is not null) HttpOperationMetadata.MarkMutation(request);
+        if (bulkReceipt is not null) bulkReceipt.BeginDispatch(receipts);
+        else if (receipt is not null) receipts.BeginDispatch(receipt, target!);
+        return true;
+    }
+
+    private async ValueTask<SecretOutcome<T>> SettleResponseAsync<TWire, T>(HttpResponseMessage response,
+        OperationBudget budget, MutationReceipt? receipt, InfisicalInventoryContext? inventory,
+        Func<HttpResponseMessage, int, CancellationToken, ValueTask<TWire?>> readBody,
+        Func<TWire, SecretOutcome<T>> observe) where TWire : class where T : class
+    {
+        SecretOutcome<T> outcome;
+        try
+        {
+            outcome = response.IsSuccessStatusCode
+                ? await DecodeSuccessAsync(response, receipt, inventory, readBody, observe, budget.Token).ConfigureAwait(false)
+                : await DecodeFailureAsync<T>(response, budget, receipt, inventory).ConfigureAwait(false);
+        }
+        catch (Exception primary)
+        {
+            // Preserve the decoding exception unless cleanup alone encountered a fatal error.
+            if (OperationBudget.DisposeOwned(response) is { } cleanup &&
+                FatalException.Find(primary) is null && FatalException.Find(cleanup) is { } fatal)
+                ExceptionDispatchInfo.Throw(fatal);
+            throw;
         }
 
-        async ValueTask<SecretOutcome<T>> SettleResponseAsync(HttpResponseMessage response)
+        return OperationBudget.DisposeOwned(response) is { } failure
+            ? HandleCleanupFailure(failure, outcome, budget, receipt)
+            : outcome;
+    }
+
+    private static SecretOutcome<T> HandleCleanupFailure<T>(Exception failure, SecretOutcome<T> outcome,
+        OperationBudget budget, MutationReceipt? receipt) where T : class
+    {
+        Exception? fatalFailure = FatalException.Find(failure);
+        if (!outcome.IsSuccess)
         {
-            SecretOutcome<T> outcome;
-            try { outcome = await DecodeResponseAsync(response).ConfigureAwait(false); }
-            catch (Exception primary)
-            {
-                if (OperationBudget.DisposeOwned(response) is { } cleanup &&
-                    FatalException.Find(primary) is null && FatalException.Find(cleanup) is { } fatal)
-                    ExceptionDispatchInfo.Throw(fatal);
-                throw;
-            }
-
-            if (OperationBudget.DisposeOwned(response) is not { } failure) return outcome;
-            Exception? fatalFailure = FatalException.Find(failure);
-            if (!outcome.IsSuccess)
-            {
-                if (fatalFailure is not null) ExceptionDispatchInfo.Throw(fatalFailure);
-                return outcome;
-            }
-
-            // Some readers transfer ownership to the result; others retain it in
-            // their parsing scope unless this method successfully returns the DTO.
-            Exception? abandoned = OperationBudget.DisposeOwned(outcome.Value as IDisposable);
-            fatalFailure ??= abandoned is null ? null : FatalException.Find(abandoned);
             if (fatalFailure is not null) ExceptionDispatchInfo.Throw(fatalFailure);
-            return TransportFailure();
+            return outcome;
         }
 
-        async ValueTask<SecretOutcome<T>> DecodeResponseAsync(HttpResponseMessage response)
-        {
-            if (!response.IsSuccessStatusCode)
-            {
-                SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalResource);
-                if (receipt is not null)
-                {
-                    if ((int)response.StatusCode is >= 400 and < 500)
-                        receipts.Record(receipt, code == SecretErrorCode.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
-                    else code = SecretErrorCode.Unknown;
-                }
-                budget.Check();
-                int maximumBytes = Math.Min(transport.ResponseLimit, inventory?.RemainingBytes ?? transport.ResponseLimit);
-                var failure = await InfisicalFailureResponse.ReadAsync<T>(response, maximumBytes,
-                    timing.Clock, code, consumeBytes: inventory is null ? null : count => { inventory.ConsumeBytes(count); },
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-                if (failure.Error?.ResponseDetailLimitExceeded == true) inventory?.MarkByteLimit();
-                return failure;
-            }
-            if (response.Content.Headers.ContentLength > transport.ResponseLimit)
-                return OversizedResponse<T>(receipt);
-            int effectiveLimit = inventory is null
-                ? transport.ResponseLimit
-                : Math.Max(0, Math.Min(transport.ResponseLimit, inventory.RemainingBytes));
+        // Some readers transfer ownership to the result; others retain it in
+        // their parsing scope unless this method successfully returns the DTO.
+        Exception? abandoned = OperationBudget.DisposeOwned(outcome.Value as IDisposable);
+        fatalFailure ??= abandoned is null ? null : FatalException.Find(abandoned);
+        if (fatalFailure is not null) ExceptionDispatchInfo.Throw(fatalFailure);
+        return TransportFailure<T>(budget, receipt);
+    }
 
-            // Validate and record a late acknowledgement before response teardown.
-            // The operation owner checks the budget again before publication.
-            TWire? value = await readBody(response, effectiveLimit, cancellationToken).ConfigureAwait(false);
-            if (value is null)
-                return OversizedResponse<T>(receipt);
-            return observe(value);
-        }
+    private async ValueTask<SecretOutcome<T>> DecodeSuccessAsync<TWire, T>(HttpResponseMessage response,
+        MutationReceipt? receipt, InfisicalInventoryContext? inventory,
+        Func<HttpResponseMessage, int, CancellationToken, ValueTask<TWire?>> readBody,
+        Func<TWire, SecretOutcome<T>> observe, CancellationToken cancellationToken) where TWire : class where T : class
+    {
+        if (response.Content.Headers.ContentLength > transport.ResponseLimit)
+            return OversizedResponse<T>(receipt);
+        int effectiveLimit = inventory is null
+            ? transport.ResponseLimit
+            : Math.Max(val1: 0, val2: Math.Min(val1: transport.ResponseLimit, val2: inventory.RemainingBytes));
 
-        SecretOutcome<T> TransportFailure()
-        {
-            budget.Check();
-            return SecretOutcome<T>.Failure(new SecretError(Uncertain(receipt)
-                ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.TransportFailure));
-        }
+        // Validate and record a late acknowledgement before response teardown.
+        // The operation owner checks the budget again before publication.
+        TWire? value = await readBody(response, effectiveLimit, cancellationToken).ConfigureAwait(false);
+        return value is null ? OversizedResponse<T>(receipt) : observe(value);
+    }
+
+    private async ValueTask<SecretOutcome<T>> DecodeFailureAsync<T>(HttpResponseMessage response,
+        OperationBudget budget, MutationReceipt? receipt, InfisicalInventoryContext? inventory) where T : class
+    {
+        SecretErrorCode code = ClassifyFailure(response.StatusCode, receipt);
+        budget.Check();
+        int maximumBytes = Math.Min(val1: transport.ResponseLimit, val2: inventory?.RemainingBytes ?? transport.ResponseLimit);
+        var failure = await InfisicalFailureResponse.ReadAsync<T>(response, maximumBytes,
+            timing.Clock, code, consumeBytes: inventory is null ? null : count => { inventory.ConsumeBytes(count); },
+            cancellationToken: budget.Token).ConfigureAwait(false);
+        if (failure.Error?.ResponseDetailLimitExceeded == true) inventory?.MarkByteLimit();
+        return failure;
+    }
+
+    private SecretErrorCode ClassifyFailure(HttpStatusCode status, MutationReceipt? receipt)
+    {
+        SecretErrorCode code = HttpStatusClassifier.ClassifyCode(status, HttpFailureProfile.InfisicalResource);
+        if (receipt is null) return code;
+        if ((int)status is < 400 or >= 500) return SecretErrorCode.Unknown;
+        receipts.Record(receipt, code == SecretErrorCode.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
+        return code;
+    }
+
+    private static SecretError JsonFailure(JsonException error, MutationReceipt? receipt, bool typedResponse) =>
+        new(Uncertain(receipt) || typedResponse && error is not StructuralJsonException
+            ? SecretErrorCode.UncertainResponse : SecretErrorCode.InvalidResponse);
+
+    private static SecretOutcome<T> TransportFailure<T>(OperationBudget budget, MutationReceipt? receipt) where T : class
+    {
+        budget.Check();
+        return SecretOutcome<T>.Failure(new SecretError(Uncertain(receipt)
+            ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.TransportFailure));
     }
 
     private static bool Uncertain(MutationReceipt? receipt) => receipt?.Evidence == DispatchEvidence.PossiblyDispatched;

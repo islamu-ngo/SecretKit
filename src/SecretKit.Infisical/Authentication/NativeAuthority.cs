@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
 
@@ -33,10 +34,13 @@ public abstract class InfisicalNativeAddress : SecretAddress
     [JsonIgnore]
     public string? Folder { get; }
 
+    internal static bool IsNativeText([NotNullWhen(true)] string? value, int maximumLength) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= maximumLength &&
+        value is not ("." or "..") && !value.Any(char.IsControl);
+
     internal static void NativeText(string value, int maximumLength = 1024)
     {
-        if (string.IsNullOrWhiteSpace(value) || value.Length > maximumLength ||
-            value is "." or ".." || value.Any(char.IsControl))
+        if (!IsNativeText(value, maximumLength))
         {
             throw new ArgumentException("Invalid protected native input.");
         }

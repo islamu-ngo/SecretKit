@@ -17,7 +17,15 @@ internal sealed class InfisicalTransportBinding(Uri origin, InfisicalNetworkOpti
     {
         ArgumentNullException.ThrowIfNull(network);
         ArgumentNullException.ThrowIfNull(network.Transport);
-        return new(network.Transport.Client, network.Transport.Handler, network.Transport.CopyRoots,
-            network.Proxy, network.AllowLoopbackDevelopmentHttp, network.MaximumRequestBytes, network.OperationTimeout);
+        return new()
+        {
+            Client = network.Transport.Client,
+            Handler = network.Transport.Handler,
+            CopyRoots = network.Transport.CopyRoots,
+            Proxy = network.Proxy,
+            AllowLoopbackDevelopmentHttp = network.AllowLoopbackDevelopmentHttp,
+            MaximumRequestBytes = network.MaximumRequestBytes,
+            OperationTimeout = network.OperationTimeout
+        };
     }
 }
