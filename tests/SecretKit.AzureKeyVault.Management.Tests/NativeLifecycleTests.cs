@@ -16,8 +16,8 @@ public sealed class NativeLifecycleTests
             if (request.Method == HttpMethod.Post)
             {
                 var response = WireBackend.Json(202, "");
-                response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", url);
-                response.Headers.TryAddWithoutValidation("Location", url);
+                response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: url);
+                response.Headers.TryAddWithoutValidation(name: "Location", value: url);
                 return response;
             }
             if (request.RequestUri!.AbsoluteUri != url) throw new InvalidOperationException("Foreign status target.");
@@ -79,8 +79,8 @@ public sealed class NativeLifecycleTests
             {
                 mutations++;
                 var response = WireBackend.Json(202, "");
-                response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", url);
-                response.Headers.TryAddWithoutValidation("Location", url);
+                response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: url);
+                response.Headers.TryAddWithoutValidation(name: "Location", value: url);
                 return Task.FromResult(response);
             }
             if (request.RequestUri!.AbsoluteUri != url)
@@ -124,7 +124,7 @@ public sealed class NativeLifecycleTests
     }
 
     private static VaultScope Scope() => ScopeAuthorityTests.Scope();
-    private static DeletedVaultScope Deleted() => new(Scope().ResourceGroup.Subscription, "eastus", "vault-canary");
+    private static DeletedVaultScope Deleted() => new(Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
     private static string DeletedId =>
         "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/vault-canary";
     private static string DeletedJson =>
@@ -146,7 +146,8 @@ public sealed class NativeLifecycleTests
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
         var configuration = new VaultConfiguration("eastus",
-            Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard, true, true, 7, false);
+            Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard,
+            VaultAuthorization.Rbac, VaultPurgeProtection.Enabled, 7, VaultPublicNetworkAccess.Disabled);
         var result = await client.CreateOrUpdateVaultAsync(scope, configuration, receipt);
         using var handle = result.Value;
         await Assert.That(result.IsSuccess).IsTrue();
@@ -167,8 +168,8 @@ public sealed class NativeLifecycleTests
         {
             if (request.Method == HttpMethod.Put)
             {
-                var response = WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id, "Creating"));
-                response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", url);
+                var response = WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id, state: "Creating"));
+                response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: url);
                 return Task.FromResult(response);
             }
             reads++;
@@ -177,14 +178,15 @@ public sealed class NativeLifecycleTests
                 : WireBackend.Json(validFinal ? 200 : finalStatus, validFinal
                     ? ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)
                     : finalStatus == 200
-                    ? ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace("group-canary", "foreign-group"))
+                    ? ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace(oldValue: "group-canary", newValue: "foreign-group"))
                     : """{"error":{"code":"Denied"}}"""));
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
         var configuration = new VaultConfiguration("eastus",
-            Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard, true, true, 7, false);
+            Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard,
+            VaultAuthorization.Rbac, VaultPurgeProtection.Enabled, 7, VaultPublicNetworkAccess.Disabled);
         var result = await client.CreateOrUpdateVaultAsync(scope, configuration, receipt);
         using var handle = result.Value;
         await Assert.That((await result.Value.CheckStatusAsync()) is { IsSuccess: true, Value: NativeProvisioningState.Succeeded }).IsFalse();
@@ -222,7 +224,7 @@ public sealed class NativeLifecycleTests
     public async Task SubscriptionInventoryCannotSubstituteSubscription()
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace("11111111", "99999999"))}}}]}""")));
+            $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace(oldValue: "11111111", newValue: "99999999"))}}}]}""")));
         var result = await new VaultAdministration(new Credential(), backend)
             .ListVaultsBySubscriptionAsync(Scope().ResourceGroup.Subscription, new CollectionLimits());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
@@ -288,8 +290,8 @@ public sealed class NativeLifecycleTests
             if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == DeletedId + "/purge")
             {
                 var response = WireBackend.Json(202, "");
-                response.Headers.TryAddWithoutValidation("Location", operationUrl);
-                response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", operationUrl);
+                response.Headers.TryAddWithoutValidation(name: "Location", value: operationUrl);
+                response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: operationUrl);
                 return Task.FromResult(response);
             }
 
@@ -329,8 +331,8 @@ public sealed class NativeLifecycleTests
             if (request.Method == HttpMethod.Post)
             {
                 var response = WireBackend.Json(202, """{"status":"InProgress"}""");
-                response.Headers.TryAddWithoutValidation("Location", target);
-                response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", target);
+                response.Headers.TryAddWithoutValidation(name: "Location", value: target);
+                response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: target);
                 return Task.FromResult(response);
             }
             if (request.Method != HttpMethod.Get || request.RequestUri.AbsoluteUri != target)
@@ -372,7 +374,7 @@ public sealed class NativeLifecycleTests
 
             requestedPurge = true;
             var response = WireBackend.Json(202, "");
-            response.Headers.TryAddWithoutValidation("Location", "https://evil.invalid/status?api-version=2026-02-01");
+            response.Headers.TryAddWithoutValidation(name: "Location", value: "https://evil.invalid/status?api-version=2026-02-01");
             return Task.FromResult(response);
         });
         var client = new VaultAdministration(new Credential(), backend);
@@ -397,8 +399,8 @@ public sealed class NativeLifecycleTests
             if (request.Method == HttpMethod.Post)
             {
                 var response = WireBackend.Json(202, "");
-                response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", statusUrl);
-                response.Headers.TryAddWithoutValidation("Location", statusUrl);
+                response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: statusUrl);
+                response.Headers.TryAddWithoutValidation(name: "Location", value: statusUrl);
                 return Task.FromResult(response);
             }
 

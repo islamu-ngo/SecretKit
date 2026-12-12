@@ -17,7 +17,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:User"), new("second", "Service:Password")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:User"), new(consumerKey: "second", configurationKey: "Service:Password")]);
         IConfigurationRoot authorityOnly = new ConfigurationBuilder().Add(export).Build();
         using var configurationLifetime = (IDisposable)authorityOnly;
         IConfigurationRoot local = new ConfigurationBuilder().AddInMemoryCollection(
@@ -230,12 +230,12 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         await Assert.That(() => SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value"), new("second", "service:value")]))
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value"), new(consumerKey: "second", configurationKey: "service:value")]))
             .Throws<ArgumentException>();
         handle.Dispose();
         // Collision validation precedes all material access, even on a closed handle.
         await Assert.That(() => SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value"), new("second", "service:value")]))
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value"), new(consumerKey: "second", configurationKey: "service:value")]))
             .Throws<ArgumentException>();
     }
 
@@ -247,7 +247,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:User"), new("second", "Service:Password")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:User"), new(consumerKey: "second", configurationKey: "Service:Password")]);
         IConfigurationRoot configuration = new ConfigurationBuilder().Add(export).Build();
         var token = configuration.GetReloadToken();
         using var incomplete = new SecretSnapshotLoader([Select("first", reader)]);
@@ -318,7 +318,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value")]);
         string original = reader.Value;
         reader.Value = NewMaterial();
         IConfigurationRoot configuration = new ConfigurationBuilder().Add(export).Build();
@@ -352,7 +352,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:User"), new("second", "Service:Password")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:User"), new(consumerKey: "second", configurationKey: "Service:Password")]);
         IConfigurationRoot configuration = new ConfigurationBuilder().Add(export).Build();
         string escaped = configuration["Service:Password"]!;
         await Assert.That(escaped).IsEqualTo(reader.Value);
@@ -387,7 +387,7 @@ public sealed class ConfigurationTests
         using var loader = new SecretSnapshotLoader([selection]);
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
-        var mapping = new SecretConfigurationMapping(consumerKey, exportKey);
+        var mapping = new SecretConfigurationMapping(consumerKey, configurationKey: exportKey);
         using var export = SecretConfigurationExport.Create(handle, [mapping]);
         object[] surfaces = [selection, loader, handle, mapping, export, loader.LastAttempt!];
         foreach (object surface in surfaces)
@@ -410,7 +410,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value")]);
         IConfigurationRoot root = new ConfigurationBuilder().Add(export).Build();
         using var lifetime = (IDisposable)root;
 
@@ -432,7 +432,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value")]);
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int arrivals = 0;
@@ -474,7 +474,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value")]);
         await Assert.That(() => new ConfigurationBuilder().Add(export).Add(new FailingSource()).Build())
             .Throws<InvalidOperationException>();
         await Assert.That(() => new ConfigurationBuilder().Add(export).Build())
@@ -493,7 +493,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value")]);
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var built = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -532,7 +532,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value")]);
         IConfigurationRoot root = new ConfigurationBuilder().Add(export).Build();
         using var lifetime = (IDisposable)root;
         string escaped = root["Service:Value"]!;
@@ -568,7 +568,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var initial = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            initial, [new("first", "Service:Value")]);
+            initial, [new(consumerKey: "first", configurationKey: "Service:Value")]);
         IConfigurationRoot root = new ConfigurationBuilder().Add(export).Build();
         using var lifetime = (IDisposable)root;
         reader.Value = NewMaterial();
@@ -604,7 +604,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value")]);
         IConfigurationRoot root = new ConfigurationBuilder().Add(export).Build();
         using var lifetime = (IDisposable)root;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -650,7 +650,7 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var handle = loader.Acquire();
         using var export = SecretConfigurationExport.Create(
-            handle, [new("first", "Service:Value")]);
+            handle, [new(consumerKey: "first", configurationKey: "Service:Value")]);
         IConfigurationRoot root = new ConfigurationBuilder().Add(export).Build();
         using var lifetime = (IDisposable)root;
         using var registration = root.GetReloadToken().RegisterChangeCallback(_ =>

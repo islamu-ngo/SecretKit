@@ -35,7 +35,7 @@ public sealed class AzureDiagnosticsTests
     public async Task CompletedReadCapturesHeldIntervalParentAndSafeTags(bool zero)
     {
         using var caller = new Activity("caller").SetIdFormat(ActivityIdFormat.W3C).Start();
-        caller.AddBaggage("protected-baggage-canary", "protected-value-canary");
+        caller.AddBaggage(key: "protected-baggage-canary", value: "protected-value-canary");
         caller.TraceStateString = "protected=canary";
         using var probe = new Probe();
         var time = new Clock();
@@ -71,7 +71,7 @@ public sealed class AzureDiagnosticsTests
         await Assert.That(span.Baggage.Count()).IsEqualTo(0);
         await Assert.That(span.TraceStateString).IsNull();
         await Assert.That(ReferenceEquals(Activity.Current, caller)).IsTrue();
-        await CheckTags(span, "Success", "Completed");
+        await CheckTags(span, outcome: "Success", termination: "Completed");
     }
 
     [Test]
@@ -90,7 +90,7 @@ public sealed class AzureDiagnosticsTests
         var target = new SecretReference(client.Authority, new AzureSecretAddress("name-canary"));
         await Assert.That(async () => await client.ReadAsync(target, cancellation.Token)).Throws<OperationCanceledException>();
         await Assert.That(probe.Spans.Count).IsEqualTo(1);
-        await CheckTags(probe.Spans[0], "Unknown", callerCanceled ? "CallerCanceled" : "DependencyCanceled");
+        await CheckTags(probe.Spans[0], outcome: "Unknown", termination: callerCanceled ? "CallerCanceled" : "DependencyCanceled");
     }
 
     [Test]
@@ -129,19 +129,19 @@ public sealed class AzureDiagnosticsTests
         var client = new AzureKeyVaultClient(new Uri("https://unit.vault.azure.net"), new TestCredential(),
             new WireTransport((_, _) => Task.FromResult(WireTransport.Json(403,
                 """{"error":{"code":"protected-canary","message":"protected-body-canary"}}"""))));
-        var target = new SecretReference(client.Authority, new AzureSecretAddress("name-canary", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        var target = new SecretReference(client.Authority, new AzureSecretAddress(name: "name-canary", version: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
         await Assert.That((await client.GetSecretVersionAsync(target)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((await client.InspectAsync(new AzureInventoryScope(client.Authority))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var unversioned = new SecretReference(client.Authority, new AzureSecretAddress("name-canary"));
         var receipt = client.CreateReceipt(unversioned);
         await Assert.That((await client.StartDeleteSecretAsync(unversioned, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(probe.Spans.Count).IsEqualTo(3);
-        foreach (var span in probe.Spans) await CheckTags(span, "Denied", "Completed");
+        foreach (var span in probe.Spans) await CheckTags(span, outcome: "Denied", termination: "Completed");
     }
 
     private static async Task CheckTags(Activity span, string outcome, string termination, string reason = "None")
     {
-        var tags = span.TagObjects.ToDictionary(p => p.Key, p => p.Value?.ToString());
+        var tags = span.TagObjects.ToDictionary(keySelector: p => p.Key, elementSelector: p => p.Value?.ToString());
         await Assert.That(tags.Keys.Order().ToArray()).IsEquivalentTo(new[] { "operation", "outcome", "reason", "dispatch", "termination" });
         await Assert.That(tags["outcome"]).IsEqualTo(outcome);
         await Assert.That(tags["termination"]).IsEqualTo(termination);

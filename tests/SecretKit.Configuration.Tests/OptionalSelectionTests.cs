@@ -19,12 +19,12 @@ public sealed class OptionalSelectionTests
         await Assert.That(() => absent.Read("optional")).Throws<InvalidOperationException>();
         await Assert.That(() => absent.ReadOutcome("unknown")).Throws<ArgumentException>();
         using var export = SecretConfigurationExport.Create(
-            absent, [new("optional", "Service:Value")]);
+            absent, [new(consumerKey: "optional", configurationKey: "Service:Value")]);
         IConfigurationRoot root = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["Service:Value"] = "must-not-resurrect" }).Add(export).Build();
         using var lifetime = (IDisposable)root;
         await Assert.That(root["Service:Value"]).IsNull();
-        await Assert.That(root.Providers.Last().TryGet("Service:Value", out string? value)).IsTrue();
+        await Assert.That(root.Providers.Last().TryGet(key: "Service:Value", value: out string? value)).IsTrue();
         await Assert.That(value).IsNull();
 
         reader.Error = null;

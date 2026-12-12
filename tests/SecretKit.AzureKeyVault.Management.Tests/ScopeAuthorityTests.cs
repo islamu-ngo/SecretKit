@@ -12,7 +12,7 @@ public sealed class ScopeAuthorityTests
     public async Task SubstitutedVaultCannotBecomeRequestedVaultEvidence()
     {
         var backend = new WireBackend((_, _) => Task.FromResult(
-            WireBackend.Json(200, VaultJson(Id.Replace("group-canary", "other-group")))));
+            WireBackend.Json(200, VaultJson(Id.Replace(oldValue: "group-canary", newValue: "other-group")))));
         var client = new VaultAdministration(new Credential(), backend);
         var returned = await client.GetVaultAsync(Scope());
         await Assert.That(returned.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);

@@ -97,7 +97,7 @@ public sealed partial class ManagementOperationParityTests
         WireOperation[] selections = WireOperations();
         var selected = selections.ToDictionary(row => row.Id, StringComparer.Ordinal);
         JsonElement[] members = matrix.GetProperty("members").EnumerateArray().ToArray();
-        RequireSame("matrix public member keys", methods.Keys, members.Select(row => Text(row, "key")));
+        RequireSame("matrix public member keys", expected: methods.Keys, actual: members.Select(row => Text(row, "key")));
         Dictionary<string, string> compiled = await CompiledLinks(factories, selections);
         Dictionary<string, SourceBinding> source = SourceBindings();
         Require(source.Values.Count(site => site.Reader is not null) == 14, "configured reader site census");
@@ -121,9 +121,9 @@ public sealed partial class ManagementOperationParityTests
 
             JsonElement[] branches = row.GetProperty("branches").EnumerateArray().ToArray();
             string[] selectors = branches.Select(branch => Text(branch, "selector")).ToArray();
-            RequireSame($"wire branch selectors: {key}", isExecutor ? [] : ["default"], selectors);
-            RequireSame($"compiled wire selection: {key}", isExecutor ? [] : [compiled[key]],
-                branches.Select(branch => Text(branch, "wireId")));
+            RequireSame($"wire branch selectors: {key}", expected: isExecutor ? [] : ["default"], actual: selectors);
+            RequireSame($"compiled wire selection: {key}", expected: isExecutor ? [] : [compiled[key]],
+                actual: branches.Select(branch => Text(branch, "wireId")));
             foreach (JsonElement branch in branches)
             {
                 string wireId = Text(branch, "wireId");
@@ -138,12 +138,12 @@ public sealed partial class ManagementOperationParityTests
                 forward.Add((key, Text(branch, "selector"), wireId));
             }
         }
-        RequireSame("configured reader source binding sites", source.Keys, observed);
+        RequireSame("configured reader source binding sites", expected: source.Keys, actual: observed);
         // Two shared SQL source bindings are each selected by three public dialect factories.
         Require(configuredBranches == 18, "configured reader branch census");
 
         JsonElement[] reverseRows = matrix.GetProperty("wire").EnumerateArray().ToArray();
-        RequireSame("matrix wire keys", selected.Keys, reverseRows.Select(row => Text(row, "wireId")));
+        RequireSame("matrix wire keys", expected: selected.Keys, actual: reverseRows.Select(row => Text(row, "wireId")));
         var reverse = new List<(string Key, string Selector, string WireId)>();
         var compiledUses = compiled.Values.ToHashSet(StringComparer.Ordinal);
         foreach (JsonElement row in reverseRows)
@@ -171,7 +171,7 @@ public sealed partial class ManagementOperationParityTests
             "listOrganizationAuditLogs" => ["eventClass", "eventType"],
             _ => []
         };
-        RequireSame($"owned repeat keys: {member}", expected, selection.RepeatKeys);
+        RequireSame($"owned repeat keys: {member}", expected, actual: selection.RepeatKeys);
         Require(compiled.SequenceEqual(expected),
             $"compiled repeated query keys: {member}: expected [{string.Join(", ", expected)}], found [{string.Join(", ", compiled)}]");
         Require(Texts(branch, "repeatedQueryKeys").SequenceEqual(expected), $"repeated query keys: {member}");

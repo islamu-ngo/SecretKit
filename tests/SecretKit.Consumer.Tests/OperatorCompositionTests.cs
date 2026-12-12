@@ -21,7 +21,7 @@ public sealed class OperatorCompositionTests
         using var material = SecretMaterial.FromText("operator-admin");
         using var tokens = new InfisicalSuppliedTokenSource(material);
         await using var client = new InfisicalConnection(OperatorWorkflow.Origin, tokens, OperatorWorkflow.Network(wire));
-        var authority = new InfisicalNativeAuthority(client.Authority, tokens, "project", "dev");
+        var authority = new InfisicalNativeAuthority(client.Authority, tokens, projectId: "project", environment: "dev");
         var receipts = new List<MutationReceipt>();
 
         SecretError? result = await CreateReviewedPathAsync(client, authority, receipts);
@@ -49,7 +49,7 @@ public sealed class OperatorCompositionTests
         {
             string expectedPath = parent == "/" ? "/" + name : parent + "/" + name;
             var scope = new SecretReference(client.Authority,
-                new InfisicalFolderAddress("project", "dev", OperatorWorkflow.EnvironmentId, parent));
+                new InfisicalFolderAddress(projectId: "project", environment: "dev", OperatorWorkflow.EnvironmentId, parentPath: parent));
             var listed = await new InfisicalInventoryClient(client).ListFoldersAsync(scope, maximumItems: 10, cancellationToken: budget.Token);
             if (!listed.IsSuccess) return listed.Error;
             if (!listed.Value.IsComplete) return new SecretError(SecretErrorCode.Unknown);
@@ -58,7 +58,7 @@ public sealed class OperatorCompositionTests
             if (existing.Length == 0)
             {
                 var target = new SecretReference(client.Authority,
-                    new InfisicalFolderAddress("project", "dev", OperatorWorkflow.EnvironmentId, parent, name: name));
+                    new InfisicalFolderAddress(projectId: "project", environment: "dev", OperatorWorkflow.EnvironmentId, parentPath: parent, name: name));
                 var receipt = client.CreateReceipt(target);
                 receipts.Add(receipt); // Retain before dispatch; cancellation cannot erase evidence.
                 var created = await new InfisicalPolicyClient(client).CreateFolderAsync(target, authority, receipt, cancellationToken: budget.Token);
@@ -89,8 +89,8 @@ public sealed class OperatorCompositionTests
         using var material = SecretMaterial.FromText("operator-admin");
         using var tokens = new InfisicalSuppliedTokenSource(material);
         await using var client = new InfisicalConnection(OperatorWorkflow.Origin, tokens, OperatorWorkflow.Network(wire));
-        var authority = new InfisicalNativeAuthority(client.Authority, tokens, "project", "dev", "/");
-        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var authority = new InfisicalNativeAuthority(client.Authority, tokens, projectId: "project", environment: "dev", folder: "/");
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         InfisicalBulkSecret[] items = [new("RETIRED")];
         var receipt = new InfisicalBulkReceipt(client, target, items, InfisicalBulkOperation.Delete);
 
@@ -130,8 +130,8 @@ public sealed class OperatorCompositionTests
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             string name = body.RootElement.GetProperty("name").GetString()!;
             string path = name == "parent" ? "/parent" : "/parent/child";
-            var row = new FolderRow(name == "parent" ? OperatorWorkflow.FolderId : "66666666-6666-4666-8666-666666666666",
-                name, fault == "wrong-child" ? "/foreign" : path);
+            var row = new FolderRow(Id: name == "parent" ? OperatorWorkflow.FolderId : "66666666-6666-4666-8666-666666666666",
+                name, Path: fault == "wrong-child" ? "/foreign" : path);
             var folder = new
             {
                 id = row.Id,

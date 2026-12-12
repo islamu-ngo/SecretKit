@@ -151,7 +151,7 @@ public sealed class PublicSurfaceTests
         using var image = new PEReader(stream);
         string[] baseline = ["#nullable enable", "Probe.Outer", "Probe.Outer.Reviewed"];
 
-        await Assert.That(string.Join(", ", UnreviewedPublicTypes(PublicTypeNames(image.GetMetadataReader()), baseline)))
+        await Assert.That(string.Join(", ", UnreviewedPublicTypes(publicTypes: PublicTypeNames(image.GetMetadataReader()), baseline)))
             .IsEqualTo(expected);
     }
 
@@ -171,7 +171,7 @@ public sealed class PublicSurfaceTests
         MetadataReader metadata = image.GetMetadataReader();
         await Assert.That(metadata.GetString(metadata.GetAssemblyDefinition().Name)).IsEqualTo(package);
 
-        string directory = Path.GetFullPath($"../../../../../src/{package}", AppContext.BaseDirectory);
+        string directory = Path.GetFullPath(path: $"../../../../../src/{package}", basePath: AppContext.BaseDirectory);
         IEnumerable<string> baseline = File.ReadLines(Path.Combine(directory, "PublicAPI.Shipped.txt"))
             .Concat(File.ReadLines(Path.Combine(directory, "PublicAPI.Unshipped.txt")));
         string[] publicTypes = PublicTypeNames(metadata).ToArray();

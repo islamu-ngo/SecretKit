@@ -13,7 +13,7 @@ namespace SecretKit.Architecture.Tests;
 
 public sealed class TestBoundaryTests
 {
-    private static readonly string Root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+    private static readonly string Root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
     private static readonly string[] Packages =
     [
         "SecretKit.Core", "SecretKit.Infisical", "SecretKit.Infisical.Management",
@@ -62,10 +62,10 @@ public sealed class TestBoundaryTests
     {
         string directory = Path.Combine(Root, "tests", "SecretKit.Core.Tests");
         EnumerationOptions options = new() { RecurseSubdirectories = true };
-        SyntaxTree[] sources = Directory.EnumerateFiles(directory, "*.cs", options)
-            .Where(file => !Path.GetRelativePath(directory, file).Split(Path.DirectorySeparatorChar)
+        SyntaxTree[] sources = Directory.EnumerateFiles(path: directory, searchPattern: "*.cs", options)
+            .Where(file => !Path.GetRelativePath(relativeTo: directory, path: file).Split(Path.DirectorySeparatorChar)
                 .Any(part => part is "bin" or "obj"))
-            .Select(file => CSharpSyntaxTree.ParseText(File.ReadAllText(file), path: file))
+            .Select(file => CSharpSyntaxTree.ParseText(text: File.ReadAllText(file), path: file))
             .ToArray();
         await Assert.That(sources.Any(tree => Path.GetFileName(tree.FilePath) == "SecretMaterialOwnershipTests.cs")).IsTrue();
 
@@ -78,7 +78,7 @@ public sealed class TestBoundaryTests
     [Arguments("info.DeclaredFields")]
     public async Task PrivateFieldGuardRejectsDeclaredFieldReflection(string expression)
     {
-        SyntaxTree source = CSharpSyntaxTree.ParseText($$"""
+        SyntaxTree source = CSharpSyntaxTree.ParseText(text: $$"""
             using System.Reflection;
             class Fixture
             {
@@ -93,7 +93,7 @@ public sealed class TestBoundaryTests
     [Test]
     public async Task PrivateFieldGuardIgnoresPublicMetadataAndUnrelatedCalls()
     {
-        SyntaxTree source = CSharpSyntaxTree.ParseText("""
+        SyntaxTree source = CSharpSyntaxTree.ParseText(text: """
             using System;
             using Flags = System.Reflection.BindingFlags;
             class Fixture

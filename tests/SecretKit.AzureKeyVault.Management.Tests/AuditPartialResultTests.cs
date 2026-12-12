@@ -32,7 +32,7 @@ public sealed class AuditPartialResultTests
 
     private static readonly DateTimeOffset Start = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
     private static AuditQuery Query(Guid? workspace = null, int rows = 10) =>
-        new(ScopeAuthorityTests.Scope(), Start, Start.AddHours(1), rows, workspaceId: workspace);
+        new(ScopeAuthorityTests.Scope(), Start, end: Start.AddHours(1), rows, workspaceId: workspace);
 
     private static string Rows(string id, int count = 1, bool partial = false, bool extraColumn = false) =>
         JsonSerializer.Serialize(new
@@ -50,7 +50,7 @@ public sealed class AuditPartialResultTests
                         new { name = "_ResourceId", type = "string" },
                         new { name = "Category", type = "string" }
                     }.Concat(extraColumn ? [new { name = "CallerIpAddress", type = "string" }] : []).ToArray(),
-                    rows = Enumerable.Range(0, count).Select(index =>
+                    rows = Enumerable.Range(start: 0, count).Select(index =>
                         new object[] { Start.AddMinutes(index).ToString("O"), "SecretGet", "Success", id, "AuditEvent" }
                             .Concat(extraColumn ? ["audit-column-canary"] : []).ToArray()).ToArray()
                 }
@@ -93,7 +93,7 @@ public sealed class AuditPartialResultTests
     public async Task OnlyNamedOperationsAreRecognized(string name, AuditOperation expected)
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            Rows(ScopeAuthorityTests.Id).Replace("SecretGet", name, StringComparison.Ordinal))));
+            Rows(ScopeAuthorityTests.Id).Replace(oldValue: "SecretGet", newValue: name, StringComparison.Ordinal))));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query());
         await Assert.That(result.Events.Single().Operation).IsEqualTo(expected);
     }
@@ -134,8 +134,8 @@ public sealed class AuditPartialResultTests
                 return Task.FromResult(WireBackend.Json(200, Rows(ScopeAuthorityTests.Id)));
             })
         });
-        var range = new LogsQueryTimeRange(Start, Start.AddHours(1));
-        if (workspace) await directClient.QueryWorkspaceAsync(workspaceId.ToString("D"), "AzureDiagnostics", range);
+        var range = new LogsQueryTimeRange(Start, end: Start.AddHours(1));
+        if (workspace) await directClient.QueryWorkspaceAsync(workspaceId: workspaceId.ToString("D"), query: "AzureDiagnostics", range);
         else await directClient.QueryResourceAsync(new ResourceIdentifier(ScopeAuthorityTests.Id), "AzureDiagnostics", range);
         await Assert.That(directUri!.GetLeftPart(UriPartial.Authority)).IsEqualTo(directClient.Endpoint.GetLeftPart(UriPartial.Authority));
         await Assert.That(directCredential.Audiences.Single()).IsEqualTo(descriptor.ToString().TrimEnd('/') + "/.default");
@@ -253,7 +253,7 @@ public sealed class AuditPartialResultTests
     public async Task SubstitutedScopesAndArbitrarySensitiveColumnsAreRejected(bool extraColumn)
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            Rows(extraColumn ? ScopeAuthorityTests.Id : ScopeAuthorityTests.Id.Replace("group-canary", "other-group"),
+            Rows(extraColumn ? ScopeAuthorityTests.Id : ScopeAuthorityTests.Id.Replace(oldValue: "group-canary", newValue: "other-group"),
                 extraColumn: extraColumn))));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);

@@ -27,11 +27,11 @@ public sealed partial class ManagementOperationParityTests
             : null;
 
         internal MembershipRoleSelection Roles(IReadOnlyList<MembershipRole> roles) =>
-            new(role: ScalarRole ? "admin" : null, roles: roles);
+            new(role: ScalarRole ? "admin" : null, roles);
 
         internal ManagementTarget ApprovedTarget(IReadOnlyList<MembershipRole> roles) => HasRoles
-            ? MembershipOperations.RoleSelectionTarget(WitnessId, WitnessProject, WitnessIdentity, Roles(roles))
-            : new(WitnessId, WitnessProject, WitnessIdentity);
+            ? MembershipOperations.RoleSelectionTarget(organizationId: WitnessId, projectId: WitnessProject, principalId: WitnessIdentity, Roles(roles))
+            : new(organizationId: WitnessId, projectId: WitnessProject, resourceId: WitnessIdentity);
 
         internal void RequireMatrix(JsonElement branch)
         {
@@ -53,8 +53,8 @@ public sealed partial class ManagementOperationParityTests
                 return;
             using JsonDocument document = JsonDocument.Parse(await content.ReadAsStringAsync(token));
             JsonElement body = document.RootElement;
-            RequireSame($"project identity body fields: {Verb}", ScalarRole ? ["role", "roles"] : ["roles"],
-                body.EnumerateObject().Select(property => property.Name));
+            RequireSame($"project identity body fields: {Verb}", expected: ScalarRole ? ["role", "roles"] : ["roles"],
+                actual: body.EnumerateObject().Select(property => property.Name));
             Require(Text(body.GetProperty("roles").EnumerateArray().Single(), "role") == "member" &&
                 (!ScalarRole || Text(body, "role") == "admin"), $"project identity role writer: {Verb}");
         }

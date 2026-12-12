@@ -104,7 +104,7 @@ public sealed class PipelineRetirementTests
         Task work = operation switch
         {
             "read" => new InfisicalSecretClient(connection).ReadAsync(new(connection.Authority,
-                new InfisicalSecretAddress("project", "test", "/", "key"))).AsTask(),
+                new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"))).AsTask(),
             "login" => runtime.EnsureAuthenticatedAsync().AsTask(),
             _ => runtime.TokenSession.RenewAsync().AsTask()
         };

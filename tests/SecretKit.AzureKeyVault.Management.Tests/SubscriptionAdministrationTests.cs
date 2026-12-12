@@ -77,7 +77,7 @@ public sealed class SubscriptionAdministrationTests
             return Task.FromResult(WireBackend.Json(200,
                 Page(new JsonArray(Subscription(First)), Next)));
         });
-        var limits = pageBudget ? new CollectionLimits(1, 10) : new CollectionLimits(4, 1);
+        var limits = pageBudget ? new CollectionLimits(maximumPages: 1, maximumItems: 10) : new CollectionLimits(maximumPages: 4, maximumItems: 1);
 
         var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync(limits);
 

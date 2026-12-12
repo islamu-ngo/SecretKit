@@ -11,7 +11,7 @@ namespace SecretKit.Architecture.Tests;
 
 public sealed class PackageNamespaceTests
 {
-    private static readonly string Root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+    private static readonly string Root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
     private const string Di = "Microsoft.Extensions.DependencyInjection";
     private const string DynamicRoot = "SecretKit.Infisical.Dynamic";
     private const string Management = "SecretKit.Infisical.Management";
@@ -20,24 +20,24 @@ public sealed class PackageNamespaceTests
     // Package identity and approved public roots are independent of assembly metadata.
     private static readonly Package[] Packages =
     [
-        new("SecretKit.Core", "SecretKit.Core"),
-        new("SecretKit.Infisical", "SecretKit.Infisical"),
-        new("SecretKit.AzureKeyVault", "SecretKit.AzureKeyVault"),
-        new(Management, Management),
-        new("SecretKit.AzureKeyVault.Management", "SecretKit.AzureKeyVault.Management"),
-        new("SecretKit.Extensions.Configuration", "SecretKit.Extensions.Configuration"),
-        new("SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting", "SecretKitHttpClientExtensions"),
-        new("SecretKit.Extensions.Hosting.Infisical", "SecretKit.Extensions.Hosting.Infisical",
-            "InfisicalServiceCollectionExtensions"),
-        new("SecretKit.Extensions.Hosting.AzureKeyVault", "SecretKit.Extensions.Hosting.AzureKeyVault",
-            "AzureKeyVaultServiceCollectionExtensions"),
+        new(Name: "SecretKit.Core", PublicRoot: "SecretKit.Core"),
+        new(Name: "SecretKit.Infisical", PublicRoot: "SecretKit.Infisical"),
+        new(Name: "SecretKit.AzureKeyVault", PublicRoot: "SecretKit.AzureKeyVault"),
+        new(Name: Management, PublicRoot: Management),
+        new(Name: "SecretKit.AzureKeyVault.Management", PublicRoot: "SecretKit.AzureKeyVault.Management"),
+        new(Name: "SecretKit.Extensions.Configuration", PublicRoot: "SecretKit.Extensions.Configuration"),
+        new(Name: "SecretKit.Extensions.Hosting", PublicRoot: "SecretKit.Extensions.Hosting", DiExtension: "SecretKitHttpClientExtensions"),
+        new(Name: "SecretKit.Extensions.Hosting.Infisical", PublicRoot: "SecretKit.Extensions.Hosting.Infisical",
+            DiExtension: "InfisicalServiceCollectionExtensions"),
+        new(Name: "SecretKit.Extensions.Hosting.AzureKeyVault", PublicRoot: "SecretKit.Extensions.Hosting.AzureKeyVault",
+            DiExtension: "AzureKeyVaultServiceCollectionExtensions"),
     ];
 
     [Test]
     public async Task CompiledPublicTypesStayAtTheirPackageRootsAndExactDiIdentities()
     {
         string[] projects = Directory.EnumerateDirectories(Path.Combine(Root, "src"))
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.csproj"))
+            .SelectMany(directory => Directory.EnumerateFiles(path: directory, searchPattern: "*.csproj"))
             .Select(path => Path.GetFileNameWithoutExtension(path)).Order(StringComparer.Ordinal).ToArray();
         await Assert.That(string.Join(", ", projects))
             .IsEqualTo(string.Join(", ", Packages.Select(package => package.Name).Order(StringComparer.Ordinal)));
@@ -91,7 +91,7 @@ public sealed class PackageNamespaceTests
         int owned = 0, internals = 0, misplaced = 0, shared = 0, linked = 0, generated = 0, coPartials = 0;
         foreach (SourceItem item in evaluation.Sources.OrderBy(item => item.Path, StringComparer.Ordinal))
         {
-            if (IsUnder(item.Path, evaluation.IntermediateDirectory)) { generated++; continue; }
+            if (IsUnder(item.Path, directory: evaluation.IntermediateDirectory)) { generated++; continue; }
             if (!authors.TryGetValue(item.Path, out Package? owner))
             {
                 if (IsCanonicalSharedInput(item)) shared++;
@@ -138,13 +138,13 @@ public sealed class PackageNamespaceTests
     }
 
     private static bool IsCanonicalSharedInput(SourceItem item) =>
-        IsUnder(item.Path, Path.Combine(Root, "src", "Shared")) &&
+        IsUnder(item.Path, directory: Path.Combine(Root, "src", "Shared")) &&
         item.DefiningProject == Path.Combine(Root, "src", "Shared", "Shared.props") &&
         item.Link == "Internal/" + Path.GetFileName(item.Path);
 
     private static HashSet<TypeIdentity> ReviewedPublicExceptions(Package package)
     {
-        if (package.DiExtension is { } di) return [new(Di, di)];
+        if (package.DiExtension is { } di) return [new(Namespace: Di, Name: di)];
         if (package.Name != "SecretKit.Infisical") return [];
         string prefix = DynamicRoot + ".";
         // The API files list fully qualified types on their own lines and member signatures on separate lines.
@@ -153,12 +153,12 @@ public sealed class PackageNamespaceTests
             .Where(line => line.StartsWith(prefix, StringComparison.Ordinal))
             .Select(line => line[prefix.Length..])
             .Where(SyntaxFacts.IsValidIdentifier)
-            .Select(name => new TypeIdentity(DynamicRoot, name)).ToHashSet();
+            .Select(name => new TypeIdentity(Namespace: DynamicRoot, name)).ToHashSet();
     }
 
     private static bool IsManagementCoPartial(Package package, SourceItem item, TypeIdentity id) =>
         package.Name == Management && id.Namespace == Wire &&
-        (Path.GetRelativePath(package.Directory, item.Path).Replace('\\', '/'), id.Name) is
+        (Path.GetRelativePath(relativeTo: package.Directory, item.Path).Replace(oldChar: '\\', newChar: '/'), id.Name) is
             ("Access/MembershipWireResponse.cs", "MembershipWireRow") or
             ("Audit/AuditWirePage.cs", "ListOrganizationAuditLogsEvidence") or
             ("Audit/ShareWireResponse.cs", "ShareWireRow") or
@@ -195,11 +195,11 @@ public sealed class PackageNamespaceTests
 
             // Deliberately do not descend into types: this is a top-level namespace rule.
             if (member is BaseTypeDeclarationSyntax type)
-                yield return (new(current, MetadataName(type.Identifier.ValueText,
+                yield return (new(Namespace: current, Name: MetadataName(type.Identifier.ValueText,
                     (type as TypeDeclarationSyntax)?.TypeParameterList?.Parameters.Count ?? 0)),
                     type.Modifiers.Any(SyntaxKind.PartialKeyword));
             else if (member is DelegateDeclarationSyntax callback)
-                yield return (new(current, MetadataName(callback.Identifier.ValueText,
+                yield return (new(Namespace: current, Name: MetadataName(callback.Identifier.ValueText,
                     callback.TypeParameterList?.Parameters.Count ?? 0)), false);
         }
     }
@@ -215,7 +215,7 @@ public sealed class PackageNamespaceTests
         if (reader.GetString(reader.GetAssemblyDefinition().Name) != package.Name)
             throw new InvalidOperationException($"Unexpected compiled identity for {package.Name}.");
         return reader.TypeDefinitions.Select(reader.GetTypeDefinition).Where(type => !type.IsNested)
-            .Select(type => new CompiledType(new(reader.GetString(type.Namespace), reader.GetString(type.Name)),
+            .Select(type => new CompiledType(new(Namespace: reader.GetString(type.Namespace), Name: reader.GetString(type.Name)),
                 (type.Attributes & TypeAttributes.VisibilityMask) == TypeAttributes.Public)).ToArray();
     }
 
@@ -243,17 +243,22 @@ public sealed class PackageNamespaceTests
         using var data = JsonDocument.Parse(await output);
         JsonElement props = data.RootElement.GetProperty("Properties");
         string intermediate = Path.GetFullPath(props.GetProperty("BaseIntermediateOutputPath").GetString()!, package.Directory);
-        return new(package, intermediate, package.Name == Management ? props.GetProperty("_WireOutput").GetString() : null,
-            props.GetProperty("DefineConstants").GetString()!.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-            data.RootElement.GetProperty("Items").GetProperty("Compile").EnumerateArray().Select(item => new SourceItem(
-                item.GetProperty("FullPath").GetString()!, item.GetProperty("DefiningProjectFullPath").GetString()!,
-                item.TryGetProperty("Link", out var link) ? link.GetString()?.Replace('\\', '/') : null)).ToArray());
+        return new()
+        {
+            Package = package,
+            IntermediateDirectory = intermediate,
+            GeneratedWire = package.Name == Management ? props.GetProperty("_WireOutput").GetString() : null,
+            Constants = props.GetProperty("DefineConstants").GetString()!.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            Sources = data.RootElement.GetProperty("Items").GetProperty("Compile").EnumerateArray().Select(item => new SourceItem(
+                Path: item.GetProperty("FullPath").GetString()!, DefiningProject: item.GetProperty("DefiningProjectFullPath").GetString()!,
+                Link: item.TryGetProperty("Link", out var link) ? link.GetString()?.Replace(oldChar: '\\', newChar: '/') : null)).ToArray()
+        };
     }
 
     private static bool IsUnder(string path, string directory) =>
         path.StartsWith(directory.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
-    private static string Relative(string path) => Path.GetRelativePath(Root, path).Replace('\\', '/');
+    private static string Relative(string path) => Path.GetRelativePath(relativeTo: Root, path).Replace(oldChar: '\\', newChar: '/');
 
     private sealed record Package(string Name, string PublicRoot, string? DiExtension = null)
     {
@@ -261,8 +266,14 @@ public sealed class PackageNamespaceTests
     }
 
     private sealed record SourceItem(string Path, string DefiningProject, string? Link);
-    private sealed record Evaluation(Package Package, string IntermediateDirectory, string? GeneratedWire,
-        string[] Constants, SourceItem[] Sources);
+    private sealed record Evaluation
+    {
+        internal required Package Package { get; init; }
+        internal required string IntermediateDirectory { get; init; }
+        internal required string? GeneratedWire { get; init; }
+        internal required string[] Constants { get; init; }
+        internal required SourceItem[] Sources { get; init; }
+    }
     private sealed record CompiledType(TypeIdentity Id, bool Public);
     private readonly record struct TypeIdentity(string Namespace, string Name)
     {

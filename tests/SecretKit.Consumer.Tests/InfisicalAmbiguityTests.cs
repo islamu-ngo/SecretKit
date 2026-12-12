@@ -14,7 +14,7 @@ public sealed class InfisicalAmbiguityTests
         await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
         var clientSecrets = new InfisicalSecretClient(client);
-        var reference = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
+        var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
         using var loader = new SecretSnapshotLoader(
             [new SecretSelection("selected", clientSecrets, reference, SecretPresencePolicy.Optional)]);
         var collected = await loader.RefreshAsync();
@@ -34,7 +34,7 @@ public sealed class InfisicalAmbiguityTests
         using var wire = new Wire();
         await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
-        var reference = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
+        var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
         using var loader = new SecretSnapshotLoader([new SecretSelection("selected", new InfisicalSecretClient(client), reference, SecretPresencePolicy.Optional)]);
         await loader.RefreshAsync();
         using var previous = loader.Acquire();

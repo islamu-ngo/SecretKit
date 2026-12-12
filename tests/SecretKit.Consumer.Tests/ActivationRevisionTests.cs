@@ -533,7 +533,7 @@ public sealed class ActivationRevisionTests
         await using var two = second.Create();
         var replicaOne = new ReplicaRevisionScenario("one", one);
         var replicaTwo = new ReplicaRevisionScenario("two", two);
-        var desired = new RuntimeDesiredRevision(7, true);
+        var desired = new RuntimeDesiredRevision(7, Enabled: true);
         RuntimeReplicaAcknowledgement ackOne = await replicaOne.ApplyAsync(desired);
         RuntimeReplicaAcknowledgement ackTwo = await replicaTwo.ApplyAsync(desired);
         await Assert.That(ackOne.ObservedRevision).IsEqualTo(7L);
@@ -542,7 +542,7 @@ public sealed class ActivationRevisionTests
         second.Value = "test-second";
         RuntimeReplicaAcknowledgement recovered = await replicaTwo.ApplyAsync(desired);
         await Assert.That(recovered.ObservedRevision).IsEqualTo(7L);
-        await replicaOne.ApplyAsync(new(8, false));
+        await replicaOne.ApplyAsync(new(8, Enabled: false));
         RuntimeReplicaAcknowledgement obsolete = await replicaOne.ApplyAsync(desired);
         await Assert.That(obsolete.ObservedRevision).IsEqualTo(8L);
         await Assert.That(obsolete.Active).IsFalse();
@@ -561,9 +561,9 @@ public sealed class ActivationRevisionTests
         };
         await using var coordinator = fixture.Create();
         var replica = new ReplicaRevisionScenario("one", coordinator);
-        Task<RuntimeReplicaAcknowledgement> enabling = replica.ApplyAsync(new(1, true)).AsTask();
+        Task<RuntimeReplicaAcknowledgement> enabling = replica.ApplyAsync(new(1, Enabled: true)).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        RuntimeReplicaAcknowledgement disabled = await replica.ApplyAsync(new(2, false));
+        RuntimeReplicaAcknowledgement disabled = await replica.ApplyAsync(new(2, Enabled: false));
         await Assert.That(disabled.ObservedRevision).IsEqualTo(2L);
         release.SetResult();
         RuntimeReplicaAcknowledgement late = await enabling.WaitAsync(TimeSpan.FromSeconds(10));
@@ -623,7 +623,7 @@ internal sealed class RuntimeFixture
 {
     internal sealed class Clock : TimeProvider
     {
-        internal DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        internal DateTimeOffset Now = new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
     }
     internal sealed class Address : SecretAddress;

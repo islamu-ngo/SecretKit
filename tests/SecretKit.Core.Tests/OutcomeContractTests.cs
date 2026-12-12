@@ -6,6 +6,23 @@ namespace SecretKit.Core.Tests;
 public sealed class OutcomeContractTests
 {
     [Test]
+    public async Task CapabilitySupportDoesNotImplyPermissionOrDiscloseTheAdapterIdentifier()
+    {
+        const string canary = "adapter.capability.canary";
+        var evidence = new SecretCapabilityEvidence
+        {
+            CapabilityId = canary,
+            Availability = CapabilityAvailability.Implemented,
+            Effect = SecretEffect.Administrative
+        };
+
+        await Assert.That(evidence.Permission).IsEqualTo(PermissionEvidence.NotChecked);
+        await Assert.That(evidence.RemotelyVerified).IsFalse();
+        await Assert.That(evidence.CapabilityId).IsEqualTo(canary);
+        await Assert.That(evidence.ToString().Contains(canary, StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
     [Arguments(SecretErrorCode.Absent, SecretErrorCategory.Absent, false)]
     [Arguments(SecretErrorCode.Throttled, SecretErrorCategory.Throttled, true)]
     [Arguments(SecretErrorCode.DeadlineExceeded, SecretErrorCategory.Unavailable, true)]

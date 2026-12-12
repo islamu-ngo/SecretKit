@@ -22,9 +22,9 @@ internal sealed class InfisicalFixture : IProviderFixture
     public ISecretReader Reader => new InfisicalSecretClient(_client);
     public ISecretInventory Inventory => new InfisicalInventoryClient(_client);
     public SecretReference Reference => new(_client.Authority,
-        new InfisicalSecretAddress("project", "test", "/", "name-canary", 1));
+        new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "name-canary", 1));
     public SecretInventoryScope Scope(int maximumItems = 1000) =>
-        new InfisicalInventoryScope(_client.Authority, "project", "test", "/", maximumItems);
+        new InfisicalInventoryScope(_client.Authority, projectId: "project", environment: "test", folder: "/", maximumItems);
     public HttpResponseMessage ReadResponse(string material, bool wrongCoordinates = false) =>
         FixtureHandler.Json(JsonSerializer.Serialize(new
         {
@@ -85,8 +85,8 @@ internal sealed class FixtureHandler : HttpMessageHandler
         if (ChallengeUnauthenticated && request.Headers.Authorization is null)
         {
             HttpResponseMessage challenge = Json("{}", 401);
-            challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
+            challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                value: "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
             return Task.FromResult(challenge);
         }
 

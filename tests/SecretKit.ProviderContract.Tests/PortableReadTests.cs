@@ -111,7 +111,7 @@ public sealed class PortableReadTests
     public async Task CoordinateSubstitutionAndBudgetOverflowFailClosed(bool azure)
     {
         await using IProviderFixture fixture = Create(azure);
-        fixture.Wire.Respond = (_, _) => Task.FromResult(fixture.ReadResponse("material", true));
+        fixture.Wire.Respond = (_, _) => Task.FromResult(fixture.ReadResponse("material", wrongCoordinates: true));
         await Assert.That((await fixture.Reader.ReadAsync(fixture.Reference)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         fixture.Wire.Respond = (_, _) => Task.FromResult(fixture.ReadResponse(new string('x', 2048)));
         SecretOutcome<SecretRead> oversized = await fixture.Reader.ReadAsync(fixture.Reference);

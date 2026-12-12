@@ -34,7 +34,7 @@ public sealed class MaterialDecodingTests
             return Task.FromResult(WireTransport.Json(200, json));
         });
         var client = new AzureKeyVaultClient(vault, new TestCredential(), wire, maximumResponseBytes: 2 * 1024 * 1024);
-        var target = new SecretReference(client.Authority, new AzureSecretAddress("one", native ? version : null));
+        var target = new SecretReference(client.Authority, new AzureSecretAddress(name: "one", version: native ? version : null));
 
         var result = native ? await client.GetSecretVersionAsync(target) : await client.ReadAsync(target);
 

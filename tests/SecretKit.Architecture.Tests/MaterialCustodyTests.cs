@@ -23,9 +23,15 @@ public sealed class MaterialCustodyTests
     [Arguments("rebound-array", "constructor: bind owned field to input array")]
     [Arguments("addressed-array", "constructor: bind owned field to input array")]
     [Arguments("unpinned", "FromText: pinned ownership transfer")]
+    [Arguments("missing-cleanup", "FromText: clear untransferred allocation in finally")]
+    [Arguments("wrong-cleanup", "Copy: clear untransferred allocation in finally")]
+    [Arguments("borrowed-validation", "FromUtf8: validate the owned copy")]
+    [Arguments("unchecked-length", "FromText: require a complete exact-length encoding")]
     [Arguments("skip", "Dispose: clear owned field before detaching")]
     [Arguments("wrong-buffer", "Dispose: clear owned field before detaching")]
     [Arguments("wrong-snapshot", "UseUtf8: clear callback span in finally")]
+    [Arguments("pinned-snapshot", "UseUtf8: transient snapshot must not use pinned storage")]
+    [Arguments("unpinned-snapshot", "")]
     public async Task CompiledCustodyDistinguishesRealOperandsAndBypassedClears(string variant, string expected)
     {
         using PEReader image = SyntheticImage(variant);
@@ -49,6 +55,51 @@ public sealed class MaterialCustodyTests
             _ => "CryptographicOperations.ZeroMemory(buffer);"
         };
         string byteClear = variant == "wrong-snapshot" ? "default" : "snapshot";
+        string byteSnapshot = variant switch
+        {
+            "pinned-snapshot" => "GC.AllocateArray<byte>(32, true)",
+            "unpinned-snapshot" => "GC.AllocateArray<byte>(32, false)",
+            _ => "stackalloc byte[32]"
+        };
+        string Factory(string name)
+        {
+            string cleanup = (name, variant) switch
+            {
+                ("FromText", "missing-cleanup") => "GC.KeepAlive(owned);",
+                ("Copy", "wrong-cleanup") => "if (owned is not null) CryptographicOperations.ZeroMemory(new byte[owned.Length]);",
+                _ => "if (owned is not null) CryptographicOperations.ZeroMemory(owned);"
+            };
+            string encode = name switch
+            {
+                "FromText" when variant == "unchecked-length" => "System.Text.Encoding.UTF8.GetBytes(source, owned);",
+                "FromText" => """
+                    var status = System.Text.Unicode.Utf8.FromUtf16(source, owned, out _, out int written, false);
+                    if (status != System.Buffers.OperationStatus.Done || written != count)
+                        throw new ArgumentException("Invalid", nameof(source));
+                    """,
+                "FromUtf8" => $$"""
+                    source.CopyTo(owned);
+                    if (!System.Text.Unicode.Utf8.IsValid({{(variant == "borrowed-validation" ? "source" : "owned")}}))
+                        throw new ArgumentException("Invalid", nameof(source));
+                    """,
+                _ => "source.CopyTo(owned);"
+            };
+            return $$"""
+                public static SecretMaterial {{name}}(ReadOnlySpan<{{(name == "FromText" ? "char" : "byte")}}> source)
+                {
+                    int count = {{(name == "FromText" ? "System.Text.Encoding.UTF8.GetByteCount(source)" : "source.Length")}};
+                    byte[]? owned = GC.AllocateArray<byte>(count, {{(name == "FromText" ? pinned : "true")}});
+                    try
+                    {
+                        {{encode}}
+                        var result = new SecretMaterial(owned);
+                        owned = null;
+                        return result;
+                    }
+                    finally { {{cleanup}} }
+                }
+                """;
+        }
         var source = CSharpSyntaxTree.ParseText($$"""
             using System;
             using System.Threading;
@@ -65,9 +116,9 @@ public sealed class MaterialCustodyTests
                     buffer = value;
                 }
                 private static void CloneInto(ref byte[] value) => value = (byte[])value.Clone();
-                public static SecretMaterial FromText(int count) => new(GC.AllocateArray<byte>(count, {{pinned}}));
-                public static SecretMaterial FromUtf8(int count) => new(GC.AllocateArray<byte>(count, true));
-                public SecretMaterial Copy() => new(GC.AllocateArray<byte>(buffer!.Length, true));
+                {{Factory("FromText")}}
+                {{Factory("FromUtf8")}}
+                {{Factory("Copy")}}
                 public void Dispose()
                 {
                     lock (gate)
@@ -86,7 +137,7 @@ public sealed class MaterialCustodyTests
                 }
                 public TResult UseUtf8<TState, TResult>(TState state, Callback<byte, TState, TResult> callback)
                 {
-                    Span<byte> snapshot = stackalloc byte[32];
+                    Span<byte> snapshot = {{byteSnapshot}};
                     try { return callback(snapshot, state); }
                     finally { CryptographicOperations.ZeroMemory({{byteClear}}); }
                 }
@@ -129,14 +180,32 @@ public sealed class MaterialCustodyTests
             }
 
             foreach (string factory in new[] { "FromText", "FromUtf8", "Copy" })
-                if (!TransfersPinned(Read(Method(factory)), MetadataTokens.GetToken(ctor)))
+            {
+                var body = Method(factory);
+                var il = Read(body);
+                int ctorToken = MetadataTokens.GetToken(ctor);
+                if (!TransfersPinned(il, ctorToken, factory))
                     yield return $"{factory}: pinned ownership transfer";
+                else if (!ClearsUntransferred(body, il, ctorToken))
+                    yield return $"{factory}: clear untransferred allocation in finally";
+                else if (factory == "FromUtf8" && !ValidatesOwnedCopy(il))
+                    yield return $"{factory}: validate the owned copy";
+                else if (factory == "FromText" && !RequiresExactEncoding(il))
+                    yield return $"{factory}: require a complete exact-length encoding";
+            }
 
             if (!ClearsOwned(Read(Method("Dispose")), constructor[^2].Operand))
                 yield return "Dispose: clear owned field before detaching";
             foreach (string method in new[] { "Use", "UseUtf8" })
-                if (!ClearsSnapshot(Method(method, 2), method == "Use"))
+            {
+                var body = Method(method, 2);
+                var il = Read(body);
+                if (il.Where((i, index) => index == 0 || il[index - 1].Op != "ldc.i4.0").Any(i =>
+                    Calls(i, name: "AllocateArray", owner: "System.GC") || Calls(i, name: "AllocateUninitializedArray", owner: "System.GC")))
+                    yield return $"{method}: transient snapshot must not use pinned storage";
+                if (!ClearsSnapshot(body, il, method == "Use"))
                     yield return $"{method}: clear callback span in finally";
+            }
 
             MethodBodyBlock Method(string name, int arity = 0) => Body(type.GetMethods()
                 .Single(h => metadata.GetString(metadata.GetMethodDefinition(h).Name) == name &&
@@ -146,7 +215,7 @@ public sealed class MaterialCustodyTests
         private MethodBodyBlock Body(MethodDefinitionHandle handle) =>
             image.GetMethodBody(metadata.GetMethodDefinition(handle).RelativeVirtualAddress);
 
-        private bool TransfersPinned(Instruction[] il, int ctor)
+        private bool TransfersPinned(Instruction[] il, int ctor, string factory)
         {
             int transfer = Array.FindIndex(il, i => i.Is("newobj", ctor));
             int allocate = Array.FindIndex(il, IsByteAllocation);
@@ -154,11 +223,24 @@ public sealed class MaterialCustodyTests
                 il.Count(i => i.Op == "ret") != 1 || il.Count(i => i.Is("newobj", ctor)) != 1) return false;
             if (il[..allocate].Any(i => i.Jump && i.Operand >= il[allocate].Offset &&
                 i.Operand <= il[transfer].Offset)) return false;
-            if (transfer == allocate + 1) return il[transfer + 1].Op == "ret";
+            if (transfer == allocate + 1) return false;
             int local = il[allocate + 1].Local("stloc");
             if (local < 0 || il[transfer - 1].Local("ldloc") != local ||
                 il[(allocate + 2)..transfer].Any(i => i.Local("stloc") == local ||
-                    i.Local("ldloca") == local || i.Branch)) return false;
+                    i.Local("ldloca") == local)) return false;
+            var branches = il[(allocate + 2)..transfer].Where(i => i.Branch).ToArray();
+            if (branches.Length != 0)
+            {
+                bool validation = factory switch
+                {
+                    "FromUtf8" => branches is [{ Op: "brtrue" or "brtrue.s" }, { Op: "throw" }],
+                    "FromText" => branches is [{ Op: "brtrue" or "brtrue.s" }, { Op: "beq" or "beq.s" }, { Op: "throw" }]
+                        && branches[0].Operand == il[transfer - 5].Offset,
+                    _ => false
+                };
+                if (!validation || branches[^2].Operand != il[transfer - 1].Offset ||
+                    branches[^1].Offset != il[transfer - 2].Offset) return false;
+            }
             // Return the newly constructed owner even though the source local is nulled
             // before the failure-cleanup finally observes it.
             var tail = il[(transfer + 1)..];
@@ -171,12 +253,53 @@ public sealed class MaterialCustodyTests
                 tail[^1].Op == "ret";
         }
 
+        private bool ValidatesOwnedCopy(Instruction[] il)
+        {
+            int local = il[Array.FindIndex(il, IsByteAllocation) + 1].Local("stloc");
+            int check = Array.FindIndex(il, i => Calls(i, name: "IsValid", owner: "System.Text.Unicode.Utf8"));
+            return check >= 5 && il[check - 5].Local("ldloc") == local && Calls(il[check - 4], "op_Implicit") &&
+                Calls(il[check - 3], "CopyTo") && il[check - 2].Local("ldloc") == local &&
+                Calls(il[check - 1], "op_Implicit") && il[check + 1].Op is "brtrue" or "brtrue.s";
+        }
+
+        private bool RequiresExactEncoding(Instruction[] il)
+        {
+            int allocated = Array.FindIndex(il, IsByteAllocation);
+            int count = il[allocated - 2].Local("ldloc");
+            int destination = il[allocated + 1].Local("stloc");
+            int encode = Array.FindIndex(il, i => Calls(i, name: "FromUtf16", owner: "System.Text.Unicode.Utf8"));
+            if (count < 0 || encode < 6 || encode + 4 >= il.Length) return false;
+            int written = il[encode - 3].Local("ldloca");
+            return il[encode - 6].Local("ldloc") == destination && Calls(il[encode - 5], "op_Implicit") &&
+                written >= 0 && il[encode - 2].Op == "ldc.i4.0" && il[encode - 1].Op == "ldc.i4.1" &&
+                il[encode + 1].Op is "brtrue" or "brtrue.s" && il[encode + 2].Local("ldloc") == written &&
+                il[encode + 3].Local("ldloc") == count && il[encode + 4].Op is "beq" or "beq.s";
+        }
+
+        private bool ClearsUntransferred(MethodBodyBlock body, Instruction[] il, int ctor)
+        {
+            int allocated = Array.FindIndex(il, IsByteAllocation);
+            int local = il[allocated + 1].Local("stloc");
+            int transfer = Array.FindIndex(il, i => i.Is("newobj", ctor));
+            return body.ExceptionRegions.Any(region =>
+            {
+                if (region.Kind != ExceptionRegionKind.Finally || region.TryOffset > il[allocated + 2].Offset ||
+                    region.TryOffset + region.TryLength <= il[transfer + 2].Offset) return false;
+                var handler = il.Where(i => i.Offset >= region.HandlerOffset &&
+                    i.Offset < region.HandlerOffset + region.HandlerLength).ToArray();
+                return handler.Length == 6 && handler[0].Local("ldloc") == local &&
+                    handler[1].Op is "brfalse" or "brfalse.s" && handler[1].Operand == handler[5].Offset &&
+                    handler[2].Local("ldloc") == local && Calls(handler[3], "op_Implicit") &&
+                    Zero(handler[4]) && handler[5].Op == "endfinally";
+            });
+        }
+
         private bool IsByteAllocation(Instruction i)
         {
             if (i.Op != "call" || MetadataTokens.EntityHandle(i.Operand).Kind != HandleKind.MethodSpecification)
                 return false;
             var method = metadata.GetMethodSpecification((MethodSpecificationHandle)MetadataTokens.EntityHandle(i.Operand));
-            return Calls(new("call", MetadataTokens.GetToken(method.Method), 0), "AllocateArray", "System.GC") &&
+            return Calls(new("call", Operand: MetadataTokens.GetToken(method.Method), Offset: 0), name: "AllocateArray", owner: "System.GC") &&
                 metadata.GetBlobBytes(method.Signature).AsSpan().SequenceEqual(new byte[] { 0x0a, 1, 0x05 }); // <byte>
         }
 
@@ -194,9 +317,8 @@ public sealed class MaterialCustodyTests
                 live[8].Is("stfld", field) && il[^1].Op == "ret";
         }
 
-        private bool ClearsSnapshot(MethodBodyBlock body, bool chars)
+        private bool ClearsSnapshot(MethodBodyBlock body, Instruction[] il, bool chars)
         {
-            var il = Read(body);
             int invoke = Array.FindIndex(il, i => Calls(i, "Invoke"));
             if (invoke < 4 || il.Count(i => Calls(i, "Invoke")) != 1 || il[invoke - 4].Op != "ldarg.2" ||
                 !Calls(il[invoke - 2], "op_Implicit") || il[invoke - 1].Op != "ldarg.1") return false;
@@ -212,12 +334,12 @@ public sealed class MaterialCustodyTests
                 var handler = il.Where(i => i.Offset >= region.HandlerOffset &&
                     i.Offset < region.HandlerOffset + region.HandlerLength).ToArray();
                 return handler.Length == (chars ? 4 : 3) && handler[0].Local("ldloc") == snapshot &&
-                    (!chars || Calls(handler[1], "AsBytes", "System.Runtime.InteropServices.MemoryMarshal")) &&
+                    (!chars || Calls(handler[1], name: "AsBytes", owner: "System.Runtime.InteropServices.MemoryMarshal")) &&
                     Zero(handler[^2]) && handler[^1].Op == "endfinally";
             });
         }
 
-        private bool Zero(Instruction i) => Calls(i, "ZeroMemory", "System.Security.Cryptography.CryptographicOperations");
+        private bool Zero(Instruction i) => Calls(i, name: "ZeroMemory", owner: "System.Security.Cryptography.CryptographicOperations");
 
         private bool Calls(Instruction i, string name, string? owner = null)
         {
@@ -270,7 +392,7 @@ public sealed class MaterialCustodyTests
                 OperandType.InlineI8 or OperandType.InlineR => Skip(8),
                 _ => il.ReadInt32()
             };
-            result.Add(new(op.Name!, argument, offset));
+            result.Add(new(op.Name!, Operand: argument, offset));
         }
         return [.. result];
 

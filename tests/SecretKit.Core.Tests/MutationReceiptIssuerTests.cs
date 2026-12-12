@@ -45,7 +45,7 @@ public sealed class MutationReceiptIssuerTests
         var issuer = new MutationReceiptIssuer();
         var receipt = issuer.Create(target);
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<bool>[] attempts = Enumerable.Range(0, 16).Select(async _ =>
+        Task<bool>[] attempts = Enumerable.Range(start: 0, count: 16).Select(async _ =>
         {
             await start.Task;
             try

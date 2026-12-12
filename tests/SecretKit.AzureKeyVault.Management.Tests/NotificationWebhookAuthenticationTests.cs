@@ -115,7 +115,7 @@ public sealed class NotificationWebhookAuthenticationTests
     {
         const string returnedAudience = "urn:returned:audience-canary";
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            absent ? Resource(null, null) : Resource(Tenant, returnedAudience))));
+            absent ? Resource(tenant: null, audience: null) : Resource(Tenant, audience: returnedAudience))));
         var result = await new VaultAdministration(new Credential(), backend).GetNotificationAsync(Scope());
 
         await Assert.That(result.IsSuccess).IsTrue();
@@ -146,7 +146,7 @@ public sealed class NotificationWebhookAuthenticationTests
             sentTenant = destination.TryGetProperty("azureActiveDirectoryTenantId", out var tenant) ? tenant.GetString() : null;
             sentAudience = destination.TryGetProperty("azureActiveDirectoryApplicationIdOrUri", out var audience) ? audience.GetString() : null;
             destinationWritten = true;
-            return WireBackend.Json(201, Resource(authenticated ? Tenant : null, authenticated ? Audience : null));
+            return WireBackend.Json(201, Resource(tenant: authenticated ? Tenant : null, audience: authenticated ? Audience : null));
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();

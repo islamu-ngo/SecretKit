@@ -84,7 +84,7 @@ public sealed class SharedPrimitivesTests
         response.Content.Headers.ContentLength = long.MaxValue;
         int observed = 0;
 
-        using var document = await BoundedJson.ReadJsonAsync(response, 1024, 32,
+        using var document = await BoundedJson.ReadJsonAsync(response, maximumBytes: 1024, maxDepth: 32,
             onChunkRead: count => { observed += count; return true; });
 
         await Assert.That(document).IsNotNull();
@@ -105,10 +105,10 @@ public sealed class SharedPrimitivesTests
     [Test]
     public async Task SelectedProviderOriginKeepsExplicitPrivateAndDevelopmentTrust()
     {
-        OriginPolicy.ValidateProviderOrigin(new Uri("https://vault.internal:8443/"), false, false);
-        OriginPolicy.ValidateProviderOrigin(new Uri("http://localhost:8080/"), false, true);
-        OriginPolicy.ValidateProviderOrigin(new Uri("http://vault.internal/"), true, false);
-        await Assert.That(() => OriginPolicy.ValidateProviderOrigin(new Uri("http://vault.internal/"), false, true))
+        OriginPolicy.ValidateProviderOrigin(new Uri("https://vault.internal:8443/"), ProviderHttpPolicy.HttpsOnly);
+        OriginPolicy.ValidateProviderOrigin(new Uri("http://localhost:8080/"), ProviderHttpPolicy.LoopbackDevelopment);
+        OriginPolicy.ValidateProviderOrigin(new Uri("http://vault.internal/"), ProviderHttpPolicy.HostControlled);
+        await Assert.That(() => OriginPolicy.ValidateProviderOrigin(new Uri("http://vault.internal/"), ProviderHttpPolicy.LoopbackDevelopment))
             .Throws<ArgumentException>();
         await Assert.That(() => OriginPolicy.ValidatePublicWebhookEndpoint(new Uri("https://vault.example.test/events")))
             .ThrowsNothing();

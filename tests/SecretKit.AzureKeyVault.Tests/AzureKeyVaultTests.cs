@@ -21,7 +21,7 @@ public sealed class AzureKeyVaultTests
     public async Task StatusZeroTransportFailureIsUnavailable(bool wrapped)
     {
         var wire = new WireTransport((_, _) => throw (wrapped
-            ? new Azure.RequestFailedException(0, "protected-canary", null, new HttpRequestException("private-canary"))
+            ? new Azure.RequestFailedException(0, message: "protected-canary", null, new HttpRequestException("private-canary"))
             : new Azure.RequestFailedException(0, "protected-canary")));
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire);
         await Assert.That((await client.ReadAsync(Reference(client))).Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
@@ -60,7 +60,7 @@ public sealed class AzureKeyVaultTests
         var wire = new WireTransport((_, _) => Task.FromResult(WireTransport.Json(200, SecretJson)));
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire, new FixedTime());
         var reference = new SecretReference(client.Authority,
-            new AzureSecretAddress("name-canary", versioned ? Version : null));
+            new AzureSecretAddress(name: "name-canary", version: versioned ? Version : null));
         var outcome = await client.ReadAsync(reference);
         await Assert.That(outcome.IsSuccess).IsTrue();
         using SecretRead read = outcome.Value;
@@ -279,9 +279,9 @@ public sealed class AzureKeyVaultTests
             })));
         });
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire);
-        var outcome = await client.InspectAsync(new AzureInventoryScope(client.Authority, pages, items));
+        var outcome = await client.InspectAsync(new AzureInventoryScope(client.Authority, maximumPages: pages, maximumItems: items));
         await Assert.That(outcome.Value.IsComplete).IsFalse();
-        await Assert.That(outcome.Value.Items.Count).IsEqualTo(Math.Min(items, 2));
+        await Assert.That(outcome.Value.Items.Count).IsEqualTo(Math.Min(val1: items, val2: 2));
         await Assert.That(wire.Requests.Count).IsEqualTo(1);
     }
 
@@ -409,7 +409,7 @@ public sealed class AzureKeyVaultTests
     public async Task ValidChallengeUsesCallerCredentialWithVerifiedResource()
     {
         var vault = new Uri($"https://valid-{Guid.NewGuid().ToString("N")[..16]}.vault.azure.net");
-        string secretJson = SecretJson.Replace(Vault.Host, vault.Host, StringComparison.Ordinal);
+        string secretJson = SecretJson.Replace(oldValue: Vault.Host, newValue: vault.Host, StringComparison.Ordinal);
         var credential = new TestCredential();
         var wire = new WireTransport((request, _) => Task.FromResult(
             request.Headers.Authorization is null ? WireTransport.Challenge() : WireTransport.Json(200, secretJson)));
@@ -468,7 +468,7 @@ public sealed class AzureKeyVaultTests
     }
 
     private static SecretReference Reference(AzureKeyVaultClient client) =>
-        new(client.Authority, new AzureSecretAddress("name-canary", Version));
+        new(client.Authority, new AzureSecretAddress(name: "name-canary", Version));
 
     private sealed class AzureEvents : EventListener
     {

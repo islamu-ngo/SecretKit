@@ -43,7 +43,7 @@ public sealed class ConfigurationDiagnosticsTests
         release.SetResult();
         try
         {
-            await Task.WhenAny(listenerEntered.Task, pending).WaitAsync(Bound);
+            await Task.WhenAny(task1: listenerEntered.Task, task2: pending).WaitAsync(Bound);
             await Assert.That(listenerEntered.Task.IsCompleted).IsTrue();
             clock.Advance(TimeSpan.FromSeconds(11));
         }
@@ -372,7 +372,7 @@ public sealed class ConfigurationDiagnosticsTests
     private static Activity Parent()
     {
         var parent = new Activity("caller-canary").SetIdFormat(ActivityIdFormat.W3C).Start();
-        parent.AddBaggage("baggage-canary", "value-canary");
+        parent.AddBaggage(key: "baggage-canary", value: "value-canary");
         parent.TraceStateString = "tenant=tracestate-canary";
         return parent;
     }
@@ -449,11 +449,11 @@ public sealed class ConfigurationDiagnosticsTests
             _timers.CreateTimer(callback, state, dueTime, period);
         internal void Advance(TimeSpan amount)
         {
-            Interlocked.Add(ref _timestamp, amount.Ticks);
-            Interlocked.Add(ref _utc, amount.Ticks);
+            Interlocked.Add(location1: ref _timestamp, value: amount.Ticks);
+            Interlocked.Add(location1: ref _utc, value: amount.Ticks);
             _timers.Advance(amount);
         }
-        internal void JumpUtc(TimeSpan amount) => Interlocked.Add(ref _utc, amount.Ticks);
+        internal void JumpUtc(TimeSpan amount) => Interlocked.Add(location1: ref _utc, value: amount.Ticks);
     }
 
     private sealed class Client : IAsyncDisposable

@@ -9,7 +9,7 @@ public sealed class TestingFakesTests
     [Test]
     public async Task CoreFixtureGraphDoesNotPullProviderDependencies()
     {
-        string assets = Path.GetFullPath("../../../obj/project.assets.json", AppContext.BaseDirectory);
+        string assets = Path.GetFullPath(path: "../../../obj/project.assets.json", basePath: AppContext.BaseDirectory);
         using JsonDocument graph = JsonDocument.Parse(await File.ReadAllTextAsync(assets));
         string[] libraries = graph.RootElement.GetProperty("libraries").EnumerateObject()
             .Select(library => library.Name).ToArray();
@@ -42,7 +42,7 @@ public sealed class TestingFakesTests
         var reference = new SecretReference(reader.Authority, address);
         using var material = SecretMaterial.FromText("complete-fixture-value");
         reader.Set(address, material);
-        await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(async () =>
+        await Task.WhenAll(Enumerable.Range(start: 0, count: 32).Select(_ => Task.Run(async () =>
         {
             reader.Set(address, material);
             using SecretRead read = (await reader.ReadAsync(reference)).Value;

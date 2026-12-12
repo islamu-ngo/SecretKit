@@ -51,7 +51,7 @@ public sealed class NativeLifecycleTests
                 attributes = new { enabled = true }
             }))));
         var client = new AzureKeyVaultClient(vault, new TestCredential(), wire);
-        var target = new SecretReference(client.Authority, new AzureSecretAddress("name-canary", Version));
+        var target = new SecretReference(client.Authority, new AzureSecretAddress(name: "name-canary", Version));
 
         var outcome = await client.ReadAsync(target);
         if (outcome.IsSuccess)
@@ -70,6 +70,7 @@ public sealed class NativeLifecycleTests
         var client = backend.Client();
         var target = Target(client, Version);
         using var read = (await client.GetSecretVersionAsync(target)).Value;
+        await Assert.That(ReferenceEquals(read.Observation.Reference, target)).IsTrue();
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
         await Assert.That(read.Observation.Validity).IsEqualTo(SecretValidity.Disabled);
         await Assert.That(backend.Paths.Last()).IsEqualTo($"/secrets/name-canary/{Version}");
@@ -82,8 +83,8 @@ public sealed class NativeLifecycleTests
     [Test]
     public async Task ExactMetadataUpdateDoesNotWriteMaterialOrAnotherVersion()
     {
-        var backend = new NativeBackend();
-        backend.Tags.Add("obsolete-canary", "prior-canary");
+        var backend = new NativeBackend { ReturnedContentType = "provider-content-canary" };
+        backend.Tags.Add(key: "obsolete-canary", value: "prior-canary");
         var client = backend.Client();
         var target = Target(client, Version);
         var tags = new Dictionary<string, string> { ["tag-canary"] = "value-canary" };
@@ -93,15 +94,17 @@ public sealed class NativeLifecycleTests
         var result = await client.UpdatePropertiesAsync(request, receipt);
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Enabled == true).IsTrue();
+        await Assert.That(result.Value.ContentType).IsEqualTo("provider-content-canary");
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(backend.Material).IsEqualTo("material-canary");
         await Assert.That(backend.Updates).IsEqualTo(1);
         await Assert.That(backend.Mutations).IsEqualTo(1);
         await Assert.That(backend.Wire.Requests.Last().GetLeftPart(UriPartial.Path)).IsEqualTo($"{backend.Vault}secrets/name-canary/{Version}");
-        await Assert.That(backend.Tags.Single()).IsEqualTo(KeyValuePair.Create("tag-canary", "value-canary"));
+        await Assert.That(backend.Tags.Single()).IsEqualTo(KeyValuePair.Create(key: "tag-canary", value: "value-canary"));
         using var body = JsonDocument.Parse(backend.LastBody!);
         await Assert.That(body.RootElement.TryGetProperty("value", out _)).IsFalse();
         await Assert.That(body.RootElement.GetProperty("tags").GetProperty("tag-canary").GetString()).IsEqualTo("value-canary");
+        await Assert.That(body.RootElement.GetProperty("contentType").GetString()).IsEqualTo("content-canary");
         await Assert.That((await client.UpdatePropertiesAsync(request, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(backend.Updates).IsEqualTo(1);
         await Safe(request, result.Value);
@@ -472,13 +475,13 @@ public sealed class NativeLifecycleTests
     public async Task UpdateOmissionAndExplicitEmptyTagsPreserveNativePatch()
     {
         var backend = new NativeBackend();
-        backend.Tags.Add("existing-canary", "prior-canary");
+        backend.Tags.Add(key: "existing-canary", value: "prior-canary");
         var client = backend.Client();
         var target = Target(client, Version);
         var omitted = await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target, enabled: false),
             client.CreateReceipt(target));
         await Assert.That(omitted.IsSuccess).IsTrue();
-        await Assert.That(backend.Tags.Single()).IsEqualTo(KeyValuePair.Create("existing-canary", "prior-canary"));
+        await Assert.That(backend.Tags.Single()).IsEqualTo(KeyValuePair.Create(key: "existing-canary", value: "prior-canary"));
         using (var body = JsonDocument.Parse(backend.LastBody!))
         {
             await Assert.That(body.RootElement.TryGetProperty("tags", out _)).IsFalse();
@@ -527,7 +530,7 @@ public sealed class NativeLifecycleTests
         var properties = new SecretProperties(new Uri(vault, $"secrets/name-canary/{Version}"));
         if (clear)
         {
-            properties.Tags.Add("tag-canary", "value-canary");
+            properties.Tags.Add(key: "tag-canary", value: "value-canary");
             properties.Tags.Clear();
         }
 
@@ -541,7 +544,7 @@ public sealed class NativeLifecycleTests
     public async Task EmptyTagsAreExplicitlyClearedWithoutWritingMaterial()
     {
         var backend = new NativeBackend { Ready = true };
-        backend.Tags.Add("tag-canary", "value-canary");
+        backend.Tags.Add(key: "tag-canary", value: "value-canary");
         var client = backend.Client();
         var target = Target(client, Version);
         var receipt = client.CreateReceipt(target);
@@ -556,6 +559,7 @@ public sealed class NativeLifecycleTests
             new AzureInventoryScope(client.Authority))).Value;
         await Assert.That(observed.Items.Single().Tags.Count).IsEqualTo(0);
         using var read = (await client.GetSecretVersionAsync(target)).Value;
+        await Assert.That(ReferenceEquals(read.Observation.Reference, target)).IsTrue();
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
         await Assert.That(backend.Updates).IsEqualTo(1);
         await Assert.That((await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target,
@@ -568,7 +572,7 @@ public sealed class NativeLifecycleTests
     public async Task EmptyTagClearDenialAndLostResponseCannotReplay(bool lostResponse)
     {
         var backend = new NativeBackend { Denied = !lostResponse, DropResponse = lostResponse };
-        backend.Tags.Add("tag-canary", "value-canary");
+        backend.Tags.Add(key: "tag-canary", value: "value-canary");
         var client = backend.Client();
         var target = Target(client, Version);
         var request = new AzureUpdatePropertiesRequest(target, tags: new Dictionary<string, string>());
@@ -586,7 +590,7 @@ public sealed class NativeLifecycleTests
     public async Task EmptyTagClearCancellationKeepsTheObservedUncertainEffect()
     {
         var backend = new NativeBackend { HoldResponse = true };
-        backend.Tags.Add("tag-canary", "value-canary");
+        backend.Tags.Add(key: "tag-canary", value: "value-canary");
         var client = backend.Client();
         var target = Target(client, Version);
         var receipt = client.CreateReceipt(target);
@@ -677,7 +681,7 @@ public sealed class NativeLifecycleTests
     }
 
     private static SecretReference Target(AzureKeyVaultClient client, string? version = null) =>
-        new(client.Authority, new AzureSecretAddress("name-canary", version));
+        new(client.Authority, new AzureSecretAddress(name: "name-canary", version));
 
     private static async Task<SecretErrorCategory?> Mutate(AzureKeyVaultClient client, SecretReference target,
         MutationReceipt receipt, string operation, CancellationToken cancellationToken = default)
@@ -715,6 +719,7 @@ public sealed class NativeLifecycleTests
         public bool Restored { get; private set; }
         public string Material { get; } = "material-canary";
         public Dictionary<string, string> Tags { get; } = [];
+        public string? ReturnedContentType { get; init; }
         public bool DropResponse { get; init; }
         public bool HoldResponse { get; init; }
         public bool Oversized { get; init; }
@@ -755,7 +760,7 @@ public sealed class NativeLifecycleTests
                 scheduledPurgeDate = 2_001_000_000,
                 attributes = new { enabled = Enabled }
             }
-            : new { id = Id, value = Material, attributes = new { enabled = Enabled }, tags = Tags };
+            : new { id = Id, value = Material, attributes = new { enabled = Enabled }, tags = Tags, contentType = ReturnedContentType };
 
         private async Task<HttpResponseMessage> Respond(HttpRequestMessage request, CancellationToken cancellationToken)
         {

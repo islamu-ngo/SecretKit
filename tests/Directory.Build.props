@@ -1,4 +1,11 @@
 <Project>
+  <!-- Isolated package consumers must restore with zero project references. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != 'SecretKit.CodeStyle.Analyzers.Tests'">
+    <SecretKitAnalyzeSources Condition="'$(MSBuildProjectDirectory)' == '$(MSBuildThisFileDirectory)$(MSBuildProjectName)' or
+        '$(MSBuildProjectName)' == 'SecretKit.Benchmarks' or '$(MSBuildProjectName)' == 'SecretKit.TestHarness' or
+        '$(MSBuildProjectName)' == 'SecretKit.Testing' or '$(MSBuildProjectName)' == 'SecretKit.Testing.Infisical' or
+        '$(MSBuildProjectName)' == 'DemoDiagnosticsHook'">true</SecretKitAnalyzeSources>
+  </PropertyGroup>
   <Import Project="../Directory.Build.props" />
   <PropertyGroup>
     <IsPackable>false</IsPackable>

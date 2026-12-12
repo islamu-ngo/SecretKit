@@ -107,7 +107,7 @@ public sealed class HostingDiagnosticsTests
         var clock = new Clock();
         using var caller = new CancellationTokenSource();
         using var capture = new Capture();
-        using var host = Builder(wire, clock, false).Build();
+        using var host = Builder(wire, clock, keyed: false).Build();
         var starting = host.StartAsync(caller.Token);
         await wire.Entered.Task.WaitAsync(Bound);
         if (cause == "deadline") clock.Advance(TimeSpan.FromSeconds(31));
@@ -121,7 +121,7 @@ public sealed class HostingDiagnosticsTests
         await Assert.That(observed.Tags["termination"] as string).IsEqualTo(termination);
         await Assert.That(observed.Tags["outcome"] as string).IsEqualTo(status);
         await Assert.That(observed.Tags["reason"] as string).IsEqualTo(reason);
-        await Runtime(host, false).StopAsync().WaitAsync(Bound);
+        await Runtime(host, keyed: false).StopAsync().WaitAsync(Bound);
     }
 
     [Test]
@@ -185,7 +185,7 @@ public sealed class HostingDiagnosticsTests
         await using var helper = new InfisicalAuthenticationMaintenance(session, TimeSpan.FromSeconds(5));
         using var parent = Parent();
         using var replacement = new Activity("replacement-canary").Start();
-        replacement.AddBaggage("protected", "replacement-canary");
+        replacement.AddBaggage(key: "protected", value: "replacement-canary");
         Activity.Current = parent;
         Exception? error = null;
         bool called = false;
@@ -369,7 +369,7 @@ public sealed class HostingDiagnosticsTests
     private static Activity Parent()
     {
         var parent = new Activity("parent-canary").SetIdFormat(ActivityIdFormat.W3C).Start();
-        parent.AddBaggage("protected", "baggage-canary");
+        parent.AddBaggage(key: "protected", value: "baggage-canary");
         parent.TraceStateString = "vendor=tracestate-canary";
         return parent;
     }
@@ -413,7 +413,7 @@ public sealed class HostingDiagnosticsTests
             ExpiresAt = time.GetUtcNow().AddSeconds(due ? 10 : 60),
             Lifetime = InfisicalTokenLifetime.Finite,
             ReportedMaximumTtl = TimeSpan.FromSeconds(120)
-        }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30),
+        }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(30),
             new()
             {
                 Transport = InfisicalTransportOptions.HostControlled(wire),
@@ -422,14 +422,14 @@ public sealed class HostingDiagnosticsTests
 
     private sealed class Clock : TimeProvider
     {
-        private readonly TokenMaintenanceTests.ManualTime _time = new(new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        private readonly TokenMaintenanceTests.ManualTime _time = new(new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero));
         private long _elapsed;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => Interlocked.Read(ref _elapsed);
         public override DateTimeOffset GetUtcNow() => _time.GetUtcNow();
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             _time.CreateTimer(callback, state, dueTime, period);
-        internal void AdvanceElapsed(TimeSpan amount) => Interlocked.Add(ref _elapsed, amount.Ticks);
+        internal void AdvanceElapsed(TimeSpan amount) => Interlocked.Add(location1: ref _elapsed, value: amount.Ticks);
         internal void Advance(TimeSpan amount) { AdvanceElapsed(amount); _time.Advance(amount); }
     }
 
@@ -457,8 +457,20 @@ public sealed class HostingDiagnosticsTests
         protected override void Dispose(bool disposing) { Disposed = true; Release.TrySetResult(); base.Dispose(disposing); }
     }
 
-    private sealed record Span(string Operation, DateTime Start, TimeSpan Duration, ActivityTraceId Trace,
-        ActivitySpanId Parent, string Baggage, string? TraceState, bool ParentObject, Dictionary<string, object?> Tags);
+    private sealed class Span(string operation, Activity activity)
+    {
+        internal string Operation { get; } = operation;
+        internal DateTime Start { get; } = activity.StartTimeUtc;
+        internal TimeSpan Duration { get; } = activity.Duration;
+        internal ActivityTraceId Trace { get; } = activity.TraceId;
+        internal ActivitySpanId Parent { get; } = activity.ParentSpanId;
+        internal string Baggage { get; } = string.Join(";", activity.Baggage.Select(pair => pair.Value));
+        internal string? TraceState { get; } = activity.TraceStateString;
+        internal bool ParentObject { get; } = activity.Parent is not null;
+        internal Dictionary<string, object?> Tags { get; } =
+            activity.TagObjects.ToDictionary(pair => pair.Key, pair => pair.Value);
+    }
+
     private sealed record Measurement(string Operation, double Duration, Dictionary<string, object?> Tags);
 
     private sealed class Capture : IDisposable
@@ -480,18 +492,15 @@ public sealed class HostingDiagnosticsTests
                 ShouldListenTo = source => source.Name == Source,
                 Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
                 {
-                    callback?.Invoke("sample", (string?)options.Tags?.First(pair => pair.Key == "operation").Value ?? "");
+                    callback?.Invoke(arg1: "sample", arg2: (string?)options.Tags?.First(pair => pair.Key == "operation").Value ?? "");
                     return sampling;
                 },
-                ActivityStarted = activity => callback?.Invoke("start", (string?)activity.GetTagItem("operation") ?? ""),
+                ActivityStarted = activity => callback?.Invoke(arg1: "start", arg2: (string?)activity.GetTagItem("operation") ?? ""),
                 ActivityStopped = activity =>
                 {
                     string operation = (string?)activity.GetTagItem("operation") ?? "";
-                    Spans.Enqueue(new(operation, activity.StartTimeUtc, activity.Duration, activity.TraceId,
-                        activity.ParentSpanId, string.Join(";", activity.Baggage.Select(pair => pair.Value)),
-                        activity.TraceStateString, activity.Parent is not null,
-                        activity.TagObjects.ToDictionary(pair => pair.Key, pair => pair.Value)));
-                    callback?.Invoke("stop", operation);
+                    Spans.Enqueue(new(operation, activity));
+                    callback?.Invoke(arg1: "stop", arg2: operation);
                 }
             };
             ActivitySource.AddActivityListener(_listener);
@@ -504,7 +513,7 @@ public sealed class HostingDiagnosticsTests
             _meter.SetMeasurementEventCallback<long>((_, _, tags, _) =>
             {
                 MetricCanary |= Activity.Current?.Baggage.Any() == true;
-                callback?.Invoke("counter", (string?)tags.ToArray().First(pair => pair.Key == "operation").Value ?? "");
+                callback?.Invoke(arg1: "counter", arg2: (string?)tags.ToArray().First(pair => pair.Key == "operation").Value ?? "");
             });
             _meter.SetMeasurementEventCallback<double>((_, value, tags, _) =>
             {
@@ -512,7 +521,7 @@ public sealed class HostingDiagnosticsTests
                 var fields = tags.ToArray().ToDictionary(pair => pair.Key, pair => pair.Value);
                 string operation = (string)fields["operation"]!;
                 Measurements.Enqueue(new(operation, value, fields));
-                callback?.Invoke("histogram", operation);
+                callback?.Invoke(arg1: "histogram", arg2: operation);
                 if (operation == "Maintenance") WorkerMeasured.TrySetResult();
                 if (operation == "MaintenanceStop" && (string?)fields["termination"] == "Completed")
                     StopCompleted.TrySetResult();

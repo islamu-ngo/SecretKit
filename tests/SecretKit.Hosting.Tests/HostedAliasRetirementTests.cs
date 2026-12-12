@@ -33,7 +33,7 @@ public sealed class HostedAliasRetirementTests
         var runtime = provider.GetRequiredService<InfisicalRuntimeSession>();
         var secrets = provider.GetRequiredService<InfisicalSecretClient>();
         var work = secrets.ReadAsync(new(runtime.Connection.Authority,
-            new InfisicalSecretAddress("project", "test", "/", "key"))).AsTask();
+            new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"))).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var session = runtime.TokenSession;
         bool authenticated;

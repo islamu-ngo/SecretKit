@@ -8,7 +8,7 @@ namespace SecretKit.Assessment.Tests;
 
 public sealed class AssessmentScenarioTests
 {
-    private static readonly DateTimeOffset ObservedAt = new(2026, 10, 9, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset ObservedAt = new(year: 2026, month: 10, day: 9, hour: 12, minute: 0, second: 0, TimeSpan.Zero);
 
     [Test]
     public async Task AdministratorVisibilityDoesNotGrantRuntimePermission()
@@ -56,8 +56,8 @@ public sealed class AssessmentScenarioTests
         };
         FeatureRequirement[] requirements =
         [
-            new("required", true, [Key(intended, "available")]),
-            new("optional", false, [Key(intended, "available"), Key(intended, "missing")])
+            new("required", required: true, [Key(intended, "available")]),
+            new("optional", required: false, [Key(intended, "available"), Key(intended, "missing")])
         ];
 
         AssessmentReport report = await new AssessmentScenario(admin, intended).CheckAsync(admin.Scope, requirements);
@@ -119,7 +119,7 @@ public sealed class AssessmentScenarioTests
         var intended = new ControlledReader();
         FeatureRequirement[] requirements =
         [
-            new("feature", true,
+            new("feature", required: true,
             [
                 new("unchecked", Key(intended).Reference, DeliveryKind.NotChecked),
                 new("indirect", Key(intended).Reference, DeliveryKind.Indirect)
@@ -158,10 +158,10 @@ public sealed class AssessmentScenarioTests
                     : SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Invalid)))
         };
         var reference = new SecretReference(intended.Authority,
-            new InfisicalSecretAddress("project", "test", "/selected", "key", 7, resolution, includeImports));
+            new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/selected", key: "key", 7, resolution, includeImports));
 
         AssessmentReport report = await new AssessmentScenario(admin, intended).CheckAsync(admin.Scope,
-            [new FeatureRequirement("feature", true, [new("key", reference, DeliveryKind.Direct)])]);
+            [new FeatureRequirement("feature", required: true, [new("key", reference, DeliveryKind.Direct)])]);
 
         await Assert.That(report.Features[0].Keys[0].ReadSucceeded).IsTrue();
         await Assert.That(report.Features[0].Keys[0].State).IsEqualTo(state);
@@ -180,10 +180,10 @@ public sealed class AssessmentScenarioTests
                     ? Success(reference)
                     : SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Absent)))
         };
-        var reference = new SecretReference(intended.Authority, new AzureSecretAddress("selected", version));
+        var reference = new SecretReference(intended.Authority, new AzureSecretAddress(name: "selected", version));
 
         AssessmentReport report = await new AssessmentScenario(admin, intended).CheckAsync(admin.Scope,
-            [new FeatureRequirement("feature", true, [new("key", reference, DeliveryKind.Direct)])]);
+            [new FeatureRequirement("feature", required: true, [new("key", reference, DeliveryKind.Direct)])]);
 
         await Assert.That(report.Features[0].Keys[0].State).IsEqualTo(AssessmentState.Ready);
         await Assert.That(report.CanProceed).IsTrue();
@@ -197,7 +197,7 @@ public sealed class AssessmentScenarioTests
         var reference = new SecretReference(admin.Authority, new AzureSecretAddress("selected"));
 
         AssessmentReport report = await new AssessmentScenario(admin, intended).CheckAsync(admin.Scope,
-            [new FeatureRequirement("feature", true, [new("key", reference, DeliveryKind.Direct)])]);
+            [new FeatureRequirement("feature", required: true, [new("key", reference, DeliveryKind.Direct)])]);
 
         await Assert.That(report.Features[0].Keys[0].ReadErrorCode).IsEqualTo(SecretErrorCode.AuthorityMismatch);
         await Assert.That(report.Features[0].Keys[0].State).IsEqualTo(AssessmentState.Unusable);
@@ -281,7 +281,7 @@ public sealed class AssessmentScenarioTests
         };
         var scenario = new AssessmentScenario(admin, intended);
         FeatureRequirement[] requirements =
-            [new("feature", true, [Key(intended, "first"), Key(intended, "second")])];
+            [new("feature", required: true, [Key(intended, "first"), Key(intended, "second")])];
         using var cancellation = new CancellationTokenSource();
         Task<AssessmentReport> pending = scenario.CheckAsync(admin.Scope, requirements, cancellation.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -374,8 +374,8 @@ public sealed class AssessmentScenarioTests
                     new(reference, version, ObservedAt, SecretValidity.Valid))));
             }
         };
-        var requirement = new FeatureRequirement(feature, true,
-            [new(key, new SecretReference(intended.Authority, new AzureSecretAddress(coordinate, version)),
+        var requirement = new FeatureRequirement(feature, required: true,
+            [new(key, new SecretReference(intended.Authority, new AzureSecretAddress(name: coordinate, version)),
                 DeliveryKind.Direct)]);
 
         AssessmentReport report = await new AssessmentScenario(admin, intended).CheckAsync(admin.Scope, [requirement]);
@@ -439,7 +439,7 @@ public sealed class AssessmentScenarioTests
                 : [];
             return ValueTask.FromResult(ErrorCode is { } code
                 ? SecretOutcome<SecretInventory>.Failure(new(code))
-                : SecretOutcome<SecretInventory>.Success(new(items, ObservedAt, ObservedAt.AddMinutes(1), Complete)));
+                : SecretOutcome<SecretInventory>.Success(new(items, startedAt: ObservedAt, completedAt: ObservedAt.AddMinutes(1), Complete)));
         }
     }
 

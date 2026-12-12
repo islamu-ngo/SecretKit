@@ -15,22 +15,22 @@ public sealed class NotificationAdministrationTests
         string first = "https://management.azure.com" + ScopeAuthorityTests.Id.Split("/providers/")[0] +
             "/providers/Microsoft.EventGrid/locations/eastus/operationResults/55555555-5555-5555-5555-555555555555/Spring/default?api-version=2025-02-15";
         string other = substitution == "case"
-            ? first.Replace("Spring", "spring", StringComparison.Ordinal)
-            : first.Replace("55555555-5555-5555-5555-555555555555",
-                "66666666-6666-6666-6666-666666666666", StringComparison.Ordinal);
+            ? first.Replace(oldValue: "Spring", newValue: "spring", StringComparison.Ordinal)
+            : first.Replace(oldValue: "55555555-5555-5555-5555-555555555555",
+                newValue: "66666666-6666-6666-6666-666666666666", StringComparison.Ordinal);
         var observed = new List<string>();
         var backend = new WireBackend((request, _) =>
         {
             if (request.Method == HttpMethod.Delete)
             {
                 var initial = WireBackend.Json(202, "{}");
-                initial.Headers.TryAddWithoutValidation("Location", first);
+                initial.Headers.TryAddWithoutValidation(name: "Location", value: first);
                 return Task.FromResult(initial);
             }
             observed.Add(request.RequestUri!.AbsoluteUri);
             if (observed.Count != 1) return Task.FromResult(WireBackend.Json(204, ""));
             var pending = WireBackend.Json(202, """{"status":"InProgress"}""");
-            pending.Headers.TryAddWithoutValidation("Location", substitution == "original" ? first : other);
+            pending.Headers.TryAddWithoutValidation(name: "Location", value: substitution == "original" ? first : other);
             return Task.FromResult(pending);
         });
         var client = new VaultAdministration(new Credential(), backend);
@@ -176,8 +176,8 @@ public sealed class NotificationAdministrationTests
     public async Task SubstitutedReturnedCoordinatesFailClosed(bool wrongTopic)
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            wrongTopic ? Resource(topic: ScopeAuthorityTests.Id.Replace("vault-canary", "other-vault")) :
-                Resource(id: Path.Replace("notification-canary", "other-name")))));
+            wrongTopic ? Resource(topic: ScopeAuthorityTests.Id.Replace(oldValue: "vault-canary", newValue: "other-vault")) :
+                Resource(id: Path.Replace(oldValue: "notification-canary", newValue: "other-name")))));
         var result = await new VaultAdministration(new Credential(), backend).GetNotificationAsync(Scope());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
@@ -265,8 +265,8 @@ public sealed class NotificationAdministrationTests
             if (request.Method != HttpMethod.Delete) throw new InvalidOperationException("Hidden status check.");
             deleted = status != 202;
             var response = WireBackend.Json(status, "");
-            if (status == 202) response.Headers.TryAddWithoutValidation("Location",
-                "https://management.azure.com" + Path + "?api-version=2025-02-15");
+            if (status == 202) response.Headers.TryAddWithoutValidation(name: "Location",
+                value: "https://management.azure.com" + Path + "?api-version=2025-02-15");
             return Task.FromResult(response);
         });
         var client = new VaultAdministration(new Credential(), backend);
@@ -297,7 +297,7 @@ public sealed class NotificationAdministrationTests
                 return Task.FromResult(WireBackend.Json(204, ""));
             if (request.Method != HttpMethod.Delete) throw new InvalidOperationException("Unexpected observation.");
             var response = WireBackend.Json(202, "");
-            response.Headers.TryAddWithoutValidation("Location", url);
+            response.Headers.TryAddWithoutValidation(name: "Location", value: url);
             return Task.FromResult(response);
         });
         var client = new VaultAdministration(new Credential(), backend);
@@ -323,7 +323,7 @@ public sealed class NotificationAdministrationTests
             if (request.Method != HttpMethod.Delete) throw new InvalidOperationException("Forged status followed.");
             requested = true;
             var response = WireBackend.Json(202, "");
-            response.Headers.TryAddWithoutValidation("Location", url);
+            response.Headers.TryAddWithoutValidation(name: "Location", value: url);
             return Task.FromResult(response);
         });
         var client = new VaultAdministration(new Credential(), backend);

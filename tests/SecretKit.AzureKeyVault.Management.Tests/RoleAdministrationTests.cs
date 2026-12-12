@@ -78,7 +78,7 @@ public sealed class RoleAdministrationTests
         public override Azure.Core.AccessToken GetToken(Azure.Core.TokenRequestContext requestContext,
             CancellationToken cancellationToken) => throw new InvalidOperationException("Async only.");
         public override ValueTask<Azure.Core.AccessToken> GetTokenAsync(Azure.Core.TokenRequestContext requestContext,
-            CancellationToken cancellationToken) => Interlocked.Exchange(ref _used, 1) == 0
+            CancellationToken cancellationToken) => Interlocked.Exchange(location1: ref _used, value: 1) == 0
                 ? ValueTask.FromResult(new Azure.Core.AccessToken("test-token", DateTimeOffset.MaxValue))
                 : throw new InvalidOperationException("Fresh token unavailable.");
     }

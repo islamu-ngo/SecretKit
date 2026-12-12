@@ -131,7 +131,7 @@ public sealed class BoundaryBudgetTests
     public async Task StatusZeroTransportFailureIsUnavailable(bool wrapped)
     {
         var backend = new WireBackend((_, _) => throw (wrapped
-            ? new Azure.RequestFailedException(0, "protected-canary", null, new HttpRequestException("private-canary"))
+            ? new Azure.RequestFailedException(0, message: "protected-canary", null, new HttpRequestException("private-canary"))
             : new Azure.RequestFailedException(0, "protected-canary")));
         var result = await new VaultAdministration(new Credential(), backend)
             .GetVaultAsync(ScopeAuthorityTests.Scope());
@@ -153,8 +153,8 @@ public sealed class BoundaryBudgetTests
             if (request.Method == HttpMethod.Post)
             {
                 var response = WireBackend.Json(202, "");
-                response.Headers.TryAddWithoutValidation("Location", url);
-                response.Headers.TryAddWithoutValidation("Azure-AsyncOperation", url);
+                response.Headers.TryAddWithoutValidation(name: "Location", value: url);
+                response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: url);
                 return response;
             }
             entered.TrySetResult();
@@ -162,7 +162,7 @@ public sealed class BoundaryBudgetTests
             return WireBackend.Json(200, """{"status":"Succeeded"}""");
         });
         var client = new VaultAdministration(new Credential(), backend, timeProvider: time);
-        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, "eastus", "vault-canary");
+        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
         var started = await client.PurgeDeletedVaultAsync(scope, receipt);
         using var handle = started.Value;
@@ -190,8 +190,8 @@ public sealed class BoundaryBudgetTests
             if (request.Method == HttpMethod.Post)
             {
                 var accepted = WireBackend.Json(202, "");
-                accepted.Headers.TryAddWithoutValidation("Location", url);
-                accepted.Headers.TryAddWithoutValidation("Azure-AsyncOperation", url);
+                accepted.Headers.TryAddWithoutValidation(name: "Location", value: url);
+                accepted.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: url);
                 return Task.FromResult(accepted);
             }
             polls++;
@@ -199,7 +199,7 @@ public sealed class BoundaryBudgetTests
         });
         time.Fail = false;
         var admin = new VaultAdministration(new Credential(), backend, timeProvider: time);
-        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, "eastus", "vault-canary");
+        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
         var receipt = admin.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
         using var handle = (await admin.PurgeDeletedVaultAsync(scope, receipt)).Value;
         time.Fail = true;
@@ -211,6 +211,8 @@ public sealed class BoundaryBudgetTests
     private sealed class ThrowOnDeniedDisposeTransport(WireBackend inner) : Azure.Core.Pipeline.HttpPipelineTransport
     {
         internal int Disposals;
+        internal bool RejectBufferedContent { get; init; }
+        internal byte[] RejectedBytes { get; private set; } = [];
         public override Azure.Core.Request CreateRequest() => inner.CreateRequest();
         public override void Process(Azure.Core.HttpMessage message) => throw new InvalidOperationException("Async only.");
         public override async ValueTask ProcessAsync(Azure.Core.HttpMessage message)
@@ -223,7 +225,19 @@ public sealed class BoundaryBudgetTests
         {
             public override int Status => response.Status;
             public override string ReasonPhrase => response.ReasonPhrase;
-            public override Stream? ContentStream { get => response.ContentStream; set => response.ContentStream = value; }
+            public override Stream? ContentStream
+            {
+                get => response.ContentStream;
+                set
+                {
+                    if (owner.RejectBufferedContent && value is MemoryStream buffer)
+                    {
+                        owner.RejectedBytes = buffer.GetBuffer();
+                        throw new IOException("rejected-response-buffer");
+                    }
+                    response.ContentStream = value;
+                }
+            }
             public override string ClientRequestId { get => response.ClientRequestId; set => response.ClientRequestId = value; }
             protected override bool ContainsHeader(string name) => response.Headers.Contains(name);
             protected override bool TryGetHeader(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value) => response.Headers.TryGetValue(name, out value);
@@ -239,6 +253,20 @@ public sealed class BoundaryBudgetTests
     }
 
     [Test]
+    public async Task RejectedResponseBufferIsClearedWhenPublicationAndDisposalBothFail()
+    {
+        var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(403, new string('z', 40_000))));
+        var transport = new ThrowOnDeniedDisposeTransport(backend) { RejectBufferedContent = true };
+        var client = new VaultAdministration(new Credential(), transport);
+
+        var result = await client.GetVaultAsync(ScopeAuthorityTests.Scope());
+
+        await Assert.That(result.IsSuccess).IsFalse();
+        await Assert.That(transport.RejectedBytes.Length).IsGreaterThanOrEqualTo(40_000);
+        await Assert.That(transport.RejectedBytes.AsSpan().ContainsAnyExcept((byte)0)).IsFalse();
+    }
+
+    [Test]
     public async Task DeniedPollSurvivesResponseCleanupWithoutRewritingReceipt()
     {
         var time = new CleanupClock();
@@ -249,8 +277,8 @@ public sealed class BoundaryBudgetTests
             if (request.Method == HttpMethod.Post)
             {
                 var accepted = WireBackend.Json(202, "");
-                accepted.Headers.TryAddWithoutValidation("Location", url);
-                accepted.Headers.TryAddWithoutValidation("Azure-AsyncOperation", url);
+                accepted.Headers.TryAddWithoutValidation(name: "Location", value: url);
+                accepted.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: url);
                 return Task.FromResult(accepted);
             }
             polls++;
@@ -259,7 +287,7 @@ public sealed class BoundaryBudgetTests
         time.Fail = false;
         var transport = new ThrowOnDeniedDisposeTransport(backend);
         var admin = new VaultAdministration(new Credential(), transport, timeProvider: time);
-        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, "eastus", "vault-canary");
+        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
         var receipt = admin.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
         using var handle = (await admin.PurgeDeletedVaultAsync(scope, receipt)).Value;
         time.Fail = false;
@@ -283,7 +311,7 @@ public sealed class BoundaryBudgetTests
         var inventory = new ManagementInventory<SecretMaterial>([first, second], !partialFailure,
             partialFailure ? new SecretError(SecretErrorCode.Denied) : null);
         // Retain the otherwise unobservable rows to check the actual inventory publication owner's disposal.
-        var owner = typeof(VaultAdministration).Assembly.GetType("SecretKit.AzureKeyVault.Management.Internal.ManagementDeadline", true)!;
+        var owner = typeof(VaultAdministration).Assembly.GetType("SecretKit.AzureKeyVault.Management.Internal.ManagementDeadline", throwOnError: true)!;
         var method = owner.GetMethod("InventoryAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
             .MakeGenericMethod(typeof(SecretMaterial));
         Func<CancellationTokenSource, ValueTask<ManagementInventory<SecretMaterial>>> collect = _ => ValueTask.FromResult(inventory);
@@ -371,12 +399,13 @@ public sealed class BoundaryBudgetTests
     public async Task InitialLroResponseSubstitutionCannotPublishPendingHandle()
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(201,
-            ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace("group-canary", "other-group")))));
+            ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace(oldValue: "group-canary", newValue: "other-group")))));
         var client = new VaultAdministration(new Credential(), backend);
         var scope = ScopeAuthorityTests.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
         var configuration = new VaultConfiguration("eastus",
-            Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard, true, true, 7, false);
+            Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard,
+            VaultAuthorization.Rbac, VaultPurgeProtection.Enabled, 7, VaultPublicNetworkAccess.Disabled);
         var result = await client.CreateOrUpdateVaultAsync(scope, configuration, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);

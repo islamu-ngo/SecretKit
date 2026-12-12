@@ -69,7 +69,7 @@ public sealed class SecretMaterialSpanTests
         const string text = "credential-é-中-🔑";
         using var material = SecretMaterial.FromText(text);
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task[] uses = Enumerable.Range(0, 16).Select(index => Task.Run(async () =>
+        Task[] uses = Enumerable.Range(start: 0, count: 16).Select(index => Task.Run(async () =>
         {
             await start.Task;
             try

@@ -19,11 +19,11 @@ public sealed class OperatorPreflightTests
         using var source = new InfisicalSuppliedTokenSource(material);
         using var transport = new ManagementTransport(OperatorWorkflow.Origin, OperatorWorkflow.Network(provider));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, source, OperatorWorkflow.Organization, "project");
-        using var request = ProjectOperations.GetProject(OperatorWorkflow.Organization, "project");
+        var authority = new ManagementAuthority(client.Authority, source, organizationId: OperatorWorkflow.Organization, projectId: "project");
+        using var request = ProjectOperations.GetProject(organizationId: OperatorWorkflow.Organization, projectId: "project");
 
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(OperatorWorkflow.Organization, "project")));
+            authority.IssueGrant(request.OperationId, new(organizationId: OperatorWorkflow.Organization, projectId: "project")));
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.AutoCapitalization.IsPresent).IsEqualTo(present);
@@ -43,7 +43,7 @@ public sealed class OperatorPreflightTests
         using var source = new InfisicalSuppliedTokenSource(material);
         await using var client = new InfisicalConnection(OperatorWorkflow.Origin, source, OperatorWorkflow.Network(provider));
 
-        var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "dev", "/"));
+        var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "dev", folder: "/"));
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Entries[0].IsRotatedSecret).IsEqualTo(expected);
@@ -59,7 +59,7 @@ public sealed class OperatorPreflightTests
         using var describe = new InfisicalSuppliedTokenSource(describeMaterial);
         await using var client = new InfisicalConnection(OperatorWorkflow.Origin, describe, OperatorWorkflow.Network(provider));
 
-        var inventory = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "dev", "/", includeImports: true));
+        var inventory = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "dev", folder: "/", includeImports: true));
         var read = await new InfisicalSecretClient(client).ReadAsync(inventory.Value.Entries[0].Reference!);
 
         await Assert.That(inventory.IsSuccess).IsTrue();

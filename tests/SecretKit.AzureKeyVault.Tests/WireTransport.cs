@@ -47,8 +47,8 @@ internal sealed class WireTransport : HttpPipelineTransport
     public static HttpResponseMessage Challenge(string resource = "https://vault.azure.net")
     {
         var response = Json(401, "{}");
-        response.Headers.TryAddWithoutValidation("WWW-Authenticate",
-            $"Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"{resource}\"");
+        response.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+            value: $"Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"{resource}\"");
         return response;
     }
 

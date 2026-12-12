@@ -486,7 +486,7 @@ public sealed class AzureSetSecretTests
     }
 
     private static SecretReference Target(AzureKeyVaultClient client, string? version = null) =>
-        new(client.Authority, new AzureSecretAddress("name-canary", version));
+        new(client.Authority, new AzureSecretAddress(name: "name-canary", version));
 
     private sealed class VersionBackend
     {
@@ -552,7 +552,7 @@ public sealed class AzureSetSecretTests
                 if (StatusAfterCommit is int status)
                 {
                     var response = WireTransport.Json(status, """{"error":{"message":"material-canary"}}""");
-                    response.Headers.TryAddWithoutValidation("Retry-After", "0");
+                    response.Headers.TryAddWithoutValidation(name: "Retry-After", value: "0");
                     return response;
                 }
 

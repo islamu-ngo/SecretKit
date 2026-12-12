@@ -41,7 +41,7 @@ internal static class Measurements
                 Require((await loader.RefreshAsync()).IsSuccess);
                 using var handle = loader.Acquire();
                 export.Replace(handle);
-                Require(provider.TryGet("Work:0", out string? value) && value?.Length == 256);
+                Require(provider.TryGet(key: "Work:0", value: out string? value) && value?.Length == 256);
             }, () => refreshReader.Reads);
         }
         var resources = new Resources();
@@ -141,8 +141,8 @@ internal static class Measurements
         using SecretRead copy = prepared.Read("key0");
         bool optionalAbsent = prepared.ReadOutcome("optional").Error?.Code == SecretErrorCode.Absent;
         IConfigurationRoot configuration = prepared.Export(
-            [.. Mapping(), new("optional", "Work:Optional")]);
-        bool preparedNullPresent = configuration.Providers.Single().TryGet("Work:Optional", out string? optional) &&
+            [.. Mapping(), new(consumerKey: "optional", configurationKey: "Work:Optional")]);
+        bool preparedNullPresent = configuration.Providers.Single().TryGet(key: "Work:Optional", value: out string? optional) &&
             optional is null;
         // IConfiguration chaining loses null presence. Compose the explicit export
         // source directly when proving precedence over a lower provider.
@@ -150,7 +150,7 @@ internal static class Measurements
         Require((await maskLoader.RefreshAsync()).IsSuccess);
         using var maskHandle = maskLoader.Acquire();
         using var maskSource = SecretConfigurationExport.Create(
-            maskHandle, [.. Mapping(), new("optional", "Work:Optional")]);
+            maskHandle, [.. Mapping(), new(consumerKey: "optional", configurationKey: "Work:Optional")]);
         IConfigurationRoot fallback = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Work:Optional"] = "fallback" })
             .Add(maskSource).Build();
@@ -237,14 +237,14 @@ internal static class Measurements
         Selections(reader), options: CollectionOptions());
 
     private static IEnumerable<SecretSelection> Selections(Reader reader) =>
-        Enumerable.Range(0, Keys).Select(i => new SecretSelection("key" + i, reader,
+        Enumerable.Range(start: 0, count: Keys).Select(i => new SecretSelection("key" + i, reader,
             new SecretReference(reader.Authority, new Address())));
 
     private static IEnumerable<SecretConfigurationMapping> Mapping() =>
-        Enumerable.Range(0, Keys).Select(i => new SecretConfigurationMapping("key" + i, "Work:" + i));
+        Enumerable.Range(start: 0, count: Keys).Select(i => new SecretConfigurationMapping(consumerKey: "key" + i, configurationKey: "Work:" + i));
 
     private static SecretGenerationCoordinator<IRuntimeIntegrationClient> Coordinator(Reader reader, Resources resources) => new(reader,
-        Enumerable.Range(0, Keys).ToDictionary(i => "key" + i,
+        Enumerable.Range(start: 0, count: Keys).ToDictionary(i => "key" + i,
             _ => new SecretReference(reader.Authority, new Address())),
         (candidate, token) =>
         {
@@ -308,7 +308,7 @@ internal static class Measurements
         {
             _resources = resources;
             resources.Created++;
-            resources.Peak = Math.Max(resources.Peak, resources.Live);
+            resources.Peak = Math.Max(val1: resources.Peak, val2: resources.Live);
         }
         public ValueTask<string> ExecuteAsync(CancellationToken cancellationToken = default)
         {

@@ -209,8 +209,8 @@ public sealed class ReviewedChangeTests
         using var original = SecretMaterial.FromText("material-canary");
         using SecretMaterial independent = original.Copy();
         Gate gate = fixture.HoldAzure("first");
-        var first = fixture.Selection(true, "first", original);
-        var second = fixture.Selection(true, "second", original);
+        var first = fixture.Selection(azure: true, "first", original);
+        var second = fixture.Selection(azure: true, "second", original);
         var scenario = new ReviewedChangesScenario([first, second], 1);
 
         Task<IReadOnlyList<ReviewedChangeResult>> execution = scenario.ExecuteAsync();
@@ -241,8 +241,8 @@ public sealed class ReviewedChangeTests
             ReviewedChange.AzureSet(ReviewApproval.Approved, fixture.Azure, foreign, material),
             ReviewedChange.AzureSet(ReviewApproval.Approved, fixture.Azure, fixture.AzureTarget("disposed"), disposed),
             ReviewedChange.AzureSet(ReviewApproval.Approved, fixture.Azure,
-                new SecretReference(fixture.Azure.Authority, new AzureSecretAddress("pinned", new string('a', 32))), material),
-            fixture.Selection(true, "allowed", material)
+                new SecretReference(fixture.Azure.Authority, new AzureSecretAddress(name: "pinned", version: new string('a', 32))), material),
+            fixture.Selection(azure: true, "allowed", material)
         ], 1);
 
         IReadOnlyList<ReviewedChangeResult> results = await scenario.ExecuteAsync().WaitAsync(Deadline);
@@ -264,7 +264,7 @@ public sealed class ReviewedChangeTests
         await using var fixture = new NativeFixture();
         using var material = SecretMaterial.FromText("material-canary");
         var scenario = new ReviewedChangesScenario(
-            [fixture.Selection(true, "lost", material), fixture.Selection(true, "known", material)], 1);
+            [fixture.Selection(azure: true, "lost", material), fixture.Selection(azure: true, "known", material)], 1);
 
         IReadOnlyList<ReviewedChangeResult> rows = await scenario.ExecuteAsync().WaitAsync(Deadline);
 
@@ -292,7 +292,7 @@ public sealed class ReviewedChangeTests
     {
         await using var fixture = new NativeFixture();
         using var material = SecretMaterial.FromText("material-canary");
-        ReviewedChange item = fixture.Selection(true, "selected", material);
+        ReviewedChange item = fixture.Selection(azure: true, "selected", material);
         IEnumerable<ReviewedChange> Oversized()
         {
             for (int index = 0; index <= ReviewedChangesScenario.MaximumItems; index++)
@@ -352,7 +352,7 @@ public sealed class ReviewedChangeTests
 
         public AzureKeyVaultClient CreateAzureClient() => new(Vault, new Credential(), new HttpClientTransport(_azureHttp));
         public SecretReference InfisicalTarget(string name) =>
-            new(Infisical.Authority, new InfisicalSecretAddress("project-canary", "env-canary", "/folder-canary", name));
+            new(Infisical.Authority, new InfisicalSecretAddress(projectId: "project-canary", environment: "env-canary", folder: "/folder-canary", key: name));
         public SecretReference AzureTarget(string name) => new(Azure.Authority, new AzureSecretAddress(name));
         public ReviewedChange Selection(bool azure, string name, SecretMaterial material) => azure
             ? ReviewedChange.AzureSet(ReviewApproval.Approved, Azure, AzureTarget(name), material)
@@ -385,8 +385,8 @@ public sealed class ReviewedChangeTests
                 string key = Uri.UnescapeDataString(context.Request.Url!.AbsolutePath.Split('/').Last());
                 using var body = new MemoryStream();
                 await context.Request.InputStream.CopyToAsync(body, _shutdown.Token);
-                using HttpResponseMessage response = await RespondAsync(false, key,
-                    context.Request.HttpMethod, body.ToArray(), _shutdown.Token);
+                using HttpResponseMessage response = await RespondAsync(azure: false, key,
+                    method: context.Request.HttpMethod, body.ToArray(), _shutdown.Token);
                 context.Response.StatusCode = (int)response.StatusCode;
                 context.Response.ContentType = "application/json";
                 byte[] bytes = await response.Content!.ReadAsByteArrayAsync(_shutdown.Token);
@@ -525,14 +525,14 @@ public sealed class ReviewedChangeTests
                 if (request.Headers.Authorization is null)
                 {
                     var challenge = Json(401, new { });
-                    challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                        "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
+                    challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                        value: "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
                     return challenge;
                 }
 
                 string key = request.RequestUri!.AbsolutePath.Split('/')[2];
                 byte[] body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(token);
-                return await fixture.RespondAsync(true, key, request.Method.Method, body, token);
+                return await fixture.RespondAsync(azure: true, key, request.Method.Method, body, token);
             }
         }
 

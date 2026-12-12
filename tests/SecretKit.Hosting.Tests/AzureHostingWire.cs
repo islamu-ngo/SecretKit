@@ -42,8 +42,8 @@ internal sealed class AzureHostingWire : HttpPipelineTransport, IDisposable
         if (request.Headers.Authorization is null)
         {
             var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
-            challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
-                "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
+            challenge.Headers.TryAddWithoutValidation(name: "WWW-Authenticate",
+                value: "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
             return challenge;
         }
         if (request.Headers.Authorization.ToString() != $"Bearer {Credential.Bearer}")

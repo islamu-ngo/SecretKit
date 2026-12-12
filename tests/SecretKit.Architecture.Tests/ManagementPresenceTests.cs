@@ -76,7 +76,7 @@ public sealed class ManagementPresenceTests
             var properties = PublicReadbackProperties(owner);
             foreach (string name in names)
             {
-                RequireNoAlias(failures, owner, properties, "Has" + name, name);
+                RequireNoAlias(failures, owner, properties, alias: "Has" + name, canonical: name);
                 RequireWrapper(failures, owner, properties, name, wrapper);
             }
         }
@@ -109,7 +109,7 @@ public sealed class ManagementPresenceTests
             var properties = PublicReadbackProperties(owner);
             RequireWrapper(failures, owner, properties, name, wrapper);
             foreach (string alias in aliases)
-                RequireNoAlias(failures, owner, properties, alias, name);
+                RequireNoAlias(failures, owner, properties, alias, canonical: name);
         }
 
         // The template-wide aggregate summarizes multiple nested rows, not one wire node.
@@ -128,8 +128,8 @@ public sealed class ManagementPresenceTests
         {
             var properties = PublicReadbackProperties(owner);
             const string name = "PermissionsPresence";
-            RequireNoAlias(failures, owner, properties, "HasPermissions", name);
-            RequireNoAlias(failures, owner, properties, "PermissionsIsNull", name);
+            RequireNoAlias(failures, owner, properties, alias: "HasPermissions", canonical: name);
+            RequireNoAlias(failures, owner, properties, alias: "PermissionsIsNull", canonical: name);
             if (properties.ContainsKey("Permissions"))
                 failures.Add($"{owner.Name}.Permissions unexpectedly exports permission values");
 

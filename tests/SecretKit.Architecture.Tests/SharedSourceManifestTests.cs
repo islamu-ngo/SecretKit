@@ -8,7 +8,7 @@ namespace SecretKit.Architecture.Tests;
 [NotInParallel]
 public sealed class SharedSourceManifestTests
 {
-    private static readonly string Root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+    private static readonly string Root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
     private const string Manifest = "src/Shared/Shared.props";
     private const string Telemetry = "SecretKitTelemetry";
     private const string Azure = "TransferLimits BoundedResponseStream SecretKitSocketsHandlerFactory OperationBudget OperationTiming HttpStatusClassifier";
@@ -53,12 +53,12 @@ public sealed class SharedSourceManifestTests
                 new XAttribute("Link", "Wrong.cs")));
             if (change == "substitute")
             {
-                File.WriteAllText(copy, "// different physical bytes");
+                File.WriteAllText(path: copy, contents: "// different physical bytes");
                 items.Add(new XElement("Compile", new XAttribute("Include", copy),
                     new XAttribute("Link", "Internal/SecretKitTelemetry.cs")));
             }
             new XDocument(new XElement("Project", items)).Save(overlay);
-            var differences = await Differences("SecretKit.Extensions.Hosting.Infisical", Telemetry, overlay);
+            var differences = await Differences(package: "SecretKit.Extensions.Hosting.Infisical", names: Telemetry, overlay);
             await Assert.That(differences.Contains(expectedDifference)).IsTrue();
         }
         finally { directory.Delete(recursive: true); }
@@ -72,7 +72,7 @@ public sealed class SharedSourceManifestTests
             .Select(s => (Path: s.GetProperty("file").GetString()!, Hash: s.GetProperty("sha256").GetString()!))
             .Where(s => s.Path.StartsWith("src/Shared/", StringComparison.Ordinal) && s.Path.EndsWith(".cs", StringComparison.Ordinal))
             .ToDictionary(s => Path.GetFileNameWithoutExtension(s.Path), StringComparer.Ordinal);
-        using var evaluation = await Evaluate(package, overlay);
+        using var evaluation = await ProjectEvaluation.Items(project: $"src/{package}/{package}.csproj", item: "Compile", overlay);
         var actual = evaluation.RootElement.GetProperty("Items").GetProperty("Compile").EnumerateArray()
             .Where(item => Relative(item, "FullPath").StartsWith("src/Shared/", StringComparison.Ordinal) ||
                 Relative(item, "DefiningProjectFullPath") == Manifest ||
@@ -88,7 +88,7 @@ public sealed class SharedSourceManifestTests
             if (!canonical.TryGetValue(name, out var source)) { differences.Add("unadmitted"); continue; }
             if (Relative(item, "DefiningProjectFullPath") != Manifest) differences.Add("owner");
             if (Relative(item, "FullPath") != source.Path) differences.Add("path");
-            if (!item.TryGetProperty("Link", out var link) || link.GetString()!.Replace('\\', '/') != $"Internal/{name}.cs")
+            if (!item.TryGetProperty("Link", out var link) || link.GetString()!.Replace(oldChar: '\\', newChar: '/') != $"Internal/{name}.cs")
                 differences.Add("link");
             using var input = File.OpenRead(item.GetProperty("FullPath").GetString()!);
             if (Convert.ToHexStringLower(SHA256.HashData(input)) != source.Hash) differences.Add("sha256");
@@ -97,17 +97,21 @@ public sealed class SharedSourceManifestTests
     }
 
     private static string Relative(JsonElement item, string key) =>
-        Path.GetRelativePath(Root, item.GetProperty(key).GetString()!).Replace('\\', '/');
+        Path.GetRelativePath(Root, item.GetProperty(key).GetString()!).Replace(oldChar: '\\', newChar: '/');
 
-    private static async Task<JsonDocument> Evaluate(string package, string? overlay)
+}
+
+internal static class ProjectEvaluation
+{
+    internal static async Task<JsonDocument> Items(string project, string item, string? overlay = null)
     {
         var start = new ProcessStartInfo("dotnet")
         {
-            WorkingDirectory = Root,
+            WorkingDirectory = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory),
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            ArgumentList = { "msbuild", $"src/{package}/{package}.csproj", "-nologo", "-p:Configuration=Release", "-getItem:Compile" }
+            ArgumentList = { "msbuild", project, "-nologo", "-p:Configuration=Release", "-getItem:" + item }
         };
         if (overlay is not null) start.ArgumentList.Add("-p:CustomAfterMicrosoftCommonTargets=" + overlay);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("MSBuild did not start.");

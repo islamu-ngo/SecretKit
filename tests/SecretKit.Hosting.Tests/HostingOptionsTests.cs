@@ -47,7 +47,7 @@ public sealed class HostingOptionsTests
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clock = new TokenMaintenanceTests.ManualTime(new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var clock = new TokenMaintenanceTests.ManualTime(new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero));
         using var wire = new Wire(HttpStatusCode.OK);
         var options = new InfisicalHostingOptions();
         Configure(options, wire, clock: clock);
@@ -95,7 +95,7 @@ public sealed class HostingOptionsTests
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clock = new TokenMaintenanceTests.ManualTime(new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var clock = new TokenMaintenanceTests.ManualTime(new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero));
         using var wire = new Wire(HttpStatusCode.OK)
         {
             BeforeResponse = lateLogin ? async _ => { entered.TrySetResult(); await release.Task; } : null
@@ -267,7 +267,7 @@ public sealed class HostingOptionsTests
                 Interlocked.Increment(ref acquisitions);
                 return ValueTask.FromResult(SecretMaterial.FromText("canary-secret"));
             };
-        }).WithDefaultScope("canary-project", "canary-env");
+        }).WithDefaultScope(projectId: "canary-project", environment: "canary-env");
         using var host = builder.Build();
         await host.StartAsync();
         var runtime = host.Services.GetRequiredService<InfisicalRuntimeSession>();
@@ -320,15 +320,30 @@ public sealed class HostingOptionsTests
     }
 
     [Test]
+    [Arguments("", "test", "/")]
+    [Arguments("project", "test/dev", "/")]
+    [Arguments("project", "test", "/../admin")]
+    public async Task InvalidDefaultScopeFailsBeforeRegistrationOrLogin(string project, string environment, string folder)
+    {
+        using var wire = new Wire(HttpStatusCode.OK);
+        var services = new ServiceCollection();
+        var registration = services.AddSecretKitInfisical(options => Configure(options, wire));
+        await Assert.That(() => registration.WithDefaultScope(projectId: project, environment, folder))
+            .Throws<ArgumentException>();
+        registration.WithDefaultScope(projectId: "project", environment: "test");
+        await Assert.That(wire.Requests).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task KeyedRegistrationsHaveIndependentRuntimeAndScope()
     {
         using var firstWire = new Wire(HttpStatusCode.OK);
         using var secondWire = new Wire(HttpStatusCode.OK);
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddKeyedSecretKitInfisical("first", options => Configure(options, firstWire))
-            .WithDefaultScope("first-project", "test").WithStartupAdmission();
+            .WithDefaultScope(projectId: "first-project", environment: "test").WithStartupAdmission();
         builder.Services.AddKeyedSecretKitInfisical("second", options => Configure(options, secondWire))
-            .WithDefaultScope("second-project", "test").WithStartupAdmission();
+            .WithDefaultScope(projectId: "second-project", environment: "test").WithStartupAdmission();
         using var host = builder.Build();
         await host.StartAsync();
         var first = host.Services.GetRequiredKeyedService<InfisicalRuntimeSession>("first");
@@ -432,7 +447,7 @@ public sealed class HostingOptionsTests
 
     private sealed class TestClock : TimeProvider
     {
-        internal DateTimeOffset Now { get; set; } = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        internal DateTimeOffset Now { get; set; } = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
     }
 

@@ -42,7 +42,7 @@ public sealed class LifecycleObservationTests
             if (request.Method != HttpMethod.Get)
             {
                 mutations++;
-                return Task.FromResult(WireTransport.Json(200, JsonSerializer.Serialize(Row("target", version, 10))));
+                return Task.FromResult(WireTransport.Json(200, JsonSerializer.Serialize(Row(name: "target", ver: version, 10))));
             }
             if (path != collection)
             {
@@ -54,9 +54,9 @@ public sealed class LifecycleObservationTests
             object[] rows = scenario switch
             {
                 "empty" => [],
-                "unrelated" => [Row("other", version, 10)],
-                "invalid-row" => [Row("target", version, 10), Row("target", newer, 20, wrong: true)],
-                _ => [Row(!recover && reads == 1 ? "other" : "target", reads == 1 ? version : newer, reads == 1 ? 10 : 20)]
+                "unrelated" => [Row(name: "other", ver: version, 10)],
+                "invalid-row" => [Row(name: "target", ver: version, 10), Row(name: "target", ver: newer, 20, wrong: true)],
+                _ => [Row(name: !recover && reads == 1 ? "other" : "target", ver: reads == 1 ? version : newer, reads == 1 ? 10 : 20)]
             };
             string? next = scenario switch
             {

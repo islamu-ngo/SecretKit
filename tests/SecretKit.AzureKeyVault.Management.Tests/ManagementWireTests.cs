@@ -17,7 +17,7 @@ public sealed class ManagementWireTests
         {
             reads++;
             string next = doubledDelimiter
-                ? request.RequestUri!.AbsoluteUri.Replace("?", "??", StringComparison.Ordinal)
+                ? request.RequestUri!.AbsoluteUri.Replace(oldValue: "?", newValue: "??", StringComparison.Ordinal)
                 : request.RequestUri!.AbsoluteUri + "&API-VERSION";
             return Task.FromResult(WireBackend.Json(200,
                 JsonSerializer.Serialize(new { value = Array.Empty<object>(), nextLink = next })));
@@ -32,7 +32,8 @@ public sealed class ManagementWireTests
 
     private static VaultScope Scope() => ScopeAuthorityTests.Scope();
     private static VaultConfiguration Configuration() => new("eastus",
-        Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard, true, true, 7, false);
+        Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard,
+        VaultAuthorization.Rbac, VaultPurgeProtection.Enabled, 7, VaultPublicNetworkAccess.Disabled);
 
     [Test]
     public async Task ActualSdkReadUsesSelectedAuthorityAndRevisionWithoutActivity()
@@ -264,7 +265,7 @@ public sealed class ManagementWireTests
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
-        var result = await client.UpdateSettingsAsync(scope, new VaultSettingsPatch(publicNetworkAccess: false),
+        var result = await client.UpdateSettingsAsync(scope, new VaultSettingsPatch(publicNetworkAccess: VaultPublicNetworkAccess.Disabled),
             client.PrepareReceipt(scope, ManagementMutation.UpdateVault));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(networkDisabled).IsTrue();
@@ -318,8 +319,8 @@ public sealed class ManagementWireTests
             AccessPolicyChange.Replace => ManagementMutation.ReplaceAccessPolicy,
             _ => ManagementMutation.RemoveAccessPolicy
         };
-        var policy = new SecretAccessPolicy(Guid.Parse("22222222-2222-2222-2222-222222222222"),
-            Guid.Parse("33333333-3333-3333-3333-333333333333"), [SecretPermission.Get]);
+        var policy = new SecretAccessPolicy(tenantId: Guid.Parse("22222222-2222-2222-2222-222222222222"),
+            objectId: Guid.Parse("33333333-3333-3333-3333-333333333333"), [SecretPermission.Get]);
         var result = await client.ChangeAccessPoliciesAsync(scope, change, [policy], client.PrepareReceipt(scope, mutation));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(permissions.Contains("get")).IsEqualTo(change != AccessPolicyChange.Remove);
@@ -343,7 +344,7 @@ public sealed class ManagementWireTests
                 $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)}}}],"nextLink":"{{{next}}}"}"""));
         });
         var client = new VaultAdministration(new Credential(), backend);
-        var limited = await client.ListVaultsByResourceGroupAsync(scope, new CollectionLimits(1, 10));
+        var limited = await client.ListVaultsByResourceGroupAsync(scope, new CollectionLimits(maximumPages: 1, maximumItems: 10));
         await Assert.That(limited.Items.Count).IsEqualTo(1);
         await Assert.That(limited.Complete).IsFalse();
         await Assert.That(limited.Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
@@ -358,7 +359,7 @@ public sealed class ManagementWireTests
                 $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)}}}],"nextLink":"https://evil.invalid/steal?api-version=2026-02-01"}"""));
         });
         var invalid = await new VaultAdministration(new Credential(), escaped)
-            .ListVaultsByResourceGroupAsync(scope, new CollectionLimits(2, 10));
+            .ListVaultsByResourceGroupAsync(scope, new CollectionLimits(maximumPages: 2, maximumItems: 10));
         await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(invalid.Complete).IsFalse();
         await Assert.That(invalid.Items.Count).IsEqualTo(0);
@@ -406,8 +407,8 @@ public sealed class ManagementWireTests
         {
             if (request.Method == HttpMethod.Put)
             {
-                var created = WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id, "Creating"));
-                created.Headers.Add("Azure-AsyncOperation", operationUrl);
+                var created = WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id, state: "Creating"));
+                created.Headers.Add(name: "Azure-AsyncOperation", value: operationUrl);
                 return created;
             }
             if (request.RequestUri!.AbsolutePath.EndsWith("/operations/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", StringComparison.Ordinal))
@@ -474,8 +475,8 @@ public sealed class ManagementWireTests
         {
             if (request.Method == HttpMethod.Put)
             {
-                var created = WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id, "Creating"));
-                created.Headers.Add("Azure-AsyncOperation", operationUrl);
+                var created = WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id, state: "Creating"));
+                created.Headers.Add(name: "Azure-AsyncOperation", value: operationUrl);
                 return Task.FromResult(created);
             }
             if (request.RequestUri!.AbsolutePath.EndsWith("/operations/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", StringComparison.Ordinal))

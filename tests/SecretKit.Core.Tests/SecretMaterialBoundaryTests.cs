@@ -13,8 +13,8 @@ public sealed class SecretMaterialBoundaryTests
         const int limit = 1024 * 1024;
         string text = new string('\u00e9', limit / 2) + "x";
         byte[] bytes = Encoding.UTF8.GetBytes(text);
-        using var exact = encoded ? SecretMaterial.FromUtf8(bytes.AsSpan(0, limit))
-            : SecretMaterial.FromText(text.AsSpan(0, text.Length - 1));
+        using var exact = encoded ? SecretMaterial.FromUtf8(bytes.AsSpan(start: 0, length: limit))
+            : SecretMaterial.FromText(text.AsSpan(start: 0, length: text.Length - 1));
         await Assert.That(exact.GetUtf8ByteCount()).IsEqualTo(limit);
 
         await Assert.That(() =>

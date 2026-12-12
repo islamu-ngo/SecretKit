@@ -12,18 +12,18 @@ public sealed partial class ManagementOperationParityTests
     private static Dictionary<string, SourceBinding> SourceBindings()
     {
         var sites = new Dictionary<string, SourceBinding>(StringComparer.Ordinal);
-        foreach (string file in Directory.EnumerateFiles(Path.Combine(Root, ManagementSource), "*.cs",
+        foreach (string file in Directory.EnumerateFiles(path: Path.Combine(Root, ManagementSource), searchPattern: "*.cs",
             SearchOption.AllDirectories))
         {
-            string relative = Path.GetRelativePath(Root, file).Replace('\\', '/');
+            string relative = Path.GetRelativePath(relativeTo: Root, path: file).Replace(oldChar: '\\', newChar: '/');
             if (relative.Split('/').Any(part => part is "bin" or "obj"))
                 continue;
             string source = File.ReadAllText(file);
-            Match[] declarations = Regex.Matches(source,
-                @"^    (?:public|internal|private) [^\r\n(]*\b(?<member>\w+)(?:<[^()\r\n]+>)?\(",
+            Match[] declarations = Regex.Matches(input: source,
+                pattern: @"^    (?:public|internal|private) [^\r\n(]*\b(?<member>\w+)(?:<[^()\r\n]+>)?\(",
                 RegexOptions.Multiline).ToArray();
-            foreach (Match match in Regex.Matches(source,
-                """new\s+(?<reader>[\w.]+\.Reader)\s*\((?<args>[^()]*)\)"""))
+            foreach (Match match in Regex.Matches(input: source,
+                pattern: """new\s+(?<reader>[\w.]+\.Reader)\s*\((?<args>[^()]*)\)"""))
             {
                 string member = declarations.Last(declaration => declaration.Index < match.Index).Groups["member"].Value;
                 if (!sites.TryGetValue(member, out var site))
@@ -36,8 +36,14 @@ public sealed partial class ManagementOperationParityTests
         return sites;
     }
 
-    private static string[] Expressions(string list) => list.Split(',', StringSplitOptions.RemoveEmptyEntries)
-        .Select(expression => Regex.Replace(expression.Trim(), @"\s+", " ")).ToArray();
+    private static string[] Expressions(string list)
+    {
+        string[] arguments = list.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(expression => Regex.Replace(input: expression.Trim(), pattern: @"\s+", replacement: " ")).ToArray();
+        // The independent acknowledgement descriptor stores values. Match both
+        // labels and their order before comparing those fixed arguments.
+        return arguments is ["offset: 0", "limit: 100"] ? ["0", "100"] : arguments;
+    }
 
     private static string BindingMember(string publicName) => publicName switch
     {

@@ -29,7 +29,7 @@ public sealed class AuditRequestBindingTests
             request.Uri.Reset(new UriBuilder(original) { Path = original.AbsolutePath.ToUpperInvariant() }.Uri);
         });
         var start = DateTimeOffset.Parse("2026-01-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
-        var query = new AuditQuery(ScopeAuthorityTests.Scope(), start, start.AddHours(1),
+        var query = new AuditQuery(ScopeAuthorityTests.Scope(), start, end: start.AddHours(1),
             workspaceId: workspace ? Guid.Parse("44444444-4444-4444-4444-444444444444") : null);
 
         AuditQueryResult result = await new AuditDiagnostics(credential, backend).QueryAsync(query);

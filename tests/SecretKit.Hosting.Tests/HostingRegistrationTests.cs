@@ -47,7 +47,7 @@ public sealed class HostingRegistrationTests
         using var owned = token.Value;
         await Assert.That(owned.Material.Reveal()).IsEqualTo("registration-token");
         var reference = new SecretReference(runtime.Connection.Authority,
-            new InfisicalSecretAddress("selected-project", "test", "/", "key"));
+            new InfisicalSecretAddress(projectId: "selected-project", environment: "test", folder: "/", key: "key"));
         var read = await secrets.ReadAsync(reference);
         await Assert.That(read.IsSuccess).IsTrue();
         using SecretRead independent = read.Value;

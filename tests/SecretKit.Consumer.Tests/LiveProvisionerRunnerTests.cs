@@ -69,11 +69,22 @@ public sealed class LiveProvisionerRunnerTests
         try
         {
             string request = Path.Combine(root.FullName, "request.json");
-            var input = new NativeHostInputs("development", "Infisical", "live-conformance", "linux-x64-net10.0",
-                new string('1', 40), 1, 1, 1, [], []);
+            var input = new NativeHostInputs
+            {
+                Purpose = "development",
+                Provider = "Infisical",
+                Kind = "live-conformance",
+                Platform = "linux-x64-net10.0",
+                SourceCommit = new string('1', 40),
+                RunId = 1,
+                RunAttempt = 1,
+                JobId = 1,
+                Scopes = [],
+                Operations = []
+            };
             await File.WriteAllBytesAsync(request, JsonSerializer.SerializeToUtf8Bytes(input, NativeRunProtocol.JsonOptions));
             string template = Path.Combine(root.FullName, "template.json");
-            if (scenario == "linked") File.CreateSymbolicLink(template, request);
+            if (scenario == "linked") File.CreateSymbolicLink(path: template, pathToTarget: request);
             else
             {
                 using FileStream file = LiveProcess.OpenPrivate(template);
@@ -88,14 +99,14 @@ public sealed class LiveProvisionerRunnerTests
 
             if (scenario == "valid")
             {
-                using NativeLiveInputs loaded = await NativeLiveInputs.LoadAsync(root.FullName, request, template, CancellationToken.None);
+                using NativeLiveInputs loaded = await NativeLiveInputs.LoadAsync(root: root.FullName, requestPath: request, settingsPath: template, CancellationToken.None);
                 await Assert.That(loaded.Request.Provider).IsEqualTo("Infisical");
             }
             else
             {
                 var failure = await Assert.That(async () =>
                 {
-                    using NativeLiveInputs loaded = await NativeLiveInputs.LoadAsync(root.FullName, request, template, CancellationToken.None);
+                    using NativeLiveInputs loaded = await NativeLiveInputs.LoadAsync(root: root.FullName, requestPath: request, settingsPath: template, CancellationToken.None);
                 }).Throws<ProvisioningException>();
                 await Assert.That(failure!.Message).IsEqualTo("Native request or settings template was rejected.");
             }
@@ -165,7 +176,7 @@ public sealed class LiveProvisionerRunnerTests
 
             await Assert.That(settings).IsNotNull();
             await Assert.That(File.Exists(settings)).IsFalse();
-            string log = File.ReadAllText(Directory.GetFiles(live, "*.log").Single());
+            string log = File.ReadAllText(Directory.GetFiles(path: live, searchPattern: "*.log").Single());
             await Assert.That(log.Contains(secret, StringComparison.Ordinal) ||
                 log.Contains(bearer, StringComparison.Ordinal)).IsFalse();
             if (scenario is "success" or "nonzero")
@@ -215,11 +226,11 @@ public sealed class LiveProvisionerRunnerTests
 
     private sealed class SyntheticPrincipals : IDisposable
     {
-        private readonly SecretMaterial[] secrets = Enumerable.Range(0, 5)
+        private readonly SecretMaterial[] secrets = Enumerable.Range(start: 0, count: 5)
             .Select(role => SecretMaterial.FromText($"synthetic-secret-{role}")).ToArray();
 
         internal LivePrincipal[] Principals(bool shareIdentity) => secrets.Select((secret, role) =>
-            new LivePrincipal($"synthetic-identity-{(shareIdentity ? 0 : role)}", $"synthetic-id-{role}", secret)).ToArray();
+            new LivePrincipal(IdentityId: $"synthetic-identity-{(shareIdentity ? 0 : role)}", ClientId: $"synthetic-id-{role}", secret)).ToArray();
 
         public void Dispose()
         {

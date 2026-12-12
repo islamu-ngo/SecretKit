@@ -11,7 +11,7 @@ public sealed class AuthorityCharacterizationTests
         var reader = new InertCapability();
         var inventory = new InertCapability();
 
-        await Assert.That(() => new InfisicalSecretScope(reader.Authority, reader, inventory, "project", "test"))
+        await Assert.That(() => new InfisicalSecretScope(reader.Authority, reader, inventory, new(projectId: "project", environment: "test")))
             .Throws<ArgumentException>();
     }
 
@@ -21,9 +21,9 @@ public sealed class AuthorityCharacterizationTests
         var owner = new SecretAuthority();
         var reader = new InertCapability(owner);
         var inventory = new InertCapability(owner);
-        await Assert.That(() => new InfisicalSecretScope(owner, reader, inventory, "project", "test"))
+        await Assert.That(() => new InfisicalSecretScope(owner, reader, inventory, new(projectId: "project", environment: "test")))
             .ThrowsNothing();
-        await Assert.That(() => new InfisicalSecretScope(new SecretAuthority(), reader, inventory, "project", "test"))
+        await Assert.That(() => new InfisicalSecretScope(new SecretAuthority(), reader, inventory, new(projectId: "project", environment: "test")))
             .Throws<ArgumentException>();
     }
 

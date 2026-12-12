@@ -14,7 +14,7 @@ public sealed class LiveProvisionerTests
     public async Task LiveProvisionerRejectsInvalidRemoteOriginWithoutDisclosingInput(string origin)
     {
         string input = EnvironmentText(origin);
-        var failure = await Assert.That(() => LiveEnvConfig.Parse(input, "/fixture", LiveTarget.Remote))
+        var failure = await Assert.That(() => LiveEnvConfig.Parse(text: input, repositoryRoot: "/fixture", LiveTarget.Remote))
             .Throws<ProvisioningException>();
         await Assert.That(failure!.Message).DoesNotContain("test-sensitive");
         await Assert.That(failure.Message).DoesNotContain(origin);
@@ -24,10 +24,10 @@ public sealed class LiveProvisionerTests
     public async Task LiveProvisionerRejectsDuplicateCredentialsAndRedactsValidConfiguration()
     {
         string input = EnvironmentText("https://example.test");
-        using var config = LiveEnvConfig.Parse(input, "/fixture", LiveTarget.Remote);
+        using var config = LiveEnvConfig.Parse(text: input, repositoryRoot: "/fixture", LiveTarget.Remote);
         await Assert.That(config.ToString()).DoesNotContain("test-sensitive");
         var failure = await Assert.That(() => LiveEnvConfig.Parse(
-            input + "\nINFISICAL_REMOTE_AUTOMATION_CLIENT_SECRET=duplicate-sensitive", "/fixture", LiveTarget.Remote))
+            text: input + "\nINFISICAL_REMOTE_AUTOMATION_CLIENT_SECRET=duplicate-sensitive", repositoryRoot: "/fixture", LiveTarget.Remote))
             .Throws<ProvisioningException>();
         await Assert.That(failure!.Message).DoesNotContain("duplicate-sensitive");
     }
@@ -39,19 +39,19 @@ public sealed class LiveProvisionerTests
         fixture.WriteEnv(EnvironmentText("https://example.test") + Scope + $"\nINFISICAL_REMOTE_PROJECT_A_ID={Id(1)}");
         using var config = LiveEnvConfig.Load(fixture.Checkout);
         using var wire = new ProviderWire();
-        wire.Projects.Add("sdk-live-a", Id(1));
-        wire.Projects.Add("sdk-conformance-old", Id(2));
-        wire.Projects.Add("sdk-live", Id(3));
-        wire.Projects.Add("business", Id(4));
+        wire.Projects.Add(key: "sdk-live-a", value: Id(1));
+        wire.Projects.Add(key: "sdk-conformance-old", value: Id(2));
+        wire.Projects.Add(key: "sdk-live", value: Id(3));
+        wire.Projects.Add(key: "business", value: Id(4));
         using var pipeline = new HttpClient(wire);
         var cleaner = new ResourceCleaner(pipeline);
-        await Assert.That(await cleaner.CleanAsync(config, null, null, false, default)).IsEqualTo(2);
+        await Assert.That(await cleaner.CleanAsync(config, slug: null, projectId: null, apply: false, default)).IsEqualTo(2);
         await Assert.That(wire.Projects.Count).IsEqualTo(4);
-        await Assert.That(() => cleaner.CleanAsync(config, "business", null, false, default)).Throws<ProvisioningException>();
-        await Assert.That(() => cleaner.CleanAsync(config, "sdk-live-a", null, true, default)).Throws<ProvisioningException>();
-        await Assert.That(() => cleaner.CleanAsync(config, null, null, true, default)).Throws<ProvisioningException>();
-        await Assert.That(() => cleaner.CleanAsync(config, null, Id(4), true, default)).Throws<ProvisioningException>();
-        await Assert.That(await cleaner.CleanAsync(config, null, Id(1), true, default)).IsEqualTo(1);
+        await Assert.That(() => cleaner.CleanAsync(config, slug: "business", null, apply: false, default)).Throws<ProvisioningException>();
+        await Assert.That(() => cleaner.CleanAsync(config, slug: "sdk-live-a", null, apply: true, default)).Throws<ProvisioningException>();
+        await Assert.That(() => cleaner.CleanAsync(config, slug: null, projectId: null, apply: true, default)).Throws<ProvisioningException>();
+        await Assert.That(() => cleaner.CleanAsync(config, null, projectId: Id(4), apply: true, default)).Throws<ProvisioningException>();
+        await Assert.That(await cleaner.CleanAsync(config, null, projectId: Id(1), apply: true, default)).IsEqualTo(1);
         await Assert.That(string.Join(",", wire.Projects.Keys.Order())).IsEqualTo("business,sdk-conformance-old,sdk-live");
         using var reloaded = LiveEnvConfig.Load(fixture.Checkout);
         await Assert.That(reloaded.Pin("PROJECT_A_ID")).IsNull();
@@ -62,7 +62,7 @@ public sealed class LiveProvisionerTests
     [Arguments(403)]
     public async Task LiveProvisionerDoesNotTurnPlanErrorsOrIncompleteInventoryIntoSuccess(int code)
     {
-        using var config = LiveEnvConfig.Parse(EnvironmentText("https://example.test"), "/fixture");
+        using var config = LiveEnvConfig.Parse(text: EnvironmentText("https://example.test"), repositoryRoot: "/fixture");
         using var wire = new ProviderWire { Status = code, ProjectStatus = code };
         using var pipeline = new HttpClient(wire);
         using var output = new StringWriter();
@@ -87,7 +87,7 @@ public sealed class LiveProvisionerTests
     [Test]
     public async Task LiveProvisionerReportsHealthWithoutInventingAnEdition()
     {
-        using var config = LiveEnvConfig.Parse(EnvironmentText("https://example.test"), "/fixture");
+        using var config = LiveEnvConfig.Parse(text: EnvironmentText("https://example.test"), repositoryRoot: "/fixture");
         using var pipeline = new HttpClient(new ProviderWire());
         using var output = new StringWriter();
         await ProviderStatus.ReportAsync(config, output, default, pipeline);
@@ -97,9 +97,9 @@ public sealed class LiveProvisionerTests
     [Test]
     public async Task LiveProvisionerDoesNotSendAutomationCredentialsWhenLocalOwnershipFails()
     {
-        using var config = LiveEnvConfig.Parse(EnvironmentText("http://127.0.0.1:18080")
-            .Replace("remote", "local", StringComparison.Ordinal).Replace("REMOTE", "LOCAL", StringComparison.Ordinal) +
-            "\nINFISICAL_LOCAL_OWNER=secretkit-sdk-01234567", "/fixture");
+        using var config = LiveEnvConfig.Parse(text: EnvironmentText("http://127.0.0.1:18080")
+            .Replace(oldValue: "remote", newValue: "local", StringComparison.Ordinal).Replace(oldValue: "REMOTE", newValue: "LOCAL", StringComparison.Ordinal) +
+            "\nINFISICAL_LOCAL_OWNER=secretkit-sdk-01234567", repositoryRoot: "/fixture");
         using var wire = new ProviderWire();
         using var pipeline = new HttpClient(wire);
         async Task Open()
@@ -117,7 +117,7 @@ public sealed class LiveProvisionerTests
         using var fixture = new TemporaryClone();
         await Assert.That(RepositoryEnvironment.FindRoot(fixture.Checkout)).IsEqualTo(fixture.Root);
         string path = Path.Combine(fixture.Root, ".env");
-        File.CreateSymbolicLink(path, Path.Combine(fixture.Root, "missing-env-target"));
+        File.CreateSymbolicLink(path, pathToTarget: Path.Combine(fixture.Root, "missing-env-target"));
         var failure = await Assert.That(() => LiveEnvConfig.Load(fixture.Checkout, LiveTarget.Remote))
             .Throws<ProvisioningException>();
         await Assert.That(failure!.Message).Contains("symbolic-link");
@@ -138,11 +138,11 @@ public sealed class LiveProvisionerTests
             Directory.CreateDirectory(Path.Combine(common, "refs"));
             Directory.CreateDirectory(metadata);
             Directory.CreateDirectory(Checkout);
-            File.WriteAllText(Path.Combine(Root, "SecretKit.slnx"), "<Solution />");
-            File.WriteAllText(Path.Combine(common, "HEAD"), "ref: refs/heads/main\n");
-            File.WriteAllText(Path.Combine(metadata, "HEAD"), "ref: refs/heads/fixture\n");
-            File.WriteAllText(Path.Combine(metadata, "commondir"), "../..\n");
-            File.WriteAllText(Path.Combine(Checkout, ".git"), $"gitdir: {metadata}\n");
+            File.WriteAllText(path: Path.Combine(Root, "SecretKit.slnx"), contents: "<Solution />");
+            File.WriteAllText(path: Path.Combine(common, "HEAD"), contents: "ref: refs/heads/main\n");
+            File.WriteAllText(path: Path.Combine(metadata, "HEAD"), contents: "ref: refs/heads/fixture\n");
+            File.WriteAllText(path: Path.Combine(metadata, "commondir"), contents: "../..\n");
+            File.WriteAllText(path: Path.Combine(Checkout, ".git"), contents: $"gitdir: {metadata}\n");
         }
 
         public void Dispose() => Directory.Delete(Root, recursive: true);
@@ -176,7 +176,7 @@ public sealed class LiveProvisionerTests
         if (identity)
             wire.Identities.Add("sdk-live-setup", (Id(9), "no-access"));
         else
-            wire.Projects.Add("sdk-live-a", Id(9));
+            wire.Projects.Add(key: "sdk-live-a", value: Id(9));
         using var pipeline = new HttpClient(wire);
         async Task Reconcile()
         {
@@ -195,9 +195,9 @@ public sealed class LiveProvisionerTests
     public async Task LiveProvisionerRefusesStaleDuplicateAndRetargetedPins()
     {
         string text = EnvironmentText("https://example.test") + Scope + $"\nINFISICAL_REMOTE_PROJECT_A_ID={Id(1)}";
-        await Assert.That(() => LiveEnvConfig.Parse(text + $"\nINFISICAL_REMOTE_SETUP_IDENTITY_ID={Id(1)}", "/fixture"))
+        await Assert.That(() => LiveEnvConfig.Parse(text: text + $"\nINFISICAL_REMOTE_SETUP_IDENTITY_ID={Id(1)}", repositoryRoot: "/fixture"))
             .Throws<ProvisioningException>();
-        await Assert.That(() => LiveEnvConfig.Parse(text.Replace("https://example.test\n", "https://other.test\n", StringComparison.Ordinal), "/fixture"))
+        await Assert.That(() => LiveEnvConfig.Parse(text: text.Replace(oldValue: "https://example.test\n", newValue: "https://other.test\n", StringComparison.Ordinal), repositoryRoot: "/fixture"))
             .Throws<ProvisioningException>();
         using var fixture = new TemporaryClone();
         fixture.WriteEnv(text);
@@ -219,7 +219,7 @@ public sealed class LiveProvisionerTests
         using var fixture = new TemporaryClone();
         fixture.WriteEnv(EnvironmentText("https://example.test"));
         using var config = LiveEnvConfig.Load(fixture.Checkout);
-        using var wire = new ProviderWire { OnProjectCreated = () => File.AppendAllText(fixture.EnvPath, "\n# operator edit\n") };
+        using var wire = new ProviderWire { OnProjectCreated = () => File.AppendAllText(path: fixture.EnvPath, contents: "\n# operator edit\n") };
         using var pipeline = new HttpClient(wire);
         var reconciler = new FixtureReconciler(pipeline);
         async Task Reconcile(LiveEnvConfig loaded)
@@ -246,7 +246,7 @@ public sealed class LiveProvisionerTests
         fixture.WriteEnv(EnvironmentText("https://example.test") + Scope + $"\nINFISICAL_REMOTE_PROJECT_A_ID={Id(1)}" + otherMode);
         using var config = LiveEnvConfig.Load(fixture.Checkout);
         using var wire = new ProviderWire();
-        wire.Projects.Add("sdk-live-a", Id(1));
+        wire.Projects.Add(key: "sdk-live-a", value: Id(1));
         wire.Secrets[(Id(1), "dev", "/", optional)] = "stale";
         using var pipeline = new HttpClient(wire);
         var reconciler = new FixtureReconciler(pipeline);
@@ -422,13 +422,13 @@ public sealed class LiveProvisionerTests
             if (path == "/api/v1/projects" && method == HttpMethod.Get)
                 return Reply(new
                 {
-                    projects = Projects.Select(pair => Project(pair.Key, pair.Value, list: true)).ToArray(),
+                    projects = Projects.Select(pair => Project(slug: pair.Key, id: pair.Value, list: true)).ToArray(),
                     totalCount = Projects.Count + (IncompleteProjects ? 1 : 0)
                 }, ProjectStatus);
             if (path == "/api/v1/projects" && method == HttpMethod.Post)
             {
                 string slug = Field("slug"), id = NextId();
-                Projects.Add(slug, id);
+                Projects.Add(key: slug, value: id);
                 OnProjectCreated?.Invoke();
                 return Reply(new { project = Project(slug, id) });
             }
@@ -439,7 +439,7 @@ public sealed class LiveProvisionerTests
                 string id = segments[0];
                 if (segments is [_, "memberships", "identities"])
                 {
-                    var rows = Memberships.Where(p => p.Key.Project == id).Select(p => Member(id, p.Key.Identity, p.Value)).ToArray();
+                    var rows = Memberships.Where(p => p.Key.Project == id).Select(p => Member(project: id, p.Key.Identity, role: p.Value)).ToArray();
                     return Reply(new { identityMemberships = rows, totalCount = rows.Length });
                 }
                 if (segments is [_, "memberships", "identities", var member])
@@ -475,7 +475,7 @@ public sealed class LiveProvisionerTests
                 var pair = Projects.Single(item => item.Value == id);
                 if (method == HttpMethod.Delete)
                     Projects.Remove(pair.Key);
-                return Reply(new { project = Project(pair.Key, id, deleted: method == HttpMethod.Delete) });
+                return Reply(new { project = Project(slug: pair.Key, id, deleted: method == HttpMethod.Delete) });
             }
             if (path == "/api/v2/folders")
             {
@@ -485,14 +485,14 @@ public sealed class LiveProvisionerTests
                     string name = environment == "dev" ? "sdk-source" : "sdk-destination";
                     return Reply(new
                     {
-                        folders = _folders.TryGetValue(environment, out var id)
+                        folders = _folders.TryGetValue(key: environment, value: out var id)
                             ? new[] { new { id, name, envId = EnvId(environment), relativePath = "/" + name, createdAt = Stamp, updatedAt = Stamp } }
                             : []
                     });
                 }
                 string folderId = NextId();
                 string folderName = Field("name");
-                _folders.Add(environment, folderId);
+                _folders.Add(key: environment, value: folderId);
                 return Reply(new
                 {
                     folder = new

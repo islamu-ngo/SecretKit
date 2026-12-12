@@ -26,7 +26,7 @@ internal sealed class AzureFixture : IProviderFixture
     public bool RejectUse { get; set; }
     public ISecretReader Reader => _client;
     public ISecretInventory Inventory => _client;
-    public SecretReference Reference => new(_client.Authority, new AzureSecretAddress("name-canary", Version));
+    public SecretReference Reference => new(_client.Authority, new AzureSecretAddress(name: "name-canary", Version));
     public SecretInventoryScope Scope(int maximumItems = 1000) =>
         new AzureInventoryScope(_client.Authority, maximumItems: maximumItems);
     public HttpResponseMessage ReadResponse(string material, bool wrongCoordinates = false) =>

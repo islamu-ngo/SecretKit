@@ -17,7 +17,7 @@ public sealed class StatusMappingTests
             : WireTransport.Json(request.Method == HttpMethod.Get && request.RequestUri?.AbsolutePath == path ? 404 : 400, "{}")));
         var client = new AzureKeyVaultClient(new Uri("https://selected.vault.azure.net"), new TestCredential(), wire);
 
-        var outcome = await client.ReadAsync(new(client.Authority, new AzureSecretAddress("selected", version)));
+        var outcome = await client.ReadAsync(new(client.Authority, new AzureSecretAddress(name: "selected", version)));
 
         await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.Absent);
         await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
@@ -46,8 +46,8 @@ public sealed class StatusMappingTests
         var wire = new WireTransport((_, _) => Task.FromResult(WireTransport.Challenge()));
         using var client = new AzureKeyVaultClient(new Uri($"https://credential-fault-{exactNative}.vault.azure.net"), new MissingCredential(), wire);
 
-        var target = new SecretReference(client.Authority, new AzureSecretAddress("selected",
-            exactNative ? "1234567890abcdef1234567890abcdef" : null));
+        var target = new SecretReference(client.Authority, new AzureSecretAddress(name: "selected",
+            version: exactNative ? "1234567890abcdef1234567890abcdef" : null));
         var outcome = exactNative ? await client.GetSecretVersionAsync(target) : await client.ReadAsync(target);
 
         await Assert.That(wire.Authorized.SequenceEqual([false])).IsTrue();

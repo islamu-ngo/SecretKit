@@ -105,7 +105,7 @@ public sealed class AzureHostingTests
     {
         using var west = new AzureHostingWire("hosting-west");
         using var east = new AzureHostingWire("hosting-east");
-        var clock = new TokenMaintenanceTests.ManualTime(new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var clock = new TokenMaintenanceTests.ManualTime(new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero));
         var services = new ServiceCollection();
         AzureKeyVaultHostingOptions? captured = null;
         services.AddKeyedSecretKitAzureKeyVault("west", options =>

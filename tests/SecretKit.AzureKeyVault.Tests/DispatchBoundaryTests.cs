@@ -81,7 +81,7 @@ public sealed class DispatchBoundaryTests
         {
             value = Array.Empty<object>(),
             nextLink = doubledDelimiter
-                ? request.RequestUri!.AbsoluteUri.Replace("?", "??", StringComparison.Ordinal)
+                ? request.RequestUri!.AbsoluteUri.Replace(oldValue: "?", newValue: "??", StringComparison.Ordinal)
                 : request.RequestUri!.AbsoluteUri + "&API-VERSION"
         }))));
         var client = new AzureKeyVaultClient(vault, new TestCredential(), wire);
@@ -114,7 +114,7 @@ public sealed class DispatchBoundaryTests
         slot.Value = marker;
         try
         {
-            await sdk.SetSecretAsync("probe", "synthetic");
+            await sdk.SetSecretAsync(name: "probe", value: "synthetic");
         }
         finally { slot.Value = null; }
         await Assert.That(transport.Sends.ToArray()).IsEquivalentTo(new[] { (false, false, true), (true, true, true) });
@@ -301,7 +301,7 @@ public sealed class DispatchBoundaryTests
         finally { allowFirst.TrySetResult(); allowSecond.TrySetResult(); }
         await Assert.That((await writeA.WaitAsync(Guard)).IsSuccess).IsTrue();
         await Assert.That((a.Evidence, b.Evidence)).IsEqualTo((DispatchEvidence.Applied, cancelSecond ? DispatchEvidence.NotDispatched : DispatchEvidence.Rejected));
-        await Assert.That(committed.ToArray()).IsEquivalentTo(new[] { KeyValuePair.Create("one", "first") });
+        await Assert.That(committed.ToArray()).IsEquivalentTo(new[] { KeyValuePair.Create(key: "one", value: "first") });
     }
 
     [Test]

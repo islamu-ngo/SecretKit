@@ -7,7 +7,7 @@ namespace SecretKit.Architecture.Tests;
 
 public sealed partial class ManagementOperationParityTests
 {
-    private static readonly string Root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+    private static readonly string Root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
     private const string AdmissionPath = "docs/internal/releases/admission/infisical.json";
     private const string WirePath = "eng/openapi/infisical-wire-management.openapi.json";
     private const string ExecutorId = "i.management.ManagementClient.ExecuteAsync";
@@ -23,11 +23,11 @@ public sealed partial class ManagementOperationParityTests
         await Assert.That(factories.Select(method => method.DeclaringType).Distinct().Count()).IsEqualTo(27);
         await Assert.That(executor.IsStatic).IsFalse();
         await Assert.That(executor.GetGenericArguments().Length).IsEqualTo(1);
-        await Same("public admission members", factories.Append(executor).Select(MemberId),
-            admission.Select(row => row.Member));
+        await Same("public admission members", expected: factories.Append(executor).Select(MemberId),
+            actual: admission.Select(row => row.Member));
         await Same("executor factory selectors",
-            admission.Where(row => row.Id != ExecutorId).Select(row => "factory." + row.Id),
-            admission.Single(row => row.Id == ExecutorId).Variants);
+            expected: admission.Where(row => row.Id != ExecutorId).Select(row => "factory." + row.Id),
+            actual: admission.Single(row => row.Id == ExecutorId).Variants);
 
         await Assert.That(admission.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count()).IsEqualTo(235);
         await Assert.That(admission.Count(row => row.Contract == "implemented-subset")).IsEqualTo(149);
@@ -53,8 +53,8 @@ public sealed partial class ManagementOperationParityTests
         var (factories, _) = PublicOperations();
         Dictionary<string, string> links = await CompiledLinks(factories, selected);
         var uses = links.Values.GroupBy(id => id, StringComparer.Ordinal).ToArray();
-        await Same("wire selections reached from public factories", selected.Select(wire => wire.Id),
-            uses.Select(group => group.Key));
+        await Same("wire selections reached from public factories", expected: selected.Select(wire => wire.Id),
+            actual: uses.Select(group => group.Key));
         await Assert.That(uses.Count(group => group.Count() > 1)).IsEqualTo(7);
     }
 
@@ -69,7 +69,7 @@ public sealed partial class ManagementOperationParityTests
             Require(candidates.Length > 0, $"compiled factory has no selected builder: {MemberId(method)}");
             WireOperation selection = candidates.Length == 1 && ProjectIdentityBinding.For(method) is null
                 ? candidates[0] : await ObserveSelection(method, candidates);
-            links.Add(MemberId(method), selection.Id);
+            links.Add(key: MemberId(method), value: selection.Id);
         }
         return links;
     }
@@ -106,8 +106,14 @@ public sealed partial class ManagementOperationParityTests
         using JsonDocument document = Open(AdmissionPath);
         return document.RootElement.GetProperty("operations").EnumerateArray()
             .Where(row => Text(row, "id").StartsWith("i.management.", StringComparison.Ordinal))
-            .Select(row => new AdmissionRow(Text(row, "id"), Text(row, "member"), Text(row, "contract"),
-                Texts(row, "variants"), Texts(row, "requiredCases"))).ToArray();
+            .Select(row => new AdmissionRow
+            {
+                Id = Text(row, "id"),
+                Member = Text(row, "member"),
+                Contract = Text(row, "contract"),
+                Variants = Texts(row, "variants"),
+                RequiredCases = Texts(row, "requiredCases")
+            }).ToArray();
     }
 
     private static WireOperation[] WireOperations()
@@ -124,9 +130,17 @@ public sealed partial class ManagementOperationParityTests
         JsonProperty success = row.GetProperty("responses").EnumerateObject()
             .Single(response => response.Name is ['2', _, _]);
         string? input = row.TryGetProperty("requestBody", out JsonElement body) ? WireType(body) : null;
-        return new(Text(row, "operationId"), operation.Name.ToUpperInvariant(), path,
-            Text(row, "x-secretkit-method-name"), int.Parse(success.Name, CultureInfo.InvariantCulture),
-            input, WireType(success.Value), Texts(row, "x-secretkit-repeated-query"));
+        return new()
+        {
+            Id = Text(row, "operationId"),
+            Method = operation.Name.ToUpperInvariant(),
+            Path = path,
+            Builder = Text(row, "x-secretkit-method-name"),
+            SuccessStatus = int.Parse(success.Name, CultureInfo.InvariantCulture),
+            Input = input,
+            Output = WireType(success.Value),
+            RepeatKeys = Texts(row, "x-secretkit-repeated-query")
+        };
     }
 
     private static string WireType(JsonElement message) =>
@@ -157,7 +171,24 @@ public sealed partial class ManagementOperationParityTests
         return string.Join("; ", differences);
     }
 
-    private sealed record AdmissionRow(string Id, string Member, string Contract, string[] Variants, string[] RequiredCases);
-    private sealed record WireOperation(string Id, string Method, string Path, string Builder,
-        int SuccessStatus, string? Input, string Output, string[] RepeatKeys);
+    private sealed record AdmissionRow
+    {
+        internal required string Id { get; init; }
+        internal required string Member { get; init; }
+        internal required string Contract { get; init; }
+        internal required string[] Variants { get; init; }
+        internal required string[] RequiredCases { get; init; }
+    }
+
+    private sealed record WireOperation
+    {
+        internal required string Id { get; init; }
+        internal required string Method { get; init; }
+        internal required string Path { get; init; }
+        internal required string Builder { get; init; }
+        internal required int SuccessStatus { get; init; }
+        internal required string? Input { get; init; }
+        internal required string Output { get; init; }
+        internal required string[] RepeatKeys { get; init; }
+    }
 }

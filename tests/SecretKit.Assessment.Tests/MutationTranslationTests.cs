@@ -211,7 +211,7 @@ public sealed class MutationTranslationTests
         }
 
         public SecretReference Target(string key) =>
-            new(Client.Authority, new InfisicalSecretAddress("project", "env", "/", key));
+            new(Client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "env", folder: "/", key));
 
         public ReviewedChange Selection(string key, SecretMaterial material, bool update = false) => update
             ? ReviewedChange.InfisicalUpdateValue(ReviewApproval.Approved, Client, Target(key), material)
@@ -248,7 +248,7 @@ public sealed class MutationTranslationTests
                 while (!string.IsNullOrEmpty(line = await request.ReadLineAsync(_shutdown.Token)))
                 {
                     int colon = line.IndexOf(':');
-                    headers.Add(line[..colon], line[(colon + 1)..].Trim());
+                    headers.Add(key: line[..colon], value: line[(colon + 1)..].Trim());
                 }
                 string key = Uri.UnescapeDataString(new Uri(new Uri("http://127.0.0.1"), first[1]).AbsolutePath.Split('/').Last());
                 object response = new { };

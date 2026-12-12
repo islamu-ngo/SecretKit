@@ -13,7 +13,7 @@ namespace SecretKit.Hosting.Tests;
 
 public sealed class TokenMaintenanceTests
 {
-    private static readonly DateTimeOffset Epoch = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Epoch = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
 
     [Test]
     public async Task StopTimerFailureSettlesAllWaitersAndClosesSessionAdmission()
@@ -489,7 +489,7 @@ public sealed class TokenMaintenanceTests
         using var original = SecretMaterial.FromText("local-existing");
         await using var session = new InfisicalPeriodicTokenSession(
             new Uri($"http://127.0.0.1:{endpoint.Port}"), original, Evidence(),
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5),
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5),
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true }, time);
 
         await Assert.That((await session.RenewAsync(deadline.Token)).IsSuccess).IsTrue();
@@ -533,7 +533,7 @@ public sealed class TokenMaintenanceTests
     {
         var time = new ManualTime(Epoch);
         await using var session = new InfisicalPeriodicTokenSession(new Uri("https://fixture.invalid"), null,
-            Evidence(), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), timeProvider: time);
+            Evidence(), renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), timeProvider: time);
         await using var helper = new InfisicalAuthenticationMaintenance(session, TimeSpan.FromSeconds(5));
 
         await helper.StartAsync(CancellationToken.None);
@@ -591,7 +591,7 @@ public sealed class TokenMaintenanceTests
         using var original = SecretMaterial.FromText("protected");
 
         await Assert.That(() => new InfisicalPeriodicTokenSession(new Uri(address), original, Evidence(),
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5),
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5),
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = development }))
             .Throws<ArgumentException>();
     }
@@ -621,8 +621,8 @@ public sealed class TokenMaintenanceTests
                 Lifetime = InfisicalTokenLifetime.Periodic,
                 ReportedMaximumTtl = TimeSpan.FromSeconds(120),
                 Period = TimeSpan.FromSeconds(60)
-            }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), new InfisicalNetworkOptions(), time,
-            new Wire((_, _) => Task.FromResult(Json("replacement"))), false);
+            }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), new InfisicalNetworkOptions(), time,
+            new Wire((_, _) => Task.FromResult(Json("replacement"))), ownsTransport: false);
 
         await Assert.That((await session.RenewAsync()).IsSuccess).IsTrue();
 
@@ -662,8 +662,8 @@ public sealed class TokenMaintenanceTests
                 Lifetime = lifetime,
                 ReportedMaximumTtl = TimeSpan.Zero,
                 Period = lifetime == InfisicalTokenLifetime.Periodic ? TimeSpan.FromSeconds(60) : null
-            }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), new InfisicalNetworkOptions(), time,
-            new Wire((_, _) => Task.FromResult(Json("replacement", maximum: 0))), false);
+            }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), new InfisicalNetworkOptions(), time,
+            new Wire((_, _) => Task.FromResult(Json("replacement", maximum: 0))), ownsTransport: false);
 
         await Assert.That((await session.RenewAsync()).Error?.Code).IsEqualTo(expected);
 
@@ -781,9 +781,9 @@ public sealed class TokenMaintenanceTests
                 Lifetime = mode,
                 ReportedMaximumTtl = TimeSpan.FromSeconds(120),
                 Period = mode == InfisicalTokenLifetime.Periodic ? TimeSpan.FromSeconds(60) : null
-            }, TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1),
+            }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromMinutes(1),
             new InfisicalNetworkOptions { ShutdownTimeout = TimeSpan.FromSeconds(5) },
-            time, transport, false);
+            time, transport, ownsTransport: false);
     }
 
     internal sealed class Wire(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
