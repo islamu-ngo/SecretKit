@@ -64,7 +64,6 @@ SecretKit.Extensions.Configuration.SecretGenerationObservation.Active.get -> boo
 SecretKit.Extensions.Configuration.SecretGenerationObservation.Active.init -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.CollectedAt.get -> System.DateTimeOffset?
 SecretKit.Extensions.Configuration.SecretGenerationObservation.CollectedAt.init -> void
-SecretKit.Extensions.Configuration.SecretGenerationObservation.Deconstruct(out long DesiredRevision, out long ObservedRevision, out bool DesiredEnabled, out bool Active, out SecretKit.Extensions.Configuration.SecretCollectionState LastAttemptState, out SecretKit.Core.SecretErrorCode? LastErrorCode, out SecretKit.Extensions.Configuration.SecretGenerationFreshness Freshness, out System.DateTimeOffset? CollectedAt, out System.DateTimeOffset? UsableUntil) -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredEnabled.get -> bool
 SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredEnabled.init -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredRevision.get -> long
@@ -78,7 +77,7 @@ SecretKit.Extensions.Configuration.SecretGenerationObservation.LastErrorCode.get
 SecretKit.Extensions.Configuration.SecretGenerationObservation.LastErrorCode.init -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.ObservedRevision.get -> long
 SecretKit.Extensions.Configuration.SecretGenerationObservation.ObservedRevision.init -> void
-SecretKit.Extensions.Configuration.SecretGenerationObservation.SecretGenerationObservation(long DesiredRevision, long ObservedRevision, bool DesiredEnabled, bool Active, SecretKit.Extensions.Configuration.SecretCollectionState LastAttemptState, SecretKit.Core.SecretErrorCode? LastErrorCode, SecretKit.Extensions.Configuration.SecretGenerationFreshness Freshness, System.DateTimeOffset? CollectedAt, System.DateTimeOffset? UsableUntil) -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.SecretGenerationObservation() -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.UsableUntil.get -> System.DateTimeOffset?
 SecretKit.Extensions.Configuration.SecretGenerationObservation.UsableUntil.init -> void
 SecretKit.Extensions.Configuration.SecretGenerationStalePolicy

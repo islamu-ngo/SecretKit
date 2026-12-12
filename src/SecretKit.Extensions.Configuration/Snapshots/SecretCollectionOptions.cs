@@ -9,13 +9,13 @@ public sealed class SecretCollectionOptions
         int maximumMaterialBytes = TransferLimits.MaximumBytes, TimeSpan? collectionTimeout = null)
     {
         if (maximumConcurrency is < 1 or > 32)
-            throw new ArgumentOutOfRangeException(nameof(maximumConcurrency), "Concurrency must be from 1 through 32.");
+            throw new ArgumentOutOfRangeException(paramName: nameof(maximumConcurrency), message: "Concurrency must be from 1 through 32.");
         if (maximumSelections is < 1 or > 10000)
-            throw new ArgumentOutOfRangeException(nameof(maximumSelections), "Selections must be from 1 through 10000.");
+            throw new ArgumentOutOfRangeException(paramName: nameof(maximumSelections), message: "Selections must be from 1 through 10000.");
         if (maximumMaterialBytes is < 1024 or > 64 * 1024 * 1024)
-            throw new ArgumentOutOfRangeException(nameof(maximumMaterialBytes), "Payload limit must be from 1 KiB through 64 MiB.");
+            throw new ArgumentOutOfRangeException(paramName: nameof(maximumMaterialBytes), message: "Payload limit must be from 1 KiB through 64 MiB.");
         if (collectionTimeout is { } timeout && (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromMinutes(10)))
-            throw new ArgumentOutOfRangeException(nameof(collectionTimeout), "Timeout must be positive and at most ten minutes.");
+            throw new ArgumentOutOfRangeException(paramName: nameof(collectionTimeout), message: "Timeout must be positive and at most ten minutes.");
         MaximumConcurrency = maximumConcurrency;
         MaximumSelections = maximumSelections;
         MaximumMaterialBytes = maximumMaterialBytes;

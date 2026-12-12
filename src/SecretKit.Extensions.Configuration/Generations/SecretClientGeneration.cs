@@ -47,7 +47,7 @@ internal sealed class SecretClientGeneration<TClient>(
         finally
         {
             ConfigurationDiagnostics.Emit(ConfigurationOperation.Retirement,
-                failure is not null ? SecretErrorCode.Unknown : null, false, termination,
+                failure is not null ? SecretErrorCode.Unknown : null, detailLimitExceeded: false, termination,
                 failure is not null ? ConfigurationState.RetirementFailed : ConfigurationState.Retired, interval, diagnostics);
             diagnostics.Finish(destination);
         }

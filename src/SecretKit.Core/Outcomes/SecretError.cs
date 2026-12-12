@@ -135,7 +135,7 @@ public sealed class SecretError
             SecretErrorCode.EntitlementUnavailable => SecretErrorCategory.EntitlementUnavailable,
             SecretErrorCode.RecoveryRequired => SecretErrorCategory.RecoveryRequired,
             SecretErrorCode.Expired or SecretErrorCode.CredentialExpired => SecretErrorCategory.Expired,
-            _ => throw new ArgumentOutOfRangeException(nameof(code), "A defined failure code is required.")
+            _ => throw new ArgumentOutOfRangeException(paramName: nameof(code), message: "A defined failure code is required.")
         };
         if (retryAfter is not null && (!IsRetryable || retryAfter < TimeSpan.Zero))
         {

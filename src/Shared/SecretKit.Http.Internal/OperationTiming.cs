@@ -29,6 +29,8 @@ internal readonly record struct OperationDiagnosticInterval(DateTime StartUtc, T
 
 internal static class OperationTiming
 {
+    // Host clocks supply optional diagnostic evidence. Ignore ordinary clock faults without
+    // inventing timings. Completion reports fatal faults to the owner after cleanup.
     internal static OperationDiagnosticStart? Capture(TimeProvider time)
     {
         try

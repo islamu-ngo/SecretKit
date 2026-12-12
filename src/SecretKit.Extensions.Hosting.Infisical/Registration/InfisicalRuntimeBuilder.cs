@@ -20,7 +20,7 @@ internal sealed class InfisicalRuntimeBuilder(IServiceCollection services, objec
 
     public ISecretKitInfisicalBuilder WithDefaultScope(string projectId, string environment, string folder = "/")
     {
-        _ = new InfisicalSecretAddress(projectId, environment, folder, "validation");
+        _ = new InfisicalSecretAddress(projectId, environment, folder, key: "validation");
         if (_scope) throw new InvalidOperationException("A default scope is already selected.");
         _scope = true;
         if (key is null)

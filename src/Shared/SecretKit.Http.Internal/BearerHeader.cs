@@ -23,6 +23,6 @@ internal static class BearerHeader
 
     internal static AuthenticationHeaderValue? CreateHeader(SecretMaterial material) =>
         material.Use(static token => IsValid(token))
-            ? new AuthenticationHeaderValue("Bearer", material.Reveal())
+            ? new AuthenticationHeaderValue(scheme: "Bearer", parameter: material.Reveal())
             : null;
 }

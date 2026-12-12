@@ -4,16 +4,19 @@ using System.Security.Cryptography.X509Certificates;
 namespace SecretKit.Internal;
 
 // Immutable selection for a borrowed pipeline or an SDK-owned safe transport.
-internal sealed record HttpTransportSettings(
-    HttpClient? Client,
-    HttpMessageHandler? Handler,
-    Func<X509Certificate2[]> CopyRoots,
-    IWebProxy? Proxy,
-    bool AllowLoopbackDevelopmentHttp,
-    int MaximumRequestBytes,
-    TimeSpan OperationTimeout)
+internal sealed record HttpTransportSettings
 {
+    internal required HttpClient? Client { get; init; }
+    internal required HttpMessageHandler? Handler { get; init; }
+    internal required Func<X509Certificate2[]> CopyRoots { get; init; }
+    internal required IWebProxy? Proxy { get; init; }
+    internal required bool AllowLoopbackDevelopmentHttp { get; init; }
+    internal required int MaximumRequestBytes { get; init; }
+    internal required TimeSpan OperationTimeout { get; init; }
+
     internal bool IsHostControlled => Client is not null || Handler is not null;
+
+    public override string ToString() => "[HttpTransportSettings]";
 }
 
 // Request builders never send. A distinct lifetime-scoped client performs the
@@ -32,8 +35,10 @@ internal class HttpTransportBinding : IDisposable
         if (!TransferLimits.IsValidByteBudget(network.MaximumRequestBytes) ||
             !TransferLimits.IsValidTimeout(network.OperationTimeout))
             throw new ArgumentException("Invalid request or operation budget.", nameof(network));
-        OriginPolicy.ValidateProviderOrigin(origin, network.IsHostControlled,
-            network.AllowLoopbackDevelopmentHttp);
+        ProviderHttpPolicy policy = network.IsHostControlled
+            ? ProviderHttpPolicy.HostControlled
+            : network.AllowLoopbackDevelopmentHttp ? ProviderHttpPolicy.LoopbackDevelopment : ProviderHttpPolicy.HttpsOnly;
+        OriginPolicy.ValidateProviderOrigin(origin, policy);
         if (network.IsHostControlled && network.Proxy is not null)
             throw new ArgumentException("Explicit proxy selection requires SDK-safe transport.");
     }
@@ -96,6 +101,7 @@ internal class HttpTransportBinding : IDisposable
         }
         catch
         {
+            // Until RootOwner is returned, this factory owns both the handler and the copied roots.
             safe.Dispose();
             foreach (var root in roots) root.Dispose();
             throw;
@@ -115,7 +121,7 @@ internal class HttpTransportBinding : IDisposable
     {
         if (request.RequestUri is not { } selected)
             throw new InvalidOperationException("A selected request destination is required.");
-        Uri absolute = new(_origin, selected);
+        Uri absolute = new(baseUri: _origin, relativeUri: selected);
         if (absolute.Scheme != _origin.Scheme || absolute.Host != _origin.Host ||
             absolute.Port != _origin.Port || absolute.UserInfo.Length != 0 || absolute.Fragment.Length != 0)
             throw new InvalidOperationException("The request must remain within the selected origin.");

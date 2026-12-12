@@ -34,12 +34,12 @@ internal sealed class SnapshotPublisher(SecretSelection[] _selections, TimeProvi
     internal SecretOutcome<long> CapacityRejected()
     {
         var now = _time.GetUtcNow();
-        return RecordFailure(now, now, Failure(SecretErrorCode.CollectionCapacityUnavailable));
+        return RecordFailure(started: now, completed: now, Failure(SecretErrorCode.CollectionCapacityUnavailable));
     }
 
     internal void Canceled(DateTimeOffset started)
     {
-        lock (_gate) _lastAttempt = new SecretCollectionAttempt(started, _time.GetUtcNow(), SecretCollectionState.Canceled);
+        lock (_gate) _lastAttempt = new SecretCollectionAttempt(started, completed: _time.GetUtcNow(), SecretCollectionState.Canceled);
     }
 
     internal SecretOutcome<long> Complete(SnapshotCollector collector, DateTimeOffset started,
@@ -53,16 +53,7 @@ internal sealed class SnapshotPublisher(SecretSelection[] _selections, TimeProvi
         {
             ObjectDisposedException.ThrowIf(_disposed, typeof(SecretSnapshotLoader));
             DateTimeOffset completed = _time.GetUtcNow();
-            foreach (SecretSelection selection in _selections)
-            {
-                SecretRead? read = collector[selection.ConsumerKey];
-                if (read is null) continue;
-                if (!ReferenceEquals(read.Observation.Reference, selection.Reference))
-                    return Fail(Failure(SecretErrorCode.AuthorityMismatch));
-                if (read.Observation.Validity != SecretValidity.Valid)
-                    return Fail(Failure(read.Observation.Validity == SecretValidity.Expired ? SecretErrorCode.Expired : SecretErrorCode.Invalid));
-                if (read.Observation.ExpiresAt is { } expiry && expiry <= completed) return Fail(Failure(SecretErrorCode.Expired));
-            }
+            if (PublicationError(collector, completed) is { } error) return Fail(Failure(error));
             caller.ThrowIfCancellationRequested();
             if (deadline.IsCancellationRequested) return DeadlineExceeded();
             var next = collector.Transfer(++_generation, started, completed);
@@ -76,15 +67,28 @@ internal sealed class SnapshotPublisher(SecretSelection[] _selections, TimeProvi
         SecretOutcome<long> Fail(SecretOutcome<long> selected)
         {
             caller.ThrowIfCancellationRequested();
-            return deadline.IsCancellationRequested ? DeadlineExceeded() : RecordFailure(started, _time.GetUtcNow(), selected);
+            return deadline.IsCancellationRequested ? DeadlineExceeded() : RecordFailure(started, completed: _time.GetUtcNow(), selected);
         }
 
         SecretOutcome<long> DeadlineExceeded()
         {
             caller.ThrowIfCancellationRequested();
             observation.Termination = ConfigurationTermination.DeadlineExceeded;
-            return RecordFailure(started, _time.GetUtcNow(), Failure(SecretErrorCode.DeadlineExceeded));
+            return RecordFailure(started, completed: _time.GetUtcNow(), Failure(SecretErrorCode.DeadlineExceeded));
         }
+    }
+
+    // Called under the publication lock so every entry is checked against the same completion time.
+    private SecretErrorCode? PublicationError(SnapshotCollector collector, DateTimeOffset completed)
+    {
+        foreach (SecretSelection selection in _selections)
+        {
+            SecretRead? read = collector[selection.ConsumerKey];
+            if (read is null) continue;
+            if (SnapshotCollector.ObservationError(read, selection) is { } error) return error;
+            if (read.Observation.ExpiresAt is { } expiry && expiry <= completed) return SecretErrorCode.Expired;
+        }
+        return null;
     }
 
     private static SecretOutcome<long> Failure(SecretErrorCode code) => SecretOutcome<long>.Failure(new SecretError(code));

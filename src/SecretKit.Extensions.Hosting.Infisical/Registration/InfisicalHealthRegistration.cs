@@ -9,11 +9,11 @@ internal static class InfisicalHealthRegistration
     internal static void AddRuntime(IServiceCollection services, string name,
         Func<IServiceProvider, InfisicalRuntimeSession> resolveRuntime) =>
         services.AddHealthChecks().Add(new HealthCheckRegistration(name,
-            provider => new RuntimeHealthCheck(resolveRuntime(provider)), null, null));
+            provider => new RuntimeHealthCheck(resolveRuntime(provider)), failureStatus: null, tags: null));
 
     internal static void AddMaintenance(IServiceCollection services) =>
         services.AddHealthChecks().Add(new HealthCheckRegistration(InfisicalRuntimeRegistration.RegistrationName,
-            provider => provider.GetRequiredService<InfisicalAuthenticationMaintenance>(), null, null));
+            provider => provider.GetRequiredService<InfisicalAuthenticationMaintenance>(), failureStatus: null, tags: null));
 
     private sealed class RuntimeHealthCheck(InfisicalRuntimeSession runtime) : IHealthCheck
     {

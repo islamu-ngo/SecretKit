@@ -15,7 +15,7 @@ internal sealed class GenerationPins
         while (observed != 0)
         {
             int next = checked(observed + delta);
-            int previous = Interlocked.CompareExchange(ref _count, next, observed);
+            int previous = Interlocked.CompareExchange(location1: ref _count, value: next, comparand: observed);
             if (previous == observed) return next;
             observed = previous;
         }

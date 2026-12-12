@@ -78,121 +78,66 @@ internal class OperationBudget : IDisposable
         Func<DispatchEvidence>? evidence = null, CancellationToken shutdown = default,
         CancellationToken caller = default) where T : notnull
     {
+        var settlement = new Settlement(observation, evidence);
         OperationObservation? previous = CurrentObservation.Value;
         CurrentObservation.Value = observation;
-        SecretErrorCode? failureCode = SecretErrorCode.Unknown;
-        bool responseDetailLimitExceeded = false;
-        OperationTermination termination = OperationTermination.Faulted;
-        DispatchEvidence? dispatch = evidence is null ? DispatchEvidence.NotDispatched : null;
-        bool evidenceSampled = false;
-        Exception? evidenceFatal = null;
         try
         {
             var budget = new OperationBudget(timeout, time, caller, shutdown);
-            SecretOutcome<T> result;
-            try { result = await ExecuteAsync(budget).ConfigureAwait(false); }
-            catch (Exception primary)
-            {
-                if (DisposeOwned(budget) is { } cleanup && FatalException.Find(primary) is null &&
-                    FatalException.Find(cleanup) is { } fatal)
-                    ExceptionDispatchInfo.Throw(fatal);
-                throw;
-            }
-            if (DisposeOwned(budget) is { } failure)
-            {
-                Exception? fatal = FatalException.Find(failure);
-                if (result.IsSuccess)
-                {
-                    // The timer is still part of the operation. Do not publish a value
-                    // if teardown failed, but attempt to release its custody first.
-                    Exception? valueFailure = DisposeOwned(result.Value is IDisposable owned ? owned : null);
-                    ExceptionDispatchInfo.Throw(fatal ?? (valueFailure is null ? null : FatalException.Find(valueFailure)) ?? failure);
-                }
-                if (fatal is not null) ExceptionDispatchInfo.Throw(fatal);
-            }
-            SampleEvidence();
-            ValidatePublication(result);
-            failureCode = result.Error?.Code;
-            responseDetailLimitExceeded = result.Error?.ResponseDetailLimitExceeded == true;
-            termination = observation.Cancellation ?? OperationTermination.Completed;
+            var result = await settlement.ExecuteAsync(budget, execute).ConfigureAwait(false);
+            settlement.ValidatePublication(result, caller, shutdown);
             return result;
         }
         catch (Exception primary)
         {
-            SampleEvidence();
-            if (evidenceFatal is { } fatal && FatalException.Find(primary) is null)
-                ExceptionDispatchInfo.Throw(fatal);
+            // Sampling is still required on construction and cleanup failures.
+            settlement.ObserveFailure(primary);
             throw;
         }
         finally
         {
             CurrentObservation.Value = previous;
-            if (dispatch is { } known)
-                observation.Complete(new(failureCode, known, termination, responseDetailLimitExceeded));
+            settlement.Complete();
         }
+    }
 
-        void SampleEvidence()
-        {
-            if (evidenceSampled || evidence is null) return;
-            evidenceSampled = true;
-            try { dispatch = evidence(); }
-            catch (Exception error) { evidenceFatal = FatalException.Find(error); }
-        }
+    // One operation owns its evidence sample, including paths that never construct
+    // a timer. No operation may inherit a sibling's result or dispatch state.
+    private sealed class Settlement(OperationObservation observation, Func<DispatchEvidence>? evidence)
+    {
+        private SecretErrorCode? _failureCode = SecretErrorCode.Unknown;
+        private bool _responseDetailLimitExceeded;
+        private OperationTermination _termination = OperationTermination.Faulted;
+        private DispatchEvidence? _dispatch = evidence is null ? DispatchEvidence.NotDispatched : null;
+        private bool _sampled;
+        private Exception? _evidenceFatal;
 
-        void ValidatePublication(SecretOutcome<T> result)
+        internal async ValueTask<SecretOutcome<T>> ExecuteAsync<T>(OperationBudget budget,
+            Func<OperationBudget, ValueTask<SecretOutcome<T>>> execute) where T : notnull
         {
-            try
-            {
-                if (evidenceFatal is { } fatal) ExceptionDispatchInfo.Throw(fatal);
-                caller.ThrowIfCancellationRequested();
-                shutdown.ThrowIfCancellationRequested();
-                if (result.IsSuccess && dispatch is null)
-                    throw new InvalidOperationException("Operation evidence unavailable.");
-            }
+            SecretOutcome<T> result;
+            try { result = await ExecuteWithinDeadlineAsync(budget, execute).ConfigureAwait(false); }
             catch (Exception primary)
             {
-                if (result.IsSuccess && result.Value is IDisposable owned &&
-                    DisposeOwned(owned) is { } cleanup && FatalException.Find(primary) is null &&
-                    FatalException.Find(cleanup) is { } fatal)
-                    ExceptionDispatchInfo.Throw(fatal);
+                DisposeAfterFailure(budget, primary);
                 throw;
             }
+            if (DisposeOwned(budget) is { } failure) RejectFailedCleanup(result, failure);
+            return result;
         }
 
-        async ValueTask<SecretOutcome<T>> ExecuteAsync(OperationBudget budget)
+        private async ValueTask<SecretOutcome<T>> ExecuteWithinDeadlineAsync<T>(OperationBudget budget,
+            Func<OperationBudget, ValueTask<SecretOutcome<T>>> execute) where T : notnull
         {
             try
             {
                 budget.Check();
                 var result = await execute(budget).ConfigureAwait(false);
-                try
-                {
-                    caller.ThrowIfCancellationRequested();
-                    shutdown.ThrowIfCancellationRequested();
-                    if (result.IsSuccess) budget.Check();
-                    else
-                    {
-                        try
-                        {
-                            if (budget.Expired) observation.ObserveCancellation(OperationTermination.DeadlineExceeded);
-                        }
-                        catch (Exception error)
-                        {
-                            // A diagnostic clock fault cannot replace an established rejection.
-                            if (FatalException.Find(error) is { } fatal) ExceptionDispatchInfo.Throw(fatal);
-                        }
-                        caller.ThrowIfCancellationRequested();
-                        shutdown.ThrowIfCancellationRequested();
-                    }
-                }
+                try { budget.ValidateResult(result.IsSuccess, observation); }
                 catch (Exception primary)
                 {
-                    // A host clock may throw during validation too. Every unpublished
-                    // disposable result remains owned until validation succeeds.
-                    if (result.IsSuccess && result.Value is IDisposable owned &&
-                        DisposeOwned(owned) is { } cleanup && FatalException.Find(primary) is null &&
-                        FatalException.Find(cleanup) is { } fatal)
-                        ExceptionDispatchInfo.Throw(fatal);
+                    // The host clock may throw during validation. Custody has not transferred.
+                    DisposeAfterFailure(Unpublished(result), primary);
                     throw;
                 }
                 return result;
@@ -200,16 +145,110 @@ internal class OperationBudget : IDisposable
             catch (OperationCanceledException error)
             {
                 if (FatalException.Find(error) is { } fatal) ExceptionDispatchInfo.Throw(fatal);
-                termination = budget.CancellationTermination();
+                _termination = budget.CancellationTermination();
                 OperationTermination canceled = budget.ObserveCancellation();
                 SampleEvidence();
-                if (evidenceFatal is { } samplingFatal) ExceptionDispatchInfo.Throw(samplingFatal);
+                if (_evidenceFatal is { } samplingFatal) ExceptionDispatchInfo.Throw(samplingFatal);
                 // Missing evidence cannot establish that the operation was never dispatched.
-                SecretErrorCode code = ClassifyCancellation(canceled,
-                    dispatch is null or DispatchEvidence.PossiblyDispatched);
+                var code = ClassifyCancellation(canceled, _dispatch is null or DispatchEvidence.PossiblyDispatched);
                 return SecretOutcome<T>.Failure(new SecretError(code));
             }
         }
+
+        internal void ValidatePublication<T>(SecretOutcome<T> result, CancellationToken caller,
+            CancellationToken shutdown) where T : notnull
+        {
+            SampleEvidence();
+            try
+            {
+                if (_evidenceFatal is { } fatal) ExceptionDispatchInfo.Throw(fatal);
+                caller.ThrowIfCancellationRequested();
+                shutdown.ThrowIfCancellationRequested();
+                if (result.IsSuccess && _dispatch is null)
+                    throw new InvalidOperationException("Operation evidence unavailable.");
+            }
+            catch (Exception primary)
+            {
+                // Publication is the final ownership transfer, after the deadline and evidence retire.
+                if (primary is OperationCanceledException canceled)
+                {
+                    _termination = canceled.CancellationToken == caller
+                        ? OperationTermination.CallerCanceled : OperationTermination.ShutdownCanceled;
+                    observation.ObserveCancellation(_termination);
+                }
+                DisposeAfterFailure(Unpublished(result), primary);
+                throw;
+            }
+            _failureCode = result.Error?.Code;
+            _responseDetailLimitExceeded = result.Error?.ResponseDetailLimitExceeded == true;
+            _termination = observation.Cancellation ?? OperationTermination.Completed;
+        }
+
+        internal void ObserveFailure(Exception primary)
+        {
+            SampleEvidence();
+            if (_evidenceFatal is { } fatal && FatalException.Find(primary) is null)
+                ExceptionDispatchInfo.Throw(fatal);
+        }
+
+        private void SampleEvidence()
+        {
+            if (_sampled || evidence is null) return;
+            _sampled = true;
+            try { _dispatch = evidence(); }
+            // An ordinary sampling failure leaves dispatch unknown and suppresses publication.
+            catch (Exception error) { _evidenceFatal = FatalException.Find(error); }
+        }
+
+        internal void Complete()
+        {
+            if (_dispatch is { } known)
+                observation.Complete(new(_failureCode, known, _termination, _responseDetailLimitExceeded));
+        }
+    }
+
+    private void ValidateResult(bool success, OperationObservation observation)
+    {
+        _caller.ThrowIfCancellationRequested();
+        _shutdown.ThrowIfCancellationRequested();
+        if (success)
+        {
+            Check();
+            return;
+        }
+        try
+        {
+            if (Expired) observation.ObserveCancellation(OperationTermination.DeadlineExceeded);
+        }
+        catch (Exception error)
+        {
+            // A diagnostic clock fault cannot replace an established rejection.
+            if (FatalException.Find(error) is { } fatal) ExceptionDispatchInfo.Throw(fatal);
+        }
+        _caller.ThrowIfCancellationRequested();
+        _shutdown.ThrowIfCancellationRequested();
+    }
+
+    private static IDisposable? Unpublished<T>(SecretOutcome<T> result) where T : notnull =>
+        result.IsSuccess && result.Value is IDisposable owned ? owned : null;
+
+    private static void DisposeAfterFailure(IDisposable? owned, Exception primary)
+    {
+        if (DisposeOwned(owned) is { } cleanup && FatalException.Find(primary) is null &&
+            FatalException.Find(cleanup) is { } fatal)
+            ExceptionDispatchInfo.Throw(fatal);
+    }
+
+    private static void RejectFailedCleanup<T>(SecretOutcome<T> result, Exception failure) where T : notnull
+    {
+        Exception? fatal = FatalException.Find(failure);
+        if (result.IsSuccess)
+        {
+            // Timer teardown is part of the operation. Retire a validated value if it fails.
+            Exception? valueFailure = DisposeOwned(Unpublished(result));
+            ExceptionDispatchInfo.Throw(fatal ?? (valueFailure is null ? null : FatalException.Find(valueFailure)) ?? failure);
+        }
+        if (fatal is not null) ExceptionDispatchInfo.Throw(fatal);
     }
 
     // The operation owner decides whether cleanup can replace an established outcome.

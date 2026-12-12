@@ -13,7 +13,7 @@ internal sealed class BoundedRequestBuffer(int maximum, ArrayPool<byte>? pool = 
     private byte[] _buffer = [];
     private int _written;
 
-    internal ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
+    internal ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(start: 0, length: _written);
 
     public void Advance(int count)
     {
@@ -38,7 +38,7 @@ internal sealed class BoundedRequestBuffer(int maximum, ArrayPool<byte>? pool = 
     private void EnsureCapacity(int sizeHint)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(sizeHint);
-        int required = Math.Max(1, sizeHint);
+        int required = Math.Max(val1: 1, val2: sizeHint);
         // Utf8JsonWriter reserves for six-byte JSON escaping even for ASCII.
         // Permit that bounded reservation, but enforce actual bytes in Advance.
         int reservationLimit = checked((maximum - _written) * 6 + 4096);
@@ -47,9 +47,9 @@ internal sealed class BoundedRequestBuffer(int maximum, ArrayPool<byte>? pool = 
         int needed = checked(_written + required);
         if (needed <= _buffer.Length) return;
         int capacity = Math.Min(checked(maximum * 6 + 4096),
-            Math.Max(needed, Math.Max(4096, _buffer.Length * 2)));
+            Math.Max(val1: needed, val2: Math.Max(val1: 4096, val2: _buffer.Length * 2)));
         byte[] replacement = _pool.Rent(capacity);
-        _buffer.AsSpan(0, _written).CopyTo(replacement);
+        _buffer.AsSpan(start: 0, length: _written).CopyTo(replacement);
         Release(_buffer);
         _buffer = replacement;
     }

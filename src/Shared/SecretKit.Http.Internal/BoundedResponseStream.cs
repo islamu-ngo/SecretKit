@@ -18,7 +18,7 @@ internal sealed class BoundedResponseStream(Stream inner, int maximumBytes, Func
         set => throw new NotSupportedException();
     }
 
-    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(start: offset, length: count));
 
     public override int Read(Span<byte> buffer)
     {
@@ -28,7 +28,7 @@ internal sealed class BoundedResponseStream(Stream inner, int maximumBytes, Func
     }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        ReadAsync(buffer.AsMemory(start: offset, length: count), cancellationToken).AsTask();
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
@@ -42,7 +42,7 @@ internal sealed class BoundedResponseStream(Stream inner, int maximumBytes, Func
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         if (_exceeded) throw new ResponseBudgetExceededException();
-        return Math.Min(requested, maximumBytes - _read + 1);
+        return Math.Min(val1: requested, val2: maximumBytes - _read + 1);
     }
 
     private void Observe(int count)
@@ -67,13 +67,13 @@ internal sealed class BoundedResponseStream(Stream inner, int maximumBytes, Func
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing && Interlocked.Exchange(ref _disposed, 1) == 0) inner.Dispose();
+        if (disposing && Interlocked.Exchange(location1: ref _disposed, value: 1) == 0) inner.Dispose();
         base.Dispose(disposing);
     }
 
     public override async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        if (Interlocked.Exchange(location1: ref _disposed, value: 1) == 0)
             await inner.DisposeAsync().ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }

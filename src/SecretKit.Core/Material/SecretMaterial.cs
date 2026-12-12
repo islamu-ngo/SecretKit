@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -11,15 +12,15 @@ public sealed class SecretMaterial : IDisposable
 {
     private const int MaximumUtf8Bytes = 1024 * 1024;
     private readonly Lock _gate = new();
-    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private byte[]? _utf8;
 
     private SecretMaterial(byte[] utf8) => _utf8 = utf8;
 
     /// <summary>Copies supplied text; neither this object nor disposal can erase the supplied text.</summary>
-    /// <param name="text">Characters to copy into independent owned storage.</param>
+    /// <param name="text">Characters to copy into independent owned storage. Keep the input stable during the call.</param>
     /// <returns>A material owner that the caller must dispose.</returns>
-    /// <exception cref="ArgumentException">The input is malformed UTF-16 or exceeds 1 MiB when encoded as UTF-8.</exception>
+    /// <exception cref="ArgumentException">The input is malformed UTF-16, changes encoded length or exceeds 1 MiB when encoded as UTF-8.</exception>
     public static SecretMaterial FromText(ReadOnlySpan<char> text)
     {
         byte[]? buffer = null;
@@ -31,7 +32,11 @@ public sealed class SecretMaterial : IDisposable
             int byteCount = StrictUtf8.GetByteCount(text);
             CheckLength(byteCount, nameof(text));
             buffer = GC.AllocateArray<byte>(byteCount, pinned: true);
-            StrictUtf8.GetBytes(text, buffer);
+            // A mutable backing store may change between sizing and conversion.
+            // Reject incomplete conversion and shorter output without publishing padding.
+            var status = Utf8.FromUtf16(text, buffer, charsRead: out _, bytesWritten: out int written, replaceInvalidSequences: false);
+            if (status != OperationStatus.Done || written != byteCount)
+                throw new ArgumentException("Material must contain stable, valid UTF-16.", nameof(text));
             var material = new SecretMaterial(buffer);
             buffer = null;
             return material;
@@ -46,19 +51,20 @@ public sealed class SecretMaterial : IDisposable
         }
     }
 
-    /// <summary>Validates and copies UTF-8 input into independent pinned storage.</summary>
-    /// <param name="utf8">Encoded text to copy.</param>
+    /// <summary>Copies UTF-8 input into independent pinned storage and validates the copy.</summary>
+    /// <param name="utf8">Encoded text to copy. Keep the input stable during the call.</param>
     /// <returns>An independently disposable material owner.</returns>
     /// <exception cref="ArgumentException">The input is malformed UTF-8 or exceeds 1 MiB.</exception>
     public static SecretMaterial FromUtf8(ReadOnlySpan<byte> utf8)
     {
         CheckLength(utf8.Length, nameof(utf8));
-        if (!Utf8.IsValid(utf8))
-            throw new ArgumentException("Material must contain valid UTF-8.", nameof(utf8));
         byte[]? buffer = GC.AllocateArray<byte>(utf8.Length, pinned: true);
         try
         {
             utf8.CopyTo(buffer);
+            // A read-only view does not prevent another owner from mutating the input.
+            if (!Utf8.IsValid(buffer))
+                throw new ArgumentException("Material must contain valid UTF-8.", nameof(utf8));
             var material = new SecretMaterial(buffer);
             buffer = null;
             return material;
@@ -72,7 +78,7 @@ public sealed class SecretMaterial : IDisposable
     private static void CheckLength(int count, string parameter)
     {
         if (count > MaximumUtf8Bytes)
-            throw new ArgumentException("Material exceeds the 1 MiB UTF-8 limit.", parameter);
+            throw new ArgumentException(message: "Material exceeds the 1 MiB UTF-8 limit.", paramName: parameter);
     }
 
     /// <summary>Gets the encoded payload size without exporting a string.</summary>

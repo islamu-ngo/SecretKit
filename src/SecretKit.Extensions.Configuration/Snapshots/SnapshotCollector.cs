@@ -38,35 +38,44 @@ internal sealed class SnapshotCollector(int maximumBytes) : IDisposable
                 ? ConfigurationTermination.DependencyCanceled : ConfigurationTermination.Faulted;
             outcome = SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.TransportFailure));
         }
-        if (outcome.IsSuccess)
-        {
-            SecretRead read = outcome.Value;
-            try
-            {
-                if (!ReferenceEquals(read.Observation.Reference, selection.Reference))
-                {
-                    read.Dispose();
-                    outcome = SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
-                }
-                else
-                {
-                    bool expired = read.Observation.Validity == SecretValidity.Expired ||
-                        (read.Observation.Validity == SecretValidity.Valid &&
-                            read.Observation.ExpiresAt is { } expiry && expiry <= time.GetUtcNow());
-                    if (read.Observation.Validity != SecretValidity.Valid || expired)
-                    {
-                        read.Dispose();
-                        outcome = SecretOutcome<SecretRead>.Failure(new SecretError(expired ? SecretErrorCode.Expired : SecretErrorCode.Invalid));
-                    }
-                }
-            }
-            catch
-            {
-                read.Dispose();
-                throw;
-            }
-        }
+        if (outcome.IsSuccess) outcome = ValidateRead(outcome, selection, time);
         return new(outcome, termination);
+    }
+
+    private static SecretOutcome<SecretRead> ValidateRead(SecretOutcome<SecretRead> outcome,
+        SecretSelection selection, TimeProvider time)
+    {
+        SecretRead read = outcome.Value;
+        try
+        {
+            if (ObservationError(read, selection) is { } error) return Reject(error);
+            if (read.Observation.ExpiresAt is { } expiry && expiry <= time.GetUtcNow())
+                return Reject(SecretErrorCode.Expired);
+            return outcome;
+        }
+        catch
+        {
+            // Until this validation succeeds, a clock failure still leaves the read in our custody.
+            read.Dispose();
+            throw;
+        }
+
+        SecretOutcome<SecretRead> Reject(SecretErrorCode code)
+        {
+            read.Dispose();
+            return SecretOutcome<SecretRead>.Failure(new SecretError(code));
+        }
+    }
+
+    internal static SecretErrorCode? ObservationError(SecretRead read, SecretSelection selection)
+    {
+        if (!ReferenceEquals(read.Observation.Reference, selection.Reference)) return SecretErrorCode.AuthorityMismatch;
+        return read.Observation.Validity switch
+        {
+            SecretValidity.Valid => null,
+            SecretValidity.Expired => SecretErrorCode.Expired,
+            _ => SecretErrorCode.Invalid
+        };
     }
 
     internal void Reduce(SecretSelection selection, Delivery delivery, ConfigurationCollectionObservation observation,
@@ -103,7 +112,7 @@ internal sealed class SnapshotCollector(int maximumBytes) : IDisposable
 
     internal SecretSnapshotGeneration Transfer(long generation, DateTimeOffset started, DateTimeOffset completed)
     {
-        var next = new SecretSnapshotGeneration(generation, _entries!, started, completed);
+        var next = new SecretSnapshotGeneration(generation, _entries!, startedAt: started, completedAt: completed);
         _entries = null;
         return next;
     }

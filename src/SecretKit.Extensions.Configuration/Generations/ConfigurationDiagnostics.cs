@@ -18,8 +18,8 @@ internal readonly record struct ConfigurationDiagnosticInterval(DateTime Utc, Ti
 
 internal static class ConfigurationDiagnostics
 {
-    private static readonly DiagnosticPublication Publication = new(new("SecretKit.Extensions.Configuration",
-        "configuration.operation", "configuration.operations", "configuration.duration"));
+    private static readonly DiagnosticPublication Publication = new(new(sourceName: "SecretKit.Extensions.Configuration",
+        activityName: "configuration.operation", counterName: "configuration.operations", durationName: "configuration.duration"));
 
     internal static ConfigurationDiagnosticStart? Capture(TimeProvider time)
     {

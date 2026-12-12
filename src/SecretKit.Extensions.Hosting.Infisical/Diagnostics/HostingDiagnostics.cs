@@ -41,8 +41,8 @@ internal readonly record struct HostingDiagnosticInterval(DateTime StartUtc, Tim
 
 internal static class HostingDiagnostics
 {
-    private static readonly SecretKitTelemetry Telemetry = new("SecretKit.Extensions.Hosting",
-        "hosting.operation", "hosting.operations", "hosting.duration");
+    private static readonly SecretKitTelemetry Telemetry = new(sourceName: "SecretKit.Extensions.Hosting",
+        activityName: "hosting.operation", counterName: "hosting.operations", durationName: "hosting.duration");
 
     internal static void Emit(HostingOperation operation, HostingCompletion completion, HostingDiagnosticInterval? interval)
     {

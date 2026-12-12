@@ -19,10 +19,7 @@ internal static class BoundedJson
         if (onChunkRead is null && response.Content.Headers.ContentLength > maximumBytes)
             return null;
 
-        int initialCapacity = response.Content.Headers.ContentLength is { } contentLength and > 0
-            ? (int)Math.Min(maximumBytes, contentLength) + 1
-            : Math.Min(maximumBytes + 1, 8192);
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+        byte[] buffer = RentBuffer(response.Content.Headers.ContentLength, maximumBytes);
         int length = 0;
         try
         {
@@ -30,23 +27,11 @@ internal static class BoundedJson
             await using var bodyDisposal = body.ConfigureAwait(false);
             while (true)
             {
-                if (length >= buffer.Length)
-                {
-                    if (length > maximumBytes)
-                        return null;
-                    int grownCapacity = Math.Min(maximumBytes + 1,
-                        Math.Max(buffer.Length * 2, buffer.Length + 8192));
-                    if (grownCapacity <= buffer.Length)
-                        return null;
-                    byte[] grown = ArrayPool<byte>.Shared.Rent(grownCapacity);
-                    buffer.AsSpan(0, length).CopyTo(grown);
-                    CryptographicOperations.ZeroMemory(buffer);
-                    ArrayPool<byte>.Shared.Return(buffer, clearArray: false);
-                    buffer = grown;
-                }
+                if (length >= buffer.Length && !TryGrow(ref buffer, length, maximumBytes))
+                    return null;
 
-                int writable = Math.Min(buffer.Length - length, maximumBytes + 1 - length);
-                int read = await body.ReadAsync(buffer.AsMemory(length, writable), cancellationToken).ConfigureAwait(false);
+                int writable = Math.Min(val1: buffer.Length - length, val2: maximumBytes + 1 - length);
+                int read = await body.ReadAsync(buffer.AsMemory(start: length, length: writable), cancellationToken).ConfigureAwait(false);
                 if (read == 0)
                     break;
                 length += read;
@@ -59,7 +44,7 @@ internal static class BoundedJson
 
             // JsonDocument.Parse(Stream) copies the payload into JsonDocument's owned buffer so
             // the pooled transport read buffer can be zeroed and returned before this method exits.
-            using var input = new MemoryStream(buffer, 0, length, writable: false);
+            using var input = new MemoryStream(buffer, index: 0, count: length, writable: false);
             return JsonDocument.Parse(input, new JsonDocumentOptions
             {
                 MaxDepth = maxDepth,
@@ -68,9 +53,33 @@ internal static class BoundedJson
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(buffer);
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: false);
+            ClearAndReturn(buffer);
         }
+    }
+
+    private static byte[] RentBuffer(long? contentLength, int maximumBytes) =>
+        ArrayPool<byte>.Shared.Rent(contentLength is { } length and > 0
+            ? (int)Math.Min(val1: maximumBytes, val2: length) + 1
+            : Math.Min(val1: maximumBytes + 1, val2: 8192));
+
+    private static bool TryGrow(ref byte[] buffer, int length, int maximumBytes)
+    {
+        if (length > maximumBytes)
+            return false;
+        int capacity = Math.Min(val1: maximumBytes + 1, val2: Math.Max(val1: buffer.Length * 2, val2: buffer.Length + 8192));
+        if (capacity <= buffer.Length)
+            return false;
+        byte[] grown = ArrayPool<byte>.Shared.Rent(capacity);
+        buffer.AsSpan(start: 0, length).CopyTo(grown);
+        ClearAndReturn(buffer);
+        buffer = grown;
+        return true;
+    }
+
+    private static void ClearAndReturn(byte[] buffer)
+    {
+        CryptographicOperations.ZeroMemory(buffer);
+        ArrayPool<byte>.Shared.Return(buffer, clearArray: false);
     }
 
     internal static SecretOutcome<byte[]> Serialize(Action<Utf8JsonWriter> write, int maximum)

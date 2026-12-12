@@ -36,46 +36,13 @@ internal sealed class SnapshotRefreshScheduler(SecretSelection[] selections, Sec
     {
         var started = time.GetUtcNow();
         var deadline = new CancellationTokenSource(options.CollectionTimeout, time);
-        var collection = CancellationTokenSource.CreateLinkedTokenSource(caller, deadline.Token);
+        var collection = CancellationTokenSource.CreateLinkedTokenSource(token1: caller, token2: deadline.Token);
         using var candidate = new SnapshotCollector(options.MaximumMaterialBytes);
         var window = new ReadWindow(options.MaximumConcurrency, time, diagnostics, collection.Token);
         try
         {
-            bool reductionFailed = false;
-            Exception? reductionFatal = null;
-            try
-            {
-                publisher.CheckOpen();
-                await window.ReduceAsync(selections, candidate, observation).ConfigureAwait(false);
-            }
-            catch (Exception error)
-            {
-                reductionFailed = true;
-                reductionFatal = FatalException.Find(error);
-                if (reductionFatal is not null) ExceptionDispatchInfo.Throw(reductionFatal);
-                throw;
-            }
-            finally
-            {
-                // Only unreduced slots go to settlement. One grace covers the entire window.
-                _settlement = window.SettleAsync();
-                if (!_settlement.IsCompleted)
-                {
-                    try { await _settlement.WaitAsync(DrainGrace, time, CancellationToken.None).ConfigureAwait(false); }
-                    catch (Exception error) when (FatalException.Find(error) is { } fatal)
-                    {
-                        // Outstanding deliveries stay owned by settlement, even if the grace timer fails.
-                        if (reductionFatal is null) ExceptionDispatchInfo.Throw(fatal);
-                    }
-                    catch (TimeoutException) { /* Keep admission reserved until the last cleanup. */ }
-                    catch (Exception) when (reductionFailed || candidate.Failure is not null || collection.IsCancellationRequested)
-                    {
-                        // Failed grace setup cannot replace the selected operation failure.
-                        // The existing settlement still owns outstanding deliveries.
-                    }
-                }
-            }
-            return publisher.Complete(candidate, started, observation, caller, deadline.Token);
+            await ReduceAndSettleAsync(publisher, window, candidate, observation, collection.Token).ConfigureAwait(false);
+            return publisher.Complete(candidate, started, observation, caller, deadline: deadline.Token);
         }
         catch (OperationCanceledException) when (caller.IsCancellationRequested)
         {
@@ -83,6 +50,45 @@ internal sealed class SnapshotRefreshScheduler(SecretSelection[] selections, Sec
             throw;
         }
         finally { _settlement = ReleaseAfterSettlementAsync(_settlement, collection, deadline); }
+    }
+
+    private async Task ReduceAndSettleAsync(SnapshotPublisher publisher, ReadWindow window, SnapshotCollector candidate,
+        ConfigurationCollectionObservation observation, CancellationToken collection)
+    {
+        bool reductionFailed = false;
+        Exception? reductionFatal = null;
+        try
+        {
+            publisher.CheckOpen();
+            await window.ReduceAsync(selections, candidate, observation).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            reductionFailed = true;
+            reductionFatal = FatalException.Find(error);
+            if (reductionFatal is not null) ExceptionDispatchInfo.Throw(reductionFatal);
+            throw;
+        }
+        finally
+        {
+            // Only unreduced slots go to settlement. One grace covers the entire window.
+            _settlement = window.SettleAsync();
+            if (!_settlement.IsCompleted)
+            {
+                try { await _settlement.WaitAsync(DrainGrace, time, CancellationToken.None).ConfigureAwait(false); }
+                catch (Exception error) when (FatalException.Find(error) is { } fatal)
+                {
+                    // Outstanding deliveries stay owned by settlement, even if the grace timer fails.
+                    if (reductionFatal is null) ExceptionDispatchInfo.Throw(fatal);
+                }
+                catch (TimeoutException) { /* Keep admission reserved until the last cleanup. */ }
+                catch (Exception) when (reductionFailed || candidate.Failure is not null || collection.IsCancellationRequested)
+                {
+                    // Failed grace setup cannot replace the selected operation failure.
+                    // The existing settlement still owns outstanding deliveries.
+                }
+            }
+        }
     }
 
     private static async Task ReleaseAfterSettlementAsync(Task settlement, CancellationTokenSource collection,
@@ -129,7 +135,7 @@ internal sealed class SnapshotRefreshScheduler(SecretSelection[] selections, Sec
         private async Task<SnapshotCollector.Delivery> ReadAsync(SecretSelection selection)
         {
             var delivery = await SnapshotCollector.ReadAsync(selection, time, diagnostics, token).ConfigureAwait(false);
-            if (!delivery.Outcome.IsSuccess && !delivery.IsOptionalAbsence(selection)) Interlocked.Exchange(ref _terminal, 1);
+            if (!delivery.Outcome.IsSuccess && !delivery.IsOptionalAbsence(selection)) Interlocked.Exchange(location1: ref _terminal, value: 1);
             return delivery;
         }
 

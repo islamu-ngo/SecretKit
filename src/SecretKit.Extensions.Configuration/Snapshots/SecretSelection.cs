@@ -24,7 +24,7 @@ public sealed class SecretSelection
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(reference);
         if (!Enum.IsDefined(presencePolicy))
-            throw new ArgumentOutOfRangeException(nameof(presencePolicy), "Presence policy must be defined.");
+            throw new ArgumentOutOfRangeException(paramName: nameof(presencePolicy), message: "Presence policy must be defined.");
         if (!reference.BelongsTo(reader.Authority))
             throw new ArgumentException("Reference does not belong to the selected reader.");
         ConsumerKey = consumerKey;

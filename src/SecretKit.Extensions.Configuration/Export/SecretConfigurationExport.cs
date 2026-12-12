@@ -157,7 +157,7 @@ public sealed class SecretConfigurationExport : IConfigurationSource, IDisposabl
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                Volatile.Write(ref _strings, strings);
+                Volatile.Write(location: ref _strings, value: strings);
             }
         }
         internal void SignalReload() => OnReload();
@@ -179,7 +179,7 @@ public sealed class SecretConfigurationExport : IConfigurationSource, IDisposabl
             {
                 if (_disposed) return;
                 _disposed = true;
-                Volatile.Write(ref _strings, new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase));
+                Volatile.Write(location: ref _strings, value: new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase));
             }
         }
         public override string ToString() => "[SecretConfigurationProvider]";

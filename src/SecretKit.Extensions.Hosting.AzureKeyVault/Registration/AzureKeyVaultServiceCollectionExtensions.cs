@@ -74,7 +74,7 @@ public static class AzureKeyVaultServiceCollectionExtensions
         {
             if (_healthRegistered) return this;
             Services.AddHealthChecks().Add(new HealthCheckRegistration(name,
-                provider => new ConfigurationHealthCheck(() => resolve(provider)), null, null));
+                provider => new ConfigurationHealthCheck(() => resolve(provider)), failureStatus: null, tags: null));
             _healthRegistered = true;
             return this;
         }

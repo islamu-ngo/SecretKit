@@ -55,7 +55,7 @@ public sealed class SecretKitHttpPipeline : IDisposable
     /// <summary>Closes the private service collection and its owned primary after borrowers have drained.</summary>
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (Interlocked.Exchange(location1: ref _disposed, value: 1) != 0) return;
         try { _services.Dispose(); }
         finally { _primary.Dispose(); }
     }

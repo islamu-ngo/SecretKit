@@ -74,7 +74,7 @@ internal sealed class AsyncOperationDrain
 
         public void Dispose()
         {
-            AsyncOperationDrain? current = Interlocked.Exchange(ref _owner, null);
+            AsyncOperationDrain? current = Interlocked.Exchange(location1: ref _owner, null);
             if (current is null) return;
             lock (current._gate)
             {

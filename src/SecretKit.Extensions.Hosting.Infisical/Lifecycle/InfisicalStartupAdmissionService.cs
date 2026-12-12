@@ -43,17 +43,7 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
                 outcome.IsSuccess ? HostingLifecycleState.Authenticated : HostingLifecycleState.Unknown,
                 outcome.Error?.ResponseDetailLimitExceeded == true);
             interval = started?.Complete(time);
-            try
-            {
-                if (logger.IsEnabled(LogLevel.Information))
-                {
-                    string status = OperationFailureTags.Outcome(code);
-                    string reason = OperationFailureTags.Reason(code, completed.ResponseDetailLimitExceeded);
-                    InfisicalHostingLog.Authentication(logger, status, reason,
-                        runtime.OpeningAttempt.LoginReceipt?.Evidence ?? DispatchEvidence.NotDispatched);
-                }
-            }
-            catch (Exception) { } // A host logger cannot change authentication evidence or expose its own exception.
+            LogAuthentication(completed);
             _ = outcome.GetValueOrThrow();
         }
         catch (OperationCanceledException)
@@ -73,6 +63,19 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
         }
     }
 
+    private void LogAuthentication(HostingCompletion completed)
+    {
+        try
+        {
+            if (!logger.IsEnabled(LogLevel.Information)) return;
+            string status = OperationFailureTags.Outcome(completed.FailureCode);
+            string reason = OperationFailureTags.Reason(completed.FailureCode, completed.ResponseDetailLimitExceeded);
+            InfisicalHostingLog.Authentication(logger, status, reason,
+                runtime.OpeningAttempt.LoginReceipt?.Evidence ?? DispatchEvidence.NotDispatched);
+        }
+        catch (Exception) { } // A host logger cannot change authentication evidence or expose its own exception.
+    }
+
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -83,7 +86,7 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
     private async Task RetireAsync()
     {
         // The runtime owns the latched deadline and result. Only the first caller emits its interval.
-        if (Interlocked.Exchange(ref _stopping, 1) != 0)
+        if (Interlocked.Exchange(location1: ref _stopping, value: 1) != 0)
         {
             await runtime.StopAsync().ConfigureAwait(false);
             return;

@@ -23,7 +23,7 @@ internal static class HttpFailureResponse
                 return null;
             }
         }
-        return advice is { } value ? TimeSpan.FromTicks(Math.Clamp(value.Ticks, 0, TimeSpan.FromDays(1).Ticks)) : null;
+        return advice is { } value ? TimeSpan.FromTicks(Math.Clamp(value: value.Ticks, min: 0, max: TimeSpan.FromDays(1).Ticks)) : null;
     }
 
     // The operation has already classified the response and considered dispatch.
@@ -64,13 +64,13 @@ internal static class HttpFailureResponse
             }
 
             using JsonDocument? document = await BoundedJson.ReadJsonAsync(
-                response, maximumBytes, 16, allowDuplicateProperties: false,
+                response, maximumBytes, maxDepth: 16, allowDuplicateProperties: false,
                 onChunkRead: consumeBytes is null ? null : chunk =>
                 {
                     consumeBytes(chunk);
                     return true;
                 },
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                cancellationToken).ConfigureAwait(false);
             // This reader's accounting callback never declines a chunk. A null
             // document therefore means the byte budget was exceeded, not malformed JSON.
             if (document is null)

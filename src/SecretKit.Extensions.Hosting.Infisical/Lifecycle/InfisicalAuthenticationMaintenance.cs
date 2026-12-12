@@ -122,26 +122,23 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
         var started = HostingDiagnosticStart.Capture(_session.TimeProvider);
         var completed = new HostingCompletion(SecretErrorCode.Unknown,
             HostingTermination.Faulted, HostingLifecycleState.Unknown);
-        bool faulted = false;
-        try
+        Exception? failure = null;
+        try { completed = await MaintainAsync().ConfigureAwait(false); }
+        catch (Exception error)
         {
-            completed = await MaintainAsync().ConfigureAwait(false);
+            // The shared worker conveys a bounded fault to shutdown, never host details.
+            failure = ShutdownFailure(error);
         }
-        catch (Exception) { faulted = true; }
-        // Cancellation notification can complete this await inline. Leave its
-        // stack before signaling the tracked worker or invoking host listeners.
-        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         var interval = started?.Complete(_session.TimeProvider);
-        if (faulted)
-            completion.TrySetException(new InvalidOperationException("Authentication maintenance failed."));
-        else
-            completion.TrySetResult();
+        if (failure is null) completion.TrySetResult();
+        else completion.TrySetException(failure);
+
+        // A stop owner is installed before cancellation, and joins both this completion
+        // and notification. Wait only after releasing the worker so listeners may reenter.
         Task? stopping;
         lock (_gate) stopping = _stopTask;
         if (stopping is not null)
         {
-            // Worker ownership is already released. Let the existing stop owner
-            // fix its interval before this worker's listeners can run.
             try { await stopping.ConfigureAwait(false); }
             catch (Exception) { } // Its latched failure remains on the stop task.
         }
@@ -228,45 +225,24 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
 
     private async Task StopCoreAsync(Task? worker, TaskCompletionSource completion, HostingDiagnosticStart? started)
     {
-        var cleanup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<bool>? bounded = null;
+        var cleanup = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<Exception?>? bounded = null;
         Exception? failure = null;
         try { bounded = cleanup.Task.WaitAsync(_shutdownTimeout, _session.TimeProvider); }
-        catch (Exception error)
-        {
-            failure = error is OutOfMemoryException or AccessViolationException or StackOverflowException
-                ? error : new InvalidOperationException("Authentication maintenance shutdown failed.");
-        }
-        // Deadline setup failure cannot leave the borrowed session open or abandon cleanup.
-        Task sessionStop = _session.StopAsync();
-        _ = Task.Run(async () =>
-        {
-            bool succeeded = true;
-            try
-            {
-                Task notification = _stop.CancelAsync();
-                try
-                {
-                    await Task.WhenAll(notification, sessionStop, worker ?? Task.CompletedTask).ConfigureAwait(false);
-                }
-                catch (Exception) { succeeded = false; }
-            }
-            finally
-            {
-                _stop.Dispose();
-                cleanup.TrySetResult(succeeded);
-            }
-        });
+        catch (Exception error) { failure = ShutdownFailure(error); }
+
+        // Even a broken host timer cannot leave session admission open. The drain
+        // retains ownership after timeout and never overwrites the public result.
+        _ = DrainAsync(worker, cleanup);
         var completed = new HostingCompletion(SecretErrorCode.Unknown,
             HostingTermination.Faulted, HostingLifecycleState.Stopped);
         try
         {
             if (bounded is not null)
             {
-                if (await bounded.ConfigureAwait(false))
+                failure = await bounded.ConfigureAwait(false);
+                if (failure is null)
                     completed = completed with { FailureCode = null, Termination = HostingTermination.Completed };
-                else
-                    failure = new InvalidOperationException("Authentication maintenance shutdown failed.");
             }
         }
         catch (TimeoutException)
@@ -283,6 +259,28 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
         else completion.TrySetException(failure);
         HostingDiagnostics.Emit(HostingOperation.MaintenanceStop, completed, interval);
     }
+
+    private async Task DrainAsync(Task? worker, TaskCompletionSource<Exception?> completion)
+    {
+        Exception? failure = null;
+        try
+        {
+            Task sessionStop = _session.StopAsync();
+            Task notification = _stop.CancelAsync();
+            await Task.WhenAll(notification, sessionStop, worker ?? Task.CompletedTask).ConfigureAwait(false);
+        }
+        catch (Exception error) { failure = ShutdownFailure(error); }
+        finally
+        {
+            _stop.Dispose();
+            completion.TrySetResult(failure);
+        }
+    }
+
+    // Only process-critical failures may cross this host callback boundary.
+    private static Exception ShutdownFailure(Exception error) =>
+        SecretKit.Telemetry.Internal.FatalException.Find(error) ??
+        new InvalidOperationException("Authentication maintenance shutdown failed.");
 
     /// <summary>Maps Ready to healthy, due/renewing to degraded and every other state to unhealthy.</summary>
     /// <remarks>This check performs no provider I/O and does not establish downstream readiness.</remarks>

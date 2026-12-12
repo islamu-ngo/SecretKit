@@ -19,21 +19,21 @@ internal static class StreamingJson
     internal static ValueTask<T?> ReadAsync<T>(HttpResponseMessage response, int maximumBytes,
         JsonTypeInfo<T> metadata, Func<int, bool>? onChunkRead, CancellationToken token,
         StreamingJsonLimits? limits = null) =>
-        ReadCoreAsync(response, maximumBytes, metadata, onChunkRead, limits, null, false, token);
+        ReadCoreAsync(response, maximumBytes, metadata, onChunkRead, limits, null, preserveCompletedAcknowledgement: false, token);
 
     // The caller must validate and record the effect, then check cancellation
     // before publishing. Cancellation during body I/O still aborts the read.
     internal static ValueTask<T?> ReadAcknowledgementAsync<T>(HttpResponseMessage response, int maximumBytes,
         JsonTypeInfo<T> metadata, CancellationToken token, StreamingJsonLimits? limits = null,
         JsonRowEvidence? rows = null) =>
-        ReadCoreAsync(response, maximumBytes, metadata, null, limits, rows, true, token);
+        ReadCoreAsync(response, maximumBytes, metadata, null, limits, rows, preserveCompletedAcknowledgement: true, token);
 
     private static async ValueTask<T?> ReadCoreAsync<T>(HttpResponseMessage response, int maximumBytes,
         JsonTypeInfo<T> metadata, Func<int, bool>? onChunkRead,
         StreamingJsonLimits? limits, JsonRowEvidence? rows, bool preserveCompletedAcknowledgement, CancellationToken token)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
-        ArgumentOutOfRangeException.ThrowIfEqual(maximumBytes, int.MaxValue);
+        ArgumentOutOfRangeException.ThrowIfEqual(value: maximumBytes, other: int.MaxValue);
         token.ThrowIfCancellationRequested();
         Stream body = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         var bounded = new BoundedResponseStream(body, maximumBytes, onChunkRead);
@@ -82,7 +82,7 @@ internal static class StreamingJson
         CancellationToken sourceToken) : Stream
     {
         private readonly StreamingJsonValidator _validator = new(maxDepth, limits, rows);
-        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(Math.Min(4096, maximumBytes + 1));
+        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(Math.Min(val1: 4096, val2: maximumBytes + 1));
         private int _position;
         private int _validated;
         private int _end;
@@ -95,8 +95,8 @@ internal static class StreamingJson
             if (destination.IsEmpty) return 0;
             await EnsureValidatedAsync(sourceToken).ConfigureAwait(false);
             if (_invalid) throw new StructuralJsonException();
-            int count = Math.Min(destination.Length, _validated - _position);
-            _buffer.AsMemory(_position, count).CopyTo(destination);
+            int count = Math.Min(val1: destination.Length, val2: _validated - _position);
+            _buffer.AsMemory(start: _position, length: count).CopyTo(destination);
             _position += count;
             return count;
         }
@@ -117,7 +117,7 @@ internal static class StreamingJson
                 {
                     while (!_eof)
                     {
-                        _eof = await body.ReadAsync(_buffer.AsMemory(0, Math.Min(_buffer.Length, 4096)), token)
+                        _eof = await body.ReadAsync(_buffer.AsMemory(start: 0, length: Math.Min(val1: _buffer.Length, val2: 4096)), token)
                             .ConfigureAwait(false) == 0;
                         CryptographicOperations.ZeroMemory(_buffer);
                     }
@@ -139,13 +139,13 @@ internal static class StreamingJson
                 // On repeated partial-token results, double the input available
                 // to the parser before rescanning. Otherwise tiny transport reads
                 // could cause quadratic work on one long string or number.
-                int target = initial == 0 ? 1 : Math.Min(maximumBytes + 1, initial + Math.Min(initial, maximumBytes + 1 - initial));
+                int target = initial == 0 ? 1 : Math.Min(val1: maximumBytes + 1, val2: initial + Math.Min(val1: initial, val2: maximumBytes + 1 - initial));
                 do
                 {
-                    if (_end == Math.Min(_buffer.Length, maximumBytes + 1))
+                    if (_end == Math.Min(val1: _buffer.Length, val2: maximumBytes + 1))
                         Grow();
                     int read = await body.ReadAsync(
-                        _buffer.AsMemory(_end, Math.Min(_buffer.Length, maximumBytes + 1) - _end), token)
+                        _buffer.AsMemory(start: _end, length: Math.Min(val1: _buffer.Length, val2: maximumBytes + 1) - _end), token)
                         .ConfigureAwait(false);
                     _eof = read == 0;
                     _end += read;
@@ -165,8 +165,8 @@ internal static class StreamingJson
         private void Compact()
         {
             int remaining = _end - _validated;
-            _buffer.AsSpan(_validated, remaining).CopyTo(_buffer);
-            CryptographicOperations.ZeroMemory(_buffer.AsSpan(remaining, _end - remaining));
+            _buffer.AsSpan(start: _validated, length: remaining).CopyTo(_buffer);
+            CryptographicOperations.ZeroMemory(_buffer.AsSpan(start: remaining, length: _end - remaining));
             _end = remaining;
             _position = _validated = 0;
         }
@@ -174,9 +174,9 @@ internal static class StreamingJson
         private void Grow()
         {
             // BoundedResponseStream cannot return the extra overflow byte.
-            int capacity = _end + Math.Min(_end, maximumBytes + 1 - _end);
+            int capacity = _end + Math.Min(val1: _end, val2: maximumBytes + 1 - _end);
             byte[] next = ArrayPool<byte>.Shared.Rent(capacity);
-            _buffer.AsSpan(0, _end).CopyTo(next);
+            _buffer.AsSpan(start: 0, length: _end).CopyTo(next);
             ReturnScratch();
             _buffer = next;
         }
@@ -187,7 +187,7 @@ internal static class StreamingJson
             {
                 // Preserve the prior stream parser's acceptance of a UTF-8 BOM.
                 ReadOnlySpan<byte> bom = "\uFEFF"u8;
-                ReadOnlySpan<byte> input = _buffer.AsSpan(0, _end);
+                ReadOnlySpan<byte> input = _buffer.AsSpan(start: 0, length: _end);
                 if (!_eof && input.Length < bom.Length && bom.StartsWith(input)) return;
                 if (input.StartsWith(bom)) _position = _validated = bom.Length;
                 _atStart = false;
@@ -195,7 +195,7 @@ internal static class StreamingJson
 
             try
             {
-                _validated += _validator.Consume(_buffer.AsSpan(_validated, _end - _validated), _eof);
+                _validated += _validator.Consume(_buffer.AsSpan(start: _validated, length: _end - _validated), _eof);
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException)
             {

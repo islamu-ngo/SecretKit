@@ -27,21 +27,30 @@ internal sealed class BorrowedAliases(InfisicalRuntimeSession runtime)
             if (instance is not null) _inventories.Add(instance);
             return;
         }
-        bool? belongs = contract switch
+        bool? belongs = MatchesRuntime(contract, instance);
+        if (belongs is null) return;
+        if (belongs is false || (_instances.TryGetValue(contract, out object? previous) && !ReferenceEquals(previous, instance)))
+            throw new InvalidOperationException("A different Infisical runtime contract is already registered.");
+        _instances[contract] = instance!;
+    }
+
+    // Unknown contracts are unrelated. A known contract without a matching instance is a conflict.
+    private bool? MatchesRuntime(Type contract, object? instance)
+    {
+        if (contract == typeof(InfisicalRuntimeSession)) return ReferenceEquals(instance, runtime);
+        if (contract == typeof(InfisicalConnection)) return ReferenceEquals(instance, runtime.Connection);
+        return MatchesView(contract, instance);
+    }
+
+    private bool? MatchesView(Type contract, object? instance) =>
+        contract switch
         {
-            _ when contract == typeof(InfisicalRuntimeSession) => ReferenceEquals(instance, runtime),
-            _ when contract == typeof(InfisicalConnection) => ReferenceEquals(instance, runtime.Connection),
             _ when contract == typeof(InfisicalSecretClient) => instance is InfisicalSecretClient view && ReferenceEquals(view.Connection, runtime.Connection),
             _ when contract == typeof(InfisicalInventoryClient) => instance is InfisicalInventoryClient view && ReferenceEquals(view.Connection, runtime.Connection),
             _ when contract == typeof(InfisicalImportClient) => instance is InfisicalImportClient view && ReferenceEquals(view.Connection, runtime.Connection),
             _ when contract == typeof(InfisicalPolicyClient) => instance is InfisicalPolicyClient view && ReferenceEquals(view.Connection, runtime.Connection),
             _ => null
         };
-        if (belongs is null) return;
-        if (belongs is false || (_instances.TryGetValue(contract, out object? previous) && !ReferenceEquals(previous, instance)))
-            throw new InvalidOperationException("A different Infisical runtime contract is already registered.");
-        _instances[contract] = instance!;
-    }
 
     internal void Apply(IServiceCollection services)
     {

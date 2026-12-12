@@ -56,7 +56,12 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
     private Instruments? _instruments;
     private sealed record Instruments(Meter Meter, Counter<long> Operations, Histogram<double> Duration);
     private readonly AsyncLocal<bool> _emitting = new();
-    internal readonly record struct Observation(TagList Tags, DateTime StartUtc, TimeSpan Duration, ActivityContext Parent);
+    internal readonly record struct Observation(TagList Tags, DateTime StartUtc, TimeSpan Duration, ActivityContext Parent)
+    {
+        // Keep only trace identity and flags. Vendor state must never enter a deferred
+        // observation or reach an ActivityListener's sampling callback.
+        public ActivityContext Parent { get; } = new(Parent.TraceId, Parent.SpanId, Parent.TraceFlags);
+    }
 
     internal bool IsObserving => _emitting.Value;
 
@@ -101,73 +106,28 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
         _emitting.Value = true;
         try
         {
-            TagList tags = record.Tags;
             // Independent observer entry points cannot suppress each other's
             // instruments, change product outcomes, or mask cancellation.
-            try
-            {
-                Activity.Current = null;
-                ActivitySource? source = Volatile.Read(ref _activities);
-                if (source is null)
-                {
-                    var created = new ActivitySource(sourceName);
-                    source = Interlocked.CompareExchange(ref _activities, created, null) ?? created;
-                    if (!ReferenceEquals(source, created)) created.Dispose();
-                }
-                Activity.Current = null;
-                ActivityContext parent = record.Parent;
-                if (parent.TraceId == default)
-                    parent = new(ActivityTraceId.CreateRandom(), default, ActivityTraceFlags.None);
-                Activity? activity = source.CreateActivity(activityName, ActivityKind.Internal,
-                    parent, tags, idFormat: ActivityIdFormat.W3C);
-                if (activity is not null)
-                {
-                    try
-                    {
-                        activity.SetStartTime(record.StartUtc);
-                        activity.SetEndTime(record.StartUtc + record.Duration);
-                        Activity.Current = null;
-                        activity.Start();
-                    }
-                    catch (Exception error)
-                    {
-                        DisposeAfterFailure(activity, error);
-                        throw;
-                    }
-                    activity.Dispose();
-                }
-            }
+            try { PublishActivity(record); }
             catch (Exception error) when (FatalException.Find(error) is null) { }
+
             Instruments? instruments = Volatile.Read(ref _instruments);
             try
             {
                 Activity.Current = null;
-                if (instruments is null)
-                {
-                    var meter = new Meter(sourceName);
-                    try
-                    {
-                        var created = new Instruments(meter, meter.CreateCounter<long>(counterName),
-                            meter.CreateHistogram<double>(durationName, "s"));
-                        meter.CreateObservableCounter(counterName + ".diagnostic_failures",
-                            static () => FatalException.DiagnosticFailures);
-                        instruments = Interlocked.CompareExchange(ref _instruments, created, null) ?? created;
-                        if (!ReferenceEquals(instruments, created)) meter.Dispose();
-                    }
-                    catch (Exception error) { DisposeAfterFailure(meter, error); throw; }
-                }
+                if (instruments is null) CreateInstruments(out instruments);
             }
             catch (Exception error) when (FatalException.Find(error) is null) { }
             try
             {
                 Activity.Current = null;
-                instruments?.Operations.Add(1, tags);
+                instruments?.Operations.Add(1, record.Tags);
             }
             catch (Exception error) when (FatalException.Find(error) is null) { }
             try
             {
                 Activity.Current = null;
-                instruments?.Duration.Record(record.Duration.TotalSeconds, tags);
+                instruments?.Duration.Record(record.Duration.TotalSeconds, record.Tags);
             }
             catch (Exception error) when (FatalException.Find(error) is null) { }
         }
@@ -178,6 +138,54 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
             // outside the guarded export boundaries.
             _emitting.Value = false;
         }
+    }
+
+    private void PublishActivity(Observation record)
+    {
+        Activity.Current = null;
+        ActivitySource? source = Volatile.Read(ref _activities);
+        if (source is null)
+        {
+            var created = new ActivitySource(sourceName);
+            source = Interlocked.CompareExchange(location1: ref _activities, value: created, null) ?? created;
+            if (!ReferenceEquals(source, created)) created.Dispose();
+        }
+        Activity.Current = null;
+        ActivityContext parent = record.Parent;
+        if (parent.TraceId == default)
+            parent = new(ActivityTraceId.CreateRandom(), default, ActivityTraceFlags.None);
+        Activity? activity = source.CreateActivity(activityName, ActivityKind.Internal,
+            parent, record.Tags, idFormat: ActivityIdFormat.W3C);
+        if (activity is null) return;
+        try
+        {
+            activity.SetStartTime(record.StartUtc);
+            activity.SetEndTime(record.StartUtc + record.Duration);
+            Activity.Current = null;
+            activity.Start();
+        }
+        catch (Exception error)
+        {
+            DisposeAfterFailure(activity, error);
+            throw;
+        }
+        activity.Dispose();
+    }
+
+    private void CreateInstruments(out Instruments instruments)
+    {
+        var meter = new Meter(sourceName);
+        try
+        {
+            var created = new Instruments(meter, meter.CreateCounter<long>(counterName),
+                meter.CreateHistogram<double>(name: durationName, unit: "s"));
+            meter.CreateObservableCounter(counterName + ".diagnostic_failures",
+                static () => FatalException.DiagnosticFailures);
+            // Retain the winning instruments even if disposing a redundant meter invokes a failing observer.
+            instruments = Interlocked.CompareExchange(location1: ref _instruments, value: created, null) ?? created;
+            if (!ReferenceEquals(instruments, created)) meter.Dispose();
+        }
+        catch (Exception error) { DisposeAfterFailure(meter, error); throw; }
     }
 
     // Disposing an activity or meter can invoke another host observer.

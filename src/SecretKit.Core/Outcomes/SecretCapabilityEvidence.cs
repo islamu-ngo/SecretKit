@@ -38,15 +38,24 @@ public enum SecretEffect
 }
 
 /// <summary>Implementation support is independent of scoped permission and remote conformance.</summary>
-/// <param name="CapabilityId">The adapter's capability identifier.</param>
-/// <param name="Availability">Whether a supported implementation contract exists.</param>
-/// <param name="Effect">The effect category callers must consider before invoking the capability.</param>
-/// <param name="Permission">Scoped permission evidence; defaults to unchecked.</param>
-/// <param name="RemotelyVerified">Whether remote verification has been separately established.</param>
 /// <remarks>Stores supplied evidence only; construction does not contact a provider or validate deployment claims.</remarks>
-public sealed record SecretCapabilityEvidence(
-    string CapabilityId,
-    CapabilityAvailability Availability,
-    SecretEffect Effect,
-    PermissionEvidence Permission = PermissionEvidence.NotChecked,
-    bool RemotelyVerified = false);
+public sealed record SecretCapabilityEvidence
+{
+    /// <summary>The adapter's capability identifier.</summary>
+    public required string CapabilityId { get; init; }
+
+    /// <summary>Whether a supported implementation contract exists.</summary>
+    public required CapabilityAvailability Availability { get; init; }
+
+    /// <summary>The effect category callers must consider before invoking the capability.</summary>
+    public required SecretEffect Effect { get; init; }
+
+    /// <summary>Scoped permission evidence, unchecked by default.</summary>
+    public PermissionEvidence Permission { get; init; } = PermissionEvidence.NotChecked;
+
+    /// <summary>Whether remote verification has been separately established.</summary>
+    public bool RemotelyVerified { get; init; }
+
+    /// <inheritdoc />
+    public override string ToString() => "[SecretCapabilityEvidence]";
+}

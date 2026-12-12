@@ -111,7 +111,6 @@ SecretKit.Core.SecretCapabilityEvidence.Availability.get -> SecretKit.Core.Capab
 SecretKit.Core.SecretCapabilityEvidence.Availability.init -> void
 SecretKit.Core.SecretCapabilityEvidence.CapabilityId.get -> string!
 SecretKit.Core.SecretCapabilityEvidence.CapabilityId.init -> void
-SecretKit.Core.SecretCapabilityEvidence.Deconstruct(out string! CapabilityId, out SecretKit.Core.CapabilityAvailability Availability, out SecretKit.Core.SecretEffect Effect, out SecretKit.Core.PermissionEvidence Permission, out bool RemotelyVerified) -> void
 SecretKit.Core.SecretCapabilityEvidence.Effect.get -> SecretKit.Core.SecretEffect
 SecretKit.Core.SecretCapabilityEvidence.Effect.init -> void
 SecretKit.Core.SecretCapabilityEvidence.Equals(SecretKit.Core.SecretCapabilityEvidence? other) -> bool
@@ -119,7 +118,7 @@ SecretKit.Core.SecretCapabilityEvidence.Permission.get -> SecretKit.Core.Permiss
 SecretKit.Core.SecretCapabilityEvidence.Permission.init -> void
 SecretKit.Core.SecretCapabilityEvidence.RemotelyVerified.get -> bool
 SecretKit.Core.SecretCapabilityEvidence.RemotelyVerified.init -> void
-SecretKit.Core.SecretCapabilityEvidence.SecretCapabilityEvidence(string! CapabilityId, SecretKit.Core.CapabilityAvailability Availability, SecretKit.Core.SecretEffect Effect, SecretKit.Core.PermissionEvidence Permission = SecretKit.Core.PermissionEvidence.NotChecked, bool RemotelyVerified = false) -> void
+SecretKit.Core.SecretCapabilityEvidence.SecretCapabilityEvidence() -> void
 SecretKit.Core.SecretCorrelationId
 SecretKit.Core.SecretCorrelationId.Reveal() -> string!
 SecretKit.Core.SecretCorrelationId.SecretCorrelationId(string! value) -> void

@@ -41,7 +41,7 @@ internal sealed partial class WireMaterialScope : JsonConverter<SecretMaterial>,
         {
             int length = reader.CopyString(bytes);
             _owned.EnsureCapacity(checked(_owned.Count + 1));
-            SecretMaterial material = SecretMaterial.FromUtf8(bytes.AsSpan(0, length));
+            SecretMaterial material = SecretMaterial.FromUtf8(bytes.AsSpan(start: 0, length));
             _owned.Add(material);
             return material;
         }
@@ -88,12 +88,12 @@ internal sealed partial class WireMaterialScope : JsonConverter<SecretMaterial>,
     internal static ValueTask<T?> ReadAsync<T>(HttpResponseMessage response, int limit,
         JsonTypeInfo<T> metadata, Func<int, bool>? onChunkRead, CancellationToken token,
         StreamingJsonLimits? limits = null) where T : class, IWireResponse =>
-        ReadCoreAsync(response, limit, metadata, onChunkRead, limits, null, false, token);
+        ReadCoreAsync(response, limit, metadata, onChunkRead, limits, null, acknowledgement: false, token);
 
     internal static ValueTask<T?> ReadAcknowledgementAsync<T>(HttpResponseMessage response, int limit,
         JsonTypeInfo<T> metadata, CancellationToken token, StreamingJsonLimits? limits = null,
         JsonRowEvidence? rows = null) where T : class, IWireResponse =>
-        ReadCoreAsync(response, limit, metadata, null, limits, rows, true, token);
+        ReadCoreAsync(response, limit, metadata, null, limits, rows, acknowledgement: true, token);
 
     private static async ValueTask<T?> ReadCoreAsync<T>(HttpResponseMessage response, int limit,
         JsonTypeInfo<T> metadata, Func<int, bool>? onChunkRead,
@@ -157,7 +157,7 @@ internal sealed class WireTextConverter : JsonConverter<WireText>
             ? reader.ValueSequence.Length : reader.ValueSpan.Length)), pinned: true);
         try
         {
-            ReadOnlySpan<byte> remaining = bytes.AsSpan(0, reader.CopyString(bytes));
+            ReadOnlySpan<byte> remaining = bytes.AsSpan(start: 0, length: reader.CopyString(bytes));
             int count = 0;
             while (!remaining.IsEmpty)
             {

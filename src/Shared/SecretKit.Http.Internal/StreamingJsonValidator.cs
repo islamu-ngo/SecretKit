@@ -11,7 +11,7 @@ namespace SecretKit.Internal;
 internal readonly record struct StreamingJsonLimits(
     int MaximumMembers, int MaximumPropertyLength, int MaximumStringLength)
 {
-    internal static StreamingJsonLimits Unbounded => new(int.MaxValue, int.MaxValue, int.MaxValue);
+    internal static StreamingJsonLimits Unbounded => new(MaximumMembers: int.MaxValue, MaximumPropertyLength: int.MaxValue, MaximumStringLength: int.MaxValue);
 }
 
 // Row-local structural faults never authorize a row. The owner may retain only
@@ -52,47 +52,61 @@ internal sealed class StreamingJsonValidator(int maxDepth, StreamingJsonLimits? 
         while (reader.Read())
         {
             bool value = reader.TokenType is not (JsonTokenType.EndArray or JsonTokenType.EndObject or JsonTokenType.PropertyName);
-            if (_rowArrayDepth >= 0 && reader.CurrentDepth == _rowArrayDepth + 1 && value)
-                _rowIndex++;
-            if (_nextRowArray)
-            {
-                if (reader.TokenType == JsonTokenType.StartArray)
-                    _rowArrayDepth = reader.CurrentDepth;
-                _nextRowArray = false;
-            }
-            if (reader.TokenType == JsonTokenType.EndArray && reader.CurrentDepth == _rowArrayDepth)
-                _rowArrayDepth = -1;
-            if (_arrays.TryPeek(out var array) && reader.CurrentDepth == array.Depth + 1 &&
-                value &&
+            TrackRows(reader.TokenType, reader.CurrentDepth, value);
+            if (value && _arrays.TryPeek(out var array) && reader.CurrentDepth == array.Depth + 1 &&
                 ++array.Count > _limits.MaximumMembers)
                 throw new StructuralJsonException();
-            switch (reader.TokenType)
-            {
-                case JsonTokenType.StartArray when _limits.MaximumMembers != int.MaxValue:
-                    _arrays.Push(new(reader.CurrentDepth));
-                    break;
-                case JsonTokenType.EndArray when _limits.MaximumMembers != int.MaxValue:
-                    _arrays.Pop();
-                    break;
-                case JsonTokenType.StartObject:
-                    _objects.Push(new());
-                    break;
-                case JsonTokenType.EndObject:
-                    Clear(_objects.Pop().Names);
-                    break;
-                case JsonTokenType.PropertyName:
-                    AddName(ref reader);
-                    _nextRowArray = rows is not null && reader.CurrentDepth == 1 &&
-                        reader.ValueTextEquals(rows.ArrayProperty);
-                    break;
-                case JsonTokenType.String:
-                    ValidateString(reader.ValueSpan, reader.ValueIsEscaped, _limits.MaximumStringLength);
-                    break;
-            }
+            ValidateToken(ref reader);
         }
+        ValidatePendingUtf8(input[(int)reader.BytesConsumed..]);
+        _state = reader.CurrentState;
+        return (int)reader.BytesConsumed;
+    }
+
+    private void TrackRows(JsonTokenType token, int depth, bool value)
+    {
+        if (_rowArrayDepth >= 0 && depth == _rowArrayDepth + 1 && value)
+            _rowIndex++;
+        if (_nextRowArray && token == JsonTokenType.StartArray)
+            _rowArrayDepth = depth;
+        _nextRowArray = false;
+        if (token == JsonTokenType.EndArray && depth == _rowArrayDepth)
+            _rowArrayDepth = -1;
+    }
+
+    private void ValidateToken(ref Utf8JsonReader reader)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.StartArray when _limits.MaximumMembers != int.MaxValue:
+                _arrays.Push(new(reader.CurrentDepth));
+                break;
+            case JsonTokenType.EndArray when _limits.MaximumMembers != int.MaxValue:
+                _arrays.Pop();
+                break;
+            case JsonTokenType.StartObject:
+                _objects.Push(new());
+                break;
+            case JsonTokenType.EndObject:
+                Clear(_objects.Pop().Names);
+                break;
+            case JsonTokenType.PropertyName:
+                AddName(ref reader);
+                _nextRowArray = IsRowArrayProperty(ref reader);
+                break;
+            case JsonTokenType.String:
+                ValidateString(reader.ValueSpan, reader.ValueIsEscaped, _limits.MaximumStringLength);
+                break;
+        }
+    }
+
+    private bool IsRowArrayProperty(ref Utf8JsonReader reader) =>
+        rows is not null && reader.CurrentDepth == 1 && reader.ValueTextEquals(rows.ArrayProperty);
+
+    private static void ValidatePendingUtf8(ReadOnlySpan<byte> pending)
+    {
         // An unfinished token may already contain irrecoverably invalid UTF-8.
         // Reject that read-ahead before releasing any complete prefix to the DTO reader.
-        ReadOnlySpan<byte> pending = input[(int)reader.BytesConsumed..];
         while (!pending.IsEmpty)
         {
             OperationStatus status = Rune.DecodeFromUtf8(pending, out _, out int consumed);
@@ -100,8 +114,6 @@ internal sealed class StreamingJsonValidator(int maxDepth, StreamingJsonLimits? 
             if (status == OperationStatus.NeedMoreData) break;
             pending = pending[consumed..];
         }
-        _state = reader.CurrentState;
-        return (int)reader.BytesConsumed;
     }
 
     private void AddName(ref Utf8JsonReader reader)
@@ -115,7 +127,7 @@ internal sealed class StreamingJsonValidator(int maxDepth, StreamingJsonLimits? 
         }
 
         byte[] scratch = ArrayPool<byte>.Shared.Rent(raw.Length);
-        try { SaveName(scratch.AsSpan(0, reader.CopyString(scratch))); }
+        try { SaveName(scratch.AsSpan(start: 0, length: reader.CopyString(scratch))); }
         finally
         {
             CryptographicOperations.ZeroMemory(scratch);
@@ -141,37 +153,47 @@ internal sealed class StreamingJsonValidator(int maxDepth, StreamingJsonLimits? 
     private static void ValidateString(ReadOnlySpan<byte> raw, bool escaped, int maximumLength)
     {
         if (!Utf8.IsValid(raw)) throw new StructuralJsonException();
-        bool countLength = maximumLength != int.MaxValue;
-        int length = countLength ? Encoding.UTF8.GetCharCount(raw) : 0;
-        if (!escaped)
-        {
-            if (length > maximumLength) throw new StructuralJsonException();
-            return;
-        }
+        int removed = escaped ? ValidateEscapes(raw) : 0;
+        if (maximumLength != int.MaxValue && Encoding.UTF8.GetCharCount(raw) - removed > maximumLength)
+            throw new StructuralJsonException();
+    }
 
+    private static int ValidateEscapes(ReadOnlySpan<byte> raw)
+    {
         // Reader.Read validates escape syntax, but skipping strings does not
         // transcode UTF-8 or require paired Unicode surrogate escapes.
+        int removed = 0;
         while (raw.IndexOf((byte)'\\') is int escape && escape >= 0)
         {
             raw = raw[(escape + 1)..];
             if (raw[0] != (byte)'u')
             {
-                if (countLength) length--;
+                removed++;
                 raw = raw[1..];
                 continue;
             }
-            bool surrogate = IsSurrogateEscape(raw);
-            if (countLength) length -= 5;
-            bool high = raw[2] is (>= (byte)'8' and <= (byte)'9') or (>= (byte)'a' and <= (byte)'b') or (>= (byte)'A' and <= (byte)'B');
-            raw = raw[5..];
-            if (!surrogate) continue;
-            if (!high || raw.Length < 6 || raw[0] != (byte)'\\' || raw[1] != (byte)'u' ||
-                !IsSurrogateEscape(raw[1..]) || raw[3] is not ((>= (byte)'c' and <= (byte)'f') or (>= (byte)'C' and <= (byte)'F')))
-                throw new StructuralJsonException();
-            if (countLength) length -= 5;
-            raw = raw[6..];
+            if (IsSurrogateEscape(raw))
+            {
+                ValidateSurrogatePair(raw);
+                removed += 10;
+                raw = raw[11..];
+            }
+            else
+            {
+                removed += 5;
+                raw = raw[5..];
+            }
         }
-        if (length > maximumLength) throw new StructuralJsonException();
+        return removed;
+    }
+
+    private static void ValidateSurrogatePair(ReadOnlySpan<byte> high)
+    {
+        bool validHigh = high[2] is (>= (byte)'8' and <= (byte)'9') or (>= (byte)'a' and <= (byte)'b') or (>= (byte)'A' and <= (byte)'B');
+        ReadOnlySpan<byte> low = high[5..];
+        if (!validHigh || low.Length < 6 || low[0] != (byte)'\\' || low[1] != (byte)'u' ||
+            !IsSurrogateEscape(low[1..]) || low[3] is not ((>= (byte)'c' and <= (byte)'f') or (>= (byte)'C' and <= (byte)'F')))
+            throw new StructuralJsonException();
     }
 
     private static bool IsSurrogateEscape(ReadOnlySpan<byte> escape) =>
