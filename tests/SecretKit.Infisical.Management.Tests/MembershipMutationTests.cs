@@ -14,7 +14,7 @@ public sealed class MembershipMutationTests
     private const string Member = "30000000-0000-4000-8000-000000000003";
     private const string Email = "private+member@example.test";
     private const string Username = "private-user";
-    private static MembershipPrincipals Principals() => new([Email], [Username]);
+    private static MembershipPrincipals Principals() => new(emails: [Email], usernames: [Username]);
 
     [Test]
     [Arguments("invite")]
@@ -26,13 +26,13 @@ public sealed class MembershipMutationTests
         var principals = new MembershipPrincipals(emails, usernames);
         using var request = route switch
         {
-            "invite" => ProjectRequest(MembershipMutationOperations.InviteProjectMembers(Org, Project, principals, roles)),
-            "project-delete" => ProjectRequest(MembershipMutationOperations.RemoveProjectMembers(Org, Project, principals)),
+            "invite" => ProjectRequest(MembershipMutationOperations.InviteProjectMembers(organizationId: Org, projectId: Project, principals, roles)),
+            "project-delete" => ProjectRequest(MembershipMutationOperations.RemoveProjectMembers(organizationId: Org, projectId: Project, principals)),
             _ => OrganizationRequest(MembershipMutationOperations.DeleteOrganizationMemberships(Org, ids))
         };
         emails[0] = "changed@example.test";
         usernames[0] = ids[0] = roles[0] = "changed";
-        var wire = new Wire(route, Response(route));
+        var wire = new Wire(route, response: Response(route));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client, route);
@@ -77,13 +77,13 @@ public sealed class MembershipMutationTests
     public async Task InvitationRetainsDefaultRolesAndBothSelectorForms(bool email)
     {
         var principals = email ? new MembershipPrincipals(emails: [Email]) : new MembershipPrincipals(usernames: [Username]);
-        using var request = MembershipMutationOperations.InviteProjectMembers(Org, Project, principals);
-        var wire = new Wire("invite", Response("invite"));
+        using var request = MembershipMutationOperations.InviteProjectMembers(organizationId: Org, projectId: Project, principals);
+        var wire = new Wire(route: "invite", response: Response("invite"));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client, "invite");
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(Operation("invite"),
-            MembershipMutationOperations.InvitationTarget(Org, Project, principals)), client.CreateReceipt(request));
+            MembershipMutationOperations.InvitationTarget(organizationId: Org, projectId: Project, principals)), client.CreateReceipt(request));
         await Assert.That(result.IsSuccess).IsTrue();
         using var body = JsonDocument.Parse(wire.Body!);
         await Assert.That(body.RootElement.TryGetProperty("roleSlugs", out _)).IsFalse();
@@ -110,7 +110,7 @@ public sealed class MembershipMutationTests
     public async Task IndependentScopeAndCompleteBatchIntentRejectBeforeTokens(string route, string defect)
     {
         using var request = Request(route);
-        var wire = new Wire(route, Response(route));
+        var wire = new Wire(route, response: Response(route));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
@@ -118,14 +118,14 @@ public sealed class MembershipMutationTests
         string org = defect == "organization" ? "other" : Org;
         string project = defect == "project" ? "other" : Project;
         var issuer = defect is "issuer" or "organization" or "project"
-            ? new ManagementAuthority(client.Authority, tokens, org, route == "org-delete" ? null : project) : authority;
+            ? new ManagementAuthority(client.Authority, tokens, organizationId: org, projectId: route == "org-delete" ? null : project) : authority;
         MembershipPrincipals principals = defect == "batch" ? new(usernames: ["other"]) :
             defect == "selector-kind" ? new(emails: [Email, "private-user@example.test"]) : Principals();
         var target = route switch
         {
-            "invite" => MembershipMutationOperations.InvitationTarget(org, project, principals,
+            "invite" => MembershipMutationOperations.InvitationTarget(organizationId: org, projectId: project, principals,
                 defect == "default-roles" ? null : defect == "roles" ? ["admin"] : ["viewer", "custom"]),
-            "project-delete" => MembershipMutationOperations.ProjectDeletionTarget(org, project, principals),
+            "project-delete" => MembershipMutationOperations.ProjectDeletionTarget(organizationId: org, projectId: project, principals),
             _ => MembershipMutationOperations.OrganizationDeletionTarget(org, [defect == "batch" ? "other" : Member])
         };
         var receipt = request.CreateReceipt(client);
@@ -156,7 +156,7 @@ public sealed class MembershipMutationTests
         if (value is null) row.Remove(field);
         else row[field] = value;
         using var request = Request(route);
-        var wire = new Wire(route, JsonSerializer.Serialize(new { memberships = new[] { row } }));
+        var wire = new Wire(route, response: JsonSerializer.Serialize(new { memberships = new[] { row } }));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client, route);
@@ -179,7 +179,7 @@ public sealed class MembershipMutationTests
     public async Task ReturnedBatchesNeverInventPerInputCompletionOrTruncate(string route, int count, SecretErrorCategory? expected)
     {
         using var request = Request(route);
-        var wire = new Wire(route, JsonSerializer.Serialize(new { memberships = Enumerable.Repeat(Row(route), count) }));
+        var wire = new Wire(route, response: JsonSerializer.Serialize(new { memberships = Enumerable.Repeat(Row(route), count) }));
         var result = await Execute(request, route, wire);
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
@@ -194,7 +194,7 @@ public sealed class MembershipMutationTests
     public async Task CancellationUsesExactDispatchEvent(string route, bool before)
     {
         using var request = Request(route);
-        var wire = new Wire(route, Response(route)) { Hold = true };
+        var wire = new Wire(route, response: Response(route)) { Hold = true };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client, route);
@@ -223,7 +223,7 @@ public sealed class MembershipMutationTests
     public async Task CommittedBatchLostResponseNeverReplays(string route, bool drop)
     {
         using var request = Request(route);
-        var wire = new Wire(route, Response(route)) { Drop = drop, HoldAfterCommit = true };
+        var wire = new Wire(route, response: Response(route)) { Drop = drop, HoldAfterCommit = true };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client, route);
@@ -248,7 +248,7 @@ public sealed class MembershipMutationTests
     public async Task CancellationAfterCommitRetainsUnknownEvidenceAndActualState(string route)
     {
         using var request = Request(route);
-        var wire = new Wire(route, Response(route)) { HoldAfterCommit = true };
+        var wire = new Wire(route, response: Response(route)) { HoldAfterCommit = true };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client, route);
@@ -272,7 +272,7 @@ public sealed class MembershipMutationTests
     {
         using var request = Request(route);
         using var other = Request(route);
-        var wire = new Wire(route, Response(route)) { Hold = true };
+        var wire = new Wire(route, response: Response(route)) { Hold = true };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var foreign = new ManagementClient(transport);
@@ -298,21 +298,21 @@ public sealed class MembershipMutationTests
         await Assert.That(() => new MembershipPrincipals(emails: ["invalid"])).Throws<ArgumentException>();
         await Assert.That(() => new MembershipPrincipals(usernames: [null!])).Throws<ArgumentException>();
         await Assert.That(() => new MembershipPrincipals(usernames: ["same", "same"])).Throws<ArgumentException>();
-        await Assert.That(() => new MembershipPrincipals(usernames: Enumerable.Range(0, 129).Select(i => "u" + i).ToArray()))
+        await Assert.That(() => new MembershipPrincipals(usernames: Enumerable.Range(start: 0, count: 129).Select(i => "u" + i).ToArray()))
             .Throws<ArgumentException>();
-        await Assert.That(() => MembershipMutationOperations.InviteProjectMembers(Org, Project, Principals(), []))
+        await Assert.That(() => MembershipMutationOperations.InviteProjectMembers(organizationId: Org, projectId: Project, Principals(), []))
             .Throws<ArgumentException>();
-        await Assert.That(() => MembershipMutationOperations.InviteProjectMembers(Org, Project, Principals(),
-            Enumerable.Range(0, 101).Select(i => "r" + i).ToArray())).Throws<ArgumentException>();
+        await Assert.That(() => MembershipMutationOperations.InviteProjectMembers(organizationId: Org, projectId: Project, Principals(),
+            Enumerable.Range(start: 0, count: 101).Select(i => "r" + i).ToArray())).Throws<ArgumentException>();
         await Assert.That(() => MembershipMutationOperations.DeleteOrganizationMemberships(Org, []))
             .Throws<ArgumentException>();
         await Assert.That(() => MembershipMutationOperations.DeleteOrganizationMemberships(Org, null!))
             .Throws<ArgumentNullException>();
         await Assert.That(() => MembershipMutationOperations.DeleteOrganizationMemberships(Org, [Member, Member]))
             .Throws<ArgumentException>();
-        var large = new MembershipPrincipals(usernames: Enumerable.Range(0, 128)
+        var large = new MembershipPrincipals(usernames: Enumerable.Range(start: 0, count: 128)
             .Select(i => new string('\u4e00', 250) + i).ToArray());
-        await Assert.That(() => MembershipMutationOperations.InviteProjectMembers(Org, Project, large))
+        await Assert.That(() => MembershipMutationOperations.InviteProjectMembers(organizationId: Org, projectId: Project, large))
             .Throws<ArgumentException>();
     }
 
@@ -324,7 +324,7 @@ public sealed class MembershipMutationTests
 
     // Execute the actual public factory request, including its own receipt binding.
     private static Mutation Bind<T>(ManagementRequest<T> request) where T : notnull =>
-        new(request, JsonSerializer.Serialize(request.Target), JsonSerializer.Serialize(request),
+        new(request, serializedTarget: JsonSerializer.Serialize(request.Target), serializedRequest: JsonSerializer.Serialize(request),
             client => client.CreateReceipt(request), async (client, authority, grant, receipt, cancellation) =>
             {
                 var outcome = await client.ExecuteAsync(request, authority, grant, receipt, cancellation);
@@ -347,14 +347,14 @@ public sealed class MembershipMutationTests
     }
     private static Mutation Request(string route) => route switch
     {
-        "invite" => ProjectRequest(MembershipMutationOperations.InviteProjectMembers(Org, Project, Principals(), ["viewer", "custom"])),
-        "project-delete" => ProjectRequest(MembershipMutationOperations.RemoveProjectMembers(Org, Project, Principals())),
+        "invite" => ProjectRequest(MembershipMutationOperations.InviteProjectMembers(organizationId: Org, projectId: Project, Principals(), ["viewer", "custom"])),
+        "project-delete" => ProjectRequest(MembershipMutationOperations.RemoveProjectMembers(organizationId: Org, projectId: Project, Principals())),
         _ => OrganizationRequest(MembershipMutationOperations.DeleteOrganizationMemberships(Org, [Member]))
     };
     private static ManagementTarget Target(string route) => route switch
     {
-        "invite" => MembershipMutationOperations.InvitationTarget(Org, Project, Principals(), ["viewer", "custom"]),
-        "project-delete" => MembershipMutationOperations.ProjectDeletionTarget(Org, Project, Principals()),
+        "invite" => MembershipMutationOperations.InvitationTarget(organizationId: Org, projectId: Project, Principals(), ["viewer", "custom"]),
+        "project-delete" => MembershipMutationOperations.ProjectDeletionTarget(organizationId: Org, projectId: Project, Principals()),
         _ => MembershipMutationOperations.OrganizationDeletionTarget(Org, [Member])
     };
     private static string Operation(string route) => route switch
@@ -378,9 +378,9 @@ public sealed class MembershipMutationTests
     }
     private static string Response(string route) => JsonSerializer.Serialize(new { memberships = new[] { Row(route) } });
     private static ManagementAuthority Authority(ManagementClient client, string route, Tokens? tokens = null) =>
-        new(client.Authority, tokens ?? new Tokens(), Org, route == "org-delete" ? null : Project);
+        new(client.Authority, tokens ?? new Tokens(), organizationId: Org, projectId: route == "org-delete" ? null : Project);
     private static ManagementTransport Transport(HttpMessageHandler wire) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
     private static async Task<SecretOutcome<object>> Execute(Mutation request, string route, Wire wire)
     {
         using var transport = Transport(wire);

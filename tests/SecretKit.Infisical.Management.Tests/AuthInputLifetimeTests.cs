@@ -16,7 +16,7 @@ public sealed class AuthInputLifetimeTests
         input.Dispose();
 
         await Assert.That(() => WorkloadIdentityAuthenticationOperations.KubernetesAuthConfigurationTarget(
-            "org", Identity, input)).Throws<ObjectDisposedException>();
+            organizationId: "org", identityId: Identity, input)).Throws<ObjectDisposedException>();
     }
 
     [Test]
@@ -62,24 +62,24 @@ public sealed class AuthInputLifetimeTests
         switch (kind)
         {
             case "kubernetes":
-                var kubernetes = new KubernetesAuthConfigurationInput("service", "namespace", tokenReviewerJwt: material);
-                return (kubernetes, () => Copy(WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth("org", Identity, kubernetes)));
+                var kubernetes = new KubernetesAuthConfigurationInput(allowedNames: "service", allowedNamespaces: "namespace", tokenReviewerJwt: material);
+                return (kubernetes, () => Copy(WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(organizationId: "org", identityId: Identity, kubernetes)));
             case "ldap":
-                var ldap = LdapAuthConfigurationInput.FromConnection("ldaps://directory.test", "bind", material, "root", material);
-                return (ldap, () => Copy(ExternalIdentityAuthenticationOperations.AttachLdapAuth("org", Identity, ldap)));
+                var ldap = LdapAuthConfigurationInput.FromConnection(url: "ldaps://directory.test", bindDN: "bind", material, "root", material);
+                return (ldap, () => Copy(ExternalIdentityAuthenticationOperations.AttachLdapAuth(organizationId: "org", identityId: Identity, ldap)));
             case "spiffe-write":
-                var spiffe = new SpiffeAuthConfigurationInput("example.test", "spiffe://example.test/service", "audience", bundle);
-                return (spiffe, () => Copy(ExternalIdentityAuthenticationOperations.AttachSpiffeAuth("org", Identity, spiffe)));
+                var spiffe = new SpiffeAuthConfigurationInput(trustDomain: "example.test", allowedSpiffeIds: "spiffe://example.test/service", allowedAudiences: "audience", bundle);
+                return (spiffe, () => Copy(ExternalIdentityAuthenticationOperations.AttachSpiffeAuth(organizationId: "org", identityId: Identity, spiffe)));
             case "spiffe-copy":
                 return (bundle, () =>
                 {
-                    using var copy = new SpiffeAuthConfigurationInput("example.test", "spiffe://example.test/service", "audience", bundle);
-                    return Copy(ExternalIdentityAuthenticationOperations.AttachSpiffeAuth("org", Identity, copy));
+                    using var copy = new SpiffeAuthConfigurationInput(trustDomain: "example.test", allowedSpiffeIds: "spiffe://example.test/service", allowedAudiences: "audience", bundle);
+                    return Copy(ExternalIdentityAuthenticationOperations.AttachSpiffeAuth(organizationId: "org", identityId: Identity, copy));
                 }
                 );
             case "tls":
                 var tls = new TlsCertAuthConfigurationInput(material);
-                return (tls, () => Copy(ExternalIdentityAuthenticationOperations.AttachTlsCertAuth("org", Identity, tls)));
+                return (tls, () => Copy(ExternalIdentityAuthenticationOperations.AttachTlsCertAuth(organizationId: "org", identityId: Identity, tls)));
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind));
         }

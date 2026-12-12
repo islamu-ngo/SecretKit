@@ -44,7 +44,7 @@ public sealed class StreamingJsonFailureTests
 
         await Assert.That(async () => await StreamingJson.ReadAcknowledgementAsync(response, 4096,
             StreamingFixtureContext.Default.StreamingFixture, default,
-            new StreamingJsonLimits(1, 8, 8), rows)).Throws<StructuralJsonException>();
+            new StreamingJsonLimits(MaximumMembers: 1, MaximumPropertyLength: 8, MaximumStringLength: 8), rows)).Throws<StructuralJsonException>();
     }
 
     [Test]
@@ -77,7 +77,7 @@ public sealed class StreamingJsonFailureTests
     public async Task CancellationAtEofCannotAdmitAMalformedAcknowledgement()
     {
         using var cancellation = new CancellationTokenSource();
-        using var body = new CancelAtReadBoundary("{\"skip\":["u8.ToArray(), cancellation, true);
+        using var body = new CancelAtReadBoundary("{\"skip\":["u8.ToArray(), cancellation, atEof: true);
         using var response = new HttpResponseMessage { Content = new StreamContent(body) };
 
         await Assert.That(async () => await StreamingJson.ReadAcknowledgementAsync(response, 1024,
@@ -113,7 +113,7 @@ public sealed class StreamingJsonFailureTests
         string json, int members, int names, int strings, bool accepted)
     {
         using var response = new HttpResponseMessage { Content = new StringContent(json) };
-        var limits = new StreamingJsonLimits(members, names, strings);
+        var limits = new StreamingJsonLimits(MaximumMembers: members, MaximumPropertyLength: names, MaximumStringLength: strings);
 
         if (accepted)
             await Assert.That(await StreamingJson.ReadAsync(response, 4096,

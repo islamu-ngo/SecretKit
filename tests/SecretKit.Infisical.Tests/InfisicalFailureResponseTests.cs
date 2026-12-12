@@ -165,8 +165,8 @@ public sealed class InfisicalFailureResponseTests
         using var wire = new ConcurrentWire();
         await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
-        var firstReference = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "first"));
-        var secondReference = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "second"));
+        var firstReference = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "first"));
+        var secondReference = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "second"));
         var first = new InfisicalSecretClient(client).ReadAsync(firstReference).AsTask();
         var second = new InfisicalSecretClient(client).ReadNativeAsync(secondReference).AsTask();
         await wire.BothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -198,7 +198,7 @@ public sealed class InfisicalFailureResponseTests
         new InfisicalNetworkOptions { MaximumResponseBytes = 1024, Transport = InfisicalTransportOptions.HostControlled(wire) });
 
     private static SecretReference Reference(InfisicalConnection client) => new(client.Authority,
-        new InfisicalSecretAddress("project", "test", "/", "key"));
+        new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
 
     private sealed class Tokens : IInfisicalTokenSource
     {

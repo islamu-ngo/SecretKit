@@ -20,7 +20,7 @@ public sealed class UniversalAuthenticationTests
         clock.Now = requestStarted.AddSeconds(115);
 
         await using var session = InfisicalPeriodicTokenSession.FromLogin(login, evidence,
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5));
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5));
         login.Dispose();
         secret.Dispose();
         using var token = (await session.GetTokenAsync(CancellationToken.None)).Value;
@@ -48,15 +48,15 @@ public sealed class UniversalAuthenticationTests
         var bound = first.BindLifetimeEvidence(PeriodicEvidence(first));
 
         await Assert.That(() => InfisicalPeriodicTokenSession.FromLogin(second, bound,
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
         await Assert.That(() => second.BindLifetimeEvidence(bound)).Throws<ArgumentException>();
         await Assert.That(() => InfisicalPeriodicTokenSession.FromLogin(first, PeriodicEvidence(first),
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
         using var foreign = SecretMaterial.FromText("other-token");
         await Assert.That(() => new InfisicalPeriodicTokenSession(new("https://auth.test"), foreign, bound,
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
         await Assert.That(() => new InfisicalPeriodicTokenSession(new("https://other.test"), first.Token.Material, bound,
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
     }
 
     [Test]
@@ -98,7 +98,7 @@ public sealed class UniversalAuthenticationTests
             ReportedMaximumTtl = login.AccessTokenMaxTtl
         });
         await using var session = InfisicalPeriodicTokenSession.FromLogin(login, evidence,
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5));
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5));
 
         await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.RecoveryRequired);
@@ -109,7 +109,7 @@ public sealed class UniversalAuthenticationTests
     [Test]
     public async Task FiniteLifetimePositiveOffsetNearMaxValueDoesNotOverflow()
     {
-        var issued = new DateTimeOffset(9999, 12, 31, 23, 0, 0, TimeSpan.FromHours(2));
+        var issued = new DateTimeOffset(year: 9999, month: 12, day: 31, hour: 23, minute: 0, second: 0, TimeSpan.FromHours(2));
         var clock = new Clock { Now = issued.AddMinutes(10) };
         using var material = SecretMaterial.FromText("offset-canary");
 
@@ -121,7 +121,7 @@ public sealed class UniversalAuthenticationTests
             ReportedMaximumTtl = TimeSpan.FromHours(2)
         };
         await using var ready = new InfisicalPeriodicTokenSession(new("https://auth.test"), material, withinMax,
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), timeProvider: clock);
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), timeProvider: clock);
         await Assert.That(ready.State).IsEqualTo(InfisicalTokenSessionState.Ready);
         var read = await ready.GetTokenAsync(CancellationToken.None);
         await Assert.That(read.IsSuccess).IsTrue();
@@ -135,7 +135,7 @@ public sealed class UniversalAuthenticationTests
             ReportedMaximumTtl = TimeSpan.FromHours(4)
         };
         await using var recovery = new InfisicalPeriodicTokenSession(new("https://auth.test"), material, pastMax,
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), timeProvider: clock);
+            renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), timeProvider: clock);
         await Assert.That(recovery.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
     }
 
@@ -268,7 +268,7 @@ public sealed class UniversalAuthenticationTests
 
     private sealed class Clock : TimeProvider
     {
-        public DateTimeOffset Now { get; set; } = new(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
+        public DateTimeOffset Now { get; set; } = new(year: 2026, month: 10, day: 10, hour: 12, minute: 0, second: 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
     }
 

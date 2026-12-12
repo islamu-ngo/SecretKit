@@ -86,7 +86,7 @@ public sealed class FailureEvidenceTests
         using var wire = new Wire(_ =>
         {
             var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
-            response.Headers.TryAddWithoutValidation("Retry-After", selection == "past"
+            response.Headers.TryAddWithoutValidation(name: "Retry-After", value: selection == "past"
                 ? clock.GetUtcNow().AddDays(-1).ToString("R") : "not-a-duration-canary");
             return response;
         });
@@ -111,11 +111,11 @@ public sealed class FailureEvidenceTests
         await using var client = new InfisicalConnection(new("https://api.test"), tokens, network);
         var tags = await new InfisicalInventoryClient(client).ListTagsAsync(new(client.Authority, new InfisicalTagAddress("project-canary")));
         var imports = await new InfisicalImportClient(client).ListImportsAsync(new(client.Authority,
-            new InfisicalImportAddress("project-canary", "test", "/", Guid.NewGuid().ToString())));
+            new InfisicalImportAddress(projectId: "project-canary", environment: "test", folder: "/", folderId: Guid.NewGuid().ToString())));
         var rules = await new InfisicalPolicyClient(client).ListValidationRulesAsync(new(client.Authority,
             new InfisicalValidationAddress("project-canary", InfisicalValidationKind.StaticSecrets)));
         await using var dynamicConnection = new InfisicalConnection(new("https://api.test"), tokens, network);
-        await using var dynamicClient = new InfisicalDynamicClient(dynamicConnection, new("project-canary", "test", "/", Guid.NewGuid()));
+        await using var dynamicClient = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: "project-canary", environmentSlug: "test", path: "/", Guid.NewGuid()));
         var definitions = await dynamicClient.ListDefinitionsAsync();
         var authority = new InfisicalNativeAuthority(client.Authority, tokens, "project-canary");
         await using var rotation = new InfisicalRotationClient(client, authority);
@@ -157,8 +157,8 @@ public sealed class FailureEvidenceTests
         var reference = Reference(client);
         var common = await new InfisicalSecretClient(client).ReadAsync(reference);
         var native = await new InfisicalSecretClient(client).ReadNativeAsync(reference);
-        var inventory = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, "project-canary", "test", "/"));
-        TimeSpan expected = TimeSpan.FromSeconds(Math.Min(seconds, 86400));
+        var inventory = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, projectId: "project-canary", environment: "test", folder: "/"));
+        TimeSpan expected = TimeSpan.FromSeconds(Math.Min(val1: seconds, val2: 86400));
         await Assert.That(common.Error?.RetryAfter).IsEqualTo(expected);
         await Assert.That(native.Error?.RetryAfter).IsEqualTo(expected);
         await Assert.That(inventory.Error?.RetryAfter).IsEqualTo(expected);
@@ -223,7 +223,7 @@ public sealed class FailureEvidenceTests
                 {
                     reentered = true;
                     _ = new InfisicalSecretClient(client!).ReadAsync(new SecretReference(new SecretAuthority(),
-                        new InfisicalSecretAddress("foreign-canary", "test", "/", "key-canary"))).GetAwaiter().GetResult();
+                        new InfisicalSecretAddress(projectId: "foreign-canary", environment: "test", folder: "/", key: "key-canary"))).GetAwaiter().GetResult();
                 }
                 if (hostile) throw new InvalidOperationException("listener-canary");
             }
@@ -269,7 +269,7 @@ public sealed class FailureEvidenceTests
     }
 
     internal static SecretReference Reference(InfisicalConnection client) =>
-        new(client.Authority, new InfisicalSecretAddress("project-canary", "test", "/", "key-canary"));
+        new(client.Authority, new InfisicalSecretAddress(projectId: "project-canary", environment: "test", folder: "/", key: "key-canary"));
 
     internal sealed class Tokens : IInfisicalTokenSource
     {

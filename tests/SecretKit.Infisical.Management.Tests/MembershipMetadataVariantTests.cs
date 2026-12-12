@@ -35,11 +35,11 @@ public sealed class MembershipMetadataVariantTests
         row[route == "org-group-delete" ? "orgId" : "projectId"] = route == "org-group-delete" ? Org : "project";
         using var request = route switch
         {
-            "identity-add" => MembershipOperations.AddProjectIdentityWithRoleSelection(Org, "project", IdentityId, new MembershipRoleSelection()),
-            "identity-update" => MembershipOperations.UpdateProjectIdentityRoles(Org, "project", IdentityId, [new("viewer")]),
-            "identity-delete" => MembershipOperations.RemoveProjectIdentity(Org, "project", IdentityId),
-            "group-delete" => MembershipOperations.RemoveProjectGroup(Org, "project", GroupId),
-            _ => MembershipOperations.RemoveOrganizationGroup(Org, GroupId)
+            "identity-add" => MembershipOperations.AddProjectIdentityWithRoleSelection(organizationId: Org, projectId: "project", IdentityId, new MembershipRoleSelection()),
+            "identity-update" => MembershipOperations.UpdateProjectIdentityRoles(organizationId: Org, projectId: "project", IdentityId, [new("viewer")]),
+            "identity-delete" => MembershipOperations.RemoveProjectIdentity(organizationId: Org, projectId: "project", IdentityId),
+            "group-delete" => MembershipOperations.RemoveProjectGroup(organizationId: Org, projectId: "project", GroupId),
+            _ => MembershipOperations.RemoveOrganizationGroup(organizationId: Org, GroupId)
         };
         string body = JsonSerializer.Serialize(new Dictionary<string, object?> { [group ? "groupMembership" : "identityMembership"] = row });
         var result = await Execute(request, body);
@@ -67,7 +67,7 @@ public sealed class MembershipMetadataVariantTests
         string body = JsonSerializer.Serialize(new { roles = new[] { row } });
         if (group)
         {
-            using var request = MembershipOperations.UpdateProjectGroupRoles(Org, "project", GroupId, Membership, [new("viewer")]);
+            using var request = MembershipOperations.UpdateProjectGroupRoles(organizationId: Org, projectId: "project", GroupId, expectedMembershipId: Membership, [new("viewer")]);
             var result = await Execute(request, body);
             await Assert.That(result.IsSuccess).IsTrue();
             var assignment = result.Value.Items.Single();
@@ -81,7 +81,7 @@ public sealed class MembershipMetadataVariantTests
         }
         else
         {
-            using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, "project", Membership, [new("viewer")]);
+            using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: "project", membershipId: Membership, [new("viewer")]);
             var result = await Execute(request, body);
             await Assert.That(result.IsSuccess).IsTrue();
             var assignment = result.Value.Items.Single();
@@ -103,7 +103,7 @@ public sealed class MembershipMetadataVariantTests
     {
         var row = GroupMembership(Group());
         row[field] = JsonSerializer.Deserialize<JsonElement>(json);
-        using var request = MembershipOperations.GetProjectGroup(Org, "project", GroupId);
+        using var request = MembershipOperations.GetProjectGroup(organizationId: Org, projectId: "project", GroupId);
         var result = await Execute(request, JsonSerializer.Serialize(new { groupMembership = row }));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
@@ -114,7 +114,7 @@ public sealed class MembershipMetadataVariantTests
         var identity = Identity();
         identity["authMethods"] = new[] { "", "private-auth" };
         identity["activeLockoutAuthMethods"] = new[] { "private-lockout" };
-        using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(Org, "project");
+        using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: Org, projectId: "project");
         var result = await Execute(request, JsonSerializer.Serialize(new { identityMemberships = new[] { IdentityMembership(identity) }, totalCount = 1 }));
         await Assert.That(result.IsSuccess).IsTrue();
         var returned = result.Value.Items.Single().IdentityMetadata;
@@ -151,14 +151,14 @@ public sealed class MembershipMetadataVariantTests
         ProjectMembershipUser returned;
         if (details)
         {
-            using var detailRequest = ProjectMembershipOperations.InspectProjectMembershipByUsername(Org, "project", "private-user");
+            using var detailRequest = ProjectMembershipOperations.InspectProjectMembershipByUsername(organizationId: Org, projectId: "project", username: "private-user");
             var result = await Execute(detailRequest, JsonSerializer.Serialize(new { membership = row }));
             await Assert.That(result.IsSuccess).IsTrue();
             returned = result.Value.User;
         }
         else
         {
-            using var listRequest = ProjectMembershipOperations.ListProjectMemberships(Org, "project");
+            using var listRequest = ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: "project");
             var result = await Execute(listRequest, JsonSerializer.Serialize(new { memberships = new[] { row } }));
             await Assert.That(result.IsSuccess).IsTrue();
             returned = result.Value.Items.Single().User;
@@ -205,11 +205,11 @@ public sealed class MembershipMetadataVariantTests
         if (route.StartsWith("org", StringComparison.Ordinal)) row.Remove("projectId");
         using var request = route switch
         {
-            "project-get" => MembershipOperations.GetProjectGroup(Org, "project", GroupId),
-            "project-add" => MembershipOperations.AddProjectGroupWithRoleSelection(Org, "project", GroupId, new MembershipRoleSelection()),
-            "org-get" => MembershipOperations.GetOrganizationGroup(Org, GroupId),
-            "org-add" => MembershipOperations.AddOrganizationGroup(Org, GroupId, [new("viewer")]),
-            _ => MembershipOperations.UpdateOrganizationGroupRoles(Org, GroupId, [new("viewer")])
+            "project-get" => MembershipOperations.GetProjectGroup(organizationId: Org, projectId: "project", GroupId),
+            "project-add" => MembershipOperations.AddProjectGroupWithRoleSelection(organizationId: Org, projectId: "project", GroupId, new MembershipRoleSelection()),
+            "org-get" => MembershipOperations.GetOrganizationGroup(organizationId: Org, GroupId),
+            "org-add" => MembershipOperations.AddOrganizationGroup(organizationId: Org, GroupId, [new("viewer")]),
+            _ => MembershipOperations.UpdateOrganizationGroupRoles(organizationId: Org, GroupId, [new("viewer")])
         };
         var result = await Execute(request, JsonSerializer.Serialize(new { groupMembership = row }));
         await Assert.That(result.IsSuccess).IsTrue();
@@ -271,9 +271,9 @@ public sealed class MembershipMetadataVariantTests
         {
             using var request = route switch
             {
-                "org-get" => MembershipOperations.GetOrganizationGroup(Org, GroupId),
-                "org-add" => MembershipOperations.AddOrganizationGroup(Org, GroupId, [new("viewer")]),
-                _ => MembershipOperations.UpdateOrganizationGroupRoles(Org, GroupId, [new("viewer")])
+                "org-get" => MembershipOperations.GetOrganizationGroup(organizationId: Org, GroupId),
+                "org-add" => MembershipOperations.AddOrganizationGroup(organizationId: Org, GroupId, [new("viewer")]),
+                _ => MembershipOperations.UpdateOrganizationGroupRoles(organizationId: Org, GroupId, [new("viewer")])
             };
             var result = await Execute(request, JsonSerializer.Serialize(new { groupMembership = row }));
             await Assert.That(result.IsSuccess).IsTrue();
@@ -298,7 +298,7 @@ public sealed class MembershipMetadataVariantTests
         if (organization) row.Remove("projectId");
         using var request = organization
             ? MembershipOperations.ListOrganizationGroups(Org)
-            : MembershipOperations.ListProjectGroups(Org, "project");
+            : MembershipOperations.ListProjectGroups(organizationId: Org, projectId: "project");
         var response = new Dictionary<string, object?> { ["groupMemberships"] = new[] { row } };
         if (organization) response["totalCount"] = 1;
         var result = await Execute(request, JsonSerializer.Serialize(response));
@@ -336,7 +336,7 @@ public sealed class MembershipMetadataVariantTests
             row["lastLoginTime"] = variant == "null" ? null : Time;
             row["lastLoginAuthMethod"] = variant == "null" ? null : variant == "empty" ? "" : "private-auth";
         }
-        using var request = MembershipOperations.GetProjectIdentityMembership(Org, "project", IdentityId);
+        using var request = MembershipOperations.GetProjectIdentityMembership(organizationId: Org, projectId: "project", IdentityId);
         var result = await Execute(request, JsonSerializer.Serialize(new { identityMembership = row }));
         await Assert.That(result.IsSuccess).IsTrue();
         var returned = result.Value;
@@ -375,7 +375,7 @@ public sealed class MembershipMetadataVariantTests
         var row = IdentityMembership(identity);
         row.Remove("identityId");
         if (defect == "login") row["lastLoginTime"] = false;
-        using var request = MembershipOperations.GetProjectIdentityMembership(Org, "project", IdentityId);
+        using var request = MembershipOperations.GetProjectIdentityMembership(organizationId: Org, projectId: "project", IdentityId);
         var result = await Execute(request, JsonSerializer.Serialize(new { identityMembership = row }));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
@@ -389,7 +389,7 @@ public sealed class MembershipMetadataVariantTests
     {
         var user = User();
         user[field] = JsonSerializer.Deserialize<JsonElement>(json);
-        using var request = ProjectMembershipOperations.ListProjectMemberships(Org, "project");
+        using var request = ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: "project");
         var result = await Execute(request, JsonSerializer.Serialize(new { memberships = new[] { UserMembership(user) } }));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
@@ -401,7 +401,7 @@ public sealed class MembershipMetadataVariantTests
     {
         var group = Group();
         group[field] = JsonSerializer.Deserialize<JsonElement>(json);
-        using var request = MembershipOperations.GetProjectGroup(Org, "project", GroupId);
+        using var request = MembershipOperations.GetProjectGroup(organizationId: Org, projectId: "project", GroupId);
         var result = await Execute(request, JsonSerializer.Serialize(new { groupMembership = GroupMembership(group) }));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
@@ -413,7 +413,7 @@ public sealed class MembershipMetadataVariantTests
     {
         var identity = Identity();
         identity[field] = JsonSerializer.Deserialize<JsonElement>(json);
-        using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(Org, "project");
+        using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: Org, projectId: "project");
         var result = await Execute(request, JsonSerializer.Serialize(new
         {
             identityMemberships = new[] { IdentityMembership(identity) },
@@ -486,9 +486,9 @@ public sealed class MembershipMetadataVariantTests
     private static async Task<SecretOutcome<T>> Execute<T>(ManagementRequest<T> request, string body,
         ManagementTarget? approved = null) where T : notnull
     {
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, new Wire(body));
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire(body));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, request.Target.ProjectId);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, request.Target.ProjectId);
         return await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, approved ?? request.Target),
             request.IsMutation ? client.CreateReceipt(request) : null);

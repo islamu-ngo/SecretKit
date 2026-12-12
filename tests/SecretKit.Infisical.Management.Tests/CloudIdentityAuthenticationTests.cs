@@ -55,7 +55,7 @@ public sealed class CloudIdentityAuthenticationTests
         ManagementTarget target) where T : notnull
     {
         var wire = new Wire(Response(strategy));
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
@@ -72,7 +72,7 @@ public sealed class CloudIdentityAuthenticationTests
             var selected = nested ? response.First().Value!.AsObject() : response;
             selected["notDeclared"] = "private-extra";
             using var malformedTransport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-                null, false, new Wire(response.ToJsonString()));
+                null, allowLoopbackDevelopmentHttp: false, new Wire(response.ToJsonString()));
             var malformedClient = new ManagementClient(malformedTransport);
             var malformedAuthority = new ManagementAuthority(malformedClient.Authority, new Tokens(), "org");
             var malformedReceipt = request.IsMutation ? malformedClient.CreateReceipt(request) : null;
@@ -85,7 +85,7 @@ public sealed class CloudIdentityAuthenticationTests
         var invalidUuid = JsonNode.Parse(Response(strategy))!.AsObject();
         invalidUuid.First().Value!["id"] = "not-a-uuid";
         using var uuidTransport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-            null, false, new Wire(invalidUuid.ToJsonString()));
+            null, allowLoopbackDevelopmentHttp: false, new Wire(invalidUuid.ToJsonString()));
         var uuidClient = new ManagementClient(uuidTransport);
         var uuidAuthority = new ManagementAuthority(uuidClient.Authority, new Tokens(), "org");
         var uuidReceipt = request.IsMutation ? uuidClient.CreateReceipt(request) : null;
@@ -118,7 +118,7 @@ public sealed class CloudIdentityAuthenticationTests
         var root = JsonNode.Parse(Response(strategy))!.AsObject();
         root.First().Value!["identityId"] = "not-a-uuid";
         var wire = new Wire(root.ToJsonString());
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var target = Approved(strategy, method);
@@ -173,12 +173,12 @@ public sealed class CloudIdentityAuthenticationTests
             case "number-kind": row["accessTokenTTL"] = false; break;
         }
         using var request = Aws("GET");
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false,
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false,
             new Wire(root.ToJsonString()));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, Approved("aws", "GET")));
+            authority.IssueGrant(request.OperationId, Approved(strategy: "aws", method: "GET")));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
@@ -189,13 +189,13 @@ public sealed class CloudIdentityAuthenticationTests
     {
         // The envelope and configuration objects contribute two levels before the opaque arrays.
         string ips = new string('[', arrayDepth) + "false" + new string(']', arrayDepth);
-        string json = Response("aws").Replace("\"accessTokenTrustedIps\":false",
-            "\"accessTokenTrustedIps\":" + ips, StringComparison.Ordinal);
+        string json = Response("aws").Replace(oldValue: "\"accessTokenTrustedIps\":false",
+            newValue: "\"accessTokenTrustedIps\":" + ips, StringComparison.Ordinal);
         using var response = new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        using var request = CloudIdentityAuthenticationOperations.GetAwsAuth("org", IdentityId);
+        using var request = CloudIdentityAuthenticationOperations.GetAwsAuth(organizationId: "org", IdentityId);
 
         if (!accepted)
         {
@@ -216,13 +216,13 @@ public sealed class CloudIdentityAuthenticationTests
     {
         var root = JsonNode.Parse(Response("aws"))!.AsObject();
         root.First().Value!["identityId"] = identity;
-        using var request = CloudIdentityAuthenticationOperations.GetAwsAuth("org", identity);
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false,
+        using var request = CloudIdentityAuthenticationOperations.GetAwsAuth(organizationId: "org", identityId: identity);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false,
             new Wire(root.ToJsonString()));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            new("org", resourceId: identity)));
+            new(organizationId: "org", resourceId: identity)));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -274,10 +274,10 @@ public sealed class CloudIdentityAuthenticationTests
             await Assert.That(JsonSerializer.Serialize(result, result.GetType())).IsEqualTo("{}");
             await Assert.That(result.ToString()!.Contains("returned", StringComparison.Ordinal)).IsFalse();
         }
-        await Descriptor(aws, "aws", method);
-        await Descriptor(azure, "azure", method);
-        await Descriptor(gcp, "gcp", method);
-        await Descriptor(ali, "alicloud", method);
+        await Descriptor(aws, strategy: "aws", method);
+        await Descriptor(azure, strategy: "azure", method);
+        await Descriptor(gcp, strategy: "gcp", method);
+        await Descriptor(ali, strategy: "alicloud", method);
     }
 
     private static async Task Descriptor<T>(ManagementRequest<T> request, string strategy, string method) where T : notnull
@@ -295,19 +295,19 @@ public sealed class CloudIdentityAuthenticationTests
     public async Task EveryRequestFieldAndCopiedPolicyRetainsExplicitValues(bool update)
     {
         var ips = new List<IdentityTrustedIp> { new("127.0.0.1/32") };
-        var policy = new WorkloadAuthTokenPolicy(0, update ? 0 : 1, 0, ips);
-        var awsInput = new AwsAuthConfigurationInput("", "", "endpoint-canary", policy);
-        var azureInput = new AzureAuthConfigurationInput("", "", "", policy);
-        var gcpInput = new GcpAuthConfigurationInput(GcpAuthConfigurationType.Gce, "", "", "", policy);
+        var policy = new WorkloadAuthTokenPolicy(accessTokenTTL: 0, accessTokenMaxTTL: update ? 0 : 1, 0, ips);
+        var awsInput = new AwsAuthConfigurationInput(allowedPrincipalArns: "", allowedAccountIds: "", stsEndpoint: "endpoint-canary", policy);
+        var azureInput = new AzureAuthConfigurationInput(tenantId: "", resource: "", allowedServicePrincipalIds: "", policy);
+        var gcpInput = new GcpAuthConfigurationInput(GcpAuthConfigurationType.Gce, allowedServiceAccounts: "", allowedProjects: "", allowedZones: "", policy);
         var aliInput = new AliCloudAuthConfigurationInput("arn-canary", policy);
-        using var aws = update ? CloudIdentityAuthenticationOperations.UpdateAwsAuth("org", IdentityId, awsInput)
-            : CloudIdentityAuthenticationOperations.AttachAwsAuth("org", IdentityId, awsInput);
-        using var azure = update ? CloudIdentityAuthenticationOperations.UpdateAzureAuth("org", IdentityId, azureInput)
-            : CloudIdentityAuthenticationOperations.AttachAzureAuth("org", IdentityId, azureInput);
-        using var gcp = update ? CloudIdentityAuthenticationOperations.UpdateGcpAuth("org", IdentityId, gcpInput)
-            : CloudIdentityAuthenticationOperations.AttachGcpAuth("org", IdentityId, gcpInput);
-        using var ali = update ? CloudIdentityAuthenticationOperations.UpdateAliCloudAuth("org", IdentityId, aliInput)
-            : CloudIdentityAuthenticationOperations.AttachAliCloudAuth("org", IdentityId, aliInput);
+        using var aws = update ? CloudIdentityAuthenticationOperations.UpdateAwsAuth(organizationId: "org", IdentityId, awsInput)
+            : CloudIdentityAuthenticationOperations.AttachAwsAuth(organizationId: "org", IdentityId, awsInput);
+        using var azure = update ? CloudIdentityAuthenticationOperations.UpdateAzureAuth(organizationId: "org", IdentityId, azureInput)
+            : CloudIdentityAuthenticationOperations.AttachAzureAuth(organizationId: "org", IdentityId, azureInput);
+        using var gcp = update ? CloudIdentityAuthenticationOperations.UpdateGcpAuth(organizationId: "org", IdentityId, gcpInput)
+            : CloudIdentityAuthenticationOperations.AttachGcpAuth(organizationId: "org", IdentityId, gcpInput);
+        using var ali = update ? CloudIdentityAuthenticationOperations.UpdateAliCloudAuth(organizationId: "org", IdentityId, aliInput)
+            : CloudIdentityAuthenticationOperations.AttachAliCloudAuth(organizationId: "org", IdentityId, aliInput);
         ips.Clear();
         using var a = Body(aws);
         using var z = Body(azure);
@@ -333,10 +333,10 @@ public sealed class CloudIdentityAuthenticationTests
             await Assert.That(g.RootElement.GetProperty(field).GetString()).IsEqualTo("");
         await Assert.That(g.RootElement.GetProperty("type").GetString()).IsEqualTo("gce");
         await Assert.That(c.RootElement.GetProperty("allowedArns").GetString()).IsEqualTo("arn-canary");
-        await Assert.That(aws.Target.SecondaryId).IsEqualTo(CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget("org", IdentityId, awsInput, update).SecondaryId);
-        await Assert.That(azure.Target.SecondaryId).IsEqualTo(CloudIdentityAuthenticationOperations.AzureAuthConfigurationTarget("org", IdentityId, azureInput, update).SecondaryId);
-        await Assert.That(gcp.Target.SecondaryId).IsEqualTo(CloudIdentityAuthenticationOperations.GcpAuthConfigurationTarget("org", IdentityId, gcpInput, update).SecondaryId);
-        await Assert.That(ali.Target.SecondaryId).IsEqualTo(CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget("org", IdentityId, aliInput, update).SecondaryId);
+        await Assert.That(aws.Target.SecondaryId).IsEqualTo(CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget(organizationId: "org", IdentityId, awsInput, update).SecondaryId);
+        await Assert.That(azure.Target.SecondaryId).IsEqualTo(CloudIdentityAuthenticationOperations.AzureAuthConfigurationTarget(organizationId: "org", IdentityId, azureInput, update).SecondaryId);
+        await Assert.That(gcp.Target.SecondaryId).IsEqualTo(CloudIdentityAuthenticationOperations.GcpAuthConfigurationTarget(organizationId: "org", IdentityId, gcpInput, update).SecondaryId);
+        await Assert.That(ali.Target.SecondaryId).IsEqualTo(CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget(organizationId: "org", IdentityId, aliInput, update).SecondaryId);
         foreach (var input in new object[] { awsInput, azureInput, gcpInput, aliInput, policy })
         {
             await Assert.That(JsonSerializer.Serialize(input)).IsEqualTo("{}");
@@ -353,9 +353,9 @@ public sealed class CloudIdentityAuthenticationTests
     [Arguments(GcpAuthConfigurationType.Gce)]
     public async Task GcpDiscriminatorsAllowAllEstablishedFieldsOnBothMethods(GcpAuthConfigurationType type)
     {
-        var input = new GcpAuthConfigurationInput(type, "accounts", "projects", "zones");
-        using var attach = CloudIdentityAuthenticationOperations.AttachGcpAuth("org", IdentityId, input);
-        using var update = CloudIdentityAuthenticationOperations.UpdateGcpAuth("org", IdentityId, input);
+        var input = new GcpAuthConfigurationInput(type, allowedServiceAccounts: "accounts", allowedProjects: "projects", allowedZones: "zones");
+        using var attach = CloudIdentityAuthenticationOperations.AttachGcpAuth(organizationId: "org", IdentityId, input);
+        using var update = CloudIdentityAuthenticationOperations.UpdateGcpAuth(organizationId: "org", IdentityId, input);
         foreach (var request in new[] { attach, update })
         {
             using var body = Body(request);
@@ -370,21 +370,21 @@ public sealed class CloudIdentityAuthenticationTests
     [Test]
     public async Task OmittedPatchAndEmptyPolicyHaveDistinctWholeIntentWithoutDefaults()
     {
-        using var aws = CloudIdentityAuthenticationOperations.UpdateAwsAuth("org", IdentityId, new());
-        using var azure = CloudIdentityAuthenticationOperations.UpdateAzureAuth("org", IdentityId, new());
-        using var gcp = CloudIdentityAuthenticationOperations.UpdateGcpAuth("org", IdentityId, new());
+        using var aws = CloudIdentityAuthenticationOperations.UpdateAwsAuth(organizationId: "org", IdentityId, new());
+        using var azure = CloudIdentityAuthenticationOperations.UpdateAzureAuth(organizationId: "org", IdentityId, new());
+        using var gcp = CloudIdentityAuthenticationOperations.UpdateGcpAuth(organizationId: "org", IdentityId, new());
         using var a = Body(aws);
         using var z = Body(azure);
         using var g = Body(gcp);
         foreach (var document in new[] { a, z, g }) await Assert.That(document.RootElement.EnumerateObject().Count()).IsEqualTo(0);
         // Current packet permits []; frozen registry's older minItems=1 is not inferred into current contracts.
-        using var explicitEmpty = CloudIdentityAuthenticationOperations.UpdateAwsAuth("org", IdentityId,
+        using var explicitEmpty = CloudIdentityAuthenticationOperations.UpdateAwsAuth(organizationId: "org", IdentityId,
             new(allowedAccountIds: "", policy: new(accessTokenTrustedIps: [])));
         using var body = Body(explicitEmpty);
         await Assert.That(body.RootElement.GetProperty("accessTokenTrustedIps").GetArrayLength()).IsEqualTo(0);
         await Assert.That(body.RootElement.GetProperty("allowedAccountIds").GetString()).IsEqualTo("");
         await Assert.That(aws.Target.SecondaryId == explicitEmpty.Target.SecondaryId).IsFalse();
-        using var ali = CloudIdentityAuthenticationOperations.UpdateAliCloudAuth("org", IdentityId, new("arns"));
+        using var ali = CloudIdentityAuthenticationOperations.UpdateAliCloudAuth(organizationId: "org", IdentityId, new("arns"));
         using var aliBody = Body(ali);
         await Assert.That(aliBody.RootElement.EnumerateObject().Count()).IsEqualTo(1);
     }
@@ -399,18 +399,18 @@ public sealed class CloudIdentityAuthenticationTests
         await Assert.That(() => new AliCloudAuthConfigurationInput(new string('a', 501))).Throws<ArgumentException>();
         await Assert.That(() => new AliCloudAuthConfigurationInput(null!)).Throws<ArgumentNullException>();
         await Assert.That(() => new GcpAuthConfigurationInput((GcpAuthConfigurationType)9)).Throws<ArgumentException>();
-        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachGcpAuth("org", IdentityId, new())).Throws<ArgumentException>();
-        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachAzureAuth("org", IdentityId, new())).Throws<ArgumentException>();
-        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachAzureAuth("org", IdentityId, new(tenantId: ""))).Throws<ArgumentException>();
-        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachAwsAuth("org", IdentityId, new(policy: new(accessTokenMaxTTL: 0)))).Throws<ArgumentException>();
-        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachAliCloudAuth("org", IdentityId, new("arns", new(accessTokenMaxTTL: 0)))).Throws<ArgumentException>();
+        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachGcpAuth(organizationId: "org", IdentityId, new())).Throws<ArgumentException>();
+        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachAzureAuth(organizationId: "org", IdentityId, new())).Throws<ArgumentException>();
+        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachAzureAuth(organizationId: "org", IdentityId, new(tenantId: ""))).Throws<ArgumentException>();
+        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachAwsAuth(organizationId: "org", IdentityId, new(policy: new(accessTokenMaxTTL: 0)))).Throws<ArgumentException>();
+        await Assert.That(() => CloudIdentityAuthenticationOperations.AttachAliCloudAuth(organizationId: "org", IdentityId, new("arns", new(accessTokenMaxTTL: 0)))).Throws<ArgumentException>();
         await Assert.That(() => new WorkloadAuthTokenPolicy(-1)).Throws<ArgumentException>();
         await Assert.That(() => new WorkloadAuthTokenPolicy(accessTokenMaxTTL: 315360001)).Throws<ArgumentException>();
         await Assert.That(() => new WorkloadAuthTokenPolicy(accessTokenNumUsesLimit: -1)).Throws<ArgumentException>();
         await Assert.That(() => new WorkloadAuthTokenPolicy(accessTokenTrustedIps: [null!])).Throws<ArgumentException>();
-        await Assert.That(() => CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget("org", IdentityId, null!)).Throws<ArgumentNullException>();
-        using var maximum = CloudIdentityAuthenticationOperations.AttachAliCloudAuth("org", IdentityId,
-            new(new string('a', 500), new(315360000, 315360000, long.MaxValue)));
+        await Assert.That(() => CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget(organizationId: "org", IdentityId, null!)).Throws<ArgumentNullException>();
+        using var maximum = CloudIdentityAuthenticationOperations.AttachAliCloudAuth(organizationId: "org", IdentityId,
+            new(new string('a', 500), new(accessTokenTTL: 315360000, accessTokenMaxTTL: 315360000, long.MaxValue)));
         using var body = Body(maximum);
         await Assert.That(body.RootElement.GetProperty("accessTokenNumUsesLimit").GetInt64()).IsEqualTo(long.MaxValue);
         await Assert.That(body.RootElement.GetProperty("accessTokenTTL").GetInt32()).IsEqualTo(315360000);
@@ -425,29 +425,29 @@ public sealed class CloudIdentityAuthenticationTests
     {
         var tokens = new Tokens();
         var wire = new Wire("{}");
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
         switch (strategy)
         {
             case "aws":
-                using (var request = CloudIdentityAuthenticationOperations.UpdateAwsAuth("org", IdentityId, new(allowedAccountIds: "")))
-                    await Denied(client, authority, request, Approved(strategy, "PATCH"));
+                using (var request = CloudIdentityAuthenticationOperations.UpdateAwsAuth(organizationId: "org", IdentityId, new(allowedAccountIds: "")))
+                    await Denied(client, authority, request, Approved(strategy, method: "PATCH"));
                 break;
             case "azure":
-                using (var request = CloudIdentityAuthenticationOperations.UpdateAzureAuth("org", IdentityId, new(resource: "")))
-                    await Denied(client, authority, request, Approved(strategy, "PATCH"));
+                using (var request = CloudIdentityAuthenticationOperations.UpdateAzureAuth(organizationId: "org", IdentityId, new(resource: "")))
+                    await Denied(client, authority, request, Approved(strategy, method: "PATCH"));
                 break;
             case "gcp":
-                using (var request = CloudIdentityAuthenticationOperations.UpdateGcpAuth("org", IdentityId, new(allowedZones: "")))
-                    await Denied(client, authority, request, Approved(strategy, "PATCH"));
+                using (var request = CloudIdentityAuthenticationOperations.UpdateGcpAuth(organizationId: "org", IdentityId, new(allowedZones: "")))
+                    await Denied(client, authority, request, Approved(strategy, method: "PATCH"));
                 break;
             default:
-                using (var request = CloudIdentityAuthenticationOperations.UpdateAliCloudAuth("org", IdentityId, new("other")))
-                    await Denied(client, authority, request, Approved(strategy, "PATCH"));
+                using (var request = CloudIdentityAuthenticationOperations.UpdateAliCloudAuth(organizationId: "org", IdentityId, new("other")))
+                    await Denied(client, authority, request, Approved(strategy, method: "PATCH"));
                 break;
         }
-        await Assert.That(() => authority.IssueGrant("operation", new("foreign", resourceId: IdentityId))).Throws<ArgumentException>();
+        await Assert.That(() => authority.IssueGrant("operation", new(organizationId: "foreign", resourceId: IdentityId))).Throws<ArgumentException>();
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
     }
@@ -470,20 +470,20 @@ public sealed class CloudIdentityAuthenticationTests
     {
         foreach (string response in new[]
         {
-            Response(strategy).Replace($"\"identityId\":\"{IdentityId}\"", $"\"identityId\":\"{ForeignIdentityId}\"", StringComparison.Ordinal),
-            Response(strategy).Replace("\"accessTokenTTL\":0.5", "\"accessTokenTTL\":null", StringComparison.Ordinal),
-            Response(strategy).Replace("\"createdAt\":\"2026-10-10T00:00:00Z\",", "", StringComparison.Ordinal),
-            Response(strategy).Replace("\"updatedAt\":\"2026-10-11T00:00:00Z\"", "\"updatedAt\":false", StringComparison.Ordinal)
+            Response(strategy).Replace(oldValue: $"\"identityId\":\"{IdentityId}\"", newValue: $"\"identityId\":\"{ForeignIdentityId}\"", StringComparison.Ordinal),
+            Response(strategy).Replace(oldValue: "\"accessTokenTTL\":0.5", newValue: "\"accessTokenTTL\":null", StringComparison.Ordinal),
+            Response(strategy).Replace(oldValue: "\"createdAt\":\"2026-10-10T00:00:00Z\",", newValue: "", StringComparison.Ordinal),
+            Response(strategy).Replace(oldValue: "\"updatedAt\":\"2026-10-11T00:00:00Z\"", newValue: "\"updatedAt\":false", StringComparison.Ordinal)
         })
         {
             using var document = JsonDocument.Parse(response);
             await Assert.That(async () => await ReadConfigurationAsync(strategy, document.RootElement)).Throws<ManagementContractException>();
         }
         string valid = Response(strategy);
-        using var absent = JsonDocument.Parse(valid.Replace("\"accessTokenTrustedIps\":false,", "", StringComparison.Ordinal)
-            .Replace("\"accessTokenTTL\":0.5,", "", StringComparison.Ordinal)
-            .Replace("\"accessTokenMaxTTL\":1.5,", "", StringComparison.Ordinal)
-            .Replace("\"accessTokenNumUsesLimit\":0,", "", StringComparison.Ordinal));
+        using var absent = JsonDocument.Parse(valid.Replace(oldValue: "\"accessTokenTrustedIps\":false,", newValue: "", StringComparison.Ordinal)
+            .Replace(oldValue: "\"accessTokenTTL\":0.5,", newValue: "", StringComparison.Ordinal)
+            .Replace(oldValue: "\"accessTokenMaxTTL\":1.5,", newValue: "", StringComparison.Ordinal)
+            .Replace(oldValue: "\"accessTokenNumUsesLimit\":0,", newValue: "", StringComparison.Ordinal));
         var result = await ReadConfigurationAsync(strategy, absent.RootElement);
         await Assert.That(result.AccessTokenTrustedIps.IsPresent).IsFalse();
         await Assert.That(result.AccessTokenTTL is null).IsTrue();
@@ -491,7 +491,7 @@ public sealed class CloudIdentityAuthenticationTests
         await Assert.That(result.AccessTokenNumUsesLimit is null).IsTrue();
         foreach (string unknown in new[] { "null", "[]", "{}", "\"opaque\"", "42" })
         {
-            using var document = JsonDocument.Parse(valid.Replace("\"accessTokenTrustedIps\":false", "\"accessTokenTrustedIps\":" + unknown, StringComparison.Ordinal));
+            using var document = JsonDocument.Parse(valid.Replace(oldValue: "\"accessTokenTrustedIps\":false", newValue: "\"accessTokenTrustedIps\":" + unknown, StringComparison.Ordinal));
             await Assert.That((await ReadConfigurationAsync(strategy, document.RootElement)).AccessTokenTrustedIps.IsPresent).IsTrue();
         }
     }
@@ -531,12 +531,12 @@ public sealed class CloudIdentityAuthenticationTests
         foreach (string field in fields)
         {
             string old = "\"" + field + "\":" + inner.GetProperty(field).GetRawText();
-            using var malformed = JsonDocument.Parse(Response(strategy).Replace(old, "\"" + field + "\":false", StringComparison.Ordinal));
+            using var malformed = JsonDocument.Parse(Response(strategy).Replace(oldValue: old, newValue: "\"" + field + "\":false", StringComparison.Ordinal));
             await Assert.That(async () => await ReadConfigurationAsync(strategy, malformed.RootElement)).Throws<ManagementContractException>();
         }
         if (strategy != "alicloud")
         {
-            using var absent = JsonDocument.Parse(Response(strategy).Replace(",\"accessTokenPeriod\":1.25", "", StringComparison.Ordinal));
+            using var absent = JsonDocument.Parse(Response(strategy).Replace(oldValue: ",\"accessTokenPeriod\":1.25", newValue: "", StringComparison.Ordinal));
             var result = await ReadConfigurationAsync(strategy, absent.RootElement);
             ManagementNumber? period = result switch
             {
@@ -570,7 +570,7 @@ public sealed class CloudIdentityAuthenticationTests
     {
         var wire = new Wire("{}");
         var origin = new Uri("https://management.test");
-        using var transport = new ManagementTransport(origin, 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(origin, 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         using var body = new StringContent("""{"canary":false}""", Encoding.UTF8, "application/json");
         using var request = await (strategy switch
         {
@@ -595,39 +595,39 @@ public sealed class CloudIdentityAuthenticationTests
 
     private static ManagementRequest<AwsAuthConfiguration> Aws(string method) => method switch
     {
-        "POST" => CloudIdentityAuthenticationOperations.AttachAwsAuth("org", IdentityId, new()),
-        "PATCH" => CloudIdentityAuthenticationOperations.UpdateAwsAuth("org", IdentityId, new()),
-        "GET" => CloudIdentityAuthenticationOperations.GetAwsAuth("org", IdentityId),
-        _ => CloudIdentityAuthenticationOperations.DeleteAwsAuth("org", IdentityId)
+        "POST" => CloudIdentityAuthenticationOperations.AttachAwsAuth(organizationId: "org", IdentityId, new()),
+        "PATCH" => CloudIdentityAuthenticationOperations.UpdateAwsAuth(organizationId: "org", IdentityId, new()),
+        "GET" => CloudIdentityAuthenticationOperations.GetAwsAuth(organizationId: "org", IdentityId),
+        _ => CloudIdentityAuthenticationOperations.DeleteAwsAuth(organizationId: "org", IdentityId)
     };
     private static ManagementRequest<AzureAuthConfiguration> Azure(string method) => method switch
     {
-        "POST" => CloudIdentityAuthenticationOperations.AttachAzureAuth("org", IdentityId, new("", "")),
-        "PATCH" => CloudIdentityAuthenticationOperations.UpdateAzureAuth("org", IdentityId, new("", "")),
-        "GET" => CloudIdentityAuthenticationOperations.GetAzureAuth("org", IdentityId),
-        _ => CloudIdentityAuthenticationOperations.DeleteAzureAuth("org", IdentityId)
+        "POST" => CloudIdentityAuthenticationOperations.AttachAzureAuth(organizationId: "org", IdentityId, new(tenantId: "", resource: "")),
+        "PATCH" => CloudIdentityAuthenticationOperations.UpdateAzureAuth(organizationId: "org", IdentityId, new(tenantId: "", resource: "")),
+        "GET" => CloudIdentityAuthenticationOperations.GetAzureAuth(organizationId: "org", IdentityId),
+        _ => CloudIdentityAuthenticationOperations.DeleteAzureAuth(organizationId: "org", IdentityId)
     };
     private static ManagementRequest<GcpAuthConfiguration> Gcp(string method) => method switch
     {
-        "POST" => CloudIdentityAuthenticationOperations.AttachGcpAuth("org", IdentityId, new(GcpAuthConfigurationType.Iam)),
-        "PATCH" => CloudIdentityAuthenticationOperations.UpdateGcpAuth("org", IdentityId, new(GcpAuthConfigurationType.Iam)),
-        "GET" => CloudIdentityAuthenticationOperations.GetGcpAuth("org", IdentityId),
-        _ => CloudIdentityAuthenticationOperations.DeleteGcpAuth("org", IdentityId)
+        "POST" => CloudIdentityAuthenticationOperations.AttachGcpAuth(organizationId: "org", IdentityId, new(GcpAuthConfigurationType.Iam)),
+        "PATCH" => CloudIdentityAuthenticationOperations.UpdateGcpAuth(organizationId: "org", IdentityId, new(GcpAuthConfigurationType.Iam)),
+        "GET" => CloudIdentityAuthenticationOperations.GetGcpAuth(organizationId: "org", IdentityId),
+        _ => CloudIdentityAuthenticationOperations.DeleteGcpAuth(organizationId: "org", IdentityId)
     };
     private static ManagementRequest<AliCloudAuthConfiguration> AliCloud(string method) => method switch
     {
-        "POST" => CloudIdentityAuthenticationOperations.AttachAliCloudAuth("org", IdentityId, new("arns")),
-        "PATCH" => CloudIdentityAuthenticationOperations.UpdateAliCloudAuth("org", IdentityId, new("arns")),
-        "GET" => CloudIdentityAuthenticationOperations.GetAliCloudAuth("org", IdentityId),
-        _ => CloudIdentityAuthenticationOperations.DeleteAliCloudAuth("org", IdentityId)
+        "POST" => CloudIdentityAuthenticationOperations.AttachAliCloudAuth(organizationId: "org", IdentityId, new("arns")),
+        "PATCH" => CloudIdentityAuthenticationOperations.UpdateAliCloudAuth(organizationId: "org", IdentityId, new("arns")),
+        "GET" => CloudIdentityAuthenticationOperations.GetAliCloudAuth(organizationId: "org", IdentityId),
+        _ => CloudIdentityAuthenticationOperations.DeleteAliCloudAuth(organizationId: "org", IdentityId)
     };
     private static ManagementTarget Approved(string strategy, string method) => method is "GET" or "DELETE"
-        ? new("org", resourceId: IdentityId) : strategy switch
+        ? new(organizationId: "org", resourceId: IdentityId) : strategy switch
         {
-            "aws" => CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget("org", IdentityId, new(), method == "PATCH"),
-            "azure" => CloudIdentityAuthenticationOperations.AzureAuthConfigurationTarget("org", IdentityId, new("", ""), method == "PATCH"),
-            "gcp" => CloudIdentityAuthenticationOperations.GcpAuthConfigurationTarget("org", IdentityId, new(GcpAuthConfigurationType.Iam), method == "PATCH"),
-            _ => CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget("org", IdentityId, new("arns"), method == "PATCH")
+            "aws" => CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget(organizationId: "org", IdentityId, new(), method == "PATCH"),
+            "azure" => CloudIdentityAuthenticationOperations.AzureAuthConfigurationTarget(organizationId: "org", IdentityId, new(tenantId: "", resource: ""), method == "PATCH"),
+            "gcp" => CloudIdentityAuthenticationOperations.GcpAuthConfigurationTarget(organizationId: "org", IdentityId, new(GcpAuthConfigurationType.Iam), method == "PATCH"),
+            _ => CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget(organizationId: "org", IdentityId, new("arns"), method == "PATCH")
         };
     private static async ValueTask<WorkloadAuthConfiguration> ReadConfigurationAsync(string strategy, JsonElement root)
     {

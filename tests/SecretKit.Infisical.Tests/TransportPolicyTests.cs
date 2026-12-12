@@ -110,7 +110,7 @@ public sealed class TransportPolicyTests
                 await using (var client = new InfisicalConnection(backend.Origin, tokens, network))
                 {
                     var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
-                        new InfisicalSecretAddress("project", "environment", "/", "key")), deadline.Token);
+                        new InfisicalSecretAddress(projectId: "project", environment: "environment", folder: "/", key: "key")), deadline.Token);
                     if (result.IsSuccess) result.Value.Dispose();
                 }
                 break;
@@ -133,13 +133,13 @@ public sealed class TransportPolicyTests
                             ExpiresAt = issued.AddMinutes(2),
                             Lifetime = InfisicalTokenLifetime.Finite,
                             ReportedMaximumTtl = TimeSpan.FromMinutes(5)
-                        }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network);
+                        }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), network);
                     await session.RenewAsync(deadline.Token);
                 }
                 break;
             case "dynamic":
                 await using (var dynamicConnection = new InfisicalConnection(backend.Origin, tokens, network))
-                await using (var client = new InfisicalDynamicClient(dynamicConnection, new("project", "environment", "/", Guid.NewGuid())))
+                await using (var client = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: "project", environmentSlug: "environment", path: "/", Guid.NewGuid())))
                     await client.ListDefinitionsAsync(deadline.Token);
                 break;
             case "rotation":
@@ -174,7 +174,7 @@ public sealed class TransportPolicyTests
             BaseAddress = new Uri("https://unselected.invalid/base/"),
             Timeout = TimeSpan.FromSeconds(7)
         };
-        host.DefaultRequestHeaders.Add("X-Host-Policy", "retained");
+        host.DefaultRequestHeaders.Add(name: "X-Host-Policy", value: "retained");
         using var secret = SecretMaterial.FromText("borrowed-bootstrap");
         using var deadline = new CancellationTokenSource(Watchdog);
         using (var client = new InfisicalUniversalAuthentication(backend.Origin,
@@ -479,22 +479,22 @@ public sealed class TransportPolicyTests
             using RSA authorityKey = RSA.Create(2048);
             var authority = new CertificateRequest("CN=SecretKit Ephemeral Test CA",
                 authorityKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            authority.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-            authority.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+            authority.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: true, hasPathLengthConstraint: false, 0, critical: true));
+            authority.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, critical: true));
             DateTimeOffset now = DateTimeOffset.UtcNow;
-            Root = authority.CreateSelfSigned(now.AddDays(-1), now.AddDays(2));
+            Root = authority.CreateSelfSigned(notBefore: now.AddDays(-1), notAfter: now.AddDays(2));
             using RSA serverKey = RSA.Create(2048);
             var server = new CertificateRequest("CN=SecretKit Loopback", serverKey,
                 HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            server.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-            server.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+            server.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: false, hasPathLengthConstraint: false, 0, critical: true));
+            server.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
             server.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-                new OidCollection { new("1.3.6.1.5.5.7.3.1") }, true));
+                new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: true));
             var names = new SubjectAlternativeNameBuilder();
             if (wrongHostname) names.AddDnsName("wrong-host.invalid");
             else names.AddIpAddress(IPAddress.Loopback);
             server.CertificateExtensions.Add(names.Build());
-            using X509Certificate2 issued = server.Create(Root, now.AddHours(-1), now.AddDays(1),
+            using X509Certificate2 issued = server.Create(Root, notBefore: now.AddHours(-1), notAfter: now.AddDays(1),
                 RandomNumberGenerator.GetBytes(16));
             Server = issued.CopyWithPrivateKey(serverKey);
         }
@@ -567,7 +567,7 @@ public sealed class TransportPolicyTests
                         }, _stop.Token);
                     }
                     Stream stream = (Stream?)tls ?? network;
-                    using var reader = new StreamReader(stream, Encoding.UTF8, false, 1024, leaveOpen: true);
+                    using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, 1024, leaveOpen: true);
                     string? start = await reader.ReadLineAsync(_stop.Token);
                     if (start is null) return;
                     int length = 0;
@@ -588,7 +588,7 @@ public sealed class TransportPolicyTests
                         if (count == 0) throw new EndOfStreamException();
                         read += count;
                     }
-                    var request = new CapturedRequest(start, new string(body), authorization);
+                    var request = new CapturedRequest(StartLine: start, Body: new string(body), authorization);
                     Requests.Enqueue(request);
                     _observed.TrySetResult(request);
                     await _responseRelease.Task.WaitAsync(_stop.Token);

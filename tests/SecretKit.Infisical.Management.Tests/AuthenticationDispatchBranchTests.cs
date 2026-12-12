@@ -81,73 +81,73 @@ public sealed class AuthenticationDispatchBranchTests
             case "alicloud":
                 var ali = Ali(basis, update);
                 using (var request = update
-                    ? CloudIdentityAuthenticationOperations.UpdateAliCloudAuth("org", IdentityId, ali)
-                    : CloudIdentityAuthenticationOperations.AttachAliCloudAuth("org", IdentityId, ali))
+                    ? CloudIdentityAuthenticationOperations.UpdateAliCloudAuth(organizationId: "org", IdentityId, ali)
+                    : CloudIdentityAuthenticationOperations.AttachAliCloudAuth(organizationId: "org", IdentityId, ali))
                     await Dispatch(request, strategy, update, basis,
-                        CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget("org", IdentityId, Ali(basis, update), update),
-                        CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget("org", IdentityId, Ali(deniedBasis, update), update));
+                        approved: CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget(organizationId: "org", IdentityId, Ali(basis, update), update),
+                        denied: CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget(organizationId: "org", IdentityId, Ali(deniedBasis, update), update));
                 break;
             case "aws":
                 var aws = Aws(basis, update);
                 using (var request = update
-                    ? CloudIdentityAuthenticationOperations.UpdateAwsAuth("org", IdentityId, aws)
-                    : CloudIdentityAuthenticationOperations.AttachAwsAuth("org", IdentityId, aws))
+                    ? CloudIdentityAuthenticationOperations.UpdateAwsAuth(organizationId: "org", IdentityId, aws)
+                    : CloudIdentityAuthenticationOperations.AttachAwsAuth(organizationId: "org", IdentityId, aws))
                     await Dispatch(request, strategy, update, basis,
-                        CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget("org", IdentityId, Aws(basis, update), update),
-                        CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget("org", IdentityId, Aws(deniedBasis, update), update));
+                        approved: CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget(organizationId: "org", IdentityId, Aws(basis, update), update),
+                        denied: CloudIdentityAuthenticationOperations.AwsAuthConfigurationTarget(organizationId: "org", IdentityId, Aws(deniedBasis, update), update));
                 break;
             case "azure":
                 var azure = Azure(basis, update);
                 using (var request = update
-                    ? CloudIdentityAuthenticationOperations.UpdateAzureAuth("org", IdentityId, azure)
-                    : CloudIdentityAuthenticationOperations.AttachAzureAuth("org", IdentityId, azure))
+                    ? CloudIdentityAuthenticationOperations.UpdateAzureAuth(organizationId: "org", IdentityId, azure)
+                    : CloudIdentityAuthenticationOperations.AttachAzureAuth(organizationId: "org", IdentityId, azure))
                     await Dispatch(request, strategy, update, basis,
-                        CloudIdentityAuthenticationOperations.AzureAuthConfigurationTarget("org", IdentityId, Azure(basis, update), update),
-                        CloudIdentityAuthenticationOperations.AzureAuthConfigurationTarget("org", IdentityId, Azure(deniedBasis, update), update));
+                        approved: CloudIdentityAuthenticationOperations.AzureAuthConfigurationTarget(organizationId: "org", IdentityId, Azure(basis, update), update),
+                        denied: CloudIdentityAuthenticationOperations.AzureAuthConfigurationTarget(organizationId: "org", IdentityId, Azure(deniedBasis, update), update));
                 break;
             case "gcp":
                 var gcp = Gcp(basis, update);
                 using (var request = update
-                    ? CloudIdentityAuthenticationOperations.UpdateGcpAuth("org", IdentityId, gcp)
-                    : CloudIdentityAuthenticationOperations.AttachGcpAuth("org", IdentityId, gcp))
+                    ? CloudIdentityAuthenticationOperations.UpdateGcpAuth(organizationId: "org", IdentityId, gcp)
+                    : CloudIdentityAuthenticationOperations.AttachGcpAuth(organizationId: "org", IdentityId, gcp))
                     await Dispatch(request, strategy, update, basis,
-                        CloudIdentityAuthenticationOperations.GcpAuthConfigurationTarget("org", IdentityId, Gcp(basis, update), update),
-                        CloudIdentityAuthenticationOperations.GcpAuthConfigurationTarget("org", IdentityId, Gcp(deniedBasis, update), update));
+                        approved: CloudIdentityAuthenticationOperations.GcpAuthConfigurationTarget(organizationId: "org", IdentityId, Gcp(basis, update), update),
+                        denied: CloudIdentityAuthenticationOperations.GcpAuthConfigurationTarget(organizationId: "org", IdentityId, Gcp(deniedBasis, update), update));
                 break;
             case "jwt":
                 var jwt = Jwt(basis, update);
                 using (var request = update
-                    ? WorkloadIdentityAuthenticationOperations.UpdateJwtAuth("org", IdentityId, jwt)
-                    : WorkloadIdentityAuthenticationOperations.AttachJwtAuth("org", IdentityId, jwt))
+                    ? WorkloadIdentityAuthenticationOperations.UpdateJwtAuth(organizationId: "org", IdentityId, jwt)
+                    : WorkloadIdentityAuthenticationOperations.AttachJwtAuth(organizationId: "org", IdentityId, jwt))
                     await Dispatch(request, strategy, update, basis,
-                        WorkloadIdentityAuthenticationOperations.JwtAuthConfigurationTarget("org", IdentityId, Jwt(basis, update), update),
-                        WorkloadIdentityAuthenticationOperations.JwtAuthConfigurationTarget("org", IdentityId, Jwt(deniedBasis, update), update));
+                        approved: WorkloadIdentityAuthenticationOperations.JwtAuthConfigurationTarget(organizationId: "org", IdentityId, Jwt(basis, update), update),
+                        denied: WorkloadIdentityAuthenticationOperations.JwtAuthConfigurationTarget(organizationId: "org", IdentityId, Jwt(deniedBasis, update), update));
                 break;
             case "oidc":
                 var oidc = Oidc(basis, update);
                 using (var request = update
-                    ? WorkloadIdentityAuthenticationOperations.UpdateOidcAuth("org", IdentityId, oidc)
-                    : WorkloadIdentityAuthenticationOperations.AttachOidcAuth("org", IdentityId, oidc))
+                    ? WorkloadIdentityAuthenticationOperations.UpdateOidcAuth(organizationId: "org", IdentityId, oidc)
+                    : WorkloadIdentityAuthenticationOperations.AttachOidcAuth(organizationId: "org", IdentityId, oidc))
                     await Dispatch(request, strategy, update, basis,
-                        WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget("org", IdentityId, Oidc(basis, update), update),
-                        WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget("org", IdentityId, Oidc(deniedBasis, update), update));
+                        approved: WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget(organizationId: "org", IdentityId, Oidc(basis, update), update),
+                        denied: WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget(organizationId: "org", IdentityId, Oidc(deniedBasis, update), update));
                 break;
             default:
                 using (var input = Kubernetes(basis, update))
                 using (var approved = Kubernetes(basis, update))
                 using (var denied = Kubernetes(deniedBasis, update))
                 using (var request = update
-                    ? WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth("org", IdentityId, input)
-                    : WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth("org", IdentityId, input))
+                    ? WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(organizationId: "org", IdentityId, input)
+                    : WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(organizationId: "org", IdentityId, input))
                 {
-                    var target = WorkloadIdentityAuthenticationOperations.KubernetesAuthConfigurationTarget("org", IdentityId, approved, update);
-                    var wrong = WorkloadIdentityAuthenticationOperations.KubernetesAuthConfigurationTarget("org", IdentityId, denied, update);
+                    var target = WorkloadIdentityAuthenticationOperations.KubernetesAuthConfigurationTarget(organizationId: "org", IdentityId, approved, update);
+                    var wrong = WorkloadIdentityAuthenticationOperations.KubernetesAuthConfigurationTarget(organizationId: "org", IdentityId, denied, update);
                     input.Dispose();
                     approved.Dispose();
                     denied.Dispose();
-                    await Assert.That(() => WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth("org", IdentityId, input))
+                    await Assert.That(() => WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(organizationId: "org", IdentityId, input))
                         .Throws<ObjectDisposedException>();
-                    await Dispatch(request, strategy, update, basis, target, wrong);
+                    await Dispatch(request, strategy, update, basis, approved: target, denied: wrong);
                 }
                 break;
         }
@@ -158,9 +158,9 @@ public sealed class AuthenticationDispatchBranchTests
     {
         string method = update ? "PATCH" : "POST";
         var tokens = new Tokens();
-        var wire = new Wire(Response(strategy), Expected(strategy, update, basis), method,
+        var wire = new Wire(response: Response(strategy), expected: Expected(strategy, update, basis), method,
             request.Dispose);
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
         await Assert.That(request.OperationId).IsEqualTo($"infisical.{method.ToLowerInvariant()}.v1.auth.{strategy}.auth.identities.by.identityId");
@@ -212,45 +212,45 @@ public sealed class AuthenticationDispatchBranchTests
     private static WorkloadAuthTokenPolicy Policy(string basis, bool update, bool positiveMax = false)
     {
         if (basis is "omitted" or "null") return new();
-        if (basis == "empty") return new(0, positiveMax && !update ? 1 : 0, 0, []);
+        if (basis == "empty") return new(accessTokenTTL: 0, accessTokenMaxTTL: positiveMax && !update ? 1 : 0, 0, []);
         var ips = new List<IdentityTrustedIp> { new("127.0.0.1/32"), new("::1") };
-        var policy = new WorkloadAuthTokenPolicy(17, 23, 5, ips);
+        var policy = new WorkloadAuthTokenPolicy(accessTokenTTL: 17, accessTokenMaxTTL: 23, 5, ips);
         ips.Clear();
         return policy;
     }
 
     private static AliCloudAuthConfigurationInput Ali(string basis, bool update) =>
-        new("arn-canary", Policy(basis, update, true));
+        new("arn-canary", Policy(basis, update, positiveMax: true));
     private static AwsAuthConfigurationInput Aws(string basis, bool update) => basis switch
     {
         "omitted" => new(),
-        "empty" => new("", "", policy: Policy(basis, update, true)),
-        _ => new("principal-canary", "account-canary", "https://sts.test", Policy(basis, update))
+        "empty" => new(allowedPrincipalArns: "", allowedAccountIds: "", policy: Policy(basis, update, positiveMax: true)),
+        _ => new(allowedPrincipalArns: "principal-canary", allowedAccountIds: "account-canary", stsEndpoint: "https://sts.test", Policy(basis, update))
     };
     private static AzureAuthConfigurationInput Azure(string basis, bool update) => basis switch
     {
-        "omitted" => update ? new() : new("", ""),
-        "empty" => new("", "", "", Policy(basis, update)),
-        _ => new("tenant-canary", "resource-canary", "principal-canary", Policy(basis, update))
+        "omitted" => update ? new() : new(tenantId: "", resource: ""),
+        "empty" => new(tenantId: "", resource: "", allowedServicePrincipalIds: "", Policy(basis, update)),
+        _ => new(tenantId: "tenant-canary", resource: "resource-canary", allowedServicePrincipalIds: "principal-canary", Policy(basis, update))
     };
     private static GcpAuthConfigurationInput Gcp(string basis, bool update) => basis switch
     {
         "omitted" => new(update ? null : GcpAuthConfigurationType.Iam),
-        "empty" => new(GcpAuthConfigurationType.Gce, "", "", "", Policy(basis, update)),
+        "empty" => new(GcpAuthConfigurationType.Gce, allowedServiceAccounts: "", allowedProjects: "", allowedZones: "", Policy(basis, update)),
         _ => new(basis == "alternative" ? GcpAuthConfigurationType.Gce : GcpAuthConfigurationType.Iam,
-            "account-canary", "project-canary", "zone-canary", Policy(basis, update))
+            allowedServiceAccounts: "account-canary", allowedProjects: "project-canary", allowedZones: "zone-canary", Policy(basis, update))
     };
     private static JwtAuthConfigurationInput Jwt(string basis, bool update)
     {
         if (basis == "omitted") return new(JwtAuthConfigurationType.Jwks, "https://issuer.test/keys",
             boundClaims: update ? null : new Dictionary<string, string>());
         if (basis == "empty") return new(JwtAuthConfigurationType.Static, "", [], new Dictionary<string, string>(),
-            "", "", "", "", Policy(basis, update));
+            jwksCaCert: "", boundIssuer: "", boundAudiences: "", boundSubject: "", Policy(basis, update));
         var keys = new List<string> { basis == "alternative" ? "" : "key-canary" };
         var claims = new Dictionary<string, string> { ["z"] = "", ["a"] = "claim-canary" };
         var input = new JwtAuthConfigurationInput(
             basis == "alternative" ? JwtAuthConfigurationType.Jwks : JwtAuthConfigurationType.Static,
-            "https://issuer.test/keys", keys, claims, "ca-canary", "issuer-canary", "audience-canary", "subject-canary",
+            "https://issuer.test/keys", keys, claims, jwksCaCert: "ca-canary", boundIssuer: "issuer-canary", boundAudiences: "audience-canary", boundSubject: "subject-canary",
             Policy(basis, update));
         keys.Clear();
         claims.Clear();
@@ -264,8 +264,8 @@ public sealed class AuthenticationDispatchBranchTests
             caCert: "", claimMetadataMapping: new Dictionary<string, string>(), policy: Policy(basis, update));
         var claims = new Dictionary<string, string> { ["z"] = "", ["a"] = "claim-canary" };
         var mapping = new Dictionary<string, string> { ["source"] = "target-canary", ["empty"] = "" };
-        var input = new OidcAuthConfigurationInput(claims, "https://issuer.test/discovery", "issuer-canary",
-            "audience-canary", "subject-canary", "ca-canary", mapping, WorkloadAuthNullableText.FromValue(TemplateId),
+        var input = new OidcAuthConfigurationInput(claims, oidcDiscoveryUrl: "https://issuer.test/discovery", boundIssuer: "issuer-canary",
+            boundAudiences: "audience-canary", boundSubject: "subject-canary", caCert: "ca-canary", mapping, WorkloadAuthNullableText.FromValue(TemplateId),
             Policy(basis, update));
         claims.Clear();
         mapping.Clear();
@@ -273,19 +273,20 @@ public sealed class AuthenticationDispatchBranchTests
     }
     private static KubernetesAuthConfigurationInput Kubernetes(string basis, bool update)
     {
-        if (basis == "omitted") return update ? new() : new("", "");
+        if (basis == "omitted") return update ? new() : new(allowedNames: "", allowedNamespaces: "");
         if (basis == "null") return new(kubernetesHost: WorkloadAuthNullableText.Null(),
             gatewayId: WorkloadAuthNullableText.Null(), gatewayPoolId: WorkloadAuthNullableText.Null(),
             templateId: WorkloadAuthNullableText.Null(), clearTokenReviewerJwt: true);
         using var reviewer = SecretMaterial.FromText(basis == "empty" ? "" : "reviewer-canary");
-        if (basis == "empty") return new("", "", "", "", WorkloadAuthNullableText.Null(),
-            WorkloadAuthNullableText.Null(), WorkloadAuthNullableText.Null(), tokenReviewerJwt: reviewer,
-            tokenReviewMode: KubernetesTokenReviewMode.Api, verifyTlsCertificate: false, policy: Policy(basis, update));
-        return new("name-canary", "namespace-canary", "audience-canary", "ca-canary",
-            WorkloadAuthNullableText.FromValue("https://cluster.test"), WorkloadAuthNullableText.FromValue(GatewayId),
-            WorkloadAuthNullableText.FromValue(GatewayPoolId), WorkloadAuthNullableText.FromValue(TemplateId),
+        if (basis == "empty") return new(allowedNames: "", allowedNamespaces: "", allowedAudience: "", caCert: "", kubernetesHost: WorkloadAuthNullableText.Null(),
+            gatewayId: WorkloadAuthNullableText.Null(), gatewayPoolId: WorkloadAuthNullableText.Null(), tokenReviewerJwt: reviewer,
+            tokenReviewMode: KubernetesTokenReviewMode.Api, verifyTlsCertificate: KubernetesCertificateVerification.Disabled, policy: Policy(basis, update));
+        return new(allowedNames: "name-canary", allowedNamespaces: "namespace-canary", allowedAudience: "audience-canary", caCert: "ca-canary",
+            kubernetesHost: WorkloadAuthNullableText.FromValue("https://cluster.test"), gatewayId: WorkloadAuthNullableText.FromValue(GatewayId),
+            gatewayPoolId: WorkloadAuthNullableText.FromValue(GatewayPoolId), templateId: WorkloadAuthNullableText.FromValue(TemplateId),
             reviewer, tokenReviewMode: basis == "alternative" ? KubernetesTokenReviewMode.Gateway : KubernetesTokenReviewMode.Api,
-            verifyTlsCertificate: basis != "alternative", policy: Policy(basis, update));
+            verifyTlsCertificate: basis == "alternative" ? KubernetesCertificateVerification.Disabled : KubernetesCertificateVerification.Required,
+            policy: Policy(basis, update));
     }
 
     private static string Expected(string strategy, bool update, string basis)
@@ -429,7 +430,7 @@ public sealed class AuthenticationDispatchBranchTests
             await Assert.That(request.Content!.Headers.ContentType!.MediaType).IsEqualTo("application/json");
             using var actual = JsonDocument.Parse(await request.Content.ReadAsByteArrayAsync(cancellationToken));
             using var literal = JsonDocument.Parse(expected);
-            await Assert.That(JsonElement.DeepEquals(actual.RootElement, literal.RootElement)).IsTrue();
+            await Assert.That(JsonElement.DeepEquals(element1: actual.RootElement, element2: literal.RootElement)).IsTrue();
             return new(HttpStatusCode.OK) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
         }
 

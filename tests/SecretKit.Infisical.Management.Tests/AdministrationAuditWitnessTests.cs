@@ -27,9 +27,9 @@ public sealed class AdministrationAuditWitnessTests
         var wire = new Wire(new JsonObject { ["privileges"] = new JsonArray(row) }.ToJsonString());
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var selection = new LegacyPrivilegeSelection("org", "project", "project-slug", "identity", "22222222-2222-4222-8222-222222222222");
+        var selection = new LegacyPrivilegeSelection(organizationId: "org", projectId: "project", projectSlug: "project-slug", identityId: "identity", membershipId: "22222222-2222-4222-8222-222222222222");
         using var request = LegacyIdentityPrivilegeOperations.ListPrivileges(selection);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), "org", "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: "org", projectId: "project");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant("infisical.get.v1.additional.privilege.identity", selection.GrantTarget()));
         await Assert.That(wire.Path).IsEqualTo("/api/v1/additional-privilege/identity");
@@ -75,12 +75,12 @@ public sealed class AdministrationAuditWitnessTests
     [Arguments(true, "length")]
     public async Task AuditSettingClassesOrderAndCardinalityHaveIndependentApproval(bool projectScope, string change)
     {
-        AuditClassSetting[] trusted = [new(AuditEventClass.Authentication, true), new(AuditEventClass.Authorization, false)];
+        AuditClassSetting[] trusted = [new(AuditEventClass.Authentication, isEnabled: true), new(AuditEventClass.Authorization, isEnabled: false)];
         AuditClassSetting[] incoming = change switch
         {
-            "class" => [new(AuditEventClass.Management, true), trusted[1]],
+            "class" => [new(AuditEventClass.Management, isEnabled: true), trusted[1]],
             "order" => [trusted[1], trusted[0]],
-            "value" => [new(AuditEventClass.Authentication, false), trusted[1]],
+            "value" => [new(AuditEventClass.Authentication, isEnabled: false), trusted[1]],
             "length" => [trusted[0]],
             _ => trusted.ToArray()
         };
@@ -91,14 +91,14 @@ public sealed class AdministrationAuditWitnessTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         string? project = projectScope ? ProjectId : null;
-        var authority = new ManagementAuthority(client.Authority, tokens, "org", project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: "org", projectId: project);
         if (change is "class" or "length")
         {
             await Assert.That(() => GovernanceOperations.AuditSettingsTarget("org", incoming, project))
                 .Throws<ArgumentException>();
             await Assert.That(() =>
             {
-                using var rejected = projectScope ? GovernanceOperations.SetProjectAuditSettings("org", ProjectId, incoming) :
+                using var rejected = projectScope ? GovernanceOperations.SetProjectAuditSettings(organizationId: "org", ProjectId, incoming) :
                     GovernanceOperations.SetOrganizationAuditSettings("org", incoming);
             }).Throws<ArgumentException>();
             await Assert.That(tokens.Acquired).IsFalse();
@@ -106,7 +106,7 @@ public sealed class AdministrationAuditWitnessTests
             return;
         }
         var target = GovernanceOperations.AuditSettingsTarget("org", trusted, project);
-        using var request = projectScope ? GovernanceOperations.SetProjectAuditSettings("org", ProjectId, incoming) :
+        using var request = projectScope ? GovernanceOperations.SetProjectAuditSettings(organizationId: "org", ProjectId, incoming) :
             GovernanceOperations.SetOrganizationAuditSettings("org", incoming);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
@@ -127,9 +127,9 @@ public sealed class AdministrationAuditWitnessTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
-        using var request = SharingOperations.ListShares("org", 0, changed ? 3 : 2);
+        using var request = SharingOperations.ListShares("org", offset: 0, limit: changed ? 3 : 2);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, SharingOperations.ListSharesTarget("org", 0, 2)));
+            authority.IssueGrant(request.OperationId, SharingOperations.ListSharesTarget("org", offset: 0, limit: 2)));
         await Assert.That(result.Error?.Category).IsEqualTo(changed ? SecretErrorCategory.Denied : null);
         await Assert.That(tokens.Acquired).IsEqualTo(!changed);
         await Assert.That(wire.Dispatched).IsEqualTo(!changed);
@@ -151,10 +151,10 @@ public sealed class AdministrationAuditWitnessTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
-        using var request = SharingOperations.AccessShare("org", "share", supplied);
+        using var request = SharingOperations.AccessShare(organizationId: "org", shareId: "share", supplied);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            SharingOperations.AccessShareTarget("org", "share", trusted)), receipt);
+            SharingOperations.AccessShareTarget(organizationId: "org", shareId: "share", trusted)), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Dispatched).IsFalse();
@@ -172,8 +172,8 @@ public sealed class AdministrationAuditWitnessTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
         const string name = "same-coordinate";
-        var approved = ScopedAccessOperations.GroupCreationTarget("org", name, selectedExplicit ? name : null);
-        using var request = ScopedAccessOperations.CreateGroup("org", name, selectedExplicit ? null : name);
+        var approved = ScopedAccessOperations.GroupCreationTarget(organizationId: "org", name, slug: selectedExplicit ? name : null);
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: "org", name, slug: selectedExplicit ? null : name);
         await Assert.That(request.Target.ResourceId).IsEqualTo(approved.ResourceId);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
@@ -196,16 +196,16 @@ public sealed class AdministrationAuditWitnessTests
         var tokens = new Tokens();
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, tokens, "org", "project");
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: "org", projectId: "project");
         string? selected = selectedEmpty ? "" : null;
         string? incoming = selectedEmpty ? null : "";
         if (choice == "available-name")
-            await Denied(ProjectMembershipOperations.ListAvailableProjectIdentities("org", "project", identityName: incoming),
-                ProjectMembershipOperations.AvailableProjectIdentityListTarget("org", "project", identityName: selected));
+            await Denied(ProjectMembershipOperations.ListAvailableProjectIdentities(organizationId: "org", projectId: "project", identityName: incoming),
+                ProjectMembershipOperations.AvailableProjectIdentityListTarget(organizationId: "org", projectId: "project", identityName: selected));
         else
-            await Denied(ProjectMembershipOperations.ListProjectIdentityMemberships("org", "project",
+            await Denied(ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: "org", projectId: "project",
                     identityName: choice == "members-name" ? incoming : null, roles: choice == "members-roles" ? incoming : null),
-                ProjectMembershipOperations.ProjectIdentityMembershipListTarget("org", "project",
+                ProjectMembershipOperations.ProjectIdentityMembershipListTarget(organizationId: "org", projectId: "project",
                     identityName: choice == "members-name" ? selected : null, roles: choice == "members-roles" ? selected : null));
         async Task Denied<T>(ManagementRequest<T> request, ManagementTarget target) where T : notnull
         {
@@ -245,11 +245,11 @@ public sealed class AdministrationAuditWitnessTests
         int offset = change == "offset" ? 1 : 0;
         int limit = change == "limit" ? 2 : 1;
         if (route == "identities")
-            await Denied(ScopedAccessOperations.ListGroupIdentities("org", "group", offset, limit),
-                ScopedAccessOperations.GroupIdentityListTarget("org", "group", limit: 1));
+            await Denied(ScopedAccessOperations.ListGroupIdentities(organizationId: "org", groupId: "group", offset, limit),
+                ScopedAccessOperations.GroupIdentityListTarget(organizationId: "org", groupId: "group", limit: 1));
         else if (route == "users")
-            await Denied(ScopedAccessOperations.ListGroupUsers("org", "group", offset, limit),
-                ScopedAccessOperations.GroupUserListTarget("org", "group", limit: 1));
+            await Denied(ScopedAccessOperations.ListGroupUsers(organizationId: "org", groupId: "group", offset, limit),
+                ScopedAccessOperations.GroupUserListTarget(organizationId: "org", groupId: "group", limit: 1));
         else if (route == "available")
             await Denied(ScopedAccessOperations.AvailableIdentities("org", offset, limit),
                 ScopedAccessOperations.AvailableIdentityListTarget("org", limit: 1));
@@ -267,9 +267,9 @@ public sealed class AdministrationAuditWitnessTests
                 "types-length" => [GroupMemberFilter.Users, GroupMemberFilter.MachineIdentities],
                 _ => null
             };
-            await Denied(ScopedAccessOperations.ListGroupMembers("org", "group", offset, limit, incomingSearch,
+            await Denied(ScopedAccessOperations.ListGroupMembers(organizationId: "org", groupId: "group", offset, limit, incomingSearch,
                     change == "direction" ? ManagementListOrder.Descending : ManagementListOrder.Ascending, memberTypes: incomingTypes),
-                ScopedAccessOperations.GroupMemberListTarget("org", "group", limit: 1, search: approvedSearch, memberTypes: approvedTypes));
+                ScopedAccessOperations.GroupMemberListTarget(organizationId: "org", groupId: "group", limit: 1, search: approvedSearch, memberTypes: approvedTypes));
         }
         async Task Denied<T>(ManagementRequest<T> request, ManagementTarget target) where T : notnull
         {
@@ -284,7 +284,7 @@ public sealed class AdministrationAuditWitnessTests
     }
 
     private static ManagementTransport Transport(Wire wire) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
     private sealed class Tokens : IInfisicalTokenSource
     {
         public bool Acquired { get; private set; }

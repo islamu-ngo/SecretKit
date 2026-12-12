@@ -15,7 +15,7 @@ public sealed class PermissionAuditWitnessTests
     private const string Membership = "10000000-0000-4000-8000-000000000005";
     private const string Slug = "reader-private";
     private const string ProjectSlug = "project-private";
-    private static readonly DateTimeOffset Start = new(2026, 10, 9, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Start = new(year: 2026, month: 10, day: 9, hour: 12, minute: 0, second: 0, TimeSpan.Zero);
 
     // I09 routes: organization POST/PATCH, project POST/PATCH.
     [Test]
@@ -34,17 +34,17 @@ public sealed class PermissionAuditWitnessTests
         foreach (string choice in choices.Concat(route < 2 ? [] :
             new[] { "glob-value", "glob-eq", "tags-empty", "tags-in-presence", "tags-all-presence", "metadata-empty", "metadata-key-empty" }))
         {
-            using var selected = RoleRequest(route, choice, false);
-            using var approved = RoleRequest(route, choice, true);
-            var wire = new Wire(RolePath(route), route % 2 == 0 ? "POST" : "PATCH", "{}");
+            using var selected = RoleRequest(route, choice, alternative: false);
+            using var approved = RoleRequest(route, choice, alternative: true);
+            var wire = new Wire(path: RolePath(route), method: route % 2 == 0 ? "POST" : "PATCH", response: "{}");
             using var transport = Transport(wire);
             var client = new ManagementClient(transport);
             var tokens = new Tokens();
-            var authority = new ManagementAuthority(client.Authority, tokens, Org, route < 2 ? null : Project);
+            var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: route < 2 ? null : Project);
             var receipt = client.CreateReceipt(selected);
             // Approval is constructed from separate host choices, not either request.Target.
             var denied = await client.ExecuteAsync(selected, authority,
-                authority.IssueGrant(RoleOperation(route), RoleTarget(route, choice, true)), receipt);
+                authority.IssueGrant(RoleOperation(route), RoleTarget(route, choice, alternative: true)), receipt);
             await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(tokens.Acquired).IsFalse();
             await Assert.That(wire.Body).IsNull();
@@ -108,11 +108,11 @@ public sealed class PermissionAuditWitnessTests
             _ => new(subject, choice == "action-value" && alternative ? OrganizationRoleAction.Edit : OrganizationRoleAction.Read,
                 conditions: conditions)
         };
-        return new("Reviewed", choice == "slug" && alternative ? "other-private" : Slug, permissions: [permission]);
+        return new(name: "Reviewed", slug: choice == "slug" && alternative ? "other-private" : Slug, permissions: [permission]);
     }
 
     private static ProjectRoleChange ProjectChange(string choice, bool alternative)
-        => new("Reviewed", choice == "slug" && alternative ? "other-private" : Slug,
+        => new(name: "Reviewed", slug: choice == "slug" && alternative ? "other-private" : Slug,
             permissions: [ProjectPermission(choice, alternative)]);
 
     private static ProjectRolePermission ProjectPermission(string choice, bool alternative)
@@ -168,15 +168,15 @@ public sealed class PermissionAuditWitnessTests
         if (route == 0) choices = choices.Concat(["start-presence", "range-presence", "mode-presence", "temporary-presence"]);
         foreach (string choice in choices)
         {
-            using var request = PrivilegeRequest(route, choice, false);
-            var wire = new Wire(PrivilegePath(route), route is 0 or 4 ? "PATCH" : "POST", "{}");
+            using var request = PrivilegeRequest(route, choice, alternative: false);
+            var wire = new Wire(path: PrivilegePath(route), method: route is 0 or 4 ? "PATCH" : "POST", response: "{}");
             using var transport = Transport(wire);
             var client = new ManagementClient(transport);
             var tokens = new Tokens();
-            var authority = new ManagementAuthority(client.Authority, tokens, Org, Project);
+            var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: Project);
             var receipt = client.CreateReceipt(request);
             var denied = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(PrivilegeOperation(route), PrivilegeTarget(route, choice, true)), receipt);
+                authority.IssueGrant(PrivilegeOperation(route), PrivilegeTarget(route, choice, alternative: true)), receipt);
             await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(tokens.Acquired).IsFalse();
             await Assert.That(wire.Dispatched).IsFalse();
@@ -199,7 +199,7 @@ public sealed class PermissionAuditWitnessTests
         }
     }
 
-    private static LegacyPrivilegeSelection Selection() => new(Org, Project, ProjectSlug, Identity, Membership);
+    private static LegacyPrivilegeSelection Selection() => new(organizationId: Org, projectId: Project, ProjectSlug, identityId: Identity, membershipId: Membership);
 
     private static LegacyPrivilegeChange LegacyChange(int route, string choice, bool alternative)
     {
@@ -210,7 +210,7 @@ public sealed class PermissionAuditWitnessTests
         string? path = choice is "path-value" or "alternate-path-value" && alternative ? "/other-private/**" :
             choice is "path-presence" or "alternate-path-presence" && alternative ? null : "/value-private/**";
         var conditions = choice == "conditions-presence" && alternative ? null :
-            choice == "conditions-empty" && alternative ? new LegacyPrivilegeConditions() : new(environment, path);
+            choice == "conditions-empty" && alternative ? new LegacyPrivilegeConditions() : new(environment, secretPathGlob: path);
         LegacyPrivilegePermission[]? permissions = alternate || choice == "permissions-presence" && alternative ? null :
             choice == "permissions-empty" && alternative ? [] :
             [new(choice == "subject" && alternative ? ProjectRoleSubject.Role : ProjectRoleSubject.Secrets,
@@ -222,7 +222,7 @@ public sealed class PermissionAuditWitnessTests
                 [LegacyPrivilegeAction.Read, LegacyPrivilegeAction.Edit],
             "alternate-action-length" => alternative ? [LegacyPrivilegeAction.Read, LegacyPrivilegeAction.Edit] : [LegacyPrivilegeAction.Read],
             _ => [LegacyPrivilegeAction.Read]
-        }, new(environment, path));
+        }, new(environment, secretPathGlob: path));
         return new(choice == "slug-presence" && alternative ? null : choice == "slug" && alternative ? "other-private" : Slug,
             permissions, permission,
             isTemporary: route == 0 && choice == "temporary-presence" && alternative ? false : null,
@@ -465,27 +465,27 @@ public sealed class PermissionAuditWitnessTests
         ProjectRoleAction[] projectActions = [ProjectRoleAction.Read, ProjectRoleAction.Edit];
         OrganizationRolePermission[] orgPermissions = [OrganizationRolePermission.WithActions(OrganizationRoleSubject.AppConnections, orgActions, conditions: orgConditions)];
         ProjectRolePermission[] projectPermissions = [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, projectActions, conditions: projectConditions)];
-        var orgChange = new OrganizationRoleChange("Reviewed", Slug, permissions: orgPermissions);
-        var projectChange = new ProjectRoleChange("Reviewed", Slug, permissions: projectPermissions);
+        var orgChange = new OrganizationRoleChange(name: "Reviewed", Slug, permissions: orgPermissions);
+        var projectChange = new ProjectRoleChange(name: "Reviewed", Slug, permissions: projectPermissions);
         using var request = route switch
         {
             0 => RoleChangeOperations.CreateOrganizationRole(Org, orgChange),
-            1 => RoleChangeOperations.UpdateOrganizationRole(Org, Id, orgChange),
-            2 => RoleChangeOperations.CreateProjectRole(Org, Project, projectChange),
-            _ => RoleChangeOperations.UpdateProjectRole(Org, Project, Id, projectChange)
+            1 => RoleChangeOperations.UpdateOrganizationRole(organizationId: Org, roleId: Id, orgChange),
+            2 => RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: Project, projectChange),
+            _ => RoleChangeOperations.UpdateProjectRole(organizationId: Org, projectId: Project, roleId: Id, projectChange)
         };
-        var approvedOrg = new OrganizationRoleChange("Reviewed", Slug, permissions:
+        var approvedOrg = new OrganizationRoleChange(name: "Reviewed", Slug, permissions:
             [OrganizationRolePermission.WithActions(OrganizationRoleSubject.AppConnections, new[] { OrganizationRoleAction.Read, OrganizationRoleAction.Edit },
                 conditions: [new(RoleConditionField.ConnectionId, RoleStringClause.Compare(included: ["value-private", "other-private"]))])]);
-        var approvedProject = new ProjectRoleChange("Reviewed", Slug, permissions:
+        var approvedProject = new ProjectRoleChange(name: "Reviewed", Slug, permissions:
             [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.Read, ProjectRoleAction.Edit },
                 conditions: [new(RoleConditionField.Environment, RoleStringClause.Compare(included: ["value-private", "other-private"]))])]);
         var target = route switch
         {
             0 => RoleChangeOperations.OrganizationCreationTarget(Org, approvedOrg),
-            1 => RoleChangeOperations.OrganizationUpdateTarget(Org, Id, approvedOrg),
-            2 => RoleChangeOperations.ProjectCreationTarget(Org, Project, approvedProject),
-            _ => RoleChangeOperations.ProjectUpdateTarget(Org, Project, Id, approvedProject)
+            1 => RoleChangeOperations.OrganizationUpdateTarget(organizationId: Org, roleId: Id, approvedOrg),
+            2 => RoleChangeOperations.ProjectCreationTarget(organizationId: Org, projectId: Project, approvedProject),
+            _ => RoleChangeOperations.ProjectUpdateTarget(organizationId: Org, projectId: Project, roleId: Id, approvedProject)
         };
         included[0] = "broadened-private";
         orgConditions[0] = new(RoleConditionField.ConnectionId, RoleStringClause.Compare());
@@ -494,11 +494,11 @@ public sealed class PermissionAuditWitnessTests
         projectActions[0] = ProjectRoleAction.Delete;
         orgPermissions[0] = new(OrganizationRoleSubject.Role, OrganizationRoleAction.Delete);
         projectPermissions[0] = new(ProjectRoleSubject.Role, ProjectRoleAction.Delete);
-        var wire = new Wire(RolePath(route), route % 2 == 0 ? "POST" : "PATCH",
-            new JsonObject { ["role"] = RoleFixture(route < 2) }.ToJsonString());
+        var wire = new Wire(path: RolePath(route), method: route % 2 == 0 ? "POST" : "PATCH",
+            response: new JsonObject { ["role"] = RoleFixture(route < 2) }.ToJsonString());
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, route < 2 ? null : Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: route < 2 ? null : Project);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(RoleOperation(route), target), receipt);
         await Assert.That(result.IsSuccess).IsTrue();
@@ -519,7 +519,7 @@ public sealed class PermissionAuditWitnessTests
     public async Task PrivilegeAdaptersOwnInputCollectionsBeforeNativeDispatch(int route)
     {
         LegacyPrivilegePermission[] legacy = [new(ProjectRoleSubject.Secrets, LegacyPrivilegeAction.Read,
-            new("value-private", "/value-private/**"))];
+            new(environment: "value-private", secretPathGlob: "/value-private/**"))];
         LegacyPrivilegeAction[] legacyActions = [LegacyPrivilegeAction.Read, LegacyPrivilegeAction.Edit];
         ProjectRoleAction[] actions = [ProjectRoleAction.Read, ProjectRoleAction.Edit];
         string[] included = ["value-private"];
@@ -529,25 +529,25 @@ public sealed class PermissionAuditWitnessTests
         foreach (bool alternate in route < 3 ? new[] { false, true } : new[] { false })
         {
             var legacyChange = new LegacyPrivilegeChange(Slug, alternate ? null : legacy,
-                alternate ? new(legacyActions, new("value-private", "/value-private/**")) : null);
-            var modernChange = new ProjectPrivilegeChange(modern, Lifetime("baseline", false), Slug);
+                alternate ? new(legacyActions, new(environment: "value-private", secretPathGlob: "/value-private/**")) : null);
+            var modernChange = new ProjectPrivilegeChange(modern, Lifetime("baseline", alternative: false), Slug);
             using var request = route switch
             {
                 0 => IdentityPrivilegeChangeOperations.UpdateLegacyPrivilege(Selection(), Slug, legacyChange),
                 1 => IdentityPrivilegeChangeOperations.CreatePermanentLegacyPrivilege(Selection(), legacyChange),
-                2 => IdentityPrivilegeChangeOperations.CreateTemporaryLegacyPrivilege(Selection(), legacyChange, Lifetime("baseline", false)),
+                2 => IdentityPrivilegeChangeOperations.CreateTemporaryLegacyPrivilege(Selection(), legacyChange, Lifetime("baseline", alternative: false)),
                 3 => IdentityPrivilegeChangeOperations.CreateProjectPrivilege(Selection(), modernChange),
                 _ => IdentityPrivilegeChangeOperations.UpdateProjectPrivilege(Selection(), Id, modernChange)
             };
             var approvedLegacy = new LegacyPrivilegeChange(Slug, alternate ? null :
-                [new(ProjectRoleSubject.Secrets, LegacyPrivilegeAction.Read, new("value-private", "/value-private/**"))],
-                alternate ? new([LegacyPrivilegeAction.Read, LegacyPrivilegeAction.Edit], new("value-private", "/value-private/**")) : null);
+                [new(ProjectRoleSubject.Secrets, LegacyPrivilegeAction.Read, new(environment: "value-private", secretPathGlob: "/value-private/**"))],
+                alternate ? new([LegacyPrivilegeAction.Read, LegacyPrivilegeAction.Edit], new(environment: "value-private", secretPathGlob: "/value-private/**")) : null);
             var approvedModern = new ProjectPrivilegeChange(
                 [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.Read, ProjectRoleAction.Edit },
                     conditions: [new(RoleConditionField.Environment, RoleStringClause.Compare(included: ["value-private"]))],
-                    secretTags: new(all: ["tag-private"]))], Lifetime("baseline", false), Slug);
+                    secretTags: new(all: ["tag-private"]))], Lifetime("baseline", alternative: false), Slug);
             var target = route < 3 ? IdentityPrivilegeChangeOperations.LegacyChangeTarget(Selection(), approvedLegacy,
-                route == 0 ? Slug : null, route == 0 ? null : route == 1 ? PrivilegeLifetime.Permanent() : Lifetime("baseline", false)) :
+                route == 0 ? Slug : null, route == 0 ? null : route == 1 ? PrivilegeLifetime.Permanent() : Lifetime("baseline", alternative: false)) :
                 IdentityPrivilegeChangeOperations.ProjectChangeTarget(Selection(), approvedModern, route == 4 ? Id : null);
             legacy[0] = new(ProjectRoleSubject.Role, LegacyPrivilegeAction.Delete);
             legacyActions[0] = LegacyPrivilegeAction.Delete;
@@ -556,11 +556,11 @@ public sealed class PermissionAuditWitnessTests
             tags[0] = "broadened-private";
             conditions[0] = new(RoleConditionField.Environment, RoleStringClause.Compare());
             modern[0] = new(ProjectRoleSubject.Role, ProjectRoleAction.Delete);
-            var wire = new Wire(PrivilegePath(route), route is 0 or 4 ? "PATCH" : "POST",
-                new JsonObject { ["privilege"] = PrivilegeFixture(route < 3) }.ToJsonString());
+            var wire = new Wire(path: PrivilegePath(route), method: route is 0 or 4 ? "PATCH" : "POST",
+                response: new JsonObject { ["privilege"] = PrivilegeFixture(route < 3) }.ToJsonString());
             using var transport = Transport(wire);
             var client = new ManagementClient(transport);
-            var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+            var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(PrivilegeOperation(route), target), receipt);
             await Assert.That(result.IsSuccess).IsTrue();
@@ -582,7 +582,7 @@ public sealed class PermissionAuditWitnessTests
             }
             await Private(legacyChange, modernChange, request, target);
             // The second dialect receives fresh caller arrays, not arrays already mutated by this iteration.
-            legacy = [new(ProjectRoleSubject.Secrets, LegacyPrivilegeAction.Read, new("value-private", "/value-private/**"))];
+            legacy = [new(ProjectRoleSubject.Secrets, LegacyPrivilegeAction.Read, new(environment: "value-private", secretPathGlob: "/value-private/**"))];
             legacyActions = [LegacyPrivilegeAction.Read, LegacyPrivilegeAction.Edit];
         }
     }
@@ -590,18 +590,18 @@ public sealed class PermissionAuditWitnessTests
     private static ManagementRequest<RoleSummary> RoleRequest(int route, string choice, bool alternative) => route switch
     {
         0 => RoleChangeOperations.CreateOrganizationRole(Org, OrganizationChange(choice, alternative)),
-        1 => RoleChangeOperations.UpdateOrganizationRole(Org, Id, OrganizationChange(choice, alternative)),
-        2 => RoleChangeOperations.CreateProjectRole(Org, Project, ProjectChange(choice, alternative)),
-        3 => RoleChangeOperations.UpdateProjectRole(Org, Project, Id, ProjectChange(choice, alternative)),
+        1 => RoleChangeOperations.UpdateOrganizationRole(organizationId: Org, roleId: Id, OrganizationChange(choice, alternative)),
+        2 => RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: Project, ProjectChange(choice, alternative)),
+        3 => RoleChangeOperations.UpdateProjectRole(organizationId: Org, projectId: Project, roleId: Id, ProjectChange(choice, alternative)),
         _ => throw new ArgumentOutOfRangeException(nameof(route))
     };
 
     private static ManagementTarget RoleTarget(int route, string choice, bool alternative) => route switch
     {
         0 => RoleChangeOperations.OrganizationCreationTarget(Org, OrganizationChange(choice, alternative)),
-        1 => RoleChangeOperations.OrganizationUpdateTarget(Org, Id, OrganizationChange(choice, alternative)),
-        2 => RoleChangeOperations.ProjectCreationTarget(Org, Project, ProjectChange(choice, alternative)),
-        3 => RoleChangeOperations.ProjectUpdateTarget(Org, Project, Id, ProjectChange(choice, alternative)),
+        1 => RoleChangeOperations.OrganizationUpdateTarget(organizationId: Org, roleId: Id, OrganizationChange(choice, alternative)),
+        2 => RoleChangeOperations.ProjectCreationTarget(organizationId: Org, projectId: Project, ProjectChange(choice, alternative)),
+        3 => RoleChangeOperations.ProjectUpdateTarget(organizationId: Org, projectId: Project, roleId: Id, ProjectChange(choice, alternative)),
         _ => throw new ArgumentOutOfRangeException(nameof(route))
     };
 
@@ -819,7 +819,7 @@ public sealed class PermissionAuditWitnessTests
             {
                 var fixture = ResultFixture(row);
                 if (shape == "absent") fixture.Remove(field);
-                else fixture[field] = shape == "null" ? null : JsonValue.Create(false);
+                else fixture[field] = shape == "null" ? null : JsonValue.Create(value: false);
                 await ExecuteResultRow(row, fixture, _ => Task.CompletedTask, SecretErrorCategory.Unknown);
             }
         }
@@ -834,9 +834,9 @@ public sealed class PermissionAuditWitnessTests
         if (row is 6 or 12)
         {
             using var request = row == 6 ? ScopedAccessOperations.ListOrganizationRoles(Org) :
-                ProjectOperations.ListProjectRoles(Org, Project);
+                ProjectOperations.ListProjectRoles(organizationId: Org, projectId: Project);
             await ExecuteResult(request, row, new JsonObject { ["roles"] = new JsonArray(fixture) },
-                new(Org, row == 6 ? null : Project), async page =>
+                new(organizationId: Org, projectId: row == 6 ? null : Project), async page =>
                 {
                     await Assert.That(page.IsComplete).IsTrue();
                     await Assert.That(page.Items.Count).IsEqualTo(1);
@@ -849,9 +849,9 @@ public sealed class PermissionAuditWitnessTests
         else if (row is 1 or 18)
         {
             using var request = row == 1 ? LegacyIdentityPrivilegeOperations.ListPrivileges(Selection()) :
-                IdentityPrivilegeOperations.ListProjectPrivileges(Org, Project, Identity);
+                IdentityPrivilegeOperations.ListProjectPrivileges(organizationId: Org, projectId: Project, identityId: Identity);
             await ExecuteResult(request, row, new JsonObject { ["privileges"] = new JsonArray(fixture) },
-                row == 1 ? Selection().GrantTarget() : new(Org, Project, Identity), async page =>
+                row == 1 ? Selection().GrantTarget() : new(organizationId: Org, projectId: Project, resourceId: Identity), async page =>
                 {
                     await Assert.That(page.IsComplete).IsTrue();
                     await Assert.That(page.Items.Count).IsEqualTo(1);
@@ -866,11 +866,11 @@ public sealed class PermissionAuditWitnessTests
             using var request = ResultRoleRequest(row);
             var target = row switch
             {
-                7 => RoleChangeOperations.OrganizationCreationTarget(Org, new("Reviewed", Slug, permissions: [])),
-                10 => RoleChangeOperations.OrganizationUpdateTarget(Org, Id, new(name: "Reviewed")),
-                13 => RoleChangeOperations.ProjectCreationTarget(Org, Project, new("Reviewed", Slug, permissions: [])),
-                15 => RoleChangeOperations.ProjectUpdateTarget(Org, Project, Id, new(name: "Reviewed")),
-                _ => new ManagementTarget(Org, row < 12 ? null : Project, row is 11 or 16 ? Slug : Id)
+                7 => RoleChangeOperations.OrganizationCreationTarget(Org, new(name: "Reviewed", Slug, permissions: [])),
+                10 => RoleChangeOperations.OrganizationUpdateTarget(organizationId: Org, roleId: Id, new(name: "Reviewed")),
+                13 => RoleChangeOperations.ProjectCreationTarget(organizationId: Org, projectId: Project, new(name: "Reviewed", Slug, permissions: [])),
+                15 => RoleChangeOperations.ProjectUpdateTarget(organizationId: Org, projectId: Project, roleId: Id, new(name: "Reviewed")),
+                _ => new ManagementTarget(organizationId: Org, projectId: row < 12 ? null : Project, resourceId: row is 11 or 16 ? Slug : Id)
             };
             await ExecuteResult(request, row, new JsonObject { ["role"] = fixture }, target, async role =>
             {
@@ -885,13 +885,13 @@ public sealed class PermissionAuditWitnessTests
             using var request = ResultPrivilegeRequest(row);
             ManagementTarget target = row switch
             {
-                2 => PrivilegeTarget(0, "baseline", false),
-                4 => PrivilegeTarget(1, "baseline", false),
-                5 => PrivilegeTarget(2, "baseline", false),
-                19 => PrivilegeTarget(3, "baseline", false),
-                22 => PrivilegeTarget(4, "baseline", false),
+                2 => PrivilegeTarget(0, "baseline", alternative: false),
+                4 => PrivilegeTarget(1, "baseline", alternative: false),
+                5 => PrivilegeTarget(2, "baseline", alternative: false),
+                19 => PrivilegeTarget(3, "baseline", alternative: false),
+                22 => PrivilegeTarget(4, "baseline", alternative: false),
                 0 or 3 or 23 => Selection().GrantTarget(Slug),
-                _ => new(Org, Project, Identity, Id)
+                _ => new(organizationId: Org, projectId: Project, resourceId: Identity, secondaryId: Id)
             };
             await ExecuteResult(request, row, new JsonObject { ["privilege"] = fixture }, target, async privilege =>
             {
@@ -905,30 +905,30 @@ public sealed class PermissionAuditWitnessTests
 
     private static ManagementRequest<RoleSummary> ResultRoleRequest(int row) => row switch
     {
-        7 => RoleChangeOperations.CreateOrganizationRole(Org, new("Reviewed", Slug, permissions: [])),
-        8 => ScopedAccessOperations.DeleteOrganizationRole(Org, Id),
-        9 => ScopedAccessOperations.GetOrganizationRole(Org, Id),
-        10 => RoleChangeOperations.UpdateOrganizationRole(Org, Id, new(name: "Reviewed")),
-        11 => ScopedAccessOperations.GetOrganizationRoleBySlug(Org, Slug),
-        13 => RoleChangeOperations.CreateProjectRole(Org, Project, new("Reviewed", Slug, permissions: [])),
-        14 => ProjectOperations.DeleteProjectRole(Org, Project, Id),
-        15 => RoleChangeOperations.UpdateProjectRole(Org, Project, Id, new(name: "Reviewed")),
-        16 => ProjectOperations.GetProjectRoleBySlug(Org, Project, Slug),
-        17 => ProjectOperations.GetProjectRole(Org, Project, Id),
+        7 => RoleChangeOperations.CreateOrganizationRole(Org, new(name: "Reviewed", Slug, permissions: [])),
+        8 => ScopedAccessOperations.DeleteOrganizationRole(organizationId: Org, roleId: Id),
+        9 => ScopedAccessOperations.GetOrganizationRole(organizationId: Org, roleId: Id),
+        10 => RoleChangeOperations.UpdateOrganizationRole(organizationId: Org, roleId: Id, new(name: "Reviewed")),
+        11 => ScopedAccessOperations.GetOrganizationRoleBySlug(organizationId: Org, roleSlug: Slug),
+        13 => RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: Project, new(name: "Reviewed", Slug, permissions: [])),
+        14 => ProjectOperations.DeleteProjectRole(organizationId: Org, projectId: Project, roleId: Id),
+        15 => RoleChangeOperations.UpdateProjectRole(organizationId: Org, projectId: Project, roleId: Id, new(name: "Reviewed")),
+        16 => ProjectOperations.GetProjectRoleBySlug(organizationId: Org, projectId: Project, roleSlug: Slug),
+        17 => ProjectOperations.GetProjectRole(organizationId: Org, projectId: Project, roleId: Id),
         _ => throw new ArgumentOutOfRangeException(nameof(row))
     };
 
     private static ManagementRequest<IdentityPrivilegeSummary> ResultPrivilegeRequest(int row) => row switch
     {
         0 => LegacyIdentityPrivilegeOperations.DeletePrivilege(Selection(), Slug),
-        2 => PrivilegeRequest(0, "baseline", false),
+        2 => PrivilegeRequest(0, "baseline", alternative: false),
         3 => LegacyIdentityPrivilegeOperations.GetPrivilege(Selection(), Slug),
-        4 => PrivilegeRequest(1, "baseline", false),
-        5 => PrivilegeRequest(2, "baseline", false),
-        19 => PrivilegeRequest(3, "baseline", false),
-        20 => IdentityPrivilegeOperations.DeleteProjectPrivilege(Org, Project, Identity, Id),
-        21 => IdentityPrivilegeOperations.GetProjectPrivilege(Org, Project, Identity, Id),
-        22 => PrivilegeRequest(4, "baseline", false),
+        4 => PrivilegeRequest(1, "baseline", alternative: false),
+        5 => PrivilegeRequest(2, "baseline", alternative: false),
+        19 => PrivilegeRequest(3, "baseline", alternative: false),
+        20 => IdentityPrivilegeOperations.DeleteProjectPrivilege(organizationId: Org, projectId: Project, identityId: Identity, privilegeId: Id),
+        21 => IdentityPrivilegeOperations.GetProjectPrivilege(organizationId: Org, projectId: Project, identityId: Identity, privilegeId: Id),
+        22 => PrivilegeRequest(4, "baseline", alternative: false),
         23 => IdentityPrivilegeChangeOperations.GetProjectPrivilegeBySlug(Selection(), Slug),
         _ => throw new ArgumentOutOfRangeException(nameof(row))
     };
@@ -936,10 +936,10 @@ public sealed class PermissionAuditWitnessTests
     private static async Task ExecuteResult<T>(ManagementRequest<T> request, int row, JsonObject envelope,
         ManagementTarget target, Func<T, Task> verify, SecretErrorCategory? expected = null) where T : notnull
     {
-        var wire = new Wire(ResultPath(row), ResultMethod(row), envelope.ToJsonString());
+        var wire = new Wire(path: ResultPath(row), method: ResultMethod(row), response: envelope.ToJsonString());
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, row is >= 6 and <= 11 ? null : Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: row is >= 6 and <= 11 ? null : Project);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(ResultOperation(row), target), receipt);
         await Assert.That(request.OperationId).IsEqualTo(ResultOperation(row));
@@ -1035,7 +1035,7 @@ public sealed class PermissionAuditWitnessTests
     }
 
     private static ManagementTransport Transport(Wire wire) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
 
     private sealed class Tokens : IInfisicalTokenSource
     {

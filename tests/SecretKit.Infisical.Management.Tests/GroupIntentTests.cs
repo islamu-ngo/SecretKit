@@ -23,9 +23,9 @@ public sealed class GroupIntentTests
     [Arguments("omitted-role")]
     public async Task CreationBindsEveryChoiceWithExplicitSlug(string changed)
     {
-        using var request = ScopedAccessOperations.CreateGroup(OrgId, changed == "name" ? "Other" : "Reviewed",
-            changed == "slug" ? "another" : "reviewed", changed == "role" ? "admin" : changed == "omitted-role" ? null : "member");
-        await Deny(request, ScopedAccessOperations.GroupCreationTarget(OrgId, "Reviewed", "reviewed", "member"));
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: changed == "name" ? "Other" : "Reviewed",
+            slug: changed == "slug" ? "another" : "reviewed", role: changed == "role" ? "admin" : changed == "omitted-role" ? null : "member");
+        await Deny(request, ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "Reviewed", slug: "reviewed", role: "member"));
     }
 
     [Test]
@@ -37,11 +37,11 @@ public sealed class GroupIntentTests
     [Arguments("omitted-role")]
     public async Task UpdateBindsEverySuppliedAndOmittedChoice(string changed)
     {
-        using var request = ScopedAccessOperations.UpdateGroup(OrgId, GroupId,
-            changed == "name" ? "Other" : changed == "omitted-name" ? null : "Reviewed",
-            changed == "slug" ? "another" : changed == "omitted-slug" ? null : "reviewed",
-            changed == "role" ? "admin" : changed == "omitted-role" ? null : "member");
-        await Deny(request, ScopedAccessOperations.GroupUpdateTarget(OrgId, GroupId, "Reviewed", "reviewed", "member"));
+        using var request = ScopedAccessOperations.UpdateGroup(organizationId: OrgId, GroupId,
+            name: changed == "name" ? "Other" : changed == "omitted-name" ? null : "Reviewed",
+            slug: changed == "slug" ? "another" : changed == "omitted-slug" ? null : "reviewed",
+            role: changed == "role" ? "admin" : changed == "omitted-role" ? null : "member");
+        await Deny(request, ScopedAccessOperations.GroupUpdateTarget(organizationId: OrgId, GroupId, name: "Reviewed", slug: "reviewed", role: "member"));
     }
 
     [Test]
@@ -53,12 +53,12 @@ public sealed class GroupIntentTests
     [Arguments("selection")]
     public async Task ProjectInventoryBindsAllSelectorsBeforeTokens(string changed)
     {
-        using var request = ScopedAccessOperations.ListGroupProjects(OrgId, GroupId,
+        using var request = ScopedAccessOperations.ListGroupProjects(organizationId: OrgId, GroupId,
             changed == "selection" ? GroupProjectSelection.Unassigned : GroupProjectSelection.Assigned,
             offset: changed == "offset" ? 1 : 0, limit: changed == "limit" ? 1 : 100,
             search: changed == "search" ? "other" : changed == "empty-search" ? "" : null,
             order: changed == "order" ? ManagementListOrder.Descending : ManagementListOrder.Ascending);
-        await Deny(request, ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId, GroupProjectSelection.Assigned));
+        await Deny(request, ScopedAccessOperations.GroupProjectListTarget(organizationId: OrgId, GroupId, GroupProjectSelection.Assigned));
     }
 
     [Test]
@@ -66,13 +66,13 @@ public sealed class GroupIntentTests
     [Arguments(1)]
     public async Task ApprovedBodyUsesIndependentTargetAndImmutableSerializedCopy(int route)
     {
-        using var request = route == 0 ? ScopedAccessOperations.CreateGroup(OrgId, "Reviewed", "reviewed", "member") :
-            ScopedAccessOperations.UpdateGroup(OrgId, GroupId, role: "member");
+        using var request = route == 0 ? ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "Reviewed", slug: "reviewed", role: "member") :
+            ScopedAccessOperations.UpdateGroup(organizationId: OrgId, GroupId, role: "member");
         byte[] copy = request.CopyBody()!;
         Array.Fill(copy, (byte)0);
         var wire = new Wire(Group);
-        var target = route == 0 ? ScopedAccessOperations.GroupCreationTarget(OrgId, "Reviewed", "reviewed", "member") :
-            ScopedAccessOperations.GroupUpdateTarget(OrgId, GroupId, role: "member");
+        var target = route == 0 ? ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "Reviewed", slug: "reviewed", role: "member") :
+            ScopedAccessOperations.GroupUpdateTarget(organizationId: OrgId, GroupId, role: "member");
         await Accept(request, target, wire, async value =>
         {
             await Assert.That(value.Id).IsEqualTo(GroupId);
@@ -90,10 +90,10 @@ public sealed class GroupIntentTests
     [Arguments(GroupProjectSelection.OrganizationAll, "private + &")]
     public async Task ProjectInventoryPreservesNativeSelectionAndEmptySearch(GroupProjectSelection selection, string? search)
     {
-        using var request = ScopedAccessOperations.ListGroupProjects(OrgId, GroupId, selection, limit: 1, search: search,
+        using var request = ScopedAccessOperations.ListGroupProjects(organizationId: OrgId, GroupId, selection, limit: 1, search: search,
             order: ManagementListOrder.Descending);
         var wire = new Wire("""{"projects":[{"id":"project","name":"Reviewed","slug":"project","type":"secret-manager","joinedGroupAt":null}],"totalCount":2}""");
-        await Accept(request, ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId, selection, limit: 1, search: search,
+        await Accept(request, ScopedAccessOperations.GroupProjectListTarget(organizationId: OrgId, GroupId, selection, limit: 1, search: search,
             order: ManagementListOrder.Descending), wire, async page =>
         {
             await Assert.That(page.Items[0].Id).IsEqualTo("project");
@@ -120,21 +120,21 @@ public sealed class GroupIntentTests
         if (route == 0)
         {
             using var request = ScopedAccessOperations.ListGroups(OrgId);
-            await CheckMetadata(request, new(OrgId), group, true);
+            await CheckMetadata(request, new(OrgId), group, list: true);
         }
         else
         {
             using var request = route switch
             {
-                1 => ScopedAccessOperations.CreateGroup(OrgId, "Reviewed", "reviewed"),
-                2 => ScopedAccessOperations.DeleteGroup(OrgId, GroupId),
-                3 => ScopedAccessOperations.GetGroup(OrgId, GroupId),
-                _ => ScopedAccessOperations.UpdateGroup(OrgId, GroupId, name: "Reviewed")
+                1 => ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "Reviewed", slug: "reviewed"),
+                2 => ScopedAccessOperations.DeleteGroup(organizationId: OrgId, GroupId),
+                3 => ScopedAccessOperations.GetGroup(organizationId: OrgId, GroupId),
+                _ => ScopedAccessOperations.UpdateGroup(organizationId: OrgId, GroupId, name: "Reviewed")
             };
-            var target = route == 1 ? ScopedAccessOperations.GroupCreationTarget(OrgId, "Reviewed", "reviewed") :
-                route == 4 ? ScopedAccessOperations.GroupUpdateTarget(OrgId, GroupId, name: "Reviewed") :
-                new ManagementTarget(OrgId, resourceId: GroupId);
-            await CheckMetadata(request, target, group, false);
+            var target = route == 1 ? ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "Reviewed", slug: "reviewed") :
+                route == 4 ? ScopedAccessOperations.GroupUpdateTarget(organizationId: OrgId, GroupId, name: "Reviewed") :
+                new ManagementTarget(organizationId: OrgId, resourceId: GroupId);
+            await CheckMetadata(request, target, group, list: false);
         }
     }
 
@@ -170,8 +170,8 @@ public sealed class GroupIntentTests
     [Test]
     public async Task GetGroupRequiredNullableCustomRoleRetainsNullEmptyAndCopiedValue()
     {
-        using var request = ScopedAccessOperations.GetGroup(OrgId, GroupId);
-        var target = new ManagementTarget(OrgId, resourceId: GroupId);
+        using var request = ScopedAccessOperations.GetGroup(organizationId: OrgId, GroupId);
+        var target = new ManagementTarget(organizationId: OrgId, resourceId: GroupId);
         foreach (string? slug in new string?[] { null, "", "private-role" })
         {
             var group = JsonNode.Parse(Group)!.AsObject();
@@ -204,9 +204,9 @@ public sealed class GroupIntentTests
     {
         if (route < 2)
         {
-            using var request = route == 0 ? ScopedAccessOperations.AddGroupIdentity(OrgId, GroupId, "identity") :
-                ScopedAccessOperations.RemoveGroupIdentity(OrgId, GroupId, "identity");
-            var target = new ManagementTarget(OrgId, resourceId: GroupId, secondaryId: "identity");
+            using var request = route == 0 ? ScopedAccessOperations.AddGroupIdentity(organizationId: OrgId, GroupId, identityId: "identity") :
+                ScopedAccessOperations.RemoveGroupIdentity(organizationId: OrgId, GroupId, identityId: "identity");
+            var target = new ManagementTarget(organizationId: OrgId, resourceId: GroupId, secondaryId: "identity");
             await Assert.That(request.OperationId).IsEqualTo(route == 0 ?
                 "infisical.post.v1.groups.by.id.machine.identities.by.machineIdentityId" :
                 "infisical.delete.v1.groups.by.id.machine.identities.by.machineIdentityId");
@@ -216,9 +216,9 @@ public sealed class GroupIntentTests
         }
         else if (route < 4)
         {
-            using var request = route == 2 ? ScopedAccessOperations.AddGroupUser(OrgId, GroupId, "user") :
-                ScopedAccessOperations.RemoveGroupUser(OrgId, GroupId, "user");
-            var target = new ManagementTarget(OrgId, resourceId: GroupId, secondaryId: "user");
+            using var request = route == 2 ? ScopedAccessOperations.AddGroupUser(organizationId: OrgId, GroupId, username: "user") :
+                ScopedAccessOperations.RemoveGroupUser(organizationId: OrgId, GroupId, username: "user");
+            var target = new ManagementTarget(organizationId: OrgId, resourceId: GroupId, secondaryId: "user");
             await Assert.That(request.OperationId).IsEqualTo(route == 2 ?
                 "infisical.post.v1.groups.by.id.users.by.username" : "infisical.delete.v1.groups.by.id.users.by.username");
             await Accept(request, target, new Wire($$$$"""{"id":"{{{{UserId}}}}","username":"user"}"""), async value =>
@@ -229,6 +229,9 @@ public sealed class GroupIntentTests
         else if (route == 4)
         {
             using var request = ScopedAccessOperations.AvailableGroups(OrgId);
+            await Assert.That(request.Target.SameScope(new(OrgId))).IsTrue();
+            await Assert.That(request.Target.SameScope(new("other-organization"))).IsFalse();
+            await Assert.That(() => ScopedAccessOperations.AvailableGroups(" ")).Throws<ArgumentException>();
             await Assert.That(request.OperationId).IsEqualTo("infisical.get.v1.organization.available.groups");
             await Accept(request, new(OrgId), new Wire($$$$"""{"groups":[{"id":"{{{{GroupId}}}}","name":"Reviewed"}]}"""), async value =>
                 await Assert.That(value.Items[0].Id).IsEqualTo(GroupId));
@@ -236,36 +239,36 @@ public sealed class GroupIntentTests
         }
         else if (route == 5)
         {
-            using var request = ScopedAccessOperations.ListGroupIdentities(OrgId, GroupId);
+            using var request = ScopedAccessOperations.ListGroupIdentities(organizationId: OrgId, GroupId);
             await Assert.That(request.OperationId).IsEqualTo("infisical.get.v1.groups.by.id.machine.identities");
-            var target = ScopedAccessOperations.GroupIdentityListTarget(OrgId, GroupId);
+            var target = ScopedAccessOperations.GroupIdentityListTarget(organizationId: OrgId, GroupId);
             await Accept(request, target, new Wire($$$$"""{"machineIdentities":[{"id":"{{{{IdentityId}}}}","name":"Reviewed","isPartOfGroup":false,"joinedGroupAt":null}],"totalCount":1}"""),
                 async value => await Assert.That(value.Items[0].IsMember).IsFalse());
             await Assert.That(await Status(request, target, $$$$"""{"machineIdentities":[{"id":"{{{{IdentityId}}}}","name":"Reviewed","isPartOfGroup":null,"joinedGroupAt":null}],"totalCount":1}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
         else if (route == 6)
         {
-            using var request = ScopedAccessOperations.ListGroupMembers(OrgId, GroupId);
+            using var request = ScopedAccessOperations.ListGroupMembers(organizationId: OrgId, GroupId);
             await Assert.That(request.OperationId).IsEqualTo("infisical.get.v1.groups.by.id.members");
-            var target = ScopedAccessOperations.GroupMemberListTarget(OrgId, GroupId);
+            var target = ScopedAccessOperations.GroupMemberListTarget(organizationId: OrgId, GroupId);
             await Accept(request, target, new Wire($$$$"""{"members":[{"id":"membership","type":"machineIdentity","joinedGroupAt":null,"machineIdentity":{"id":"{{{{IdentityId}}}}","name":"Reviewed"}}],"totalCount":1}"""),
                 async value => await Assert.That(value.Items[0].PrincipalId).IsEqualTo(IdentityId));
             await Assert.That(await Status(request, target, """{"members":[{"id":"membership","type":"machineIdentity","joinedGroupAt":null,"machineIdentity":null}],"totalCount":1}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
         else if (route == 7)
         {
-            using var request = ScopedAccessOperations.ListGroupProjects(OrgId, GroupId, GroupProjectSelection.Assigned);
+            using var request = ScopedAccessOperations.ListGroupProjects(organizationId: OrgId, GroupId, GroupProjectSelection.Assigned);
             await Assert.That(request.OperationId).IsEqualTo("infisical.get.v1.groups.by.id.projects");
-            var target = ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId, GroupProjectSelection.Assigned);
+            var target = ScopedAccessOperations.GroupProjectListTarget(organizationId: OrgId, GroupId, GroupProjectSelection.Assigned);
             await Accept(request, target, new Wire("""{"projects":[{"id":"project","name":"Reviewed","slug":"project","type":"secret-manager","joinedGroupAt":null}],"totalCount":1}"""),
                 async value => await Assert.That(value.Items[0].Id).IsEqualTo("project"));
             await Assert.That(await Status(request, target, """{"projects":[{"id":"project","name":"Reviewed","slug":"project","joinedGroupAt":null}],"totalCount":1}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
         else
         {
-            using var request = ScopedAccessOperations.ListGroupUsers(OrgId, GroupId);
+            using var request = ScopedAccessOperations.ListGroupUsers(organizationId: OrgId, GroupId);
             await Assert.That(request.OperationId).IsEqualTo("infisical.get.v1.groups.by.id.users");
-            var target = ScopedAccessOperations.GroupUserListTarget(OrgId, GroupId);
+            var target = ScopedAccessOperations.GroupUserListTarget(organizationId: OrgId, GroupId);
             await Accept(request, target, new Wire($$$$"""{"users":[{"id":"{{{{UserId}}}}","username":"user","isPartOfGroup":false,"joinedGroupAt":null}],"totalCount":1}"""),
                 async value => await Assert.That(value.Items[0].IsMember).IsFalse());
             await Assert.That(await Status(request, target, $$$$"""{"users":[{"id":"{{{{UserId}}}}","username":"user","isPartOfGroup":"false","joinedGroupAt":null}],"totalCount":1}""")).IsEqualTo(SecretErrorCategory.Unknown);
@@ -293,23 +296,23 @@ public sealed class GroupIntentTests
         switch (row)
         {
             case 0:
-                using (var request = ScopedAccessOperations.ListGroupIdentities(OrgId, GroupId))
-                    await Verify(request, ScopedAccessOperations.GroupIdentityListTarget(OrgId, GroupId),
+                using (var request = ScopedAccessOperations.ListGroupIdentities(organizationId: OrgId, GroupId))
+                    await Verify(request, ScopedAccessOperations.GroupIdentityListTarget(organizationId: OrgId, GroupId),
                         page => page.Items[0].JoinedAt);
                 break;
             case 1:
-                using (var request = ScopedAccessOperations.ListGroupUsers(OrgId, GroupId))
-                    await Verify(request, ScopedAccessOperations.GroupUserListTarget(OrgId, GroupId),
+                using (var request = ScopedAccessOperations.ListGroupUsers(organizationId: OrgId, GroupId))
+                    await Verify(request, ScopedAccessOperations.GroupUserListTarget(organizationId: OrgId, GroupId),
                         page => page.Items[0].JoinedAt);
                 break;
             case 2:
-                using (var request = ScopedAccessOperations.ListGroupProjects(OrgId, GroupId, GroupProjectSelection.Assigned))
-                    await Verify(request, ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId, GroupProjectSelection.Assigned),
+                using (var request = ScopedAccessOperations.ListGroupProjects(organizationId: OrgId, GroupId, GroupProjectSelection.Assigned))
+                    await Verify(request, ScopedAccessOperations.GroupProjectListTarget(organizationId: OrgId, GroupId, GroupProjectSelection.Assigned),
                         page => page.Items[0].JoinedAt);
                 break;
             default:
-                using (var request = ScopedAccessOperations.ListGroupMembers(OrgId, GroupId))
-                    await Verify(request, ScopedAccessOperations.GroupMemberListTarget(OrgId, GroupId),
+                using (var request = ScopedAccessOperations.ListGroupMembers(organizationId: OrgId, GroupId))
+                    await Verify(request, ScopedAccessOperations.GroupMemberListTarget(organizationId: OrgId, GroupId),
                         page => page.Items[0].JoinedAt);
                 break;
         }
@@ -333,7 +336,7 @@ public sealed class GroupIntentTests
 
     private static async Task<SecretErrorCategory?> Status<T>(ManagementRequest<T> request, ManagementTarget target, string json) where T : notnull
     {
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, new Wire(json));
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire(json));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
         return (await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target),
@@ -343,7 +346,7 @@ public sealed class GroupIntentTests
     private static async Task Accept<T>(ManagementRequest<T> request, ManagementTarget target, Wire wire,
         Func<T, Task> verify) where T : notnull
     {
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target),
@@ -360,21 +363,21 @@ public sealed class GroupIntentTests
     public async Task CoordinateOnlyGrantCannotApproveGroupChoices(int route)
     {
         using var request = route == 0
-            ? ScopedAccessOperations.CreateGroup(OrgId, "Reviewed", "reviewed", "admin")
-            : ScopedAccessOperations.UpdateGroup(OrgId, GroupId, name: "Reviewed");
+            ? ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "Reviewed", slug: "reviewed", role: "admin")
+            : ScopedAccessOperations.UpdateGroup(organizationId: OrgId, GroupId, name: "Reviewed");
         if (route == 2)
         {
-            using var list = ScopedAccessOperations.ListGroupProjects(OrgId, GroupId, GroupProjectSelection.Assigned);
-            await Deny(list, new(OrgId, resourceId: GroupId, secondaryId: "assignedProjects"));
+            using var list = ScopedAccessOperations.ListGroupProjects(organizationId: OrgId, GroupId, GroupProjectSelection.Assigned);
+            await Deny(list, new(organizationId: OrgId, resourceId: GroupId, secondaryId: "assignedProjects"));
         }
-        else await Deny(request, new(OrgId, resourceId: route == 0 ? "reviewed" : GroupId));
+        else await Deny(request, new(organizationId: OrgId, resourceId: route == 0 ? "reviewed" : GroupId));
     }
 
     internal static async Task Deny<T>(ManagementRequest<T> request, ManagementTarget target) where T : notnull
     {
         var tokens = new Tokens();
         var wire = new Wire("{}");
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;

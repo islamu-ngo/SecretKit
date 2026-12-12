@@ -97,7 +97,7 @@ public sealed class OrganizationListMetadataTests
 
     private static async Task<SecretOutcome<ManagementPage<OrganizationMembershipSummary>>> Execute(JsonObject row)
     {
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false,
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false,
             new Wire(new JsonObject { ["users"] = new JsonArray(row) }.ToJsonString()));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -108,7 +108,7 @@ public sealed class OrganizationListMetadataTests
     [Test]
     public async Task ListMembershipMetadataIsNotLostInTheInventoryBranch()
     {
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false,
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false,
             new Wire($$$$$"""{"users":[{"id":"{{{{{Membership}}}}}","orgId":"{{{{{Org}}}}}","role":"member","lastInvitedAt":"2026-10-10T00:00:00Z","lastLoginAuthMethod":"","lastLoginTime":null,"projectFavorites":["","private"],"user":{"id":"{{{{{User}}}}}","username":"user"}}]}"""));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);

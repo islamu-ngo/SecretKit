@@ -39,7 +39,7 @@ public sealed class GovernanceRowWitnessTests
     [Arguments(12, true)]
     public async Task EveryRemainingCallableRowParsesItsOwnClosedFixture(int route, bool malformed)
     {
-        AuditClassSetting[] settings = [new(AuditEventClass.Authentication, true), new(AuditEventClass.Authorization, false)];
+        AuditClassSetting[] settings = [new(AuditEventClass.Authentication, isEnabled: true), new(AuditEventClass.Authorization, isEnabled: false)];
         const string audit = """{"auditLogSettings":{"eventClasses":[{"eventClass":"management","isEnabled":true}],"shouldUseNewPrivilegeSystem":false}}""";
         const string share = $$$$"""{"id":"share","orgId":"{{{{OrgId}}}}","name":"private-share","expiresAt":"2026-10-11T00:00:00Z","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"}""";
         string privilege = route == 11
@@ -61,67 +61,67 @@ public sealed class GovernanceRowWitnessTests
             _ => "{\"privilege\":" + privilege + "}"
         };
         var wire = new Wire(malformed ? "[]" : response);
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId, route is 2 or 3 ? ProjectId : route is 11 or 12 ? "project" : null);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: OrgId, projectId: route is 2 or 3 ? ProjectId : route is 11 or 12 ? "project" : null);
         switch (route)
         {
             case 0:
                 await Verify(GovernanceOperations.GetOrganizationAuditSettings(OrgId), new(OrgId),
-                    "infisical.get.v1.organization.audit.log.settings", "GET", "/api/v1/organization/audit-log-settings");
+                    id: "infisical.get.v1.organization.audit.log.settings", method: "GET", path: "/api/v1/organization/audit-log-settings");
                 break;
             case 1:
                 await Verify(GovernanceOperations.SetOrganizationAuditSettings(OrgId, settings),
                     GovernanceOperations.AuditSettingsTarget(OrgId, settings),
-                    "infisical.put.v1.organization.audit.log.settings", "PUT", "/api/v1/organization/audit-log-settings");
+                    id: "infisical.put.v1.organization.audit.log.settings", method: "PUT", path: "/api/v1/organization/audit-log-settings");
                 break;
             case 2:
-                await Verify(GovernanceOperations.GetProjectAuditSettings(OrgId, ProjectId), new(OrgId, ProjectId),
-                    "infisical.get.v1.projects.by.projectId.audit.log.settings", "GET", $"/api/v1/projects/{ProjectId}/audit-log-settings");
+                await Verify(GovernanceOperations.GetProjectAuditSettings(organizationId: OrgId, ProjectId), new(organizationId: OrgId, ProjectId),
+                    id: "infisical.get.v1.projects.by.projectId.audit.log.settings", method: "GET", path: $"/api/v1/projects/{ProjectId}/audit-log-settings");
                 break;
             case 3:
-                await Verify(GovernanceOperations.SetProjectAuditSettings(OrgId, ProjectId, settings),
+                await Verify(GovernanceOperations.SetProjectAuditSettings(organizationId: OrgId, ProjectId, settings),
                     GovernanceOperations.AuditSettingsTarget(OrgId, settings, ProjectId),
-                    "infisical.put.v1.projects.by.projectId.audit.log.settings", "PUT", $"/api/v1/projects/{ProjectId}/audit-log-settings");
+                    id: "infisical.put.v1.projects.by.projectId.audit.log.settings", method: "PUT", path: $"/api/v1/projects/{ProjectId}/audit-log-settings");
                 break;
             case 4:
-                await Verify(GovernanceOperations.ReadAudit(OrgId, from, from.AddDays(1)),
-                    GovernanceOperations.AuditReadTarget(OrgId, from, from.AddDays(1)),
-                    "infisical.get.v1.organization.audit.logs", "GET", "/api/v1/organization/audit-logs");
+                await Verify(GovernanceOperations.ReadAudit(OrgId, from, until: from.AddDays(1)),
+                    GovernanceOperations.AuditReadTarget(OrgId, from, until: from.AddDays(1)),
+                    id: "infisical.get.v1.organization.audit.logs", method: "GET", path: "/api/v1/organization/audit-logs");
                 break;
             case 5:
                 await Verify(SharingOperations.ListShares(OrgId), SharingOperations.ListSharesTarget(OrgId),
-                    "infisical.get.v1.shared.secrets", "GET", "/api/v1/shared-secrets");
+                    id: "infisical.get.v1.shared.secrets", method: "GET", path: "/api/v1/shared-secrets");
                 break;
             case 6:
-                await Verify(SharingOperations.GetShare(OrgId, "share"), new(OrgId, resourceId: "share"),
-                    "infisical.get.v1.shared.secrets.by.id", "GET", "/api/v1/shared-secrets/share");
+                await Verify(SharingOperations.GetShare(organizationId: OrgId, shareId: "share"), new(organizationId: OrgId, resourceId: "share"),
+                    id: "infisical.get.v1.shared.secrets.by.id", method: "GET", path: "/api/v1/shared-secrets/share");
                 break;
             case 7:
-                await Verify(SharingOperations.CreateShare(OrgId, "private-share", material, 5, ShareAudience.Organization),
-                    SharingOperations.CreateShareTarget(OrgId, "private-share", material, 5, ShareAudience.Organization),
-                    "infisical.post.v1.shared.secrets", "POST", "/api/v1/shared-secrets");
+                await Verify(SharingOperations.CreateShare(organizationId: OrgId, name: "private-share", material, 5, ShareAudience.Organization),
+                    SharingOperations.CreateShareTarget(organizationId: OrgId, name: "private-share", material, 5, ShareAudience.Organization),
+                    id: "infisical.post.v1.shared.secrets", method: "POST", path: "/api/v1/shared-secrets");
                 break;
             case 8:
-                await Verify(SharingOperations.DeleteShare(OrgId, "share"), new(OrgId, resourceId: "share"),
-                    "infisical.delete.v1.shared.secrets.by.id", "DELETE", "/api/v1/shared-secrets/share");
+                await Verify(SharingOperations.DeleteShare(organizationId: OrgId, shareId: "share"), new(organizationId: OrgId, resourceId: "share"),
+                    id: "infisical.delete.v1.shared.secrets.by.id", method: "DELETE", path: "/api/v1/shared-secrets/share");
                 break;
             case 9:
-                await Verify(SharingOperations.AccessShare(OrgId, "share"), SharingOperations.AccessShareTarget(OrgId, "share"),
-                    "infisical.post.v1.shared.secrets.by.id.access", "POST", "/api/v1/shared-secrets/share/access");
+                await Verify(SharingOperations.AccessShare(organizationId: OrgId, shareId: "share"), SharingOperations.AccessShareTarget(organizationId: OrgId, shareId: "share"),
+                    id: "infisical.post.v1.shared.secrets.by.id.access", method: "POST", path: "/api/v1/shared-secrets/share/access");
                 break;
             case 10:
                 await Verify(IdentityOperations.GetSelectedIdentityOrganization(OrgId), new(OrgId),
-                    "infisical.get.v1.identities.details", "GET", "/api/v1/identities/details");
+                    id: "infisical.get.v1.identities.details", method: "GET", path: "/api/v1/identities/details");
                 break;
             case 11:
-                await Verify(IdentityPrivilegeOperations.ListProjectPrivileges(OrgId, "project", "identity"), new(OrgId, "project", "identity"),
-                    "infisical.get.v2.identity.project.additional.privilege", "GET", "/api/v2/identity-project-additional-privilege");
+                await Verify(IdentityPrivilegeOperations.ListProjectPrivileges(organizationId: OrgId, projectId: "project", identityId: "identity"), new(organizationId: OrgId, projectId: "project", resourceId: "identity"),
+                    id: "infisical.get.v2.identity.project.additional.privilege", method: "GET", path: "/api/v2/identity-project-additional-privilege");
                 break;
             default:
-                await Verify(IdentityPrivilegeOperations.GetProjectPrivilege(OrgId, "project", "identity", PrivilegeId),
-                    new(OrgId, "project", "identity", PrivilegeId),
-                    "infisical.get.v2.identity.project.additional.privilege.by.id", "GET", $"/api/v2/identity-project-additional-privilege/{PrivilegeId}");
+                await Verify(IdentityPrivilegeOperations.GetProjectPrivilege(organizationId: OrgId, projectId: "project", identityId: "identity", PrivilegeId),
+                    new(organizationId: OrgId, projectId: "project", resourceId: "identity", secondaryId: PrivilegeId),
+                    id: "infisical.get.v2.identity.project.additional.privilege.by.id", method: "GET", path: $"/api/v2/identity-project-additional-privilege/{PrivilegeId}");
                 break;
         }
         async Task Verify<T>(ManagementRequest<T> request, ManagementTarget approved, string id, string method, string path) where T : notnull

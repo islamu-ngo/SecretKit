@@ -29,10 +29,10 @@ public sealed class ManagementBoundaryTests
         using RSA rootKey = RSA.Create(2048);
         var rootRequest = new CertificateRequest("CN=Management Test Issuer", rootKey,
             HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-        rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: true, hasPathLengthConstraint: false, 0, critical: true));
+        rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, critical: true));
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        using X509Certificate2 root = rootRequest.CreateSelfSigned(now.AddDays(-1), now.AddDays(2));
+        using X509Certificate2 root = rootRequest.CreateSelfSigned(notBefore: now.AddDays(-1), notAfter: now.AddDays(2));
         using RSA serverKey = RSA.Create(2048);
         var serverRequest = new CertificateRequest("CN=Management Loopback", serverKey,
             HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -40,11 +40,11 @@ public sealed class ManagementBoundaryTests
         if (wrongHostname) names.AddDnsName("unselected.invalid");
         else names.AddIpAddress(IPAddress.Loopback);
         serverRequest.CertificateExtensions.Add(names.Build());
-        serverRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        serverRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        serverRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: false, hasPathLengthConstraint: false, 0, critical: true));
+        serverRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
         serverRequest.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, true));
-        using X509Certificate2 issued = serverRequest.Create(root, now.AddHours(-1), now.AddDays(1),
+            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: true));
+        using X509Certificate2 issued = serverRequest.Create(root, notBefore: now.AddHours(-1), notAfter: now.AddDays(1),
             RandomNumberGenerator.GetBytes(16));
         using X509Certificate2 certificate = issued.CopyWithPrivateKey(serverKey);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -63,9 +63,9 @@ public sealed class ManagementBoundaryTests
             });
             var client = new ManagementClient(transport);
             var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
-            using var request = ScopedAccessOperations.GetGroup(OrgId, GroupId);
+            using var request = ScopedAccessOperations.GetGroup(organizationId: OrgId, GroupId);
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(OrgId, resourceId: GroupId)),
+                authority.IssueGrant(request.OperationId, new(organizationId: OrgId, resourceId: GroupId)),
                 cancellationToken: deadline.Token);
             await Assert.That(await server.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(trustRoot && !wrongHostname);
             // An empty response is deliberately not native success evidence.
@@ -88,7 +88,7 @@ public sealed class ManagementBoundaryTests
                 {
                     ServerCertificate = certificate
                 }, deadline.Token);
-                using var reader = new StreamReader(tls, Encoding.UTF8, false, 1024, leaveOpen: true);
+                using var reader = new StreamReader(tls, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, 1024, leaveOpen: true);
                 string? start = await reader.ReadLineAsync(deadline.Token);
                 bool credential = false;
                 while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 } header)
@@ -114,7 +114,7 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens { Forbidden = true };
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var established = ScopedAccessOperations.GetGroup(OrgId, GroupId);
+        using var established = ScopedAccessOperations.GetGroup(organizationId: OrgId, GroupId);
         using var request = new ManagementRequest<GroupMetadata>(operationId,
             established.Build, HttpMethod.Get, path,
             new(OrgId), null, static (_, _, _) => throw new InvalidOperationException("Retired routes must not parse responses."),
@@ -141,19 +141,19 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens { Forbidden = true };
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var request = ScopedAccessOperations.DeleteGroup(OrgId, GroupId);
+        using var request = ScopedAccessOperations.DeleteGroup(organizationId: OrgId, GroupId);
         ManagementReceipt receipt = client.CreateReceipt(request);
         ManagementGrant? grant = mismatch switch
         {
             "missing" => null,
-            "operation" => authority.IssueGrant("infisical.get.v1.groups.by.id", new(OrgId, resourceId: GroupId)),
+            "operation" => authority.IssueGrant("infisical.get.v1.groups.by.id", new(organizationId: OrgId, resourceId: GroupId)),
             "organization" => new ManagementAuthority(client.Authority, tokens, ForeignId)
-                .IssueGrant(request.OperationId, new(ForeignId, resourceId: GroupId)),
-            "target" => authority.IssueGrant(request.OperationId, new(OrgId, resourceId: ForeignId)),
+                .IssueGrant(request.OperationId, new(organizationId: ForeignId, resourceId: GroupId)),
+            "target" => authority.IssueGrant(request.OperationId, new(organizationId: OrgId, resourceId: ForeignId)),
             "principal" => new ManagementAuthority(client.Authority, tokens, OrgId)
-                .IssueGrant(request.OperationId, new(OrgId, resourceId: GroupId)),
+                .IssueGrant(request.OperationId, new(organizationId: OrgId, resourceId: GroupId)),
             "client" => new ManagementAuthority(new SecretAuthority(), tokens, OrgId)
-                .IssueGrant(request.OperationId, new(OrgId, resourceId: GroupId)),
+                .IssueGrant(request.OperationId, new(organizationId: OrgId, resourceId: GroupId)),
             _ => throw new InvalidOperationException()
         };
 
@@ -171,7 +171,7 @@ public sealed class ManagementBoundaryTests
         using var transport = Transport(new Backend());
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
-        await Assert.That(() => authority.IssueGrant("op", new(OrgId, "project"))).Throws<ArgumentException>();
+        await Assert.That(() => authority.IssueGrant("op", new(organizationId: OrgId, projectId: "project"))).Throws<ArgumentException>();
     }
 
     [Test]
@@ -182,13 +182,13 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var create = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
+        using var create = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
         ManagementReceipt receipt = client.CreateReceipt(create);
         var created = await client.ExecuteAsync(create, authority,
-            authority.IssueGrant(create.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group")), receipt);
-        using var get = ScopedAccessOperations.GetGroup(OrgId, backend.CreatedGroupId);
+            authority.IssueGrant(create.OperationId, ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "first", slug: "group")), receipt);
+        using var get = ScopedAccessOperations.GetGroup(organizationId: OrgId, groupId: backend.CreatedGroupId);
         var observed = await client.ExecuteAsync(get, authority,
-            authority.IssueGrant(get.OperationId, new(OrgId, resourceId: backend.CreatedGroupId)));
+            authority.IssueGrant(get.OperationId, new(organizationId: OrgId, resourceId: backend.CreatedGroupId)));
         await Assert.That(created.Value.Id).IsEqualTo(backend.CreatedGroupId);
         await Assert.That(created.Value.Slug).IsEqualTo("group");
         await Assert.That(created.Value.Id).IsNotEqualTo(created.Value.Slug);
@@ -209,10 +209,10 @@ public sealed class ManagementBoundaryTests
         using var transport = Transport(backend);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
-        using var create = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
+        using var create = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
         var receipt = client.CreateReceipt(create);
         var result = await client.ExecuteAsync(create, authority,
-            authority.IssueGrant(create.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group")), receipt);
+            authority.IssueGrant(create.OperationId, ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "first", slug: "group")), receipt);
         await Assert.That(result.Error?.Code).IsEqualTo(outcome);
         await Assert.That(receipt.Evidence).IsEqualTo(evidence);
         await Assert.That(backend.Groups.Count).IsEqualTo(0);
@@ -225,9 +225,9 @@ public sealed class ManagementBoundaryTests
         using var transport = Transport(backend);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
-        using var create = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
+        using var create = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
         var receipt = client.CreateReceipt(create);
-        var grant = authority.IssueGrant(create.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group"));
+        var grant = authority.IssueGrant(create.OperationId, ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "first", slug: "group"));
 
         var result = await client.ExecuteAsync(create, authority, grant, receipt);
         var replay = await client.ExecuteAsync(create, authority, grant, receipt);
@@ -247,9 +247,9 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new RendezvousTokens();
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var request = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
         var receipt = client.CreateReceipt(request);
-        var grant = authority.IssueGrant(request.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group"));
+        var grant = authority.IssueGrant(request.OperationId, ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "first", slug: "group"));
         Task<SecretOutcome<GroupMetadata>> first = client.ExecuteAsync(request, authority, grant, receipt).AsTask();
         Task<SecretOutcome<GroupMetadata>> second = client.ExecuteAsync(request, authority, grant, receipt).AsTask();
         await tokens.BothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -272,12 +272,12 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens { Forbidden = before };
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var create = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
+        using var create = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
         var receipt = client.CreateReceipt(create);
         using var cancel = new CancellationTokenSource();
         if (before) cancel.Cancel();
         Task<SecretOutcome<GroupMetadata>> operation = client.ExecuteAsync(create, authority,
-            authority.IssueGrant(create.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group")), receipt, cancel.Token).AsTask();
+            authority.IssueGrant(create.OperationId, ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "first", slug: "group")), receipt, cancel.Token).AsTask();
         if (!before)
         {
             await backend.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -297,11 +297,11 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new BlockingTokens();
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var request = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
         var receipt = client.CreateReceipt(request);
         using var cancel = new CancellationTokenSource();
         Task<SecretOutcome<GroupMetadata>> operation = client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group")), receipt, cancel.Token).AsTask();
+            authority.IssueGrant(request.OperationId, ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "first", slug: "group")), receipt, cancel.Token).AsTask();
         await tokens.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         cancel.Cancel();
         await Assert.That(async () => await operation).Throws<OperationCanceledException>();
@@ -320,12 +320,12 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new ReleasedTokens(completion);
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var request = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
         var receipt = client.CreateReceipt(request);
         using var cancel = new CancellationTokenSource();
         Task<SecretOutcome<GroupMetadata>> operation = client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
-                ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group")), receipt, cancel.Token).AsTask();
+                ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "first", slug: "group")), receipt, cancel.Token).AsTask();
         await tokens.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         cancel.Cancel();
         tokens.Release.SetResult();
@@ -363,12 +363,12 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var request = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
         var receipt = client.CreateReceipt(request);
         using var cancel = new CancellationTokenSource();
         Task<SecretOutcome<GroupMetadata>> operation = client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
-                ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group")), receipt, cancel.Token).AsTask();
+                ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "first", slug: "group")), receipt, cancel.Token).AsTask();
         await stream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         cancel.Cancel();
         stream.Release.SetResult();
@@ -386,10 +386,10 @@ public sealed class ManagementBoundaryTests
         using var transport = Transport(backend);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
-        using var request = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group")), receipt);
+            authority.IssueGrant(request.OperationId, ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "first", slug: "group")), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(backend.Groups[backend.CreatedGroupId]).IsEqualTo("first");
@@ -402,11 +402,11 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens { Forbidden = true };
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var first = ScopedAccessOperations.CreateGroup(OrgId, "first", "group");
-        using var second = ScopedAccessOperations.CreateGroup(OrgId, "second", "group");
+        using var first = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "first", slug: "group");
+        using var second = ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: "second", slug: "group");
         var receipt = client.CreateReceipt(first);
         var result = await client.ExecuteAsync(second, authority,
-            authority.IssueGrant(second.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "second", "group")), receipt);
+            authority.IssueGrant(second.OperationId, ScopedAccessOperations.GroupCreationTarget(organizationId: OrgId, name: "second", slug: "group")), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(tokens.Acquired).IsFalse();
     }
@@ -423,9 +423,9 @@ public sealed class ManagementBoundaryTests
             using var transport = Transport(new FixedResponse(response), 1024);
             var client = new ManagementClient(transport);
             var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
-            using var request = ScopedAccessOperations.GetGroup(OrgId, GroupId);
+            using var request = ScopedAccessOperations.GetGroup(organizationId: OrgId, GroupId);
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(OrgId, resourceId: GroupId)));
+                authority.IssueGrant(request.OperationId, new(organizationId: OrgId, resourceId: GroupId)));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
@@ -437,19 +437,19 @@ public sealed class ManagementBoundaryTests
         {
             auditLogs = new[]
             {
-                Audit(AuditId, OrgId, "project"),
-                Audit(ForeignId, ForeignId, "project"),
-                Audit(OtherAuditId, OrgId, "other-project")
+                Audit(id: AuditId, org: OrgId, project: "project"),
+                Audit(id: ForeignId, org: ForeignId, project: "project"),
+                Audit(id: OtherAuditId, org: OrgId, project: "other-project")
             }
         });
         using var transport = Transport(new FixedResponse(body));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId, "project");
-        using var request = GovernanceOperations.ReadAudit(OrgId, DateTimeOffset.UnixEpoch,
-            DateTimeOffset.UnixEpoch.AddDays(1), "project", offset: 7);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: OrgId, projectId: "project");
+        using var request = GovernanceOperations.ReadAudit(OrgId, from: DateTimeOffset.UnixEpoch,
+            until: DateTimeOffset.UnixEpoch.AddDays(1), "project", offset: 7);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, GovernanceOperations.AuditReadTarget(OrgId,
-                DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(1), "project", offset: 7)));
+                from: DateTimeOffset.UnixEpoch, until: DateTimeOffset.UnixEpoch.AddDays(1), "project", offset: 7)));
         await Assert.That(result.Value.Items.Select(item => item.Ordinal).ToArray()).IsEquivalentTo(new[] { 7, 8, 9 });
         await Assert.That(result.Value.Items[0].Outcome.Value.Id).IsEqualTo(AuditId);
         await Assert.That(result.Value.Items[1].Outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
@@ -465,8 +465,8 @@ public sealed class ManagementBoundaryTests
         using var transport = Transport(backend);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
-        using var request = SharingOperations.AccessShare(OrgId, "share");
-        var grant = authority.IssueGrant(request.OperationId, SharingOperations.AccessShareTarget(OrgId, "share"));
+        using var request = SharingOperations.AccessShare(organizationId: OrgId, shareId: "share");
+        var grant = authority.IssueGrant(request.OperationId, SharingOperations.AccessShareTarget(organizationId: OrgId, shareId: "share"));
         var firstReceipt = client.CreateReceipt(request);
         using SharedValue first = (await client.ExecuteAsync(request, authority, grant, firstReceipt)).Value;
         using SharedValue second = (await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request))).Value;
@@ -484,7 +484,7 @@ public sealed class ManagementBoundaryTests
     {
         string secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         using SecretMaterial material = SecretMaterial.FromText(secret);
-        using var request = SharingOperations.CreateShare("sensitive-org", "sensitive-name", material, 5, ShareAudience.Organization);
+        using var request = SharingOperations.CreateShare(organizationId: "sensitive-org", name: "sensitive-name", material, 5, ShareAudience.Organization);
         material.Dispose();
         byte[] body = request.CopyBody()!;
         try
@@ -503,13 +503,13 @@ public sealed class ManagementBoundaryTests
     [Test]
     public async Task InputAndPaginationLimitsRejectBeforeAnyIdentityIsSelected()
     {
-        await Assert.That(() => ScopedAccessOperations.ListGroupUsers(OrgId, "group", limit: 101)).Throws<ArgumentException>();
-        await Assert.That(() => ScopedAccessOperations.CreateGroup(OrgId, new string('x', 256))).Throws<ArgumentException>();
+        await Assert.That(() => ScopedAccessOperations.ListGroupUsers(organizationId: OrgId, groupId: "group", limit: 101)).Throws<ArgumentException>();
+        await Assert.That(() => ScopedAccessOperations.CreateGroup(organizationId: OrgId, name: new string('x', 256))).Throws<ArgumentException>();
         await Assert.That(() => SharingOperations.ListShares(OrgId, offset: 101)).Throws<ArgumentException>();
         using SecretMaterial large = SecretMaterial.FromText(new string('x', 10001));
-        await Assert.That(() => SharingOperations.CreateShare(OrgId, "share", large, 5, ShareAudience.Organization)).Throws<ArgumentException>();
-        var metadata = Enumerable.Range(0, 100).Select(i => new IdentityAttribute(i.ToString(), new string('x', 4096))).ToArray();
-        await Assert.That(() => IdentityOperations.CreateOrganizationIdentity(OrgId, "identity", "member", metadata: metadata))
+        await Assert.That(() => SharingOperations.CreateShare(organizationId: OrgId, name: "share", large, 5, ShareAudience.Organization)).Throws<ArgumentException>();
+        var metadata = Enumerable.Range(start: 0, count: 100).Select(i => new IdentityAttribute(key: i.ToString(), value: new string('x', 4096))).ToArray();
+        await Assert.That(() => IdentityOperations.CreateOrganizationIdentity(organizationId: OrgId, name: "identity", role: "member", metadata: metadata))
             .Throws<ArgumentException>();
     }
 
@@ -520,7 +520,7 @@ public sealed class ManagementBoundaryTests
         {
             await Assert.That(() => new ManagementTransport(new Uri(address))).Throws<ArgumentException>();
         }
-        using var request = ScopedAccessOperations.GetGroup(OrgId, "not/a?query#fragment");
+        using var request = ScopedAccessOperations.GetGroup(organizationId: OrgId, groupId: "not/a?query#fragment");
         await Assert.That(request.Path).IsEqualTo("/api/v1/groups/not%2Fa%3Fquery%23fragment");
     }
 
@@ -557,7 +557,7 @@ public sealed class ManagementBoundaryTests
     };
 
     private static ManagementTransport Transport(HttpMessageHandler backend, int limit = 1024 * 1024) =>
-        new(new Uri("https://management.test"), limit, null, false, backend);
+        new(new Uri("https://management.test"), limit, null, allowLoopbackDevelopmentHttp: false, backend);
 
     private sealed class Tokens : IInfisicalTokenSource
     {
@@ -667,7 +667,7 @@ public sealed class ManagementBoundaryTests
                 if (DropAfterCommit) throw new HttpRequestException("Provider text must not escape.");
                 if (HoldAfterCommit) await _hold.Task.WaitAsync(cancellationToken);
             }
-            if (!Groups.TryGetValue(id, out string? name)) return Json(404, new { });
+            if (!Groups.TryGetValue(key: id, value: out string? name)) return Json(404, new { });
             var result = new Dictionary<string, object?>
             {
                 ["id"] = id,

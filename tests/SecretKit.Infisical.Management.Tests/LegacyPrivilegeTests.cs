@@ -11,7 +11,7 @@ public sealed class LegacyPrivilegeTests
     private const string ForeignMembership = "70bc9c42-31b3-4a13-ac45-dc937db4eb63";
 
     private static LegacyPrivilegeSelection Selection(string slug = "native-project") =>
-        new("org", "project-id", slug, "identity", Membership);
+        new(organizationId: "org", projectId: "project-id", projectSlug: slug, identityId: "identity", membershipId: Membership);
     private static string Row(string membership = Membership, string slug = "private-privilege") =>
         JsonSerializer.Serialize(new
         {
@@ -28,7 +28,7 @@ public sealed class LegacyPrivilegeTests
     {
         var selection = Selection();
         using var request = LegacyIdentityPrivilegeOperations.ListPrivileges(selection);
-        var wire = new Wire("list", "{\"privileges\":[" + Row() + "]}");
+        var wire = new Wire(route: "list", response: "{\"privileges\":[" + Row() + "]}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client);
@@ -48,7 +48,7 @@ public sealed class LegacyPrivilegeTests
     {
         var selection = Selection();
         using var request = Request(selection, delete);
-        var wire = new Wire(delete ? "delete" : "get", "{\"privilege\":" + Row() + "}");
+        var wire = new Wire(route: delete ? "delete" : "get", response: "{\"privilege\":" + Row() + "}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client);
@@ -75,7 +75,7 @@ public sealed class LegacyPrivilegeTests
     {
         var selection = Selection();
         using var request = Request(selection, delete);
-        using var transport = Transport(new Wire(delete ? "delete" : "get", "{\"privilege\":" + Row(ForeignMembership) + "}"));
+        using var transport = Transport(new Wire(route: delete ? "delete" : "get", response: "{\"privilege\":" + Row(ForeignMembership) + "}"));
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         var receipt = delete ? client.CreateReceipt(request) : null;
@@ -97,10 +97,10 @@ public sealed class LegacyPrivilegeTests
             "action" => "{\"action\":false}",
             _ => "{\"action\":\"read\"}"
         };
-        string first = Row().Replace("[]", "[" + permission + "]", StringComparison.Ordinal);
-        if (defect == "date") first = first.Replace("2026-01-01T00:00:00Z", "not-a-date", StringComparison.Ordinal);
+        string first = Row().Replace(oldValue: "[]", newValue: "[" + permission + "]", StringComparison.Ordinal);
+        if (defect == "date") first = first.Replace(oldValue: "2026-01-01T00:00:00Z", newValue: "not-a-date", StringComparison.Ordinal);
         using var request = LegacyIdentityPrivilegeOperations.ListPrivileges(Selection());
-        using var transport = Transport(new Wire("list", "{\"privileges\":[" + first + "," + Row() + "]}"));
+        using var transport = Transport(new Wire(route: "list", response: "{\"privileges\":[" + first + "," + Row() + "]}"));
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, Selection().GrantTarget()));
@@ -112,9 +112,9 @@ public sealed class LegacyPrivilegeTests
     {
         using var request = LegacyIdentityPrivilegeOperations.ListPrivileges(Selection());
         var tokens = new Tokens();
-        using var transport = Transport(new Wire("list", "{}"));
+        using var transport = Transport(new Wire(route: "list", response: "{}"));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, tokens, "org", "project-id");
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: "org", projectId: "project-id");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, Selection("other-slug").GrantTarget()));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -125,8 +125,8 @@ public sealed class LegacyPrivilegeTests
     public async Task ForeignReturnedPrivilegeSlugFailsClosed()
     {
         var selection = Selection();
-        using var request = Request(selection, false);
-        using var transport = Transport(new Wire("get", "{\"privilege\":" + Row(slug: "other") + "}"));
+        using var request = Request(selection, delete: false);
+        using var transport = Transport(new Wire(route: "get", response: "{\"privilege\":" + Row(slug: "other") + "}"));
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         var result = await client.ExecuteAsync(request, authority,
@@ -138,8 +138,8 @@ public sealed class LegacyPrivilegeTests
     public async Task CommittedDeletionLostResponseRetainsUncertaintyWithoutReplay()
     {
         var selection = Selection();
-        using var request = Request(selection, true);
-        var wire = new Wire("delete", "{}") { Drop = true };
+        using var request = Request(selection, delete: true);
+        var wire = new Wire(route: "delete", response: "{}") { Drop = true };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client);
@@ -158,8 +158,8 @@ public sealed class LegacyPrivilegeTests
     public async Task CancellationPreservesPreAndPostDispatchEvidence(bool before)
     {
         var selection = Selection();
-        using var request = Request(selection, true);
-        var wire = new Wire("delete", "{}") { Hold = true };
+        using var request = Request(selection, delete: true);
+        var wire = new Wire(route: "delete", response: "{}") { Hold = true };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client);
@@ -176,9 +176,9 @@ public sealed class LegacyPrivilegeTests
     private static ManagementRequest<IdentityPrivilegeSummary> Request(LegacyPrivilegeSelection selection, bool delete) =>
         delete ? LegacyIdentityPrivilegeOperations.DeletePrivilege(selection, "private-privilege") :
             LegacyIdentityPrivilegeOperations.GetPrivilege(selection, "private-privilege");
-    private static ManagementAuthority Authority(ManagementClient client) => new(client.Authority, new Tokens(), "org", "project-id");
+    private static ManagementAuthority Authority(ManagementClient client) => new(client.Authority, new Tokens(), organizationId: "org", projectId: "project-id");
     private static ManagementTransport Transport(HttpMessageHandler wire) => new(new Uri("https://management.test"),
-        1024 * 1024, null, false, wire);
+        1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
     private sealed class Tokens : IInfisicalTokenSource
     {
         public bool Acquired { get; private set; }

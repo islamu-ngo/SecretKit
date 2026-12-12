@@ -20,11 +20,11 @@ public sealed class DynamicDefinitionTests
         var sameName = owner.Definition(target.Name);
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
-            DynamicWireFixture.Material(), DynamicWireFixture.Material(), "db", "create", "revoke");
+            username: DynamicWireFixture.Material(), password: DynamicWireFixture.Material(), database: "db", creationStatement: "create", revocationStatement: "revoke");
         var ttl = new InfisicalLeaseDuration(TimeSpan.FromMinutes(1));
 
-        var foreign = await sibling.CreateDefinitionAsync(target, profile, ttl, null, receipt);
-        var differentTarget = await owner.CreateDefinitionAsync(sameName, profile, ttl, null, receipt);
+        var foreign = await sibling.CreateDefinitionAsync(target, profile, defaultTtl: ttl, null, receipt);
+        var differentTarget = await owner.CreateDefinitionAsync(sameName, profile, defaultTtl: ttl, null, receipt);
 
         await Assert.That(foreign.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(foreign.Error?.Code).IsEqualTo(SecretErrorCode.AuthorityMismatch);
@@ -34,7 +34,7 @@ public sealed class DynamicDefinitionTests
         await Assert.That(wire.TokenCalls).IsEqualTo(0);
         await Assert.That(wire.SendCount).IsEqualTo(0);
 
-        var accepted = await owner.CreateDefinitionAsync(target, profile, ttl, null, receipt);
+        var accepted = await owner.CreateDefinitionAsync(target, profile, defaultTtl: ttl, null, receipt);
         await Assert.That(accepted.Value.Target).IsSameReferenceAs(target);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
     }
@@ -45,13 +45,13 @@ public sealed class DynamicDefinitionTests
         using var wire = new DynamicWireFixture();
         await using var clientConnection = wire.Connection();
         await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope, maximumItems: 1);
-        using var requirements = new NativePasswordRequirements(24, 4, 4, 4, 4, "!?");
+        using var requirements = new NativePasswordRequirements(length: 24, lowercase: 4, uppercase: 4, digits: 4, symbols: 4, "!?");
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
-            DynamicWireFixture.Material(), DynamicWireFixture.Material(), "db", "create", "revoke",
+            username: DynamicWireFixture.Material(), password: DynamicWireFixture.Material(), database: "db", creationStatement: "create", revocationStatement: "revoke",
             passwordRequirements: requirements);
         InfisicalDynamicTarget target = client.Definition("single");
         var create = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
-        var created = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromMinutes(1)), null, create);
+        var created = await client.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromMinutes(1)), null, create);
         await Assert.That(created.IsSuccess).IsTrue();
         await Assert.That(create.Evidence).IsEqualTo(DispatchEvidence.Applied);
         InfisicalDynamicDefinition definition = created.Value;
@@ -80,7 +80,7 @@ public sealed class DynamicDefinitionTests
         await wire.CreateDatabaseAsync(seed);
         using var profile = new NativeSshDefinitionProfile(["first", "second"]);
         InfisicalDynamicTarget target = seed.Definition("second");
-        await Assert.That((await seed.CreateDefinitionAsync(target, profile, new(TimeSpan.FromMinutes(1)), null,
+        await Assert.That((await seed.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromMinutes(1)), null,
             new(target, InfisicalDynamicOperation.CreateDefinition))).IsSuccess).IsTrue();
         await Assert.That((await seed.ListDefinitionsAsync()).Value.Items.Count).IsEqualTo(2);
         await using var clientConnection = wire.Connection();
@@ -106,7 +106,7 @@ public sealed class DynamicDefinitionTests
         string schema = limit switch
         {
             "depth" => new string('[', 33) + "0" + new string(']', 33),
-            "properties" => "{" + string.Join(',', Enumerable.Range(0, 1025).Select(i => $"\"p{i}\":0")) + "}",
+            "properties" => "{" + string.Join(',', Enumerable.Range(start: 0, count: 1025).Select(i => $"\"p{i}\":0")) + "}",
             "array" => "[" + string.Join(',', Enumerable.Repeat("0", 1025)) + "]",
             "string" => JsonSerializer.Serialize(new string('x', 65537)),
             "duplicate" => "{\"value\":0,\"value\":1}",
@@ -131,15 +131,15 @@ public sealed class DynamicDefinitionTests
             updatedAt = wire.Time.GetUtcNow()
         });
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
-            DynamicWireFixture.Material(), DynamicWireFixture.Material(), "db", "create", "revoke");
+            username: DynamicWireFixture.Material(), password: DynamicWireFixture.Material(), database: "db", creationStatement: "create", revocationStatement: "revoke");
         foreach (InfisicalDynamicOperation operation in new[]
             { InfisicalDynamicOperation.CreateDefinition, InfisicalDynamicOperation.UpdateDefinition })
         {
             wire.RawNextResponse = "{\"dynamicSecret\":" + returned + ",\"schema\":" + schema + "}";
             var receipt = new InfisicalDynamicMutationReceipt(definition.Target, operation);
             var result = operation == InfisicalDynamicOperation.CreateDefinition
-                ? await client.CreateDefinitionAsync(definition.Target, profile, new(TimeSpan.FromMinutes(1)),
-                    new(TimeSpan.FromMinutes(2)), receipt)
+                ? await client.CreateDefinitionAsync(definition.Target, profile, defaultTtl: new(TimeSpan.FromMinutes(1)),
+                    maximumTtl: new(TimeSpan.FromMinutes(2)), receipt)
                 : await client.UpdateDefinitionAsync(definition, new(inputs: profile), receipt);
             await Assert.That(result.IsSuccess).IsEqualTo(limit == "valid");
             if (limit != "valid")
@@ -170,18 +170,18 @@ public sealed class DynamicDefinitionTests
         await using var clientConnection = wire.Connection();
         await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         string material = DynamicWireFixture.Material();
-        using var requirements = mode == "selected" ? new NativePasswordRequirements(24, 4, 4, 4, 4, material) : null;
+        using var requirements = mode == "selected" ? new NativePasswordRequirements(length: 24, lowercase: 4, uppercase: 4, digits: 4, symbols: 4, material) : null;
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
-            material, material, "db", "create", "revoke",
+            username: material, password: material, database: "db", creationStatement: "create", revocationStatement: "revoke",
             ca: mode == "selected" ? material : null,
             sslEnabled: mode == "selected" ? false : null,
             gatewayId: mode == "selected" ? "gateway" : null,
             gatewayPoolId: mode == "selected" ? "pool" : null,
             passwordRequirements: requirements,
-            clearGatewayId: mode == "cleared", clearGatewayPoolId: mode == "cleared");
+            clear: new() { GatewayId = mode == "cleared", GatewayPoolId = mode == "cleared" });
         InfisicalDynamicTarget target = client.Definition("sql-options");
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
-        var result = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromMinutes(1)), null, receipt);
+        var result = await client.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromMinutes(1)), null, receipt);
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         JsonElement inputs = wire.Inputs(target.Name);
@@ -222,11 +222,11 @@ public sealed class DynamicDefinitionTests
     [Test]
     public async Task InvalidSqlOptionalPoliciesRejectBeforeConstructingDispatch()
     {
-        await Assert.That(() => new NativePasswordRequirements(251, 0, 0, 0, 0)).Throws<ArgumentException>();
-        await Assert.That(() => new NativePasswordRequirements(10, 11, 0, 0, 0)).Throws<ArgumentException>();
-        await Assert.That(() => new NativePasswordRequirements(10, -1, 0, 0, 0)).Throws<ArgumentException>();
+        await Assert.That(() => new NativePasswordRequirements(length: 251, lowercase: 0, uppercase: 0, digits: 0, symbols: 0)).Throws<ArgumentException>();
+        await Assert.That(() => new NativePasswordRequirements(length: 10, lowercase: 11, uppercase: 0, digits: 0, symbols: 0)).Throws<ArgumentException>();
+        await Assert.That(() => new NativePasswordRequirements(length: 10, lowercase: -1, uppercase: 0, digits: 0, symbols: 0)).Throws<ArgumentException>();
         await Assert.That(() => new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
-            "user", "password", "db", "create", "revoke", gatewayId: "gateway", clearGatewayId: true))
+            username: "user", password: "password", database: "db", creationStatement: "create", revocationStatement: "revoke", gatewayId: "gateway", clear: new() { GatewayId = true }))
             .Throws<ArgumentException>();
     }
 
@@ -239,34 +239,34 @@ public sealed class DynamicDefinitionTests
         string material = DynamicWireFixture.Material();
         InfisicalDynamicProfile[] profiles =
         [
-            new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432, material, material, "db", "create\n", "revoke\n"),
-            new NativeClickhouseDefinitionProfile("db.test", 8123, material, material, "db", "create", "revoke"),
-            new NativeCassandraDefinitionProfile("db.test", 9042, material, material, "local", "create", "revoke"),
-            new NativeSapAseDefinitionProfile("db.test", 5000, material, material, "db", "create", "revoke"),
-            new NativeAwsIamDefinitionProfile(material, material, "region"),
-            new NativeRedisDefinitionProfile("db.test", 6379, material, "create", "revoke", material),
-            new NativeSapHanaDefinitionProfile("db.test", 30015, material, material, "create", "revoke"),
-            new NativeAwsElasticacheDefinitionProfile(material, material, "region", "cluster", "create", "revoke"),
-            new NativeAwsMemorydbDefinitionProfile(material, material, "region", "cluster", "create", "revoke"),
-            new NativeAtlasDefinitionProfile(material, material, "group", [new("db", "role")], [new("scope", "type")]),
-            new NativeElasticsearchDefinitionProfile("db.test", 9200, material, material, ["role"]),
-            new NativeMongoDefinitionProfile("db.test", material, material, "db", ["role"]),
-            new NativeRabbitDefinitionProfile("db.test", 5672, material, material, "vhost", "configure", "write", "read"),
-            new NativeAzureEntraDefinitionProfile("tenant", "application", material, "user", "email"),
-            new NativeAzureSqlDefinitionProfile("db.test", 1433, material, material, "db", "create", "masterCreate", "revoke"),
-            new NativeLdapDefinitionProfile("ldaps://directory.test", "bind", material, "create", "revoke"),
-            new NativeSnowflakeDefinitionProfile("account", "org", material, material, "create", "revoke"),
+            new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432, username: material, password: material, database: "db", creationStatement: "create\n", revocationStatement: "revoke\n"),
+            new NativeClickhouseDefinitionProfile("db.test", 8123, username: material, password: material, database: "db", creation: "create", revocation: "revoke"),
+            new NativeCassandraDefinitionProfile("db.test", 9042, username: material, password: material, localDataCenter: "local", creation: "create", revocation: "revoke"),
+            new NativeSapAseDefinitionProfile("db.test", 5000, username: material, password: material, database: "db", creation: "create", revocation: "revoke"),
+            new NativeAwsIamDefinitionProfile(accessKey: material, secretAccessKey: material, region: "region"),
+            new NativeRedisDefinitionProfile("db.test", 6379, username: material, creation: "create", revocation: "revoke", password: material),
+            new NativeSapHanaDefinitionProfile("db.test", 30015, username: material, password: material, creation: "create", revocation: "revoke"),
+            new NativeAwsElasticacheDefinitionProfile(accessKeyId: material, secretAccessKey: material, region: "region", clusterName: "cluster", creation: "create", revocation: "revoke"),
+            new NativeAwsMemorydbDefinitionProfile(accessKeyId: material, secretAccessKey: material, region: "region", clusterName: "cluster", creation: "create", revocation: "revoke"),
+            new NativeAtlasDefinitionProfile(adminPublicKey: material, adminPrivateKey: material, groupId: "group", [new(databaseName: "db", roleName: "role")], [new(name: "scope", type: "type")]),
+            new NativeElasticsearchDefinitionProfile("db.test", 9200, username: material, password: material, ["role"]),
+            new NativeMongoDefinitionProfile(host: "db.test", username: material, password: material, database: "db", ["role"]),
+            new NativeRabbitDefinitionProfile("db.test", 5672, username: material, password: material, virtualHost: "vhost", configurePermission: "configure", writePermission: "write", readPermission: "read"),
+            new NativeAzureEntraDefinitionProfile(tenantId: "tenant", applicationId: "application", clientSecret: material, userId: "user", email: "email"),
+            new NativeAzureSqlDefinitionProfile("db.test", 1433, username: material, password: material, database: "db", creation: "create", masterCreation: "masterCreate", revocation: "revoke"),
+            new NativeLdapDefinitionProfile(url: "ldaps://directory.test", bindDn: "bind", bindPassword: material, creationLdif: "create", revocationLdif: "revoke"),
+            new NativeSnowflakeDefinitionProfile(accountId: "account", organizationId: "org", username: material, password: material, creation: "create", revocation: "revoke"),
             new NativeTotpDefinitionProfile("otpauth://totp/fixture?secret=" + material),
-            new NativeKubernetesDefinitionProfile("namespace", "role", true, ["audience"], material, "https://cluster.test"),
-            new NativeVerticaDefinitionProfile("db.test", 5433, material, material, "db", "create", "revoke"),
+            new NativeKubernetesDefinitionProfile(nameSpace: "namespace", role: "role", NativeKubernetesRoleScope.Cluster, ["audience"], clusterToken: material, url: "https://cluster.test"),
+            new NativeVerticaDefinitionProfile("db.test", 5433, username: material, password: material, database: "db", creation: "create", revocation: "revoke"),
             new NativeGcpIamDefinitionProfile("account@example.test"),
-            new NativeGithubDefinitionProfile(1, 2, material),
-            new NativeCouchbaseDefinitionProfile("https://couchbase.test", material, "org", "project", "cluster", ["role"]),
-            new NativeMilvusDefinitionProfile("db.test", 19530, material, material),
+            new NativeGithubDefinitionProfile(applicationId: 1, installationId: 2, material),
+            new NativeCouchbaseDefinitionProfile(url: "https://couchbase.test", apiKey: material, organizationId: "org", projectId: "project", clusterId: "cluster", ["role"]),
+            new NativeMilvusDefinitionProfile("db.test", 19530, username: material, password: material),
             new NativeSshDefinitionProfile(["principal"]),
-            new NativeIbmApiDefinitionProfile(material, "app", "client", material, "org", "catalog", "consumer", "https://ibm.test"),
+            new NativeIbmApiDefinitionProfile(apiKey: material, applicationId: "app", clientId: "client", clientSecret: material, organizationId: "org", catalogId: "catalog", consumerOrganizationId: "consumer", instanceUrl: "https://ibm.test"),
             new NativeTailscaleDefinitionProfile(material),
-            new NativeOauthDefinitionProfile("client", material, NativeOauthClientAuthentication.Basic, "https://oauth.test/token", "https://oauth.test/revoke")
+            new NativeOauthDefinitionProfile(clientId: "client", clientSecret: material, NativeOauthClientAuthentication.Basic, tokenUrl: "https://oauth.test/token", revocationUrl: "https://oauth.test/revoke")
         ];
         try
         {
@@ -276,7 +276,7 @@ public sealed class DynamicDefinitionTests
                 InfisicalDynamicTarget target = client.Definition("definition-" + supported.Count);
                 var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
                 InfisicalDynamicDefinition result = (await client.CreateDefinitionAsync(target, profile,
-                    new(TimeSpan.FromMinutes(1)), new(TimeSpan.FromMinutes(2)), receipt)).Value;
+                    defaultTtl: new(TimeSpan.FromMinutes(1)), maximumTtl: new(TimeSpan.FromMinutes(2)), receipt)).Value;
                 await Assert.That(result.Provider).IsEqualTo(profile.Provider);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
                 await Assert.That(supported.Add(result.Provider)).IsTrue();
@@ -316,7 +316,7 @@ public sealed class DynamicDefinitionTests
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         var update = new InfisicalDynamicMutationReceipt(definition.Target, InfisicalDynamicOperation.UpdateDefinition);
         InfisicalDynamicDefinition updated = (await client.UpdateDefinitionPolicyAsync(definition,
-            new(TimeSpan.FromSeconds(30)), new(TimeSpan.FromSeconds(90)), update)).Value;
+            defaultTtl: new(TimeSpan.FromSeconds(30)), maximumTtl: new(TimeSpan.FromSeconds(90)), update)).Value;
         await Assert.That(updated.DefaultTtl.Duration).IsEqualTo(TimeSpan.FromSeconds(30));
         await Assert.That(updated.MaximumTtl!.Duration).IsEqualTo(TimeSpan.FromSeconds(90));
         await Assert.That(updated.Version).IsEqualTo(2);
@@ -340,18 +340,18 @@ public sealed class DynamicDefinitionTests
         string material = DynamicWireFixture.Material();
         (InfisicalDynamicProfile Profile, string Field, string Expected)[] alternatives =
         [
-            (NativeAwsIamDefinitionProfile.ForAssumeRole("role", "region"), "method", "assume-role"),
+            (NativeAwsIamDefinitionProfile.ForAssumeRole(roleArn: "role", region: "region"), "method", "assume-role"),
             (NativeAwsIamDefinitionProfile.ForIrsa("region"), "method", "irsa"),
-            (NativeElasticsearchDefinitionProfile.ForApiKey("db.test", 9200, material, material, ["role"]), "auth.type", "api-key"),
-            (NativeKubernetesDefinitionProfile.ForStaticAccount("ns", "account", ["audience"], material, "https://cluster.test"), "credentialType", "static"),
-            (NativeLdapDefinitionProfile.ForStaticAccount("ldaps://directory.test", "bind", material, "rotate"), "credentialType", "static"),
-            (NativeTotpDefinitionProfile.ForManualSecret(material, NativeTotpAlgorithm.Sha512, 6, 30), "algorithm", "sha512"),
-            (NativeTailscaleDefinitionProfile.ForOAuthAuthority("client", material), "auth.method", "oauth"),
-            (NativeTailscaleDefinitionProfile.ForFederatedApiKey(material, "issuer", "subject", ["scope"]), "authType", "federated_keys"),
-            (NativeTailscaleDefinitionProfile.ForFederatedOAuth("client", material, "issuer", "subject", ["scope"]), "auth.method", "oauth"),
+            (NativeElasticsearchDefinitionProfile.ForApiKey("db.test", 9200, apiKeyId: material, apiKey: material, ["role"]), "auth.type", "api-key"),
+            (NativeKubernetesDefinitionProfile.ForStaticAccount(nameSpace: "ns", serviceAccountName: "account", ["audience"], clusterToken: material, url: "https://cluster.test"), "credentialType", "static"),
+            (NativeLdapDefinitionProfile.ForStaticAccount(url: "ldaps://directory.test", bindDn: "bind", bindPassword: material, rotationLdif: "rotate"), "credentialType", "static"),
+            (NativeTotpDefinitionProfile.ForManualSecret(material, NativeTotpAlgorithm.Sha512, digits: 6, period: 30), "algorithm", "sha512"),
+            (NativeTailscaleDefinitionProfile.ForOAuthAuthority(clientId: "client", clientSecret: material), "auth.method", "oauth"),
+            (NativeTailscaleDefinitionProfile.ForFederatedApiKey(apiKey: material, issuer: "issuer", subject: "subject", ["scope"]), "authType", "federated_keys"),
+            (NativeTailscaleDefinitionProfile.ForFederatedOAuth(clientId: "client", clientSecret: material, issuer: "issuer", subject: "subject", ["scope"]), "auth.method", "oauth"),
             (NativeTailscaleDefinitionProfile.ForOAuthKeyApiKey(material, ["scope"]), "authType", "oauth_keys"),
-            (NativeTailscaleDefinitionProfile.ForOAuthKeyOAuth("client", material, ["scope"]), "auth.method", "oauth"),
-            (new NativeOauthDefinitionProfile("client", material, NativeOauthClientAuthentication.Post, "https://oauth.test/token", "https://oauth.test/revoke"), "clientAuth.method", "client_secret_post")
+            (NativeTailscaleDefinitionProfile.ForOAuthKeyOAuth(clientId: "client", clientSecret: material, ["scope"]), "auth.method", "oauth"),
+            (new NativeOauthDefinitionProfile(clientId: "client", clientSecret: material, NativeOauthClientAuthentication.Post, tokenUrl: "https://oauth.test/token", revocationUrl: "https://oauth.test/revoke"), "clientAuth.method", "client_secret_post")
         ];
         try
         {
@@ -359,7 +359,7 @@ public sealed class DynamicDefinitionTests
             {
                 (InfisicalDynamicProfile profile, string field, string expected) = alternatives[index];
                 InfisicalDynamicTarget target = client.Definition("alternative-" + index);
-                await Assert.That((await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromMinutes(1)),
+                await Assert.That((await client.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromMinutes(1)),
                     null, new(target, InfisicalDynamicOperation.CreateDefinition))).IsSuccess).IsTrue();
                 JsonElement input = wire.Inputs(target.Name);
                 foreach (string part in field.Split('.')) { input = input.GetProperty(part); }
@@ -383,9 +383,9 @@ public sealed class DynamicDefinitionTests
         InfisicalDynamicDefinition original = await wire.CreateDatabaseAsync(client);
         string material = DynamicWireFixture.Material();
         using var replacement = new NativeSqlDefinitionProfile(NativeSqlEngine.Mysql, "changed.test", 3306,
-            material, material, "changed", "create", "revoke");
-        var patch = new NativeDynamicDefinitionPatch(clearMaximumTtl: true, inputs: replacement, newName: "renamed",
-            options: new NativeDynamicDefinitionOptions(metadata: [new(material, material)]), clearUsernameTemplate: true);
+            username: material, password: material, database: "changed", creationStatement: "create", revocationStatement: "revoke");
+        var patch = new NativeDynamicDefinitionPatch(inputs: replacement, newName: "renamed",
+            options: new NativeDynamicDefinitionOptions(metadata: [new(key: material, value: material)]), clear: new() { MaximumTtl = true, UsernameTemplate = true });
         var receipt = new InfisicalDynamicMutationReceipt(original.Target, InfisicalDynamicOperation.UpdateDefinition);
         InfisicalDynamicDefinition updated = (await client.UpdateDefinitionAsync(original, patch, receipt)).Value;
         await Assert.That(updated.Id).IsEqualTo(original.Id);
@@ -430,10 +430,10 @@ public sealed class DynamicDefinitionTests
         await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicTarget target = client.Definition("bounded");
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
-            DynamicWireFixture.Material(), DynamicWireFixture.Material(), "db", new string('x', 2048), "revoke");
+            username: DynamicWireFixture.Material(), password: DynamicWireFixture.Material(), database: "db", creationStatement: new string('x', 2048), revocationStatement: "revoke");
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         var oversized = await client.CreateDefinitionAsync(target, profile,
-            new(TimeSpan.FromSeconds(60)), null, receipt);
+            defaultTtl: new(TimeSpan.FromSeconds(60)), null, receipt);
         await Assert.That(oversized.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(oversized.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -464,18 +464,18 @@ public sealed class DynamicDefinitionTests
         await using var clientConnection = wire.Connection();
         await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         await Assert.That(() => new NativeSqlDefinitionProfile((NativeSqlEngine)100, "db.test", 5432,
-            DynamicWireFixture.Material(), DynamicWireFixture.Material(), "db", "create", "revoke")).Throws<ArgumentException>();
+            username: DynamicWireFixture.Material(), password: DynamicWireFixture.Material(), database: "db", creationStatement: "create", revocationStatement: "revoke")).Throws<ArgumentException>();
         await Assert.That(() => new NativeSshDefinitionProfile([])).Throws<ArgumentException>();
-        await Assert.That(() => new NativeOauthDefinitionProfile("client", new string('x', 4097),
-            NativeOauthClientAuthentication.Basic, "https://oauth.test", "https://oauth.test")).Throws<ArgumentException>();
+        await Assert.That(() => new NativeOauthDefinitionProfile(clientId: "client", clientSecret: new string('x', 4097),
+            NativeOauthClientAuthentication.Basic, tokenUrl: "https://oauth.test", revocationUrl: "https://oauth.test")).Throws<ArgumentException>();
         await Assert.That(() => new InfisicalLeaseDuration(TimeSpan.Zero)).Throws<ArgumentException>();
         await Assert.That(() => new InfisicalConnection(new Uri("https://dynamic.test/escape"), new FailingSource())).Throws<ArgumentException>();
-        using var profile = new NativeGithubDefinitionProfile(1, 2, DynamicWireFixture.Material());
+        using var profile = new NativeGithubDefinitionProfile(applicationId: 1, installationId: 2, DynamicWireFixture.Material());
         profile.Dispose();
         InfisicalDynamicTarget target = client.Definition("disposed");
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         await Assert.That(async () => await client.CreateDefinitionAsync(target, profile,
-            new(TimeSpan.FromSeconds(60)), null, receipt)).Throws<ObjectDisposedException>();
+            defaultTtl: new(TimeSpan.FromSeconds(60)), null, receipt)).Throws<ObjectDisposedException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(wire.DefinitionCount).IsEqualTo(0);
     }

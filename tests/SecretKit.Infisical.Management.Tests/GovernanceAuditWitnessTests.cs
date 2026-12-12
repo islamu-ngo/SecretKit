@@ -30,7 +30,7 @@ public sealed class GovernanceAuditWitnessTests
             }
         foreach (string defect in new[] { "missing-class", "class-type", "unknown-class", "missing-enabled", "enabled-type", "missing-policy", "policy-type" })
         {
-            var root = Settings(AuditEventClass.Management, false);
+            var root = Settings(AuditEventClass.Management, enabled: false);
             var settings = root["auditLogSettings"]!.AsObject();
             var item = settings["eventClasses"]![0]!.AsObject();
             switch (defect)
@@ -70,16 +70,16 @@ public sealed class GovernanceAuditWitnessTests
     {
         using var transport = Transport(root);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, route >= 2 ? Project : null);
-        AuditClassSetting[] input = [new(AuditEventClass.Authentication, false), new(AuditEventClass.Authorization, false)];
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: route >= 2 ? Project : null);
+        AuditClassSetting[] input = [new(AuditEventClass.Authentication, isEnabled: false), new(AuditEventClass.Authorization, isEnabled: false)];
         using var request = route switch
         {
             0 => GovernanceOperations.GetOrganizationAuditSettings(Org),
             1 => GovernanceOperations.SetOrganizationAuditSettings(Org, input),
-            2 => GovernanceOperations.GetProjectAuditSettings(Org, Project),
-            _ => GovernanceOperations.SetProjectAuditSettings(Org, Project, input)
+            2 => GovernanceOperations.GetProjectAuditSettings(organizationId: Org, projectId: Project),
+            _ => GovernanceOperations.SetProjectAuditSettings(organizationId: Org, projectId: Project, input)
         };
-        var target = route % 2 == 0 ? new ManagementTarget(Org, route >= 2 ? Project : null) :
+        var target = route % 2 == 0 ? new ManagementTarget(organizationId: Org, projectId: route >= 2 ? Project : null) :
             GovernanceOperations.AuditSettingsTarget(Org, input, route >= 2 ? Project : null);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
@@ -109,7 +109,7 @@ public sealed class GovernanceAuditWitnessTests
                 if (route != 1) row["allowExternalEmails"] = shape == "null" ? null : shape == "value";
                 if (route == 4) row["orgName"] = shape == "empty" ? "" : "private-org";
             }
-            await ExecuteShare(route, row, true, async metadata =>
+            await ExecuteShare(route, row, valid: true, async metadata =>
             {
                 await Assert.That(metadata.ExpiresAfterViews.IsPresent).IsEqualTo(shape != "absent");
                 await Assert.That(metadata.ExpiresAfterViews.IsNull).IsEqualTo(shape == "null");
@@ -141,7 +141,7 @@ public sealed class GovernanceAuditWitnessTests
             {
                 var row = Share(route);
                 if (missing) row.Remove(field); else row[field] = 42;
-                await ExecuteShare(route, row, false);
+                await ExecuteShare(route, row, valid: false);
             }
     }
 
@@ -166,14 +166,14 @@ public sealed class GovernanceAuditWitnessTests
             case 0:
                 await Verify(SharingOperations.ListShares(Org), SharingOperations.ListSharesTarget(Org),
                 page => page.Items.Single()); break;
-            case 1: await Verify(SharingOperations.GetShare(Org, "share"), new(Org, resourceId: "share"), value => value); break;
+            case 1: await Verify(SharingOperations.GetShare(organizationId: Org, shareId: "share"), new(organizationId: Org, resourceId: "share"), value => value); break;
             case 2:
-                await Verify(SharingOperations.CreateShare(Org, "private-name", material, 5, ShareAudience.Organization),
-                SharingOperations.CreateShareTarget(Org, "private-name", material, 5, ShareAudience.Organization),
+                await Verify(SharingOperations.CreateShare(organizationId: Org, name: "private-name", material, 5, ShareAudience.Organization),
+                SharingOperations.CreateShareTarget(organizationId: Org, name: "private-name", material, 5, ShareAudience.Organization),
                 value => value.Metadata); break;
-            case 3: await Verify(SharingOperations.DeleteShare(Org, "share"), new(Org, resourceId: "share"), value => value); break;
+            case 3: await Verify(SharingOperations.DeleteShare(organizationId: Org, shareId: "share"), new(organizationId: Org, resourceId: "share"), value => value); break;
             default:
-                await Verify(SharingOperations.AccessShare(Org, "share"), SharingOperations.AccessShareTarget(Org, "share"),
+                await Verify(SharingOperations.AccessShare(organizationId: Org, shareId: "share"), SharingOperations.AccessShareTarget(organizationId: Org, shareId: "share"),
                 value => value.Metadata); break;
         }
         async Task Verify<T>(ManagementRequest<T> request, ManagementTarget approved, Func<T, SharedSecretMetadata> metadata) where T : notnull
@@ -215,9 +215,9 @@ public sealed class GovernanceAuditWitnessTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var from = DateTimeOffset.UnixEpoch;
-        using var request = GovernanceOperations.ReadAudit(Org, from, from.AddDays(1));
+        using var request = GovernanceOperations.ReadAudit(Org, from, until: from.AddDays(1));
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            GovernanceOperations.AuditReadTarget(Org, from, from.AddDays(1))));
+            GovernanceOperations.AuditReadTarget(Org, from, until: from.AddDays(1))));
         await Assert.That(result.IsSuccess).IsTrue();
         var value = result.Value.Items.Single().Outcome.Value;
         await Assert.That(value.EventClass).IsEqualTo(AuditEventClass.DataAccess);
@@ -260,10 +260,10 @@ public sealed class GovernanceAuditWitnessTests
         using var transport = Transport(row);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = SharingOperations.AccessShare(Org, "share");
+        using var request = SharingOperations.AccessShare(organizationId: Org, shareId: "share");
         var receipt = client.CreateReceipt(request);
         var outcome = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            SharingOperations.AccessShareTarget(Org, "share")), receipt);
+            SharingOperations.AccessShareTarget(organizationId: Org, shareId: "share")), receipt);
         if (outcome.IsSuccess) outcome.Value.Dispose();
         await Assert.That(outcome.Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
@@ -286,9 +286,9 @@ public sealed class GovernanceAuditWitnessTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var from = DateTimeOffset.UnixEpoch;
-        using var request = GovernanceOperations.ReadAudit(Org, from, from.AddDays(1), offset: 7, limit: 3);
+        using var request = GovernanceOperations.ReadAudit(Org, from, until: from.AddDays(1), offset: 7, limit: 3);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            GovernanceOperations.AuditReadTarget(Org, from, from.AddDays(1), offset: 7, limit: 3)));
+            GovernanceOperations.AuditReadTarget(Org, from, until: from.AddDays(1), offset: 7, limit: 3)));
         await Assert.That(result.Value.NextOffset).IsEqualTo(10);
         await Assert.That(result.Value.Items.Select(item => item.Ordinal).ToArray()).IsEquivalentTo(new[] { 7, 8, 9 });
         await Assert.That(result.Value.Items[0].Outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
@@ -297,7 +297,7 @@ public sealed class GovernanceAuditWitnessTests
     }
 
     private static ManagementTransport Transport(JsonObject root) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, new Wire(root.ToJsonString()));
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire(root.ToJsonString()));
     private sealed class Wire(string body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

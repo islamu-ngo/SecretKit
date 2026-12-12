@@ -155,7 +155,7 @@ public sealed class SuppliedTokenSourceTests
         await using var client = new InfisicalConnection(new("https://supplied.test"), source,
             new InfisicalNetworkOptions(), null, wire);
         var reference = new SecretReference(client.Authority,
-            new InfisicalSecretAddress("project", "test", "/", "key"));
+            new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
 
         using var first = (await new InfisicalSecretClient(client).ReadAsync(reference)).Value;
         using var second = (await new InfisicalSecretClient(client).ReadAsync(reference)).Value;
@@ -171,7 +171,7 @@ public sealed class SuppliedTokenSourceTests
 
     private sealed class Clock : TimeProvider
     {
-        public DateTimeOffset Now { get; set; } = new(2026, 11, 15, 0, 0, 0, TimeSpan.Zero);
+        public DateTimeOffset Now { get; set; } = new(year: 2026, month: 11, day: 15, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
     }
 

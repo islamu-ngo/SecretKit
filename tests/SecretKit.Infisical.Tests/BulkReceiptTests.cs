@@ -15,7 +15,7 @@ public sealed class BulkReceiptTests
         using var wire = new BulkWire(
             """{"secrets":[{"secretKey":"KEY","type":"shared","workspace":"project","environment":"dev","version":1}]}""");
         await using var client = Phase5TestSupport.Client(wire);
-        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         using var first = SecretMaterial.FromText("first-intent");
         using var second = SecretMaterial.FromText("second-intent");
         InfisicalBulkSecret[] inputs = destinationOnly
@@ -52,7 +52,7 @@ public sealed class BulkReceiptTests
         };
         using var wire = new BulkWire("{\"secrets\":[" + first + "," + later + "]}");
         await using InfisicalConnection client = Phase5TestSupport.Client(wire);
-        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         using var material = SecretMaterial.FromText("bulk-material");
         InfisicalBulkSecret[] inputs = [new("first", material), new("second", material)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
@@ -90,7 +90,7 @@ public sealed class BulkReceiptTests
         };
         using var wire = new BulkWire(body);
         await using var client = Phase5TestSupport.Client(wire);
-        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         using var material = SecretMaterial.FromText("bulk-material");
         InfisicalBulkSecret[] inputs = [new("first", material)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
@@ -117,7 +117,7 @@ public sealed class BulkReceiptTests
             CancelAtEof = cancellation
         };
         await using var client = Phase5TestSupport.Client(wire);
-        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         using var material = SecretMaterial.FromText("bulk-material");
         InfisicalBulkSecret[] inputs = [new("first", material), new("second", material)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
@@ -140,7 +140,7 @@ public sealed class BulkReceiptTests
     {
         using var wire = new BulkWire("{}") { Hold = true };
         await using InfisicalConnection client = Phase5TestSupport.Client(wire);
-        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         using var material = SecretMaterial.FromText("canceled-bulk");
         InfisicalBulkSecret[] inputs = [new("first", material), new("second", material)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
@@ -169,7 +169,7 @@ public sealed class BulkReceiptTests
     {
         using var wire = new BulkWire("{}") { LoseResponse = true };
         await using InfisicalConnection client = Phase5TestSupport.Client(wire);
-        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         using var material = SecretMaterial.FromText("lost-bulk");
         InfisicalBulkSecret[] inputs = [new("first", material)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
@@ -178,7 +178,7 @@ public sealed class BulkReceiptTests
         await Assert.That(receipt.Items.Single().Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Values["first"]).IsEqualTo("lost-bulk");
         var forbidden = new InfisicalNativeAuthority(client.Authority,
-            new Phase5TestSupport.Tokens("unused", true), "project");
+            new Phase5TestSupport.Tokens("unused", forbidden: true), "project");
         await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, forbidden, receipt)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
     }
@@ -194,7 +194,7 @@ public sealed class BulkReceiptTests
         using var wire = new BulkWire("{}");
         await using InfisicalConnection owner = Phase5TestSupport.Client(wire);
         await using InfisicalConnection other = Phase5TestSupport.Client(new BulkWire("{}"));
-        var original = new SecretReference(owner.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var original = new SecretReference(owner.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         using var material = SecretMaterial.FromText("not-dispatched");
         InfisicalBulkSecret[] inputs = [new("first", material), new("second", material)];
         var receipt = new InfisicalBulkReceipt(owner, original, inputs,
@@ -202,10 +202,10 @@ public sealed class BulkReceiptTests
             mismatch == "mode" ? InfisicalBulkUpdateMode.Upsert : InfisicalBulkUpdateMode.FailOnNotFound);
         InfisicalConnection selected = mismatch == "client" ? other : owner;
         SecretReference target = mismatch is "client" or "target"
-            ? new(selected.Authority, new InfisicalBulkAddress("project", "dev", "/")) : original;
+            ? new(selected.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/")) : original;
         InfisicalBulkSecret[] submitted = mismatch == "order" ? inputs.Reverse().ToArray() : inputs;
         var forbidden = new InfisicalNativeAuthority(selected.Authority,
-            new Phase5TestSupport.Tokens("unused", true), "project");
+            new Phase5TestSupport.Tokens("unused", forbidden: true), "project");
         var result = mismatch is "operation" or "mode"
             ? await new InfisicalSecretClient(selected).UpdateSecretsAsync(target, submitted, forbidden, receipt)
             : await new InfisicalSecretClient(selected).CreateSecretsAsync(target, submitted, forbidden, receipt);
@@ -220,10 +220,10 @@ public sealed class BulkReceiptTests
     {
         using var wire = new BulkWire("{}");
         await using InfisicalConnection client = Phase5TestSupport.Client(wire);
-        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         var receipt = new InfisicalBulkReceipt(client, target, [], InfisicalBulkOperation.Create);
         var forbidden = new InfisicalNativeAuthority(client.Authority,
-            new Phase5TestSupport.Tokens("unused", true), "project");
+            new Phase5TestSupport.Tokens("unused", forbidden: true), "project");
         await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, [], forbidden, receipt)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);

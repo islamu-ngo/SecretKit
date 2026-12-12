@@ -30,14 +30,14 @@ public sealed class IdentityAuthenticationTests
     [Arguments("\"1\"", false)]
     public async Task LockoutAcknowledgementKeepsExactNonnegativeNumbers(string number, bool valid)
     {
-        using var request = IdentityAuthenticationOperations.ClearUniversalAuthLockouts("org", IdentityId);
-        using var transport = Transport(new Wire(HttpMethod.Post, UniversalPath + "/clear-lockouts",
-            "{\"deleted\":" + number + "}"));
+        using var request = IdentityAuthenticationOperations.ClearUniversalAuthLockouts(organizationId: "org", IdentityId);
+        using var transport = Transport(new Wire(HttpMethod.Post, path: UniversalPath + "/clear-lockouts",
+            response: "{\"deleted\":" + number + "}"));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)), receipt);
+            authority.IssueGrant(request.OperationId, new(organizationId: "org", resourceId: IdentityId)), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(valid ? null : SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(valid ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
         if (valid) await Assert.That(result.Value.Deleted!.Value.Export()).IsEqualTo(number);
@@ -55,22 +55,22 @@ public sealed class IdentityAuthenticationTests
     public async Task EightConfigurationRoutesUseFullIntentAndNativeExpiryFields(string strategy, string operation)
     {
         bool universal = strategy == "universal";
-        var input = new UniversalAuthConfigurationInput(10, 20, 0, 120,
-            [new("127.0.0.1/32")], [new("::1/128")], false, 2.5, 60.5, 30.5);
-        var tokenInput = new TokenAuthConfigurationInput(0, 0, 0, [new("127.0.0.1/32")]);
+        var input = new UniversalAuthConfigurationInput(accessTokenTTL: 10, accessTokenMaxTTL: 20, 0, 120,
+            clientSecretTrustedIps: [new("127.0.0.1/32")], accessTokenTrustedIps: [new("::1/128")], lockoutEnabled: false, lockoutThreshold: 2.5, lockoutDurationSeconds: 60.5, lockoutCounterResetSeconds: 30.5);
+        var tokenInput = new TokenAuthConfigurationInput(accessTokenTTL: 0, accessTokenMaxTTL: 0, 0, [new("127.0.0.1/32")]);
         using var request = Configuration(strategy, operation, input, tokenInput);
         var method = operation switch { "attach" => HttpMethod.Post, "update" => HttpMethod.Patch, "get" => HttpMethod.Get, _ => HttpMethod.Delete };
         var configuration = JsonNode.Parse(Config)!.AsObject();
         if (!universal) { configuration.Remove("clientId"); configuration.Remove("lockoutEnabled"); }
         string response = new JsonObject { [universal ? "identityUniversalAuth" : "identityTokenAuth"] = configuration }.ToJsonString();
-        var wire = new Wire(method, universal ? UniversalPath : TokenPath, response);
+        var wire = new Wire(method, path: universal ? UniversalPath : TokenPath, response);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var approved = operation is "attach" or "update"
-            ? universal ? IdentityAuthenticationOperations.UniversalAuthConfigurationTarget("org", IdentityId, input, operation == "update")
-                : IdentityAuthenticationOperations.TokenAuthConfigurationTarget("org", IdentityId, tokenInput, operation == "update")
-            : new ManagementTarget("org", resourceId: IdentityId);
+            ? universal ? IdentityAuthenticationOperations.UniversalAuthConfigurationTarget(organizationId: "org", IdentityId, input, operation == "update")
+                : IdentityAuthenticationOperations.TokenAuthConfigurationTarget(organizationId: "org", IdentityId, tokenInput, operation == "update")
+            : new ManagementTarget(organizationId: "org", resourceId: IdentityId);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(
             "infisical." + method.Method.ToLowerInvariant() + ".v1.auth." + (universal ? "universal" : "token") +
@@ -81,7 +81,7 @@ public sealed class IdentityAuthenticationTests
         await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("{}");
         await Assert.That(wire.Observed).IsTrue();
         if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-        await AssertClosed(request, approved, method, universal ? UniversalPath : TokenPath, response);
+        await AssertClosed(request, approved, method, path: universal ? UniversalPath : TokenPath, response);
         if (operation is "attach" or "update")
         {
             using var body = JsonDocument.Parse(wire.Body!);
@@ -118,10 +118,10 @@ public sealed class IdentityAuthenticationTests
         switch (operation)
         {
             case "secret-create":
-                using (var request = IdentityAuthenticationOperations.CreateUniversalClientSecret("org", IdentityId, "", 2.5, 0))
+                using (var request = IdentityAuthenticationOperations.CreateUniversalClientSecret(organizationId: "org", IdentityId, description: "", numUsesLimit: 2.5, ttl: 0))
                 {
                     var result = await Execute(client, authority, request,
-                        IdentityAuthenticationOperations.ClientSecretCreateTarget("org", IdentityId, "", 2.5, 0));
+                        IdentityAuthenticationOperations.ClientSecretCreateTarget(organizationId: "org", IdentityId, description: "", numUsesLimit: 2.5, ttl: 0));
                     using var creation = result.Value;
                     using var copy = creation.ClientSecret.Copy();
                     creation.Dispose();
@@ -133,9 +133,9 @@ public sealed class IdentityAuthenticationTests
                 }
                 break;
             case "secret-list":
-                using (var request = IdentityAuthenticationOperations.ListUniversalClientSecrets("org", IdentityId))
+                using (var request = IdentityAuthenticationOperations.ListUniversalClientSecrets(organizationId: "org", IdentityId))
                 {
-                    var result = await Execute(client, authority, request, new("org", resourceId: IdentityId));
+                    var result = await Execute(client, authority, request, new(organizationId: "org", resourceId: IdentityId));
                     await Assert.That(result.Value.Items.Single().Id).IsEqualTo("secret");
                     await Assert.That(result.Value.IsComplete).IsTrue();
                 }
@@ -143,26 +143,26 @@ public sealed class IdentityAuthenticationTests
             case "secret-get":
             case "secret-revoke":
                 using (var request = operation == "secret-get"
-                    ? IdentityAuthenticationOperations.GetUniversalClientSecret("org", IdentityId, "secret")
-                    : IdentityAuthenticationOperations.RevokeUniversalClientSecret("org", IdentityId, "secret"))
+                    ? IdentityAuthenticationOperations.GetUniversalClientSecret(organizationId: "org", IdentityId, clientSecretId: "secret")
+                    : IdentityAuthenticationOperations.RevokeUniversalClientSecret(organizationId: "org", IdentityId, clientSecretId: "secret"))
                 {
-                    var result = await Execute(client, authority, request, new("org", resourceId: IdentityId, secondaryId: "secret"));
+                    var result = await Execute(client, authority, request, new(organizationId: "org", resourceId: IdentityId, secondaryId: "secret"));
                     await Assert.That(result.Value.Id).IsEqualTo("secret");
                     await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("{}");
                 }
                 break;
             case "clear-lockouts":
-                using (var request = IdentityAuthenticationOperations.ClearUniversalAuthLockouts("org", IdentityId))
+                using (var request = IdentityAuthenticationOperations.ClearUniversalAuthLockouts(organizationId: "org", IdentityId))
                 {
-                    var result = await Execute(client, authority, request, new("org", resourceId: IdentityId));
+                    var result = await Execute(client, authority, request, new(organizationId: "org", resourceId: IdentityId));
                     await Assert.That(result.Value.Deleted?.GetDecimal()).IsEqualTo(2m);
                 }
                 break;
             case "token-create":
-                using (var request = IdentityAuthenticationOperations.CreateToken("org", TokenIdentity, "", "selected-org"))
+                using (var request = IdentityAuthenticationOperations.CreateToken(organizationId: "org", identityId: TokenIdentity, name: "", organizationSlug: "selected-org"))
                 {
                     var result = await Execute(client, authority, request,
-                        IdentityAuthenticationOperations.TokenCreateTarget("org", TokenIdentity, "", "selected-org"));
+                        IdentityAuthenticationOperations.TokenCreateTarget(organizationId: "org", identityId: TokenIdentity, name: "", organizationSlug: "selected-org"));
                     using var creation = result.Value;
                     using var copy = creation.AccessToken.Copy();
                     creation.Dispose();
@@ -176,28 +176,28 @@ public sealed class IdentityAuthenticationTests
                 }
                 break;
             case "token-list":
-                using (var request = IdentityAuthenticationOperations.ListTokens("org", TokenIdentity))
+                using (var request = IdentityAuthenticationOperations.ListTokens(organizationId: "org", identityId: TokenIdentity))
                 {
-                    var result = await Execute(client, authority, request, new("org", resourceId: TokenIdentity));
+                    var result = await Execute(client, authority, request, new(organizationId: "org", resourceId: TokenIdentity));
                     await Assert.That(result.Value.Items.Single().IdentityId).IsEqualTo(TokenIdentity);
                 }
                 break;
             case "token-get":
             case "token-rename":
-                using (var request = operation == "token-get" ? IdentityAuthenticationOperations.GetToken("org", "token")
-                    : IdentityAuthenticationOperations.RenameToken("org", "token", "renamed-canary"))
+                using (var request = operation == "token-get" ? IdentityAuthenticationOperations.GetToken(organizationId: "org", tokenId: "token")
+                    : IdentityAuthenticationOperations.RenameToken(organizationId: "org", tokenId: "token", name: "renamed-canary"))
                 {
-                    var target = operation == "token-get" ? new ManagementTarget("org", resourceId: "token")
-                        : IdentityAuthenticationOperations.TokenRenameTarget("org", "token", "renamed-canary");
+                    var target = operation == "token-get" ? new ManagementTarget(organizationId: "org", resourceId: "token")
+                        : IdentityAuthenticationOperations.TokenRenameTarget(organizationId: "org", tokenId: "token", name: "renamed-canary");
                     var result = await Execute(client, authority, request, target);
                     await Assert.That(result.Value.Id).IsEqualTo("token");
                     await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("{}");
                 }
                 break;
             case "token-revoke":
-                using (var request = IdentityAuthenticationOperations.RevokeToken("org", "token"))
+                using (var request = IdentityAuthenticationOperations.RevokeToken(organizationId: "org", tokenId: "token"))
                 {
-                    var result = await Execute(client, authority, request, new("org", resourceId: "token"));
+                    var result = await Execute(client, authority, request, new(organizationId: "org", resourceId: "token"));
                     await Assert.That(result.Value.Message).IsEqualTo("revoked");
                 }
                 break;
@@ -233,11 +233,11 @@ public sealed class IdentityAuthenticationTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
 
         if (token)
-            await Verify(IdentityAuthenticationOperations.GetToken("org", requestedId),
-                new("org", resourceId: requestedId), static row => row.Id);
+            await Verify(IdentityAuthenticationOperations.GetToken(organizationId: "org", tokenId: requestedId),
+                new(organizationId: "org", resourceId: requestedId), static row => row.Id);
         else
-            await Verify(IdentityAuthenticationOperations.GetUniversalClientSecret("org", IdentityId, requestedId),
-                new("org", resourceId: IdentityId, secondaryId: requestedId), static row => row.Id);
+            await Verify(IdentityAuthenticationOperations.GetUniversalClientSecret(organizationId: "org", IdentityId, clientSecretId: requestedId),
+                new(organizationId: "org", resourceId: IdentityId, secondaryId: requestedId), static row => row.Id);
 
         await Assert.That(wire.Requests).IsEqualTo(1);
         await Assert.That(wire.Body).IsNull();
@@ -262,7 +262,7 @@ public sealed class IdentityAuthenticationTests
     [Arguments("rename")]
     public async Task ChangedIntentCannotBorrowApprovedGrantBeforeCredentialAcquisition(string operation)
     {
-        var wire = new Wire(HttpMethod.Post, UniversalPath, "{}");
+        var wire = new Wire(HttpMethod.Post, path: UniversalPath, response: "{}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
@@ -270,20 +270,20 @@ public sealed class IdentityAuthenticationTests
         switch (operation)
         {
             case "policy":
-                using (var request = IdentityAuthenticationOperations.AttachUniversalAuth("org", IdentityId, new(lockoutEnabled: false)))
-                    await Denied(client, authority, request, IdentityAuthenticationOperations.UniversalAuthConfigurationTarget("org", IdentityId, new()));
+                using (var request = IdentityAuthenticationOperations.AttachUniversalAuth(organizationId: "org", IdentityId, new(lockoutEnabled: false)))
+                    await Denied(client, authority, request, IdentityAuthenticationOperations.UniversalAuthConfigurationTarget(organizationId: "org", IdentityId, new()));
                 break;
             case "secret":
-                using (var request = IdentityAuthenticationOperations.CreateUniversalClientSecret("org", IdentityId, ttl: 0))
-                    await Denied(client, authority, request, IdentityAuthenticationOperations.ClientSecretCreateTarget("org", IdentityId));
+                using (var request = IdentityAuthenticationOperations.CreateUniversalClientSecret(organizationId: "org", IdentityId, ttl: 0))
+                    await Denied(client, authority, request, IdentityAuthenticationOperations.ClientSecretCreateTarget(organizationId: "org", IdentityId));
                 break;
             case "token":
-                using (var request = IdentityAuthenticationOperations.CreateToken("org", IdentityId, organizationSlug: "foreign"))
-                    await Denied(client, authority, request, IdentityAuthenticationOperations.TokenCreateTarget("org", IdentityId, organizationSlug: "approved"));
+                using (var request = IdentityAuthenticationOperations.CreateToken(organizationId: "org", IdentityId, organizationSlug: "foreign"))
+                    await Denied(client, authority, request, IdentityAuthenticationOperations.TokenCreateTarget(organizationId: "org", IdentityId, organizationSlug: "approved"));
                 break;
             default:
-                using (var request = IdentityAuthenticationOperations.RenameToken("org", "token", "foreign"))
-                    await Denied(client, authority, request, IdentityAuthenticationOperations.TokenRenameTarget("org", "token", "approved"));
+                using (var request = IdentityAuthenticationOperations.RenameToken(organizationId: "org", tokenId: "token", name: "foreign"))
+                    await Denied(client, authority, request, IdentityAuthenticationOperations.TokenRenameTarget(organizationId: "org", tokenId: "token", name: "approved"));
                 break;
         }
         await Assert.That(tokens.Acquired).IsFalse();
@@ -301,8 +301,8 @@ public sealed class IdentityAuthenticationTests
         var input = new TokenAuthConfigurationInput(accessTokenTrustedIps: ips);
         ips.Clear();
         await Assert.That(input.AccessTokenTrustedIps!.Count).IsEqualTo(1);
-        using var request = IdentityAuthenticationOperations.AttachUniversalAuth("org", IdentityId, new());
-        using var explicitFalse = IdentityAuthenticationOperations.AttachUniversalAuth("org", IdentityId, new(lockoutEnabled: false));
+        using var request = IdentityAuthenticationOperations.AttachUniversalAuth(organizationId: "org", IdentityId, new());
+        using var explicitFalse = IdentityAuthenticationOperations.AttachUniversalAuth(organizationId: "org", IdentityId, new(lockoutEnabled: false));
         await Assert.That(request.Target.SecondaryId == explicitFalse.Target.SecondaryId).IsFalse();
     }
 
@@ -316,9 +316,9 @@ public sealed class IdentityAuthenticationTests
     {
         string data = mode switch
         {
-            "foreign-identity" => Token.Replace(TokenIdentity,
-                "33333333-3333-4333-8333-333333333333", StringComparison.Ordinal),
-            "foreign-token" => Token.Replace("\"id\":\"token\"", "\"id\":\"foreign\"", StringComparison.Ordinal),
+            "foreign-identity" => Token.Replace(oldValue: TokenIdentity,
+                newValue: "33333333-3333-4333-8333-333333333333", StringComparison.Ordinal),
+            "foreign-token" => Token.Replace(oldValue: "\"id\":\"token\"", newValue: "\"id\":\"foreign\"", StringComparison.Ordinal),
             _ => Token
         };
         if (mode == "foreign-identity")
@@ -332,14 +332,14 @@ public sealed class IdentityAuthenticationTests
         }
         string response = "{\"token\":" + data + (mode == "duplicate" ? ",\"token\":" + data : "") + "}";
         if (mode == "oversize") response = new string('x', 1024 * 1024 + 1);
-        var wire = new Wire(HttpMethod.Patch, "/api/v1/auth/token-auth/tokens/token", response, mode == "lost");
+        var wire = new Wire(HttpMethod.Patch, path: "/api/v1/auth/token-auth/tokens/token", response, mode == "lost");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
-        using var request = IdentityAuthenticationOperations.RenameToken("org", "token", "renamed-canary");
+        using var request = IdentityAuthenticationOperations.RenameToken(organizationId: "org", tokenId: "token", name: "renamed-canary");
         var receipt = client.CreateReceipt(request);
         var grant = authority.IssueGrant("infisical.patch.v1.auth.token.auth.tokens.by.tokenId",
-            IdentityAuthenticationOperations.TokenRenameTarget("org", "token", "renamed-canary"));
+            IdentityAuthenticationOperations.TokenRenameTarget(organizationId: "org", tokenId: "token", name: "renamed-canary"));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         // The token-only route echoes no selected identity; that missing scope cannot be invented.
         await Assert.That(result.Error?.Category).IsEqualTo(mode == "foreign-identity" ? null :
@@ -353,14 +353,14 @@ public sealed class IdentityAuthenticationTests
     [Test]
     public async Task ListRejectsForeignIdentityInsteadOfInventingScope()
     {
-        var wire = new Wire(HttpMethod.Get, TokenMetadataPath + "/tokens",
-            "{\"tokens\":[" + Token.Replace(TokenIdentity, "33333333-3333-4333-8333-333333333333", StringComparison.Ordinal) + "]}");
+        var wire = new Wire(HttpMethod.Get, path: TokenMetadataPath + "/tokens",
+            response: "{\"tokens\":[" + Token.Replace(oldValue: TokenIdentity, newValue: "33333333-3333-4333-8333-333333333333", StringComparison.Ordinal) + "]}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
-        using var request = IdentityAuthenticationOperations.ListTokens("org", TokenIdentity);
+        using var request = IdentityAuthenticationOperations.ListTokens(organizationId: "org", identityId: TokenIdentity);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant("infisical.get.v1.auth.token.auth.identities.by.identityId.tokens", new("org", resourceId: TokenIdentity)));
+            authority.IssueGrant("infisical.get.v1.auth.token.auth.identities.by.identityId.tokens", new(organizationId: "org", resourceId: TokenIdentity)));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -368,13 +368,13 @@ public sealed class IdentityAuthenticationTests
     public async Task CanceledCredentialCreateRetainsCommittedLossWithoutReplay()
     {
         var wire = new CommittedWire();
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
-        using var request = IdentityAuthenticationOperations.CreateToken("org", IdentityId);
+        using var request = IdentityAuthenticationOperations.CreateToken(organizationId: "org", IdentityId);
         var receipt = client.CreateReceipt(request);
         var grant = authority.IssueGrant("infisical.post.v1.auth.token.auth.identities.by.identityId.tokens",
-            IdentityAuthenticationOperations.TokenCreateTarget("org", IdentityId));
+            IdentityAuthenticationOperations.TokenCreateTarget(organizationId: "org", IdentityId));
         using var cancellation = new CancellationTokenSource();
         Task committed = wire.Committed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Task<SecretOutcome<TokenAuthTokenCreation>> pending = client.ExecuteAsync(request, authority, grant,
@@ -393,15 +393,15 @@ public sealed class IdentityAuthenticationTests
     [Arguments(true, SecretErrorCategory.Unknown)]
     public async Task RejectedTokenPageClassifiesTheFirstFailedRow(bool malformedFirst, SecretErrorCategory? expected)
     {
-        string malformed = Token.Replace("\"accessTokenTTL\":0", "\"accessTokenTTL\":null", StringComparison.Ordinal);
-        string foreign = Token.Replace(TokenIdentity, "foreign", StringComparison.Ordinal);
+        string malformed = Token.Replace(oldValue: "\"accessTokenTTL\":0", newValue: "\"accessTokenTTL\":null", StringComparison.Ordinal);
+        string foreign = Token.Replace(oldValue: TokenIdentity, newValue: "foreign", StringComparison.Ordinal);
         string response = "{\"tokens\":[" + (malformedFirst ? malformed + "," + foreign : foreign + "," + malformed) + "]}";
-        using var transport = Transport(new Wire(HttpMethod.Get, TokenMetadataPath + "/tokens", response));
+        using var transport = Transport(new Wire(HttpMethod.Get, path: TokenMetadataPath + "/tokens", response));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
-        using var request = IdentityAuthenticationOperations.ListTokens("org", TokenIdentity);
+        using var request = IdentityAuthenticationOperations.ListTokens(organizationId: "org", identityId: TokenIdentity);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new("org", resourceId: TokenIdentity)));
+            authority.IssueGrant(request.OperationId, new(organizationId: "org", resourceId: TokenIdentity)));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
@@ -416,7 +416,7 @@ public sealed class IdentityAuthenticationTests
         var context = InfisicalManagementJsonContext.WithCustody(scope);
         string json = token
             ? "{\"accessToken\":\"issued\",\"tokenType\":\"bearer\",\"expiresIn\":0,\"accessTokenMaxTTL\":0,\"tokenData\":" + Token + "}"
-            : "{\"clientSecret\":\"issued\",\"clientSecretData\":" + Secret.Replace("\"clientSecretTTL\":0", "\"clientSecretTTL\":-1", StringComparison.Ordinal) + "}";
+            : "{\"clientSecret\":\"issued\",\"clientSecretData\":" + Secret.Replace(oldValue: "\"clientSecretTTL\":0", newValue: "\"clientSecretTTL\":-1", StringComparison.Ordinal) + "}";
         using var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
         if (token)
         {
@@ -445,20 +445,20 @@ public sealed class IdentityAuthenticationTests
     [Test]
     public async Task CredentialCreateOmissionAndScopeAreValidatedBeforeSend()
     {
-        var wire = new Wire(HttpMethod.Post, TokenMetadataPath + "/tokens",
-            "{\"accessToken\":\"issued-token-canary\",\"expiresIn\":0,\"accessTokenMaxTTL\":0,\"tokenType\":\"Bearer\",\"tokenData\":" + Token + "}");
+        var wire = new Wire(HttpMethod.Post, path: TokenMetadataPath + "/tokens",
+            response: "{\"accessToken\":\"issued-token-canary\",\"expiresIn\":0,\"accessTokenMaxTTL\":0,\"tokenType\":\"Bearer\",\"tokenData\":" + Token + "}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
-        using var request = IdentityAuthenticationOperations.CreateToken("org", TokenIdentity);
+        using var request = IdentityAuthenticationOperations.CreateToken(organizationId: "org", identityId: TokenIdentity);
         var foreign = authority.IssueGrant(request.OperationId,
-            IdentityAuthenticationOperations.TokenCreateTarget("org", "other"));
+            IdentityAuthenticationOperations.TokenCreateTarget(organizationId: "org", identityId: "other"));
         var denied = await client.ExecuteAsync(request, authority, foreign, client.CreateReceipt(request));
         await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         var result = await Execute(client, authority, request,
-            IdentityAuthenticationOperations.TokenCreateTarget("org", TokenIdentity));
+            IdentityAuthenticationOperations.TokenCreateTarget(organizationId: "org", identityId: TokenIdentity));
         using var created = result.Value;
         await Assert.That(wire.Body).IsEqualTo("{}");
         await Assert.That(created.ExpiresIn.GetDecimal()).IsEqualTo(0m);
@@ -469,14 +469,14 @@ public sealed class IdentityAuthenticationTests
     private static ManagementRequest<IdentityAuthenticationConfiguration> Configuration(string strategy, string operation,
         UniversalAuthConfigurationInput universal, TokenAuthConfigurationInput token) => (strategy, operation) switch
         {
-            ("universal", "attach") => IdentityAuthenticationOperations.AttachUniversalAuth("org", IdentityId, universal),
-            ("universal", "update") => IdentityAuthenticationOperations.UpdateUniversalAuth("org", IdentityId, universal),
-            ("universal", "get") => IdentityAuthenticationOperations.GetUniversalAuth("org", IdentityId),
-            ("universal", "delete") => IdentityAuthenticationOperations.DeleteUniversalAuth("org", IdentityId),
-            ("token", "attach") => IdentityAuthenticationOperations.AttachTokenAuth("org", IdentityId, token),
-            ("token", "update") => IdentityAuthenticationOperations.UpdateTokenAuth("org", IdentityId, token),
-            ("token", "get") => IdentityAuthenticationOperations.GetTokenAuth("org", IdentityId),
-            _ => IdentityAuthenticationOperations.DeleteTokenAuth("org", IdentityId)
+            ("universal", "attach") => IdentityAuthenticationOperations.AttachUniversalAuth(organizationId: "org", IdentityId, universal),
+            ("universal", "update") => IdentityAuthenticationOperations.UpdateUniversalAuth(organizationId: "org", IdentityId, universal),
+            ("universal", "get") => IdentityAuthenticationOperations.GetUniversalAuth(organizationId: "org", IdentityId),
+            ("universal", "delete") => IdentityAuthenticationOperations.DeleteUniversalAuth(organizationId: "org", IdentityId),
+            ("token", "attach") => IdentityAuthenticationOperations.AttachTokenAuth(organizationId: "org", IdentityId, token),
+            ("token", "update") => IdentityAuthenticationOperations.UpdateTokenAuth(organizationId: "org", IdentityId, token),
+            ("token", "get") => IdentityAuthenticationOperations.GetTokenAuth(organizationId: "org", IdentityId),
+            _ => IdentityAuthenticationOperations.DeleteTokenAuth(organizationId: "org", IdentityId)
         };
 
     private static (HttpMethod Method, string Path, string Response) CredentialWire(string operation) => operation switch
@@ -507,7 +507,7 @@ public sealed class IdentityAuthenticationTests
                 selected = value is JsonArray array ? array[0]!.AsObject() : value.AsObject();
             }
             selected["notDeclared"] = "private-extra";
-            using var transport = Transport(new Wire(method, path, root.ToJsonString()));
+            using var transport = Transport(new Wire(method, path, response: root.ToJsonString()));
             var client = new ManagementClient(transport);
             var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
             var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
@@ -527,7 +527,7 @@ public sealed class IdentityAuthenticationTests
             var value = root[envelope]!;
             var item = value is JsonArray array ? array[0]!.AsObject() : value.AsObject();
             item[uuidField] = "not-a-uuid";
-            using var transport = Transport(new Wire(method, path, root.ToJsonString()));
+            using var transport = Transport(new Wire(method, path, response: root.ToJsonString()));
             var client = new ManagementClient(transport);
             var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
             var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
@@ -557,7 +557,7 @@ public sealed class IdentityAuthenticationTests
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
-    private static ManagementTransport Transport(Wire handler) => new(new("https://management.test"), 1024 * 1024, null, false, handler);
+    private static ManagementTransport Transport(Wire handler) => new(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
     private sealed class Tokens : IInfisicalTokenSource
     {
         public bool Acquired { get; private set; }

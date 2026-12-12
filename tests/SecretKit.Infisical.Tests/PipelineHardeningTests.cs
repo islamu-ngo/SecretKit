@@ -36,7 +36,7 @@ public sealed class PipelineHardeningTests
         });
 
         var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
-            new InfisicalSecretAddress("project", "test", "/", "key")));
+            new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key")));
 
         await Assert.That(result.Error?.Category).IsEqualTo(status);
         await Assert.That(result.Error?.Code).IsEqualTo(reason);
@@ -62,7 +62,7 @@ public sealed class PipelineHardeningTests
         });
 
         var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
-            new InfisicalSecretAddress("project", "test", "/", "key")));
+            new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key")));
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.ResponseTooLarge);
@@ -166,11 +166,11 @@ public sealed class PipelineHardeningTests
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(start: offset, length: count));
         public override int Read(Span<byte> buffer)
         {
             ObjectDisposedException.ThrowIf(Disposed, this);
-            int count = Math.Min(Math.Min(buffer.Length, 257), 50 * 1024 * 1024 - ReadBytes);
+            int count = Math.Min(val1: Math.Min(val1: buffer.Length, val2: 257), val2: 50 * 1024 * 1024 - ReadBytes);
             buffer[..count].Fill((byte)' ');
             ReadBytes += count;
             return count;
@@ -199,11 +199,11 @@ public sealed class PipelineHardeningTests
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(start: offset, length: count));
         public override int Read(Span<byte> buffer)
         {
-            int count = Math.Min(Math.Min(buffer.Length, 31), bytes.Length - _offset);
-            bytes.AsSpan(_offset, count).CopyTo(buffer);
+            int count = Math.Min(val1: Math.Min(val1: buffer.Length, val2: 31), val2: bytes.Length - _offset);
+            bytes.AsSpan(start: _offset, length: count).CopyTo(buffer);
             _offset += count;
             return count;
         }

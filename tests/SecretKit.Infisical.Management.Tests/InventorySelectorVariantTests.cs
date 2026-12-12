@@ -38,12 +38,12 @@ public sealed class InventorySelectorVariantTests
     [Arguments("private+service & name")]
     public async Task ProjectSearchUsesExactNativeQueryAndProtectedCountedResult(string? search)
     {
-        using var request = IdentityOperations.ListProjectIdentities(OrgId, "project", limit: 1, search: search);
-        var target = IdentityOperations.ProjectIdentityListTarget(OrgId, "project", limit: 1, search: search);
+        using var request = IdentityOperations.ListProjectIdentities(organizationId: OrgId, projectId: "project", limit: 1, search: search);
+        var target = IdentityOperations.ProjectIdentityListTarget(organizationId: OrgId, projectId: "project", limit: 1, search: search);
         string query = "?offset=0&limit=1" + (search is null ? "" : "&search=" + Uri.EscapeDataString(search));
         var result = await Execute(request, target,
-            $$$$"""{"identities":[{"id":"{{{{IdentityId}}}}","name":"private-name","orgId":"{{{{OrgId}}}}","projectId":"project","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"}],"totalCount":2}""",
-            "/api/v1/projects/project/identities", query);
+            body: $$$$"""{"identities":[{"id":"{{{{IdentityId}}}}","name":"private-name","orgId":"{{{{OrgId}}}}","projectId":"project","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"}],"totalCount":2}""",
+            path: "/api/v1/projects/project/identities", query);
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.NextOffset).IsEqualTo(1);
         await Assert.That(result.Value.IsComplete).IsFalse();
@@ -64,8 +64,8 @@ public sealed class InventorySelectorVariantTests
             orderBy: orderBy, order: order, search: "private+group");
         string query = "?offset=0&limit=1&orderBy=" + orderBy.ToString().ToLowerInvariant() +
             "&orderDirection=" + (order == ManagementListOrder.Ascending ? "asc" : "desc") + "&search=private%2Bgroup";
-        var result = await Execute(request, target, GroupResponse(),
-            "/api/v1/organizations/memberships/groups", query);
+        var result = await Execute(request, target, body: GroupResponse(),
+            path: "/api/v1/organizations/memberships/groups", query);
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.NextOffset).IsEqualTo(1);
         await Assert.That(result.Value.Items[0].PrincipalId).IsEqualTo(GroupId);
@@ -101,8 +101,8 @@ public sealed class InventorySelectorVariantTests
         var target = MembershipOperations.OrganizationGroupListTarget(OrgId, limit: 1, roles: approved);
         string query = "?offset=0&limit=1" + (variant is "omitted" or "empty" ? "" : "&roles=member") +
             (variant == "multiple" ? "&roles=admin%2Bcustom" : "");
-        var result = await Execute(request, target, GroupResponse(),
-            "/api/v1/organizations/memberships/groups", query);
+        var result = await Execute(request, target, body: GroupResponse(),
+            path: "/api/v1/organizations/memberships/groups", query);
         await Assert.That(result.IsSuccess).IsTrue();
         if (roles is not null)
         {
@@ -144,9 +144,9 @@ public sealed class InventorySelectorVariantTests
     [Test]
     public async Task ProjectSearchAndScopeHaveIndependentGrants()
     {
-        using var request = IdentityOperations.ListProjectIdentities(OrgId, "project", search: "selected");
-        await RejectIntent(request, IdentityOperations.ProjectIdentityListTarget(OrgId, "project", search: "other"));
-        await RejectIntent(request, IdentityOperations.ProjectIdentityListTarget(OrgId, "project"));
+        using var request = IdentityOperations.ListProjectIdentities(organizationId: OrgId, projectId: "project", search: "selected");
+        await RejectIntent(request, IdentityOperations.ProjectIdentityListTarget(organizationId: OrgId, projectId: "project", search: "other"));
+        await RejectIntent(request, IdentityOperations.ProjectIdentityListTarget(organizationId: OrgId, projectId: "project"));
     }
 
     [Test]
@@ -154,15 +154,15 @@ public sealed class InventorySelectorVariantTests
     [Arguments("project")]
     public async Task ForeignProjectInventoryCoordinatesFailClosed(string field)
     {
-        using var request = IdentityOperations.ListProjectIdentities(OrgId, "project");
+        using var request = IdentityOperations.ListProjectIdentities(organizationId: OrgId, projectId: "project");
         string body = JsonSerializer.Serialize(new
         {
             identities = new[] { new { id = IdentityId, name = "private", orgId = field == "org" ? ForeignId : OrgId,
                 projectId = field == "project" ? "foreign" : "project" } },
             totalCount = 1
         });
-        var result = await Execute(request, IdentityOperations.ProjectIdentityListTarget(OrgId, "project"), body,
-            "/api/v1/projects/project/identities", "?offset=0&limit=100");
+        var result = await Execute(request, IdentityOperations.ProjectIdentityListTarget(organizationId: OrgId, projectId: "project"), body,
+            path: "/api/v1/projects/project/identities", query: "?offset=0&limit=100");
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -171,7 +171,7 @@ public sealed class InventorySelectorVariantTests
     {
         using var request = MembershipOperations.ListOrganizationGroups(OrgId, limit: 1);
         var result = await Execute(request, MembershipOperations.OrganizationGroupListTarget(OrgId, limit: 1),
-            GroupResponse(ForeignId), "/api/v1/organizations/memberships/groups", "?offset=0&limit=1");
+            body: GroupResponse(ForeignId), path: "/api/v1/organizations/memberships/groups", query: "?offset=0&limit=1");
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(request.Target.OrganizationId).IsEqualTo(OrgId);
         await Assert.That(result.Value.Items.Single().PrincipalId).IsEqualTo(GroupId);
@@ -184,7 +184,9 @@ public sealed class InventorySelectorVariantTests
         await Assert.That(() => OrganizationGroupRoleFilter.Array(Enumerable.Repeat("role", 101).ToArray()))
             .Throws<ArgumentException>();
         await Assert.That(() => OrganizationGroupRoleFilter.Array([null!])).Throws<ArgumentNullException>();
-        await Assert.That(() => IdentityOperations.ListProjectIdentities(OrgId, "project", search: "private\n"))
+        await Assert.That(() => IdentityOperations.ListProjectIdentities(organizationId: OrgId, projectId: "project", search: "private\n"))
+            .Throws<ArgumentException>();
+        await Assert.That(() => IdentityOperations.ListProjectIdentities(organizationId: OrgId, projectId: "project", search: "\uD800"))
             .Throws<ArgumentException>();
         await Assert.That(() => MembershipOperations.ListOrganizationGroups(OrgId, orderBy: (OrganizationGroupOrder)999))
             .Throws<ArgumentOutOfRangeException>();
@@ -206,9 +208,9 @@ public sealed class InventorySelectorVariantTests
     {
         var tokens = new Tokens();
         var wire = new Wire("{}");
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, tokens, OrgId, target.ProjectId);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: OrgId, target.ProjectId);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
@@ -219,9 +221,9 @@ public sealed class InventorySelectorVariantTests
         string body, string path, string query) where T : notnull
     {
         using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024,
-            null, false, new Wire(body, path, query));
+            null, allowLoopbackDevelopmentHttp: false, new Wire(body, expectedPath: path, expectedQuery: query));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId, target.ProjectId);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: OrgId, target.ProjectId);
         return await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
     }
 
@@ -232,7 +234,7 @@ public sealed class InventorySelectorVariantTests
     {
         if (project)
         {
-            using var request = IdentityOperations.ListProjectIdentities(OrgId, "project", offset: 1);
+            using var request = IdentityOperations.ListProjectIdentities(organizationId: OrgId, projectId: "project", offset: 1);
             await RejectCoordinateOnlyGrant(request, project);
         }
         else
@@ -248,11 +250,11 @@ public sealed class InventorySelectorVariantTests
         var wire = new Wire(project ? """{"identities":[],"totalCount":0}""" :
             """{"groupMemberships":[],"totalCount":0}""");
         using var transport = new ManagementTransport(new Uri("https://management.test"),
-            1024 * 1024, null, false, wire);
+            1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, tokens, OrgId, project ? "project" : null);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: OrgId, projectId: project ? "project" : null);
         var outcome = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(OrgId, project ? "project" : null)));
+            authority.IssueGrant(request.OperationId, new(organizationId: OrgId, projectId: project ? "project" : null)));
         await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Sent).IsFalse();

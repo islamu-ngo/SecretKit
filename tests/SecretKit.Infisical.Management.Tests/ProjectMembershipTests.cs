@@ -23,9 +23,9 @@ public sealed class ProjectMembershipTests
     [Test]
     public async Task UserInventoryUsesExactUnpaginatedWireAndProtectedProjection()
     {
-        using var request = ProjectMembershipOperations.ListProjectMemberships(Org, Project);
-        var wire = new Wire("GET", Prefix, JsonSerializer.Serialize(new { memberships = new[] { UserRow() } }));
-        var result = await Execute(request, wire, new(Org, Project));
+        using var request = ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: Project);
+        var wire = new Wire(method: "GET", path: Prefix, response: JsonSerializer.Serialize(new { memberships = new[] { UserRow() } }));
+        var result = await Execute(request, wire, new(organizationId: Org, projectId: Project));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsTrue();
         await Assert.That(result.Value.NextOffset is null).IsTrue();
@@ -44,32 +44,32 @@ public sealed class ProjectMembershipTests
     [Test]
     public async Task UserInventoryRequiresCreationTimestampWhileDetailsRemainOptional()
     {
-        using var request = ProjectMembershipOperations.ListProjectMemberships(Org, Project);
+        using var request = ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: Project);
         var row = UserRow();
         row.Remove("createdAt");
-        var result = await Execute(request, new Wire("GET", Prefix,
-            JsonSerializer.Serialize(new { memberships = new[] { row } })), new(Org, Project));
+        var result = await Execute(request, new Wire(method: "GET", path: Prefix,
+            response: JsonSerializer.Serialize(new { memberships = new[] { row } })), new(organizationId: Org, projectId: Project));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         row["createdAt"] = false;
-        result = await Execute(request, new Wire("GET", Prefix,
-            JsonSerializer.Serialize(new { memberships = new[] { row } })), new(Org, Project));
+        result = await Execute(request, new Wire(method: "GET", path: Prefix,
+            response: JsonSerializer.Serialize(new { memberships = new[] { row } })), new(organizationId: Org, projectId: Project));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
     public async Task PostDetailsIsInspectionWithUsernameBoundGrantAndNoReceipt()
     {
-        using var request = ProjectMembershipOperations.InspectProjectMembershipByUsername(Org, Project, Username);
+        using var request = ProjectMembershipOperations.InspectProjectMembershipByUsername(organizationId: Org, projectId: Project, Username);
         var row = UserRow();
         row.Remove("createdAt");
-        var wire = new Wire("POST", Prefix + "/details", JsonSerializer.Serialize(new { membership = row }));
+        var wire = new Wire(method: "POST", path: Prefix + "/details", response: JsonSerializer.Serialize(new { membership = row }));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         await Assert.That(request.IsMutation).IsFalse();
         await Assert.That(() => client.CreateReceipt(request)).Throws<ArgumentException>();
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant("infisical.post.v1.projects.by.projectId.memberships.details", new(Org, Project, Username)));
+            authority.IssueGrant("infisical.post.v1.projects.by.projectId.memberships.details", new(organizationId: Org, projectId: Project, resourceId: Username)));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.CreatedAt is null).IsTrue();
         await Assert.That(result.Value.User.Username).IsEqualTo(Username);
@@ -82,15 +82,15 @@ public sealed class ProjectMembershipTests
     public async Task PatchUsesNativeRelativeRolesOwnedInputAndRolesOnlyResponse()
     {
         MembershipRole[] roles = [new("viewer"), new("admin", DateTimeOffset.Parse("2026-01-01T00:00:00Z"), "1h")];
-        using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, Project, Member, roles);
+        using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: Project, membershipId: Member, roles);
         roles[0] = new("changed");
-        var wire = new Wire("PATCH", Prefix + "/" + Member, PatchBody());
+        var wire = new Wire(method: "PATCH", path: Prefix + "/" + Member, response: PatchBody());
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         var receipt = client.CreateReceipt(request);
         var grant = authority.IssueGrant("infisical.patch.v1.projects.by.projectId.memberships.by.membershipId",
-            MembershipOperations.RoleChangeTarget(Org, Project, Member,
+            MembershipOperations.RoleChangeTarget(organizationId: Org, projectId: Project, principalId: Member,
                 [new("viewer"), new("admin", DateTimeOffset.Parse("2026-01-01T00:00:00Z"), "1h")]));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         await Assert.That(result.IsSuccess).IsTrue();
@@ -115,12 +115,12 @@ public sealed class ProjectMembershipTests
     [Arguments(1, false)]
     public async Task AvailableIdentitiesUseNativePagingWithoutInventedCount(int count, bool complete)
     {
-        using var request = ProjectMembershipOperations.ListAvailableProjectIdentities(Org, Project,
+        using var request = ProjectMembershipOperations.ListAvailableProjectIdentities(organizationId: Org, projectId: Project,
             offset: 7, limit: 1, identityName: "private+service");
-        var wire = new Wire("GET", Prefix + "/available-identities?offset=7&limit=1&identityName=private%2Bservice",
-            JsonSerializer.Serialize(new { identities = Enumerable.Repeat(new { id = Identity, name = "private-service" }, count) }));
+        var wire = new Wire(method: "GET", path: Prefix + "/available-identities?offset=7&limit=1&identityName=private%2Bservice",
+            response: JsonSerializer.Serialize(new { identities = Enumerable.Repeat(new { id = Identity, name = "private-service" }, count) }));
         var result = await Execute(request, wire, ProjectMembershipOperations.AvailableProjectIdentityListTarget(
-            Org, Project, 7, 1, "private+service"));
+            organizationId: Org, projectId: Project, offset: 7, limit: 1, "private+service"));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsEqualTo(complete);
         await Assert.That(result.Value.NextOffset).IsEqualTo(complete ? (int?)null : 8);
@@ -136,12 +136,12 @@ public sealed class ProjectMembershipTests
     [Arguments(Project)]
     public async Task IdentityMembershipInventoryChecksOwnerAndCountedPaging(string? owner)
     {
-        using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(Org, Project,
+        using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: Org, projectId: Project,
             limit: 1, identityName: "private+service", roles: "viewer,admin");
-        var wire = new Wire("GET", Prefix + "/identities?offset=0&limit=1&identityName=private%2Bservice&roles=viewer%2Cadmin",
-            IdentityBody(owner: owner, count: 2));
+        var wire = new Wire(method: "GET", path: Prefix + "/identities?offset=0&limit=1&identityName=private%2Bservice&roles=viewer%2Cadmin",
+            response: IdentityBody(owner: owner, count: 2));
         var result = await Execute(request, wire, ProjectMembershipOperations.ProjectIdentityMembershipListTarget(
-            Org, Project, 0, 1, "private+service", "viewer,admin"));
+            organizationId: Org, projectId: Project, offset: 0, limit: 1, identityName: "private+service", roles: "viewer,admin"));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsFalse();
         await Assert.That(result.Value.NextOffset).IsEqualTo(1);
@@ -173,19 +173,19 @@ public sealed class ProjectMembershipTests
     {
         using var request = Request(route);
         var tokens = new Tokens();
-        var wire = new Wire("", "", "{}");
+        var wire = new Wire(method: "", path: "", response: "{}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, Project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: Project);
         string org = mismatch == "organization" ? OtherOrg : Org;
         string project = mismatch == "project" ? "other" : Project;
         var issuer = mismatch is "organization" or "project" or "issuer"
-            ? new ManagementAuthority(client.Authority, tokens, org, project) : authority;
+            ? new ManagementAuthority(client.Authority, tokens, organizationId: org, projectId: project) : authority;
         string? principal = route == "patch" ? Member : route == "details" ? Username : null;
         var grant = issuer.IssueGrant(mismatch == "operation" ? "other" : request.OperationId,
-            route == "patch" ? MembershipOperations.RoleChangeTarget(org, project,
-                mismatch == "principal" ? OtherMember : Member, [new("viewer")]) :
-                new ManagementTarget(org, project, mismatch == "principal" ? "other" : principal));
+            route == "patch" ? MembershipOperations.RoleChangeTarget(organizationId: org, projectId: project,
+                principalId: mismatch == "principal" ? OtherMember : Member, [new("viewer")]) :
+                new ManagementTarget(organizationId: org, projectId: project, resourceId: mismatch == "principal" ? "other" : principal));
         ManagementReceipt? receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         await Assert.That((SecretErrorCategory?)result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -219,7 +219,7 @@ public sealed class ProjectMembershipTests
             "details" => JsonSerializer.Serialize(new { membership = row }),
             _ => JsonSerializer.Serialize(new { roles = new[] { row } })
         };
-        var result = await Execute(request, new Wire(Method(route), RoutePath(route), response), Target(route));
+        var result = await Execute(request, new Wire(method: Method(route), path: RoutePath(route), response), Target(route));
         await Assert.That((SecretErrorCategory?)result.Error?.Category).IsEqualTo(expected);
     }
 
@@ -232,9 +232,9 @@ public sealed class ProjectMembershipTests
     [Arguments("missing-count", SecretErrorCategory.Unknown)]
     public async Task IdentityInventoryRejectsForeignCoordinatesAndMalformedPaging(string defect, SecretErrorCategory? expected)
     {
-        using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(Org, Project, limit: 1);
-        var result = await Execute(request, new Wire("GET", Prefix + "/identities?offset=0&limit=1",
-            IdentityBody(defect)), ProjectMembershipOperations.ProjectIdentityMembershipListTarget(Org, Project, limit: 1));
+        using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: Org, projectId: Project, limit: 1);
+        var result = await Execute(request, new Wire(method: "GET", path: Prefix + "/identities?offset=0&limit=1",
+            response: IdentityBody(defect)), ProjectMembershipOperations.ProjectIdentityMembershipListTarget(organizationId: Org, projectId: Project, limit: 1));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
@@ -244,9 +244,9 @@ public sealed class ProjectMembershipTests
     [Arguments(1001, SecretErrorCategory.Unknown)]
     public async Task UnpaginatedInventoryNeverTruncates(int count, SecretErrorCategory? expected)
     {
-        using var request = ProjectMembershipOperations.ListProjectMemberships(Org, Project);
-        var result = await Execute(request, new Wire("GET", Prefix,
-            JsonSerializer.Serialize(new { memberships = Enumerable.Repeat(UserRow(), count) })), new(Org, Project));
+        using var request = ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: Project);
+        var result = await Execute(request, new Wire(method: "GET", path: Prefix,
+            response: JsonSerializer.Serialize(new { memberships = Enumerable.Repeat(UserRow(), count) })), new(organizationId: Org, projectId: Project));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
         if (expected is null) await Assert.That(result.Value.Items.Count).IsEqualTo(count);
     }
@@ -260,7 +260,7 @@ public sealed class ProjectMembershipTests
         string response = route == "available"
             ? JsonSerializer.Serialize(new { identities = new[] { new { id = Identity, name = "a" }, new { id = OtherIdentity, name = "b" } } })
             : IdentityBody(rows: 2, count: 2);
-        var result = await Execute(request, new Wire("GET", RoutePath(route), response), Target(route));
+        var result = await Execute(request, new Wire(method: "GET", path: RoutePath(route), response), Target(route));
         await Assert.That((SecretErrorCategory?)result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -273,7 +273,7 @@ public sealed class ProjectMembershipTests
     public async Task ResponseByteBudgetFailsClosed(string route)
     {
         using var request = Request(route);
-        var result = await Execute(request, new Wire(Method(route), RoutePath(route), new string('x', 1025)),
+        var result = await Execute(request, new Wire(method: Method(route), path: RoutePath(route), response: new string('x', 1025)),
             Target(route), responseLimit: 1024);
         await Assert.That((SecretErrorCategory?)result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
@@ -292,11 +292,11 @@ public sealed class ProjectMembershipTests
     public async Task CancellationUsesExactEventBarrier(string route, bool before)
     {
         using var request = Request(route);
-        var wire = new Wire(Method(route), RoutePath(route), "{}") { Hold = true };
+        var wire = new Wire(method: Method(route), path: RoutePath(route), response: "{}") { Hold = true };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, Project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: Project);
         ManagementReceipt? receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         using var cancel = new CancellationTokenSource();
         if (before) cancel.Cancel();
@@ -321,17 +321,17 @@ public sealed class ProjectMembershipTests
         var wire = new StatefulWire(drop);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
-        using var patch = ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, Project, Member, [new("admin")]);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
+        using var patch = ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: Project, membershipId: Member, [new("admin")]);
         var receipt = client.CreateReceipt(patch);
         var grant = authority.IssueGrant(patch.OperationId,
-            MembershipOperations.RoleChangeTarget(Org, Project, Member, [new("admin")]));
+            MembershipOperations.RoleChangeTarget(organizationId: Org, projectId: Project, principalId: Member, [new("admin")]));
         var result = await client.ExecuteAsync(patch, authority, grant, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(drop ? SecretErrorCategory.Unknown : null);
         await Assert.That(receipt.Evidence).IsEqualTo(drop ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
         await Assert.That((await client.ExecuteAsync(patch, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
-        using var list = ProjectMembershipOperations.ListProjectMemberships(Org, Project);
-        var observed = await client.ExecuteAsync(list, authority, authority.IssueGrant(list.OperationId, new(Org, Project)));
+        using var list = ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: Project);
+        var observed = await client.ExecuteAsync(list, authority, authority.IssueGrant(list.OperationId, new(organizationId: Org, projectId: Project)));
         await Assert.That(observed.IsSuccess).IsTrue();
         await Assert.That(observed.Value.Items[0].Roles[0].Role).IsEqualTo("admin");
         await Assert.That(wire.Revision).IsEqualTo(1);
@@ -340,18 +340,18 @@ public sealed class ProjectMembershipTests
     [Test]
     public async Task InputAndCollectionBudgetsRejectBeforeDispatch()
     {
-        await Assert.That(() => ProjectMembershipOperations.ListProjectMemberships(Org, "..")).Throws<ArgumentException>();
-        await Assert.That(() => ProjectMembershipOperations.InspectProjectMembershipByUsername(Org, Project, "")).Throws<ArgumentException>();
-        await Assert.That(() => ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, Project, Member, [])).Throws<ArgumentException>();
-        await Assert.That(() => ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, Project, Member,
+        await Assert.That(() => ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: "..")).Throws<ArgumentException>();
+        await Assert.That(() => ProjectMembershipOperations.InspectProjectMembershipByUsername(organizationId: Org, projectId: Project, username: "")).Throws<ArgumentException>();
+        await Assert.That(() => ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: Project, membershipId: Member, [])).Throws<ArgumentException>();
+        await Assert.That(() => ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: Project, membershipId: Member,
             Enumerable.Repeat(new MembershipRole("viewer"), 101).ToArray())).Throws<ArgumentException>();
-        await Assert.That(() => ProjectMembershipOperations.ListAvailableProjectIdentities(Org, Project, limit: 101)).Throws<ArgumentException>();
-        await Assert.That(() => ProjectMembershipOperations.ListProjectIdentityMemberships(Org, Project, offset: -1)).Throws<ArgumentException>();
-        using var request = ProjectMembershipOperations.ListProjectMemberships(Org, Project);
+        await Assert.That(() => ProjectMembershipOperations.ListAvailableProjectIdentities(organizationId: Org, projectId: Project, limit: 101)).Throws<ArgumentException>();
+        await Assert.That(() => ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: Org, projectId: Project, offset: -1)).Throws<ArgumentException>();
+        using var request = ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: Project);
         var row = UserRow();
         row["roles"] = Enumerable.Repeat(RoleRow(), 101);
-        var result = await Execute(request, new Wire("GET", Prefix, JsonSerializer.Serialize(new { memberships = new[] { row } })),
-            new(Org, Project));
+        var result = await Execute(request, new Wire(method: "GET", path: Prefix, response: JsonSerializer.Serialize(new { memberships = new[] { row } })),
+            new(organizationId: Org, projectId: Project));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -361,13 +361,13 @@ public sealed class ProjectMembershipTests
     [Arguments("client")]
     public async Task MutationReceiptMismatchRejectsBeforeTokens(string mismatch)
     {
-        using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, Project, Member, [new("viewer")]);
-        using var otherRequest = ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, Project, Member, [new("viewer")]);
-        var wire = new Wire("PATCH", Prefix + "/" + Member, PatchBody());
+        using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: Project, membershipId: Member, [new("viewer")]);
+        using var otherRequest = ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: Project, membershipId: Member, [new("viewer")]);
+        var wire = new Wire(method: "PATCH", path: Prefix + "/" + Member, response: PatchBody());
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, Project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: Project);
         ManagementReceipt? receipt = mismatch switch
         {
             "missing" => null,
@@ -376,7 +376,7 @@ public sealed class ProjectMembershipTests
         };
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
-                MembershipOperations.RoleChangeTarget(Org, Project, Member, [new("viewer")])), receipt);
+                MembershipOperations.RoleChangeTarget(organizationId: Org, projectId: Project, principalId: Member, [new("viewer")])), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
@@ -385,11 +385,11 @@ public sealed class ProjectMembershipTests
     [Test]
     public async Task OmittedOptionalMutationBooleanAndRoleFieldsRemainUnattested()
     {
-        using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, Project, Member, [new("viewer")]);
+        using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: Project, membershipId: Member, [new("viewer")]);
         var row = RoleRow(patch: true);
         row.Remove("isTemporary");
-        var result = await Execute(request, new Wire("PATCH", Prefix + "/" + Member,
-            JsonSerializer.Serialize(new { roles = new[] { row } })), new(Org, Project, Member));
+        var result = await Execute(request, new Wire(method: "PATCH", path: Prefix + "/" + Member,
+            response: JsonSerializer.Serialize(new { roles = new[] { row } })), new(organizationId: Org, projectId: Project, resourceId: Member));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items[0].IsTemporary is null).IsTrue();
         await Assert.That(!result.Value.Items[0].CustomRoleId.IsPresent || result.Value.Items[0].CustomRoleId.IsNull).IsTrue();
@@ -399,7 +399,7 @@ public sealed class ProjectMembershipTests
     [Test]
     public async Task AllReturnedTemporaryRoleMetadataIsProtected()
     {
-        using var request = ProjectMembershipOperations.ListProjectMemberships(Org, Project);
+        using var request = ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: Project);
         var row = UserRow();
         var role = RoleRow();
         role["isTemporary"] = true;
@@ -411,8 +411,8 @@ public sealed class ProjectMembershipTests
         role["temporaryAccessStartTime"] = "2026-01-01T00:00:00Z";
         role["temporaryAccessEndTime"] = "2026-01-01T01:00:00Z";
         row["roles"] = new[] { role };
-        var result = await Execute(request, new Wire("GET", Prefix,
-            JsonSerializer.Serialize(new { memberships = new[] { row } })), new(Org, Project));
+        var result = await Execute(request, new Wire(method: "GET", path: Prefix,
+            response: JsonSerializer.Serialize(new { memberships = new[] { row } })), new(organizationId: Org, projectId: Project));
         await Assert.That(result.IsSuccess).IsTrue();
         var returned = result.Value.Items[0].Roles[0];
         await Assert.That(returned.IsTemporary).IsTrue();
@@ -429,18 +429,18 @@ public sealed class ProjectMembershipTests
         const string project = "project/with?query#fragment";
         foreach (string member in new[] { Member, "membership/with?query#fragment" })
         {
-            using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, project, member, [new("viewer")]);
+            using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: project, membershipId: member, [new("viewer")]);
             var row = RoleRow(patch: true);
             row["projectMembershipId"] = member;
-            var wire = new Wire("PATCH", "/api/v1/projects/" + Uri.EscapeDataString(project) +
-                "/memberships/" + Uri.EscapeDataString(member), JsonSerializer.Serialize(new { roles = new[] { row } }));
+            var wire = new Wire(method: "PATCH", path: "/api/v1/projects/" + Uri.EscapeDataString(project) +
+                "/memberships/" + Uri.EscapeDataString(member), response: JsonSerializer.Serialize(new { roles = new[] { row } }));
             using var transport = Transport(wire);
             var client = new ManagementClient(transport);
-            var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, project);
+            var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: project);
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId,
-                    MembershipOperations.RoleChangeTarget(Org, project, member, [new("viewer")])), receipt);
+                    MembershipOperations.RoleChangeTarget(organizationId: Org, projectId: project, principalId: member, [new("viewer")])), receipt);
             await Assert.That(result.Error?.Category).IsEqualTo(member == Member ? null : SecretErrorCategory.Unknown);
             await Assert.That(receipt.Evidence).IsEqualTo(member == Member ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
             await Assert.That(wire.Observed).IsTrue();
@@ -452,20 +452,20 @@ public sealed class ProjectMembershipTests
     // The test matrix retains each named factory's actual closed request type.
     private static dynamic Request(string route) => route switch
     {
-        "list" => ProjectMembershipOperations.ListProjectMemberships(Org, Project),
-        "patch" => ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, Project, Member, [new("viewer")]),
-        "details" => ProjectMembershipOperations.InspectProjectMembershipByUsername(Org, Project, Username),
-        "available" => ProjectMembershipOperations.ListAvailableProjectIdentities(Org, Project, limit: 1),
-        "identities" => ProjectMembershipOperations.ListProjectIdentityMemberships(Org, Project, limit: 1),
+        "list" => ProjectMembershipOperations.ListProjectMemberships(organizationId: Org, projectId: Project),
+        "patch" => ProjectMembershipOperations.UpdateProjectMembershipRoles(organizationId: Org, projectId: Project, membershipId: Member, [new("viewer")]),
+        "details" => ProjectMembershipOperations.InspectProjectMembershipByUsername(organizationId: Org, projectId: Project, Username),
+        "available" => ProjectMembershipOperations.ListAvailableProjectIdentities(organizationId: Org, projectId: Project, limit: 1),
+        "identities" => ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: Org, projectId: Project, limit: 1),
         _ => throw new ArgumentOutOfRangeException(nameof(route))
     };
 
     private static ManagementTarget Target(string route) => route switch
     {
-        "patch" => MembershipOperations.RoleChangeTarget(Org, Project, Member, [new("viewer")]),
-        "available" => ProjectMembershipOperations.AvailableProjectIdentityListTarget(Org, Project, limit: 1),
-        "identities" => ProjectMembershipOperations.ProjectIdentityMembershipListTarget(Org, Project, limit: 1),
-        _ => new(Org, Project, route == "details" ? Username : null)
+        "patch" => MembershipOperations.RoleChangeTarget(organizationId: Org, projectId: Project, principalId: Member, [new("viewer")]),
+        "available" => ProjectMembershipOperations.AvailableProjectIdentityListTarget(organizationId: Org, projectId: Project, limit: 1),
+        "identities" => ProjectMembershipOperations.ProjectIdentityMembershipListTarget(organizationId: Org, projectId: Project, limit: 1),
+        _ => new(organizationId: Org, projectId: Project, resourceId: route == "details" ? Username : null)
     };
     private static string Method(string route) => route == "patch" ? "PATCH" : route == "details" ? "POST" : "GET";
     private static string RoutePath(string route) => Prefix + (route switch
@@ -534,7 +534,7 @@ public sealed class ProjectMembershipTests
     {
         using var transport = Transport(wire, responseLimit);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         ManagementTarget approved = request.IsMutation ? MembershipOperations.RoleChangeTarget(
             target.OrganizationId, target.ProjectId, target.ResourceId!, [new("viewer")]) : target;
         return await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved),
@@ -542,7 +542,7 @@ public sealed class ProjectMembershipTests
     }
 
     private static ManagementTransport Transport(HttpMessageHandler wire, int responseLimit = 1024 * 1024) =>
-        new(new Uri("https://management.test"), responseLimit, null, false, wire);
+        new(new Uri("https://management.test"), responseLimit, null, allowLoopbackDevelopmentHttp: false, wire);
 
     private sealed class Wire(string method, string path, string response) : HttpMessageHandler
     {
@@ -587,7 +587,7 @@ public sealed class ProjectMembershipTests
                 if (drop) throw new IOException("Fixture dropped a committed response.");
                 return new(HttpStatusCode.OK)
                 {
-                    Content = new StringContent(JsonSerializer.Serialize(new { roles = new[] { RoleRow(true, _role) } }))
+                    Content = new StringContent(JsonSerializer.Serialize(new { roles = new[] { RoleRow(patch: true, _role) } }))
                 };
             }
             if (request.Method == HttpMethod.Get && request.RequestUri!.PathAndQuery == Prefix)

@@ -120,8 +120,8 @@ public sealed class ProofAuthenticationTests
     {
         using var source = SecretMaterial.FromText("proof-canary");
         using var proof = strategy == "aws"
-            ? InfisicalLoginProof.Aws(Identity, source, source, iamHttpRequestMethod: "POST")
-            : InfisicalLoginProof.Oci(Identity, "user", source, "signed.test",
+            ? InfisicalLoginProof.Aws(Identity, iamRequestBody: source, iamRequestHeaders: source, iamHttpRequestMethod: "POST")
+            : InfisicalLoginProof.Oci(identityId: Identity, userOcid: "user", source, host: "signed.test",
                 date: (dates & 1) != 0 ? "signed-date" : null, xDate: (dates & 2) != 0 ? "signed-x-date" : null);
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), new Wire(async request =>
         {
@@ -235,22 +235,54 @@ public sealed class ProofAuthenticationTests
     }
 
     [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    [Arguments("\u2003")]
+    [Arguments("org\u0085")]
+    public async Task SuppliedInvalidOrganizationCannotDispatchLogin(string organizationSlug)
+    {
+        using var material = SecretMaterial.FromText("proof-canary");
+        await Assert.That(() => InfisicalLoginProof.Jwt(Identity, material, organizationSlug)).Throws<ArgumentException>();
+        using var wire = new FailureEvidenceTests.Wire(_ => throw new InvalidOperationException("Unexpected dispatch."));
+        using var client = new InfisicalUniversalAuthentication(new("https://auth.test"),
+            new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        var receipt = client.CreateReceipt();
+
+        await Assert.That(async () => await client.LoginAsync("client", material, receipt, organizationSlug))
+            .Throws<ArgumentException>();
+        await Assert.That(wire.Requests).IsEqualTo(0);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+    }
+
+    [Test]
+    [Arguments(" " + Identity)]
+    [Arguments(Identity + " ")]
+    [Arguments("+0000001-1111-4111-8111-111111111111")]
+    [Arguments("0x000001-1111-4111-8111-111111111111")]
+    public async Task LdapRequiresExactUuidSpelling(string id)
+    {
+        using var material = SecretMaterial.FromText("canary");
+        await Assert.That(() => InfisicalLoginProof.Ldap(identityId: id, username: "user", material).Dispose())
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
     public async Task MaterialAndFactoryValidationPrecedesDispatch()
     {
         using var material = SecretMaterial.FromText("canary");
         await Assert.That(() => InfisicalLoginProof.Jwt("", material)).Throws<ArgumentException>();
         await Assert.That(() => InfisicalLoginProof.Jwt(Identity, material, "")).Throws<ArgumentException>();
         await Assert.That(() => InfisicalLoginProof.Jwt(Identity, material, new string('o', 65))).Throws<ArgumentException>();
-        await Assert.That(() => InfisicalLoginProof.Ldap("not-uuid", "user", material)).Throws<ArgumentException>();
-        await Assert.That(() => InfisicalLoginProof.Ldap(Identity, new string('u', 256), material)).Throws<ArgumentException>();
+        await Assert.That(() => InfisicalLoginProof.Ldap(identityId: "not-uuid", username: "user", material)).Throws<ArgumentException>();
+        await Assert.That(() => InfisicalLoginProof.Ldap(identityId: Identity, username: new string('u', 256), material)).Throws<ArgumentException>();
         using var password = SecretMaterial.FromText(new string('p', 1025));
-        await Assert.That(() => InfisicalLoginProof.Ldap(Identity, "user", password)).Throws<ArgumentException>();
+        await Assert.That(() => InfisicalLoginProof.Ldap(identityId: Identity, username: "user", password)).Throws<ArgumentException>();
         using var huge = SecretMaterial.FromText(new string('p', 16385));
         await Assert.That(() => InfisicalLoginProof.Jwt(Identity, huge)).Throws<ArgumentException>();
         using var empty = SecretMaterial.FromText("");
         await Assert.That(() => InfisicalLoginProof.Jwt(Identity, empty)).Throws<ArgumentException>();
-        await Assert.That(() => InfisicalLoginProof.AliCloud(Identity, material, material, material,
-            "invalid", "version")).Throws<ArgumentException>();
+        await Assert.That(() => InfisicalLoginProof.AliCloud(Identity, accessKeyId: material, signature: material, signatureNonce: material,
+            timestamp: "invalid", version: "version")).Throws<ArgumentException>();
         using var proof = InfisicalLoginProof.Jwt(Identity, material);
         proof.Dispose();
         var wire = new Wire(_ => Task.FromResult(Response(Success)));
@@ -339,17 +371,17 @@ public sealed class ProofAuthenticationTests
 
     private static InfisicalLoginProof Create(string strategy, SecretMaterial material, string? organization) => strategy switch
     {
-        "alicloud" => InfisicalLoginProof.AliCloud(Identity, material, material, material, "2026-10-10T12:00:00Z", "2015-04-01", organization),
-        "aws" => InfisicalLoginProof.Aws(Identity, material, material, organizationSlug: organization),
+        "alicloud" => InfisicalLoginProof.AliCloud(Identity, accessKeyId: material, signature: material, signatureNonce: material, timestamp: "2026-10-10T12:00:00Z", version: "2015-04-01", organizationSlug: organization),
+        "aws" => InfisicalLoginProof.Aws(Identity, iamRequestBody: material, iamRequestHeaders: material, organizationSlug: organization),
         "azure" => InfisicalLoginProof.Azure(Identity, material, organization),
         "gcp" => InfisicalLoginProof.Gcp(Identity, material, organization),
         "jwt" => InfisicalLoginProof.Jwt(Identity, material, organization),
         "kubernetes" => InfisicalLoginProof.Kubernetes(Identity, material, organization),
-        "ldap" => InfisicalLoginProof.Ldap(Identity, "user-canary", material, organization),
-        "oci" => InfisicalLoginProof.Oci(Identity, "user-canary", material, "signed.test", organizationSlug: organization),
+        "ldap" => InfisicalLoginProof.Ldap(identityId: Identity, username: "user-canary", material, organization),
+        "oci" => InfisicalLoginProof.Oci(identityId: Identity, userOcid: "user-canary", material, host: "signed.test", organizationSlug: organization),
         "oidc" => InfisicalLoginProof.Oidc(Identity, material, organization),
         "spiffe" => InfisicalLoginProof.Spiffe(Identity, material, organization),
-        "tls-cert" => InfisicalLoginProof.TlsCertificate(Identity, organization),
+        "tls-cert" => InfisicalLoginProof.TlsCertificate(identityId: Identity, organizationSlug: organization),
         _ => throw new ArgumentException("Unknown test strategy.")
     };
 
@@ -358,7 +390,7 @@ public sealed class ProofAuthenticationTests
 
     private sealed class Clock : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => new(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => new(year: 2026, month: 10, day: 10, hour: 12, minute: 0, second: 0, TimeSpan.Zero);
     }
 
     private sealed class Wire(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler

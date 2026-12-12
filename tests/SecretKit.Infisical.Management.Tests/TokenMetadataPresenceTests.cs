@@ -29,7 +29,7 @@ public sealed class TokenMetadataPresenceTests
                 if (shape != "absent")
                     row[field] = shape == "null" ? null : field == "name" ? shape == "empty-name" ? "" : "private-name" :
                         field.Contains("At", StringComparison.Ordinal) ? date : Coordinate;
-            var metadata = await Execute(route, row, true) ?? throw new InvalidOperationException("Expected typed token metadata.");
+            var metadata = await Execute(route, row, valid: true) ?? throw new InvalidOperationException("Expected typed token metadata.");
             foreach (var field in new[] { metadata.Name, metadata.SubOrganizationId, metadata.IdentityUAClientSecretId })
             {
                 await Assert.That(field.IsPresent).IsEqualTo(shape != "absent");
@@ -69,13 +69,13 @@ public sealed class TokenMetadataPresenceTests
         {
             var row = Row();
             row[field] = 42;
-            await Execute(route, row, false);
+            await Execute(route, row, valid: false);
         }
         foreach (string field in new[] { "accessTokenLastUsedAt", "accessTokenLastRenewedAt" })
         {
             var row = Row();
             row[field] = "not-a-date";
-            await Execute(route, row, false);
+            await Execute(route, row, valid: false);
         }
     }
 
@@ -90,17 +90,17 @@ public sealed class TokenMetadataPresenceTests
         {
             var identity = Row();
             identity["identityId"] = invalid;
-            await Execute(route, identity, false, invalid);
+            await Execute(route, identity, valid: false, invalid);
             var suborganization = Row();
             suborganization["subOrganizationId"] = invalid;
-            await Execute(route, suborganization, false);
+            await Execute(route, suborganization, valid: false);
         }
         var empty = Row();
         empty["subOrganizationId"] = "";
-        await Execute(route, empty, false);
+        await Execute(route, empty, valid: false);
         var upperCase = Row();
         upperCase["subOrganizationId"] = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
-        var copied = await Execute(route, upperCase, true) ?? throw new InvalidOperationException("Expected UUID metadata.");
+        var copied = await Execute(route, upperCase, valid: true) ?? throw new InvalidOperationException("Expected UUID metadata.");
         await Assert.That(copied.SubOrganizationId.Value).IsEqualTo("AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE");
     }
 
@@ -128,24 +128,24 @@ public sealed class TokenMetadataPresenceTests
             },
             _ => new JsonObject { ["token"] = row }
         };
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false,
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false,
             new Wire(root.ToJsonString()));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         switch (route)
         {
             case 0:
-                return await Verify(IdentityAuthenticationOperations.ListTokens("org", selectedIdentity),
-                    new("org", resourceId: selectedIdentity), page => page.Items.Single());
+                return await Verify(IdentityAuthenticationOperations.ListTokens(organizationId: "org", identityId: selectedIdentity),
+                    new(organizationId: "org", resourceId: selectedIdentity), page => page.Items.Single());
             case 1:
-                return await Verify(IdentityAuthenticationOperations.CreateToken("org", selectedIdentity),
-                    IdentityAuthenticationOperations.TokenCreateTarget("org", selectedIdentity), creation => creation.Metadata);
+                return await Verify(IdentityAuthenticationOperations.CreateToken(organizationId: "org", identityId: selectedIdentity),
+                    IdentityAuthenticationOperations.TokenCreateTarget(organizationId: "org", identityId: selectedIdentity), creation => creation.Metadata);
             case 2:
-                return await Verify(IdentityAuthenticationOperations.GetToken("org", Token),
-                    new("org", resourceId: Token), value => value);
+                return await Verify(IdentityAuthenticationOperations.GetToken(organizationId: "org", tokenId: Token),
+                    new(organizationId: "org", resourceId: Token), value => value);
             default:
-                return await Verify(IdentityAuthenticationOperations.RenameToken("org", Token),
-                    IdentityAuthenticationOperations.TokenRenameTarget("org", Token), value => value);
+                return await Verify(IdentityAuthenticationOperations.RenameToken(organizationId: "org", tokenId: Token),
+                    IdentityAuthenticationOperations.TokenRenameTarget(organizationId: "org", tokenId: Token), value => value);
         }
         async Task<TokenAuthToken?> Verify<T>(ManagementRequest<T> request, ManagementTarget approved,
             Func<T, TokenAuthToken> metadata) where T : notnull

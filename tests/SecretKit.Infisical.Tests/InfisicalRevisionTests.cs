@@ -157,7 +157,7 @@ public sealed class InfisicalRevisionTests
         var wire = new Wire();
         await using InfisicalConnection client = Client(wire, forbidCredentials: true);
         var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(
-            "project-canary", "environment-canary", "/folder-canary", "key-canary",
+            projectId: "project-canary", environment: "environment-canary", folder: "/folder-canary", key: "key-canary",
             resolution: resolution, includeImports: imports));
         await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(reference)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(0);
@@ -175,7 +175,7 @@ public sealed class InfisicalRevisionTests
         wire.Fields[field] = returned;
         await using InfisicalConnection client = Client(wire);
         var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(
-            "project-canary", "environment-canary", "/folder-canary", "key-canary", includeImports: true));
+            projectId: "project-canary", environment: "environment-canary", folder: "/folder-canary", key: "key-canary", includeImports: true));
         SecretOutcome<SecretRead> result = await new InfisicalSecretClient(client).ReadAsync(reference);
         if (result.IsSuccess) result.Value.Dispose();
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
@@ -227,14 +227,14 @@ public sealed class InfisicalRevisionTests
         wire.Fields["version"] = 1;
         wire.Fields["environment"] = "other-environment";
         var otherNamespace = new SecretReference(first.Authority, new InfisicalSecretAddress(
-            "project-canary", "other-environment", "/folder-canary", "key-canary"));
+            projectId: "project-canary", environment: "other-environment", folder: "/folder-canary", key: "key-canary"));
         using InfisicalSecretRead namespaced = (await new InfisicalSecretClient(first).ReadNativeAsync(otherNamespace)).Value;
         await Assert.That(original.Revision == namespaced.Revision).IsFalse();
     }
 
     private static SecretReference Reference(InfisicalConnection client, int? version = null) =>
         new(client.Authority, new InfisicalSecretAddress(
-            "project-canary", "environment-canary", "/folder-canary", "key-canary", version));
+            projectId: "project-canary", environment: "environment-canary", folder: "/folder-canary", key: "key-canary", version));
 
     private static InfisicalConnection Client(Wire wire, bool forbidCredentials = false) =>
         new(new Uri("https://infisical.test"), new Tokens(forbidCredentials), new(), null, wire);

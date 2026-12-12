@@ -24,8 +24,8 @@ public sealed class ManagementResponseCleanupTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = SharingOperations.AccessShare(Org, Share);
-        var grant = authority.IssueGrant(request.OperationId, SharingOperations.AccessShareTarget(Org, Share));
+        using var request = SharingOperations.AccessShare(organizationId: Org, shareId: Share);
+        var grant = authority.IssueGrant(request.OperationId, SharingOperations.AccessShareTarget(organizationId: Org, shareId: Share));
         var receipt = client.CreateReceipt(request);
 
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
@@ -68,11 +68,11 @@ public sealed class ManagementResponseCleanupTests
     {
         using var caller = new CancellationTokenSource();
         var fatal = new OutOfMemoryException("Synthetic fatal cleanup");
-        using var scenario = new AppliedShare(() =>
+        using var scenario = new AppliedShare(cleanup: () =>
         {
             if (fatalCleanup) throw new AggregateException(fatal);
             throw new NotSupportedException(CleanupDetail);
-        }, caller.Cancel);
+        }, afterProjection: caller.Cancel);
 
         if (fatalCleanup)
         {
@@ -100,7 +100,7 @@ public sealed class ManagementResponseCleanupTests
         private readonly Wire _wire;
         private readonly ManagementTransport _transport;
         private readonly ManagementClient _client;
-        private readonly ManagementRequest<SharedValue> _original = SharingOperations.AccessShare(Org, Share);
+        private readonly ManagementRequest<SharedValue> _original = SharingOperations.AccessShare(organizationId: Org, shareId: Share);
         private readonly ManagementRequest<SharedValue> _observed;
         private readonly ManagementAuthority _authority;
         private readonly ManagementGrant _grant;
@@ -115,7 +115,7 @@ public sealed class ManagementResponseCleanupTests
             _transport = Transport(_wire);
             _client = new ManagementClient(_transport);
             _authority = new ManagementAuthority(_client.Authority, new Tokens(), Org);
-            _grant = _authority.IssueGrant(_original.OperationId, SharingOperations.AccessShareTarget(Org, Share));
+            _grant = _authority.IssueGrant(_original.OperationId, SharingOperations.AccessShareTarget(organizationId: Org, shareId: Share));
             // Observe custody without substituting a fake projection or changing the approved operation.
             _observed = new(_original.OperationId, _original.Build, _original.Method, _original.Path, _original.Target,
                 writer => { writer.WriteStartObject(); writer.WriteEndObject(); },

@@ -8,7 +8,7 @@ public sealed class IntentSerializationTests
     [Test]
     public async Task GroupIntentPreservesEscapingAndExplicitNullFields()
     {
-        ManagementTarget target = ScopedAccessOperations.GroupCreationTarget("organization-fixture", "<&");
+        ManagementTarget target = ScopedAccessOperations.GroupCreationTarget(organizationId: "organization-fixture", name: "<&");
         const string expected = """{"name":"\u003C\u0026","slug":null,"role":null}""";
         await Assert.That(target.SecondaryId)
             .IsEqualTo(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(expected))));
@@ -19,8 +19,8 @@ public sealed class IntentSerializationTests
     [Arguments(true)]
     public async Task LegacyIntentPreservesOrderedCoordinatesAndNullableSelector(bool selected)
     {
-        var selection = new LegacyPrivilegeSelection("organization-fixture", "project-fixture", "slug-fixture",
-            "identity-fixture", "membership-fixture");
+        var selection = new LegacyPrivilegeSelection(organizationId: "organization-fixture", projectId: "project-fixture", projectSlug: "slug-fixture",
+            identityId: "identity-fixture", membershipId: "membership-fixture");
         ManagementTarget target = selection.GrantTarget(selected ? "privilege-fixture" : null);
         string expected = selected
             ? """["slug-fixture","membership-fixture","privilege-fixture"]"""

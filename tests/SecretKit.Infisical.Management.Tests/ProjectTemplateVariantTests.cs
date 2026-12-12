@@ -20,18 +20,18 @@ public sealed class ProjectTemplateVariantTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var configuration = Full();
-        using var create = ProjectTemplateOperations.CreateProjectTemplate(Org, "private-name",
+        using var create = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "private-name",
             description: "", configuration: configuration);
         var receipt = client.CreateReceipt(create);
         var created = await client.ExecuteAsync(create, authority, authority.IssueGrant(create.OperationId,
-            ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "private-name",
+            ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "private-name",
                 description: "", configuration: Full())), receipt);
         await Assert.That(created.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(handler.Body!.Count).IsEqualTo(9);
         await AssertConfiguration(created.Value);
-        using var get = ProjectTemplateOperations.GetProjectTemplate(Org, Id);
-        var read = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, new(Org, resourceId: Id)));
+        using var get = ProjectTemplateOperations.GetProjectTemplate(organizationId: Org, templateId: Id);
+        var read = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, new(organizationId: Org, resourceId: Id)));
         await Assert.That(read.IsSuccess).IsTrue();
         await AssertConfiguration(read.Value);
 
@@ -41,11 +41,11 @@ public sealed class ProjectTemplateVariantTests
             groups: ProjectTemplateCollection<ProjectTemplateGroup>.Null(),
             identities: ProjectTemplateCollection<ProjectTemplateIdentity>.Null(),
             projectManagedIdentities: ProjectTemplateCollection<ProjectTemplateManagedIdentity>.FromValues([]));
-        using var update = ProjectTemplateOperations.UpdateProjectTemplate(Org, Id, configuration: clear);
+        using var update = ProjectTemplateOperations.UpdateProjectTemplate(organizationId: Org, templateId: Id, configuration: clear);
         var updated = await client.ExecuteAsync(update, authority, authority.IssueGrant(update.OperationId,
-            ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, Id, configuration: clear)), client.CreateReceipt(update));
+            ProjectTemplateOperations.ProjectTemplateUpdateTarget(organizationId: Org, templateId: Id, configuration: clear)), client.CreateReceipt(update));
         await Assert.That(updated.IsSuccess).IsTrue();
-        var after = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, new(Org, resourceId: Id)));
+        var after = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, new(organizationId: Org, resourceId: Id)));
         await Assert.That(after.IsSuccess).IsTrue();
         await Assert.That(after.Value.Roles.Count).IsEqualTo(0);
         await Assert.That(after.Value.IncludesPermissionConditionValues).IsFalse();
@@ -102,7 +102,7 @@ public sealed class ProjectTemplateVariantTests
     [Arguments("empty")]
     public async Task EveryWholeChangeFieldRejectsAnIndependentDifferentIntent(string changed)
     {
-        using var incoming = ProjectTemplateOperations.UpdateProjectTemplate(Org, Id,
+        using var incoming = ProjectTemplateOperations.UpdateProjectTemplate(organizationId: Org, templateId: Id,
             name: changed == "name" ? "other" : null, description: changed == "description" ? "" : null,
             configuration: Full(changed));
         var handler = new Server();
@@ -111,7 +111,7 @@ public sealed class ProjectTemplateVariantTests
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         var receipt = client.CreateReceipt(incoming);
-        var expected = ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, Id, configuration: Full());
+        var expected = ProjectTemplateOperations.ProjectTemplateUpdateTarget(organizationId: Org, templateId: Id, configuration: Full());
         var result = await client.ExecuteAsync(incoming, authority, authority.IssueGrant(incoming.OperationId, expected), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
@@ -132,7 +132,7 @@ public sealed class ProjectTemplateVariantTests
         ProjectTemplateCondition[] conditions = [new(RoleConditionField.Environment,
             ProjectTemplateStringClause.Compare(included: included))];
         var permissions = new[] { ProjectTemplatePermission.WithActions(ProjectRoleSubject.Secrets, actions, conditions: conditions) };
-        var roles = new[] { new ProjectTemplateRole("private-role", "reader", permissions) };
+        var roles = new[] { new ProjectTemplateRole(name: "private-role", slug: "reader", permissions) };
         var configuration = new ProjectTemplateConfiguration(roles, users: selectedUsers);
         roleNames[0] = "owner";
         users[0] = new("attacker", ["owner"]);
@@ -140,10 +140,10 @@ public sealed class ProjectTemplateVariantTests
         included[0] = "production";
         conditions[0] = new(RoleConditionField.SecretPath, ProjectTemplateStringClause.Literal("/other"));
         permissions[0] = new(ProjectRoleSubject.Secrets, ProjectRoleAction.Delete);
-        roles[0] = new("other", "other", []);
+        roles[0] = new(name: "other", slug: "other", []);
         using var request = update
-            ? ProjectTemplateOperations.UpdateProjectTemplate(Org, Id, configuration: configuration)
-            : ProjectTemplateOperations.CreateProjectTemplate(Org, "private-name", configuration: configuration);
+            ? ProjectTemplateOperations.UpdateProjectTemplate(organizationId: Org, templateId: Id, configuration: configuration)
+            : ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "private-name", configuration: configuration);
         byte[] body = request.CopyBody()!;
         Array.Fill(body, (byte)0);
         byte[] copy = request.CopyBody()!;
@@ -174,10 +174,10 @@ public sealed class ProjectTemplateVariantTests
                 secretTags: new(included: [], all: [])),
             new(ProjectRoleSubject.DynamicSecrets, ProjectRoleAction.Lease, metadata: new()),
             new(ProjectRoleSubject.Certificates, ProjectRoleAction.Read, metadata:
-                new(ProjectTemplateStringClause.Compare(included: []), ProjectTemplateStringClause.Compare()))
+                new(key: ProjectTemplateStringClause.Compare(included: []), value: ProjectTemplateStringClause.Compare()))
         ];
-        using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template",
-            configuration: new(roles: [new("role", "role", permissions)]));
+        using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template",
+            configuration: new(roles: [new(name: "role", slug: "role", permissions)]));
         byte[] copy = request.CopyBody()!;
         try
         {
@@ -218,8 +218,8 @@ public sealed class ProjectTemplateVariantTests
             _ => ProjectTemplateStringClause.Compare(equal: "development", notEqual: "production",
                 included: ["development"], glob: "dev*")
         };
-        using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template",
-            configuration: new(roles: [new("role", "role",
+        using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template",
+            configuration: new(roles: [new(name: "role", slug: "role",
                 [new(ProjectRoleSubject.Secrets, ProjectRoleAction.ReadValue, conditions: [new(RoleConditionField.Environment, clause)])])]));
         byte[] body = request.CopyBody()!;
         try
@@ -245,12 +245,12 @@ public sealed class ProjectTemplateVariantTests
         string[] all = ["required-tag"];
         var tags = new ProjectTemplateSecretTags(included, all);
         var metadata = new ProjectTemplateMetadataMatch(
-            ProjectTemplateStringClause.Compare(equal: "private-key", included: included),
-            ProjectTemplateStringClause.Compare(notEqual: "denied-value"));
+            key: ProjectTemplateStringClause.Compare(equal: "private-key", included: included),
+            value: ProjectTemplateStringClause.Compare(notEqual: "denied-value"));
         included[0] = "changed-tag";
         all[0] = "changed-required-tag";
-        using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template",
-            configuration: new(roles: [new("role", "role", [
+        using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template",
+            configuration: new(roles: [new(name: "role", slug: "role", [
                 new(ProjectRoleSubject.Secrets, ProjectRoleAction.ReadValue, secretTags: tags),
                 new(ProjectRoleSubject.DynamicSecrets, ProjectRoleAction.Lease, metadata: metadata)])]));
         byte[] body = request.CopyBody()!;
@@ -278,14 +278,14 @@ public sealed class ProjectTemplateVariantTests
     public async Task CollectionOmissionNullAndEmptyHaveDifferentIntentsAndWireValues(string field)
     {
         var omitted = new ProjectTemplateConfiguration(roles: []);
-        var nil = Collection(field, true);
-        var empty = Collection(field, false);
+        var nil = Collection(field, nil: true);
+        var empty = Collection(field, nil: false);
         var targets = new[] { omitted, nil, empty }.Select(c =>
-            ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, Id, configuration: c).SecondaryId).ToArray();
+            ProjectTemplateOperations.ProjectTemplateUpdateTarget(organizationId: Org, templateId: Id, configuration: c).SecondaryId).ToArray();
         await Assert.That(targets.Distinct().Count()).IsEqualTo(3);
         foreach (var (configuration, kind) in new[] { (omitted, "omit"), (nil, "null"), (empty, "empty") })
         {
-            using var request = ProjectTemplateOperations.UpdateProjectTemplate(Org, Id, configuration: configuration);
+            using var request = ProjectTemplateOperations.UpdateProjectTemplate(organizationId: Org, templateId: Id, configuration: configuration);
             byte[] body = request.CopyBody()!;
             try
             {
@@ -297,11 +297,11 @@ public sealed class ProjectTemplateVariantTests
             finally { Array.Clear(body); }
         }
         if (field != "environments")
-            await Assert.That(() => ProjectTemplateOperations.CreateProjectTemplate(Org, "template", configuration: nil))
+            await Assert.That(() => ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template", configuration: nil))
                 .Throws<ArgumentException>();
         else
         {
-            using var allowed = ProjectTemplateOperations.CreateProjectTemplate(Org, "template", configuration: nil);
+            using var allowed = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template", configuration: nil);
             await Assert.That(allowed.IsMutation).IsTrue();
         }
     }
@@ -316,9 +316,9 @@ public sealed class ProjectTemplateVariantTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
-        using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template", configuration: Full());
+        using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template", configuration: Full());
         var grant = authority.IssueGrant(request.OperationId,
-            ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "template", configuration: Full()));
+            ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "template", configuration: Full()));
         var receipt = client.CreateReceipt(request);
         using var cancellation = new CancellationTokenSource();
         if (!duringDispatch) cancellation.Cancel();
@@ -352,10 +352,10 @@ public sealed class ProjectTemplateVariantTests
         using var transport = Transport(handler);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template", configuration: Full());
+        using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template", configuration: Full());
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "template", configuration: Full())), receipt);
+            ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "template", configuration: Full())), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
@@ -371,9 +371,9 @@ public sealed class ProjectTemplateVariantTests
         using var transport = Transport(handler);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template", configuration: Full());
+        using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template", configuration: Full());
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "template", configuration: Full())), client.CreateReceipt(request));
+            ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "template", configuration: Full())), client.CreateReceipt(request));
         await Assert.That(result.Error?.Category).IsEqualTo(shape == "invalid" ? SecretErrorCategory.Unknown : null);
         if (shape == "invalid") return;
         var permission = result.Value.Roles[0].Permissions[0];
@@ -405,10 +405,10 @@ public sealed class ProjectTemplateVariantTests
         using var transport = Transport(handler);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template", configuration: Full());
+        using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template", configuration: Full());
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "template", configuration: Full())), receipt);
+            ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "template", configuration: Full())), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
@@ -432,8 +432,8 @@ public sealed class ProjectTemplateVariantTests
                 ProjectRoleSubject.ProjectFolderGrant => ProjectRoleAction.ReadGrant,
                 _ => ProjectRoleAction.Read
             };
-            using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template",
-                configuration: new(roles: [new("role", "role",
+            using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template",
+                configuration: new(roles: [new(name: "role", slug: "role",
                     [new(subject, action), ProjectTemplatePermission.WithActions(subject, new[] { action })])]));
             byte[] body = request.CopyBody()!;
             try
@@ -454,11 +454,11 @@ public sealed class ProjectTemplateVariantTests
     [Test]
     public async Task InvalidShapesAndBudgetsFailBeforeAuthorityOrDispatch()
     {
-        await Assert.That(() => new ProjectTemplateEnvironment("name", "slug", double.NaN)).Throws<ArgumentException>();
-        await Assert.That(() => new ProjectTemplateEnvironment("name", "slug", 0)).Throws<ArgumentException>();
+        await Assert.That(() => new ProjectTemplateEnvironment(name: "name", slug: "slug", double.NaN)).Throws<ArgumentException>();
+        await Assert.That(() => new ProjectTemplateEnvironment(name: "name", slug: "slug", 0)).Throws<ArgumentException>();
         await Assert.That(() => new ProjectTemplateIdentity("not-uuid", ["reader"])).Throws<ArgumentException>();
         await Assert.That(() => new ProjectTemplateUser("user", [])).Throws<ArgumentException>();
-        await Assert.That(() => new ProjectTemplateRole("role", new string('x', 65), [])).Throws<ArgumentException>();
+        await Assert.That(() => new ProjectTemplateRole(name: "role", slug: new string('x', 65), [])).Throws<ArgumentException>();
         await Assert.That(() => ProjectTemplatePermission.WithActions(ProjectRoleSubject.Secrets, Array.Empty<ProjectRoleAction>()))
             .Throws<ArgumentException>();
         await Assert.That(() => new ProjectTemplatePermission(ProjectRoleSubject.DynamicSecrets, ProjectRoleAction.Read))
@@ -472,11 +472,11 @@ public sealed class ProjectTemplateVariantTests
             metadata: new(ProjectTemplateStringClause.Compare(notEqual: "x")))).Throws<ArgumentException>();
         await Assert.That(() => ProjectTemplateCollection<ProjectTemplateUser>.FromValues(
             Enumerable.Repeat(new ProjectTemplateUser("user", ["reader"]), 1001).ToArray())).Throws<ArgumentException>();
-        await Assert.That(() => ProjectTemplateOperations.CreateProjectTemplate(Org, "template",
+        await Assert.That(() => ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template",
             configuration: new(users: ProjectTemplateCollection<ProjectTemplateUser>.FromValues(
                 Enumerable.Repeat(new ProjectTemplateUser(new string('x', 1000), ["reader"]), 100).ToArray()))))
             .Throws<ArgumentException>();
-        using var disposed = ProjectTemplateOperations.CreateProjectTemplate(Org, "template");
+        using var disposed = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template");
         disposed.Dispose();
         await Assert.That(() => disposed.CopyBody()).Throws<ObjectDisposedException>();
     }
@@ -502,13 +502,13 @@ public sealed class ProjectTemplateVariantTests
             ProjectTemplateStringClause.Compare(equal: changed == "condition" ? "production" : "development"))];
         ProjectRoleAction action = changed == "permission" ? ProjectRoleAction.Delete : ProjectRoleAction.ReadValue;
         var permission = changed == "scalar"
-            ? new ProjectTemplatePermission(ProjectRoleSubject.Secrets, action, false, conditions)
+            ? new ProjectTemplatePermission(ProjectRoleSubject.Secrets, action, inverted: false, conditions)
             : ProjectTemplatePermission.WithActions(ProjectRoleSubject.Secrets, new[] { action }, changed == "inversion", conditions);
         return new(
-            roles: [new(changed == "roles" ? "other-role" : "private-role", "reader", [permission])],
+            roles: [new(name: changed == "roles" ? "other-role" : "private-role", slug: "reader", [permission])],
             environments: changed == "null" ? ProjectTemplateCollection<ProjectTemplateEnvironment>.Null() :
                 ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues(changed == "empty" ? [] :
-                    [new("Development", changed == "environments" ? "other" : "development", 1.5)]),
+                    [new(name: "Development", slug: changed == "environments" ? "other" : "development", 1.5)]),
             users: ProjectTemplateCollection<ProjectTemplateUser>.FromValues(
                 [new(changed == "users" ? "other-user" : "private-user", [changed == "principalRole" ? "owner" : "reader"])]),
             groups: ProjectTemplateCollection<ProjectTemplateGroup>.FromValues([new(changed == "groups" ? "other-group" : "private-group", ["reader"])]),
@@ -519,7 +519,7 @@ public sealed class ProjectTemplateVariantTests
     }
 
     private static ManagementTransport Transport(HttpMessageHandler handler) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, handler);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
 
     private sealed class Tokens : IInfisicalTokenSource
     {

@@ -17,6 +17,18 @@ public sealed class WorkloadIdentityAuthenticationTests
     private const string GatewayPoolId = "66666666-6666-4666-8666-666666666666";
 
     [Test]
+    [Arguments(" " + TemplateId)]
+    [Arguments(TemplateId + " ")]
+    public async Task WorkloadConfigurationRejectsPaddedUuid(string value)
+    {
+        var coordinate = WorkloadAuthNullableText.FromValue(value);
+        await Assert.That(() => new OidcAuthConfigurationInput(templateId: coordinate)).Throws<ArgumentException>();
+        await Assert.That(() => new KubernetesAuthConfigurationInput(templateId: coordinate)).Throws<ArgumentException>();
+        await Assert.That(() => new KubernetesAuthConfigurationInput(gatewayId: coordinate)).Throws<ArgumentException>();
+        await Assert.That(() => new KubernetesAuthConfigurationInput(gatewayPoolId: coordinate)).Throws<ArgumentException>();
+    }
+
+    [Test]
     [Arguments("jwt", "GET")]
     [Arguments("jwt", "POST")]
     [Arguments("jwt", "PATCH")]
@@ -48,7 +60,7 @@ public sealed class WorkloadIdentityAuthenticationTests
     private static async Task Binding<T>(ManagementRequest<T> request, string strategy, string method) where T : notnull
     {
         var wire = new Wire(Response(strategy, method));
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
@@ -66,7 +78,7 @@ public sealed class WorkloadIdentityAuthenticationTests
             var selected = nested ? response.First().Value!.AsObject() : response;
             selected["notDeclared"] = "private-extra";
             using var malformedTransport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-                null, false, new Wire(response.ToJsonString()));
+                null, allowLoopbackDevelopmentHttp: false, new Wire(response.ToJsonString()));
             var malformedClient = new ManagementClient(malformedTransport);
             var malformedAuthority = new ManagementAuthority(malformedClient.Authority, new Tokens(), "org");
             var malformedReceipt = request.IsMutation ? malformedClient.CreateReceipt(request) : null;
@@ -87,7 +99,7 @@ public sealed class WorkloadIdentityAuthenticationTests
             var root = JsonNode.Parse(Response(strategy, method))!.AsObject();
             root.First().Value![field] = "not-a-uuid";
             using var uuidTransport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-                null, false, new Wire(root.ToJsonString()));
+                null, allowLoopbackDevelopmentHttp: false, new Wire(root.ToJsonString()));
             var uuidClient = new ManagementClient(uuidTransport);
             var uuidAuthority = new ManagementAuthority(uuidClient.Authority, new Tokens(), "org");
             var uuidReceipt = request.IsMutation ? uuidClient.CreateReceipt(request) : null;
@@ -131,12 +143,12 @@ public sealed class WorkloadIdentityAuthenticationTests
             using (request)
             {
                 using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-                    null, false, new Wire(Response(strategy)));
+                    null, allowLoopbackDevelopmentHttp: false, new Wire(Response(strategy)));
                 var client = new ManagementClient(transport);
                 var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(request.OperationId, Approved(strategy, "DELETE")), receipt);
+                    authority.IssueGrant(request.OperationId, Approved(strategy, method: "DELETE")), receipt);
                 (result.IsSuccess ? result.Value as IDisposable : null)?.Dispose();
                 await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
@@ -165,12 +177,12 @@ public sealed class WorkloadIdentityAuthenticationTests
         }
         using var request = Kubernetes("PATCH");
         using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-            null, false, new Wire(root.ToJsonString()));
+            null, allowLoopbackDevelopmentHttp: false, new Wire(root.ToJsonString()));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, Approved("kubernetes", "PATCH")), receipt);
+            authority.IssueGrant(request.OperationId, Approved(strategy: "kubernetes", method: "PATCH")), receipt);
         if (result.IsSuccess) result.Value.Dispose();
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
@@ -194,9 +206,9 @@ public sealed class WorkloadIdentityAuthenticationTests
         using var jwt = Jwt(method);
         using var oidc = Oidc(method);
         using var kubernetes = Kubernetes(method);
-        using var jwtDocument = JsonDocument.Parse(Response("jwt", method));
-        using var oidcDocument = JsonDocument.Parse(Response("oidc", method));
-        using var kubernetesDocument = JsonDocument.Parse(Response("kubernetes", method));
+        using var jwtDocument = JsonDocument.Parse(Response(strategy: "jwt", method));
+        using var oidcDocument = JsonDocument.Parse(Response(strategy: "oidc", method));
+        using var kubernetesDocument = JsonDocument.Parse(Response(strategy: "kubernetes", method));
         var jwtResult = await jwt.ReadFixtureAsync(jwtDocument.RootElement);
         var oidcResult = await oidc.ReadFixtureAsync(oidcDocument.RootElement);
         using var kubernetesResult = await kubernetes.ReadFixtureAsync(kubernetesDocument.RootElement);
@@ -268,9 +280,9 @@ public sealed class WorkloadIdentityAuthenticationTests
         var keys = new List<string> { type == JwtAuthConfigurationType.Jwks ? "" : "key-canary" };
         var ips = new List<IdentityTrustedIp> { new("127.0.0.1/32") };
         var input = new JwtAuthConfigurationInput(type, "https://issuer.test/keys", keys, claims,
-            "ca-canary", "", "", "", new(0, 0, 0, ips));
-        using var request = update ? WorkloadIdentityAuthenticationOperations.UpdateJwtAuth("org", IdentityId, input)
-            : WorkloadIdentityAuthenticationOperations.AttachJwtAuth("org", IdentityId, input);
+            jwksCaCert: "ca-canary", boundIssuer: "", boundAudiences: "", boundSubject: "", new(accessTokenTTL: 0, accessTokenMaxTTL: 0, 0, ips));
+        using var request = update ? WorkloadIdentityAuthenticationOperations.UpdateJwtAuth(organizationId: "org", IdentityId, input)
+            : WorkloadIdentityAuthenticationOperations.AttachJwtAuth(organizationId: "org", IdentityId, input);
         claims.Clear();
         keys.Clear();
         ips.Clear();
@@ -291,7 +303,7 @@ public sealed class WorkloadIdentityAuthenticationTests
         await Assert.That(body.GetProperty("accessTokenNumUsesLimit").GetInt64()).IsEqualTo(0L);
         await Assert.That(body.GetProperty("accessTokenTrustedIps")[0].GetProperty("ipAddress").GetString()).IsEqualTo("127.0.0.1/32");
         await Assert.That(request.Target.SecondaryId).IsEqualTo(
-            WorkloadIdentityAuthenticationOperations.JwtAuthConfigurationTarget("org", IdentityId, input, update).SecondaryId);
+            WorkloadIdentityAuthenticationOperations.JwtAuthConfigurationTarget(organizationId: "org", IdentityId, input, update).SecondaryId);
         await Assert.That(JsonSerializer.Serialize(input)).IsEqualTo("{}");
     }
 
@@ -299,8 +311,8 @@ public sealed class WorkloadIdentityAuthenticationTests
     public async Task EmptyAndOmittedCollectionsRemainDistinctIncludingCanonicalMapIntent()
     {
         var omitted = new JwtAuthConfigurationInput(JwtAuthConfigurationType.Static, publicKeys: []);
-        using var patch = WorkloadIdentityAuthenticationOperations.UpdateJwtAuth("org", IdentityId, omitted);
-        using var empty = WorkloadIdentityAuthenticationOperations.UpdateJwtAuth("org", IdentityId,
+        using var patch = WorkloadIdentityAuthenticationOperations.UpdateJwtAuth(organizationId: "org", IdentityId, omitted);
+        using var empty = WorkloadIdentityAuthenticationOperations.UpdateJwtAuth(organizationId: "org", IdentityId,
             new(JwtAuthConfigurationType.Static, publicKeys: [], boundClaims: new Dictionary<string, string>(),
                 policy: new(accessTokenTrustedIps: [])));
         using var omittedBody = Body(patch);
@@ -312,8 +324,8 @@ public sealed class WorkloadIdentityAuthenticationTests
         await Assert.That(patch.Target.SecondaryId == empty.Target.SecondaryId).IsFalse();
         var a = new OidcAuthConfigurationInput(new Dictionary<string, string> { ["a"] = "", ["b"] = "b" });
         var b = new OidcAuthConfigurationInput(new Dictionary<string, string> { ["b"] = "b", ["a"] = "" });
-        await Assert.That(WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget("org", IdentityId, a).SecondaryId)
-            .IsEqualTo(WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget("org", IdentityId, b).SecondaryId);
+        await Assert.That(WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget(organizationId: "org", IdentityId, a).SecondaryId)
+            .IsEqualTo(WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget(organizationId: "org", IdentityId, b).SecondaryId);
     }
 
     [Test]
@@ -323,13 +335,13 @@ public sealed class WorkloadIdentityAuthenticationTests
     {
         var claims = new Dictionary<string, string> { [""] = "" };
         var mapping = new Dictionary<string, string> { ["source"] = "target" };
-        var input = new OidcAuthConfigurationInput(claims, "https://issuer.test/discovery", "issuer", "", "", "",
+        var input = new OidcAuthConfigurationInput(claims, oidcDiscoveryUrl: "https://issuer.test/discovery", boundIssuer: "issuer", boundAudiences: "", boundSubject: "", caCert: "",
             mapping, update ? WorkloadAuthNullableText.Null() : WorkloadAuthNullableText.FromValue("00000000-0000-0000-0000-000000000001"),
-            new(0, 315360000, long.MaxValue, []));
+            new(accessTokenTTL: 0, accessTokenMaxTTL: 315360000, long.MaxValue, []));
         claims.Clear();
         mapping.Clear();
-        using var request = update ? WorkloadIdentityAuthenticationOperations.UpdateOidcAuth("org", IdentityId, input)
-            : WorkloadIdentityAuthenticationOperations.AttachOidcAuth("org", IdentityId, input);
+        using var request = update ? WorkloadIdentityAuthenticationOperations.UpdateOidcAuth(organizationId: "org", IdentityId, input)
+            : WorkloadIdentityAuthenticationOperations.AttachOidcAuth(organizationId: "org", IdentityId, input);
         using var document = Body(request);
         var body = document.RootElement;
         await Assert.That(body.EnumerateObject().Count()).IsEqualTo(12);
@@ -356,13 +368,13 @@ public sealed class WorkloadIdentityAuthenticationTests
     {
         using var material = SecretMaterial.FromText("reviewer-canary");
         var uuid = WorkloadAuthNullableText.FromValue("00000000-0000-0000-0000-000000000001");
-        using var input = new KubernetesAuthConfigurationInput("", "", "", "",
-            update ? WorkloadAuthNullableText.Null() : WorkloadAuthNullableText.FromValue("host"),
-            WorkloadAuthNullableText.Null(), uuid, update ? WorkloadAuthNullableText.Null() : uuid,
-            update ? null : material, update, mode, false, new(0, 0, 0, []));
+        using var input = new KubernetesAuthConfigurationInput(allowedNames: "", allowedNamespaces: "", allowedAudience: "", caCert: "",
+            kubernetesHost: update ? WorkloadAuthNullableText.Null() : WorkloadAuthNullableText.FromValue("host"),
+            gatewayId: WorkloadAuthNullableText.Null(), gatewayPoolId: uuid, templateId: update ? WorkloadAuthNullableText.Null() : uuid,
+            update ? null : material, update, mode, KubernetesCertificateVerification.Disabled, new(accessTokenTTL: 0, accessTokenMaxTTL: 0, 0, []));
         material.Dispose();
-        using var request = update ? WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth("org", IdentityId, input)
-            : WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth("org", IdentityId, input);
+        using var request = update ? WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(organizationId: "org", IdentityId, input)
+            : WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(organizationId: "org", IdentityId, input);
         input.Dispose();
         using var document = Body(request);
         var body = document.RootElement;
@@ -388,9 +400,9 @@ public sealed class WorkloadIdentityAuthenticationTests
     {
         using var material = SecretMaterial.FromText("");
         using var input = new KubernetesAuthConfigurationInput(tokenReviewerJwt: material);
-        using var explicitEmpty = WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth("org", IdentityId, input);
+        using var explicitEmpty = WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(organizationId: "org", IdentityId, input);
         using var omittedInput = new KubernetesAuthConfigurationInput();
-        using var omitted = WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth("org", IdentityId, omittedInput);
+        using var omitted = WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(organizationId: "org", IdentityId, omittedInput);
         using var body = Body(explicitEmpty);
         using var omittedBody = Body(omitted);
         await Assert.That(body.RootElement.GetProperty("tokenReviewerJwt").GetString()).IsEqualTo("");
@@ -405,10 +417,10 @@ public sealed class WorkloadIdentityAuthenticationTests
         await Assert.That(() => new JwtAuthConfigurationInput(JwtAuthConfigurationType.Static)).Throws<ArgumentException>();
         await Assert.That(() => new JwtAuthConfigurationInput(JwtAuthConfigurationType.Static, publicKeys: [""])).Throws<ArgumentException>();
         await Assert.That(() => new JwtAuthConfigurationInput((JwtAuthConfigurationType)9)).Throws<ArgumentException>();
-        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachJwtAuth("org", IdentityId,
+        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachJwtAuth(organizationId: "org", IdentityId,
             new(JwtAuthConfigurationType.Static, publicKeys: []))).Throws<ArgumentException>();
-        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachOidcAuth("org", IdentityId, new())).Throws<ArgumentException>();
-        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachOidcAuth("org", IdentityId,
+        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachOidcAuth(organizationId: "org", IdentityId, new())).Throws<ArgumentException>();
+        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachOidcAuth(organizationId: "org", IdentityId,
             new(boundClaims: new Dictionary<string, string>(), templateId: WorkloadAuthNullableText.Null()))).Throws<ArgumentException>();
         await Assert.That(() => new OidcAuthConfigurationInput(boundIssuer: "")).Throws<ArgumentException>();
         await Assert.That(() => new OidcAuthConfigurationInput(oidcDiscoveryUrl: "relative")).Throws<ArgumentException>();
@@ -420,17 +432,19 @@ public sealed class WorkloadIdentityAuthenticationTests
         await Assert.That(() => new JwtAuthConfigurationInput(JwtAuthConfigurationType.Static, publicKeys: [null!])).Throws<ArgumentException>();
         await Assert.That(() => new OidcAuthConfigurationInput(boundClaims: new Dictionary<string, string> { ["a"] = null! })).Throws<ArgumentException>();
         using var missing = new KubernetesAuthConfigurationInput();
-        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth("org", IdentityId, missing)).Throws<ArgumentException>();
-        using var clear = new KubernetesAuthConfigurationInput("", "", clearTokenReviewerJwt: true);
-        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth("org", IdentityId, clear)).Throws<ArgumentException>();
+        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(organizationId: "org", IdentityId, missing)).Throws<ArgumentException>();
+        using var clear = new KubernetesAuthConfigurationInput(allowedNames: "", allowedNamespaces: "", clearTokenReviewerJwt: true);
+        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(organizationId: "org", IdentityId, clear)).Throws<ArgumentException>();
         await Assert.That(() => new KubernetesAuthConfigurationInput(allowedAudience: new string('a', 1001))).Throws<ArgumentException>();
         await Assert.That(() => new KubernetesAuthConfigurationInput(kubernetesHost: WorkloadAuthNullableText.FromValue(""))).Throws<ArgumentException>();
         await Assert.That(() => new KubernetesAuthConfigurationInput(tokenReviewMode: (KubernetesTokenReviewMode)9)).Throws<ArgumentException>();
+        await Assert.That(() => new KubernetesAuthConfigurationInput(verifyTlsCertificate: (KubernetesCertificateVerification)9))
+            .Throws<ArgumentException>();
         using var token = SecretMaterial.FromText("secret");
         await Assert.That(() => new KubernetesAuthConfigurationInput(tokenReviewerJwt: token, clearTokenReviewerJwt: true)).Throws<ArgumentException>();
-        using var disposed = new KubernetesAuthConfigurationInput("", "");
+        using var disposed = new KubernetesAuthConfigurationInput(allowedNames: "", allowedNamespaces: "");
         disposed.Dispose();
-        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth("org", IdentityId, disposed)).Throws<ObjectDisposedException>();
+        await Assert.That(() => WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(organizationId: "org", IdentityId, disposed)).Throws<ObjectDisposedException>();
     }
 
     [Test]
@@ -441,20 +455,20 @@ public sealed class WorkloadIdentityAuthenticationTests
     {
         var tokens = new Tokens();
         var wire = new Wire("{}");
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
-        using var jwt = WorkloadIdentityAuthenticationOperations.UpdateJwtAuth("org", IdentityId,
+        using var jwt = WorkloadIdentityAuthenticationOperations.UpdateJwtAuth(organizationId: "org", IdentityId,
             new(JwtAuthConfigurationType.Static, publicKeys: []));
-        using var oidc = WorkloadIdentityAuthenticationOperations.UpdateOidcAuth("org", IdentityId,
+        using var oidc = WorkloadIdentityAuthenticationOperations.UpdateOidcAuth(organizationId: "org", IdentityId,
             new(templateId: WorkloadAuthNullableText.Null()));
-        using var input = new KubernetesAuthConfigurationInput(verifyTlsCertificate: false);
-        using var kubernetes = WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth("org", IdentityId, input);
-        if (strategy == "jwt") await Denied(client, authority, jwt, Approved("jwt", "PATCH"));
-        else if (strategy == "oidc") await Denied(client, authority, oidc, Approved("oidc", "PATCH"));
-        else await Denied(client, authority, kubernetes, Approved("kubernetes", "PATCH"));
+        using var input = new KubernetesAuthConfigurationInput(verifyTlsCertificate: KubernetesCertificateVerification.Disabled);
+        using var kubernetes = WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(organizationId: "org", IdentityId, input);
+        if (strategy == "jwt") await Denied(client, authority, jwt, Approved(strategy: "jwt", method: "PATCH"));
+        else if (strategy == "oidc") await Denied(client, authority, oidc, Approved(strategy: "oidc", method: "PATCH"));
+        else await Denied(client, authority, kubernetes, Approved(strategy: "kubernetes", method: "PATCH"));
         await Assert.That(() => authority.IssueGrant(oidc.OperationId,
-            new("foreign", resourceId: IdentityId, secondaryId: oidc.Target.SecondaryId))).Throws<ArgumentException>();
+            new(organizationId: "foreign", resourceId: IdentityId, secondaryId: oidc.Target.SecondaryId))).Throws<ArgumentException>();
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
     }
@@ -466,9 +480,9 @@ public sealed class WorkloadIdentityAuthenticationTests
     public async Task MalformedKnownFieldsFailAndUnknownNodesRemainUninterpreted(string strategy)
     {
         string response = Response(strategy);
-        using var foreign = JsonDocument.Parse(response.Replace($"\"identityId\":\"{IdentityId}\"", $"\"identityId\":\"{ForeignIdentityId}\"", StringComparison.Ordinal));
-        using var number = JsonDocument.Parse(response.Replace("\"accessTokenTTL\":0.5", "\"accessTokenTTL\":null", StringComparison.Ordinal));
-        using var missing = JsonDocument.Parse(response.Replace("\"createdAt\":\"2026-10-10T00:00:00Z\",", "", StringComparison.Ordinal));
+        using var foreign = JsonDocument.Parse(response.Replace(oldValue: $"\"identityId\":\"{IdentityId}\"", newValue: $"\"identityId\":\"{ForeignIdentityId}\"", StringComparison.Ordinal));
+        using var number = JsonDocument.Parse(response.Replace(oldValue: "\"accessTokenTTL\":0.5", newValue: "\"accessTokenTTL\":null", StringComparison.Ordinal));
+        using var missing = JsonDocument.Parse(response.Replace(oldValue: "\"createdAt\":\"2026-10-10T00:00:00Z\",", newValue: "", StringComparison.Ordinal));
         using var request = strategy == "jwt" ? (IDisposable)Jwt("GET") : strategy == "oidc" ? Oidc("GET") : Kubernetes("GET");
         foreach (var document in new[] { foreign, number, missing })
         {
@@ -488,17 +502,17 @@ public sealed class WorkloadIdentityAuthenticationTests
         using var oidc = Oidc("GET");
         foreach (string replacement in new[] { "\"boundSubject\":\"\",", "", "\"boundSubject\":null," })
         {
-            using var document = JsonDocument.Parse(Response("oidc").Replace("\"boundSubject\":null,", replacement, StringComparison.Ordinal));
+            using var document = JsonDocument.Parse(Response("oidc").Replace(oldValue: "\"boundSubject\":null,", newValue: replacement, StringComparison.Ordinal));
             var result = await oidc.ReadFixtureAsync(document.RootElement);
             await Assert.That(result.BoundSubject.IsPresent).IsEqualTo(replacement.Length != 0);
             if (replacement.Contains("\"\",", StringComparison.Ordinal))
                 await Assert.That(result.BoundSubject.Value).IsEqualTo("");
         }
         using var kubernetes = Kubernetes("GET");
-        using var nullable = JsonDocument.Parse(Response("kubernetes").Replace("\"tokenReviewerJwt\":\"reviewer-canary\"", "\"tokenReviewerJwt\":null", StringComparison.Ordinal));
+        using var nullable = JsonDocument.Parse(Response("kubernetes").Replace(oldValue: "\"tokenReviewerJwt\":\"reviewer-canary\"", newValue: "\"tokenReviewerJwt\":null", StringComparison.Ordinal));
         using var resultNull = await kubernetes.ReadFixtureAsync(nullable.RootElement);
         await Assert.That(resultNull.TokenReviewerJwt.IsNull).IsTrue();
-        using var absent = JsonDocument.Parse(Response("kubernetes").Replace("\"tokenReviewerJwt\":\"reviewer-canary\",", "", StringComparison.Ordinal));
+        using var absent = JsonDocument.Parse(Response("kubernetes").Replace(oldValue: "\"tokenReviewerJwt\":\"reviewer-canary\",", newValue: "", StringComparison.Ordinal));
         using var resultAbsent = await kubernetes.ReadFixtureAsync(absent.RootElement);
         await Assert.That(resultAbsent.TokenReviewerJwt.IsPresent).IsFalse();
     }
@@ -520,7 +534,7 @@ public sealed class WorkloadIdentityAuthenticationTests
     {
         var wire = new Wire("{}");
         var origin = new Uri("https://management.test");
-        using var transport = new ManagementTransport(origin, 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(origin, 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         using var body = new StringContent("""{"canary":false}""", Encoding.UTF8, "application/json");
         using var request = await (strategy switch
         {
@@ -566,42 +580,42 @@ public sealed class WorkloadIdentityAuthenticationTests
     private static OidcAuthConfigurationInput OidcInput() => new(boundClaims: new Dictionary<string, string>());
     private static ManagementTarget Approved(string strategy, string method)
     {
-        if (method is "GET" or "DELETE") return new("org", resourceId: IdentityId);
+        if (method is "GET" or "DELETE") return new(organizationId: "org", resourceId: IdentityId);
         return strategy switch
         {
-            "jwt" => WorkloadIdentityAuthenticationOperations.JwtAuthConfigurationTarget("org", IdentityId, JwtInput(), method == "PATCH"),
-            "oidc" => WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget("org", IdentityId, OidcInput(), method == "PATCH"),
+            "jwt" => WorkloadIdentityAuthenticationOperations.JwtAuthConfigurationTarget(organizationId: "org", IdentityId, JwtInput(), method == "PATCH"),
+            "oidc" => WorkloadIdentityAuthenticationOperations.OidcAuthConfigurationTarget(organizationId: "org", IdentityId, OidcInput(), method == "PATCH"),
             _ => KubernetesTarget(method)
         };
     }
     private static ManagementTarget KubernetesTarget(string method)
     {
-        using var input = new KubernetesAuthConfigurationInput("", "");
-        return WorkloadIdentityAuthenticationOperations.KubernetesAuthConfigurationTarget("org", IdentityId, input, method == "PATCH");
+        using var input = new KubernetesAuthConfigurationInput(allowedNames: "", allowedNamespaces: "");
+        return WorkloadIdentityAuthenticationOperations.KubernetesAuthConfigurationTarget(organizationId: "org", IdentityId, input, method == "PATCH");
     }
     private static ManagementRequest<JwtAuthConfiguration> Jwt(string method) => method switch
     {
-        "POST" => WorkloadIdentityAuthenticationOperations.AttachJwtAuth("org", IdentityId, JwtInput()),
-        "PATCH" => WorkloadIdentityAuthenticationOperations.UpdateJwtAuth("org", IdentityId, JwtInput()),
-        "GET" => WorkloadIdentityAuthenticationOperations.GetJwtAuth("org", IdentityId),
-        _ => WorkloadIdentityAuthenticationOperations.DeleteJwtAuth("org", IdentityId)
+        "POST" => WorkloadIdentityAuthenticationOperations.AttachJwtAuth(organizationId: "org", IdentityId, JwtInput()),
+        "PATCH" => WorkloadIdentityAuthenticationOperations.UpdateJwtAuth(organizationId: "org", IdentityId, JwtInput()),
+        "GET" => WorkloadIdentityAuthenticationOperations.GetJwtAuth(organizationId: "org", IdentityId),
+        _ => WorkloadIdentityAuthenticationOperations.DeleteJwtAuth(organizationId: "org", IdentityId)
     };
     private static ManagementRequest<OidcAuthConfiguration> Oidc(string method) => method switch
     {
-        "POST" => WorkloadIdentityAuthenticationOperations.AttachOidcAuth("org", IdentityId, OidcInput()),
-        "PATCH" => WorkloadIdentityAuthenticationOperations.UpdateOidcAuth("org", IdentityId, OidcInput()),
-        "GET" => WorkloadIdentityAuthenticationOperations.GetOidcAuth("org", IdentityId),
-        _ => WorkloadIdentityAuthenticationOperations.DeleteOidcAuth("org", IdentityId)
+        "POST" => WorkloadIdentityAuthenticationOperations.AttachOidcAuth(organizationId: "org", IdentityId, OidcInput()),
+        "PATCH" => WorkloadIdentityAuthenticationOperations.UpdateOidcAuth(organizationId: "org", IdentityId, OidcInput()),
+        "GET" => WorkloadIdentityAuthenticationOperations.GetOidcAuth(organizationId: "org", IdentityId),
+        _ => WorkloadIdentityAuthenticationOperations.DeleteOidcAuth(organizationId: "org", IdentityId)
     };
     private static ManagementRequest<KubernetesAuthConfiguration> Kubernetes(string method)
     {
-        using var input = new KubernetesAuthConfigurationInput("", "");
+        using var input = new KubernetesAuthConfigurationInput(allowedNames: "", allowedNamespaces: "");
         return method switch
         {
-            "POST" => WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth("org", IdentityId, input),
-            "PATCH" => WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth("org", IdentityId, input),
-            "GET" => WorkloadIdentityAuthenticationOperations.GetKubernetesAuth("org", IdentityId),
-            _ => WorkloadIdentityAuthenticationOperations.DeleteKubernetesAuth("org", IdentityId)
+            "POST" => WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(organizationId: "org", IdentityId, input),
+            "PATCH" => WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(organizationId: "org", IdentityId, input),
+            "GET" => WorkloadIdentityAuthenticationOperations.GetKubernetesAuth(organizationId: "org", IdentityId),
+            _ => WorkloadIdentityAuthenticationOperations.DeleteKubernetesAuth(organizationId: "org", IdentityId)
         };
     }
 

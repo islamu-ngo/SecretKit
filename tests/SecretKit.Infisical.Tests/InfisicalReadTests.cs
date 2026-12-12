@@ -57,7 +57,7 @@ public sealed class InfisicalReadTests
             }))));
 
         SecretOutcome<SecretInventory> outcome = await new InfisicalInventoryClient(client).InspectAsync(
-            new InfisicalInventoryScope(client.Authority, "project", "test", "/"));
+            new InfisicalInventoryScope(client.Authority, projectId: "project", environment: "test", folder: "/"));
 
         await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
@@ -83,7 +83,7 @@ public sealed class InfisicalReadTests
         row[field] = foreign;
         await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             Task.FromResult(Json(new { secrets = new[] { row } }))));
-        var result = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, "project", "test", "/"));
+        var result = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, projectId: "project", environment: "test", folder: "/"));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
@@ -315,7 +315,7 @@ public sealed class InfisicalReadTests
     [Test]
     public async Task AbsoluteRetryDateUsesOneClockObservation()
     {
-        DateTimeOffset retryAt = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        DateTimeOffset retryAt = new(year: 2040, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         var clock = new AdvancingTime(retryAt.AddTicks(-5));
         await using InfisicalConnection client = Client(new WireHandler((_, _) =>
         {
@@ -338,7 +338,7 @@ public sealed class InfisicalReadTests
         await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             throw new InvalidOperationException("Unexpected network dispatch.")), source);
         var reference = new SecretReference(new SecretAuthority(),
-            new InfisicalSecretAddress("project", "test", "/", "test-key"));
+            new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "test-key"));
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(reference);
 
@@ -377,7 +377,7 @@ public sealed class InfisicalReadTests
             {
                 Content = new StringContent("""{"statusCode":404,"error":"NotFound","message":"concealed"}""")
             })));
-        var scope = client.CreateScope("project", "test");
+        var scope = client.CreateScope(projectId: "project", environment: "test");
 
         SecretOutcome<SecretRead> scopedRead = await scope.ReadAsync("test-key");
         await Assert.That(scopedRead.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
@@ -393,7 +393,7 @@ public sealed class InfisicalReadTests
         await using InfisicalConnection client = Client(new WireHandler((_, _) => Task.FromResult(
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"secrets":[]}""") })));
 
-        var result = await client.CreateScope("project", "test").InspectAsync("test-key");
+        var result = await client.CreateScope(projectId: "project", environment: "test").InspectAsync("test-key");
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsTrue();
@@ -413,7 +413,7 @@ public sealed class InfisicalReadTests
             calls++;
             throw new InvalidOperationException("Scope construction must not use transport.");
         }));
-        await Assert.That(() => client.CreateScope(project, environment, folder)).Throws<ArgumentException>();
+        await Assert.That(() => client.CreateScope(projectId: project, environment, folder)).Throws<ArgumentException>();
         await Assert.That(calls).IsEqualTo(0);
     }
 
@@ -520,7 +520,7 @@ public sealed class InfisicalReadTests
         }));
 
         SecretOutcome<SecretInventory> outcome = await new InfisicalInventoryClient(client).InspectAsync(
-            new InfisicalInventoryScope(client.Authority, "project", "test", "/", maximumItems: 1));
+            new InfisicalInventoryScope(client.Authority, projectId: "project", environment: "test", folder: "/", maximumItems: 1));
 
         await Assert.That(outcome.Value.Items.Count).IsEqualTo(1);
         await Assert.That(outcome.Value.IsComplete).IsFalse();
@@ -544,7 +544,7 @@ public sealed class InfisicalReadTests
     public async Task SensitiveCoordinatesAreNotFormattedOrSerialized()
     {
         const string canary = "protected-coordinate-canary";
-        var address = new InfisicalSecretAddress(canary, canary, "/" + canary, canary);
+        var address = new InfisicalSecretAddress(projectId: canary, environment: canary, folder: "/" + canary, key: canary);
 
         string json = JsonSerializer.Serialize(address);
 
@@ -555,7 +555,7 @@ public sealed class InfisicalReadTests
     private static string NewMaterial() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     private static SecretReference Reference(InfisicalConnection client, int? version = null) =>
-        new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "test-key", version));
+        new(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "test-key", version));
 
     private static HttpResponseMessage Json<T>(T response) => new(HttpStatusCode.OK)
     {
@@ -572,7 +572,7 @@ public sealed class InfisicalReadTests
     private sealed class AdvancingTime(DateTimeOffset start) : TimeProvider
     {
         private long _ticks;
-        public override DateTimeOffset GetUtcNow() => start.AddTicks(Interlocked.Add(ref _ticks, 2));
+        public override DateTimeOffset GetUtcNow() => start.AddTicks(Interlocked.Add(location1: ref _ticks, value: 2));
     }
 
     private sealed class TokenSource(

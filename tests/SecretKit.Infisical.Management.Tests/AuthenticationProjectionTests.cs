@@ -45,8 +45,8 @@ public sealed class AuthenticationProjectionTests
             case "universal":
             case "token":
                 using (var request = strategy == "universal"
-                    ? IdentityAuthenticationOperations.GetUniversalAuth("org", IdentityId)
-                    : IdentityAuthenticationOperations.GetTokenAuth("org", IdentityId))
+                    ? IdentityAuthenticationOperations.GetUniversalAuth(organizationId: "org", IdentityId)
+                    : IdentityAuthenticationOperations.GetTokenAuth(organizationId: "org", IdentityId))
                 {
                     List<(string, Func<IdentityAuthenticationConfiguration, ManagementNumber?>)> fields =
                     [
@@ -67,50 +67,50 @@ public sealed class AuthenticationProjectionTests
                         await Assert.That(token.LockoutDurationSeconds).IsNull();
                         await Assert.That(token.LockoutCounterResetSeconds).IsNull();
                     }
-                    await CheckNumbers(request, strategy, false, fields);
+                    await CheckNumbers(request, strategy, signed: false, fields);
                 }
                 break;
             case "jwt":
-                await CheckWorkloadNumbers(WorkloadIdentityAuthenticationOperations.GetJwtAuth("org", IdentityId),
+                await CheckWorkloadNumbers(WorkloadIdentityAuthenticationOperations.GetJwtAuth(organizationId: "org", IdentityId),
                     strategy, ("accessTokenPeriod", value => value.AccessTokenPeriod));
                 break;
             case "oidc":
-                await CheckWorkloadNumbers(WorkloadIdentityAuthenticationOperations.GetOidcAuth("org", IdentityId), strategy);
+                await CheckWorkloadNumbers(WorkloadIdentityAuthenticationOperations.GetOidcAuth(organizationId: "org", IdentityId), strategy);
                 break;
             case "kubernetes":
-                await CheckWorkloadNumbers(WorkloadIdentityAuthenticationOperations.GetKubernetesAuth("org", IdentityId), strategy);
+                await CheckWorkloadNumbers(WorkloadIdentityAuthenticationOperations.GetKubernetesAuth(organizationId: "org", IdentityId), strategy);
                 break;
             case "aws":
-                await CheckWorkloadNumbers(CloudIdentityAuthenticationOperations.GetAwsAuth("org", IdentityId),
+                await CheckWorkloadNumbers(CloudIdentityAuthenticationOperations.GetAwsAuth(organizationId: "org", IdentityId),
                     strategy, ("accessTokenPeriod", value => value.AccessTokenPeriod));
                 break;
             case "azure":
-                await CheckWorkloadNumbers(CloudIdentityAuthenticationOperations.GetAzureAuth("org", IdentityId),
+                await CheckWorkloadNumbers(CloudIdentityAuthenticationOperations.GetAzureAuth(organizationId: "org", IdentityId),
                     strategy, ("accessTokenPeriod", value => value.AccessTokenPeriod));
                 break;
             case "gcp":
-                await CheckWorkloadNumbers(CloudIdentityAuthenticationOperations.GetGcpAuth("org", IdentityId),
+                await CheckWorkloadNumbers(CloudIdentityAuthenticationOperations.GetGcpAuth(organizationId: "org", IdentityId),
                     strategy, ("accessTokenPeriod", value => value.AccessTokenPeriod));
                 break;
             case "alicloud":
-                await CheckWorkloadNumbers(CloudIdentityAuthenticationOperations.GetAliCloudAuth("org", IdentityId), strategy);
+                await CheckWorkloadNumbers(CloudIdentityAuthenticationOperations.GetAliCloudAuth(organizationId: "org", IdentityId), strategy);
                 break;
             case "ldap":
-                await CheckWorkloadNumbers(ExternalIdentityAuthenticationOperations.GetLdapAuth("org", IdentityId),
+                await CheckWorkloadNumbers(ExternalIdentityAuthenticationOperations.GetLdapAuth(organizationId: "org", IdentityId),
                     strategy, ("accessTokenPeriod", value => value.AccessTokenPeriod),
                     ("lockoutThreshold", value => value.LockoutThreshold),
                     ("lockoutDurationSeconds", value => value.LockoutDurationSeconds),
                     ("lockoutCounterResetSeconds", value => value.LockoutCounterResetSeconds));
                 break;
             case "oci":
-                await CheckWorkloadNumbers(ExternalIdentityAuthenticationOperations.GetOciAuth("org", IdentityId),
+                await CheckWorkloadNumbers(ExternalIdentityAuthenticationOperations.GetOciAuth(organizationId: "org", IdentityId),
                     strategy, ("accessTokenPeriod", value => value.AccessTokenPeriod));
                 break;
             case "spiffe":
-                await CheckWorkloadNumbers(ExternalIdentityAuthenticationOperations.GetSpiffeAuth("org", IdentityId), strategy);
+                await CheckWorkloadNumbers(ExternalIdentityAuthenticationOperations.GetSpiffeAuth(organizationId: "org", IdentityId), strategy);
                 break;
             case "tls-cert":
-                await CheckWorkloadNumbers(ExternalIdentityAuthenticationOperations.GetTlsCertAuth("org", IdentityId), strategy);
+                await CheckWorkloadNumbers(ExternalIdentityAuthenticationOperations.GetTlsCertAuth(organizationId: "org", IdentityId), strategy);
                 break;
         }
     }
@@ -127,7 +127,7 @@ public sealed class AuthenticationProjectionTests
                 ("accessTokenNumUsesLimit", value => value.AccessTokenNumUsesLimit)
             ];
             fields.AddRange(additional);
-            await CheckNumbers(request, strategy, true, fields);
+            await CheckNumbers(request, strategy, signed: true, fields);
         }
     }
 
@@ -152,7 +152,7 @@ public sealed class AuthenticationProjectionTests
                 var client = new ManagementClient(transport);
                 var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
                 var result = await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)));
+                    authority.IssueGrant(request.OperationId, new(organizationId: "org", resourceId: IdentityId)));
                 bool rejected = node is "null" or "\"1\"" or "false" or "[]" or "{}" ||
                     !signed && node is not null && node.StartsWith('-') && node != "-0";
                 await Assert.That(result.Error?.Category).IsEqualTo(rejected ? SecretErrorCategory.Unknown : null);
@@ -194,55 +194,55 @@ public sealed class AuthenticationProjectionTests
             switch (strategy)
             {
                 case "universal":
-                    await Check(IdentityAuthenticationOperations.GetUniversalAuth("org", IdentityId), response, node,
+                    await Check(IdentityAuthenticationOperations.GetUniversalAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps, value => value.ClientSecretTrustedIps);
                     break;
                 case "token":
-                    await Check(IdentityAuthenticationOperations.GetTokenAuth("org", IdentityId), response, node,
+                    await Check(IdentityAuthenticationOperations.GetTokenAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps);
                     break;
                 case "jwt":
-                    await Check(WorkloadIdentityAuthenticationOperations.GetJwtAuth("org", IdentityId), response, node,
+                    await Check(WorkloadIdentityAuthenticationOperations.GetJwtAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps, value => value.BoundClaims);
                     break;
                 case "oidc":
-                    await Check(WorkloadIdentityAuthenticationOperations.GetOidcAuth("org", IdentityId), response, node,
+                    await Check(WorkloadIdentityAuthenticationOperations.GetOidcAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps, value => value.BoundClaims, value => value.ClaimMetadataMapping);
                     break;
                 case "kubernetes":
-                    await Check(WorkloadIdentityAuthenticationOperations.GetKubernetesAuth("org", IdentityId), response, node,
+                    await Check(WorkloadIdentityAuthenticationOperations.GetKubernetesAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps);
                     break;
                 case "aws":
-                    await Check(CloudIdentityAuthenticationOperations.GetAwsAuth("org", IdentityId), response, node,
+                    await Check(CloudIdentityAuthenticationOperations.GetAwsAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps);
                     break;
                 case "azure":
-                    await Check(CloudIdentityAuthenticationOperations.GetAzureAuth("org", IdentityId), response, node,
+                    await Check(CloudIdentityAuthenticationOperations.GetAzureAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps);
                     break;
                 case "gcp":
-                    await Check(CloudIdentityAuthenticationOperations.GetGcpAuth("org", IdentityId), response, node,
+                    await Check(CloudIdentityAuthenticationOperations.GetGcpAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps);
                     break;
                 case "alicloud":
-                    await Check(CloudIdentityAuthenticationOperations.GetAliCloudAuth("org", IdentityId), response, node,
+                    await Check(CloudIdentityAuthenticationOperations.GetAliCloudAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps);
                     break;
                 case "ldap":
-                    await Check(ExternalIdentityAuthenticationOperations.GetLdapAuth("org", IdentityId), response, node,
+                    await Check(ExternalIdentityAuthenticationOperations.GetLdapAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps, value => value.AllowedFields);
                     break;
                 case "oci":
-                    await Check(ExternalIdentityAuthenticationOperations.GetOciAuth("org", IdentityId), response, node,
+                    await Check(ExternalIdentityAuthenticationOperations.GetOciAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps);
                     break;
                 case "spiffe":
-                    await Check(ExternalIdentityAuthenticationOperations.GetSpiffeAuth("org", IdentityId), response, node,
+                    await Check(ExternalIdentityAuthenticationOperations.GetSpiffeAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps);
                     break;
                 case "tls-cert":
-                    await Check(ExternalIdentityAuthenticationOperations.GetTlsCertAuth("org", IdentityId), response, node,
+                    await Check(ExternalIdentityAuthenticationOperations.GetTlsCertAuth(organizationId: "org", IdentityId), response, node,
                         value => value.AccessTokenTrustedIps);
                     break;
                 default:
@@ -254,18 +254,18 @@ public sealed class AuthenticationProjectionTests
     [Test]
     public async Task OptionalFieldsRetainIndependentPresenceAndValues()
     {
-        using var universal = IdentityAuthenticationOperations.GetUniversalAuth("org", IdentityId);
-        var identity = await Read(universal, Response("universal", null)
-            .Replace("\"clientId\":\"client-canary\"", """
+        using var universal = IdentityAuthenticationOperations.GetUniversalAuth(organizationId: "org", IdentityId);
+        var identity = await Read(universal, Response(strategy: "universal", null)
+            .Replace(oldValue: "\"clientId\":\"client-canary\"", newValue: """
                 "clientId":"client-canary","accessTokenTrustedIps":null,"clientSecretTrustedIps":[{"returned-canary":17}]
                 """, StringComparison.Ordinal));
         await Assert.That(identity.AccessTokenTrustedIps.IsNull).IsTrue();
         await AssertField(identity.ClientSecretTrustedIps, """[{"returned-canary":17}]""");
         await Assert.That(identity.ClientSecretTrustedIps.Value[0].GetProperty("returned-canary").GetInt32()).IsEqualTo(17);
 
-        using var oidc = WorkloadIdentityAuthenticationOperations.GetOidcAuth("org", IdentityId);
-        var workload = await Read(oidc, Response("oidc", null)
-            .Replace("\"caCert\":\"\"", """
+        using var oidc = WorkloadIdentityAuthenticationOperations.GetOidcAuth(organizationId: "org", IdentityId);
+        var workload = await Read(oidc, Response(strategy: "oidc", null)
+            .Replace(oldValue: "\"caCert\":\"\"", newValue: """
                 "caCert":"","boundClaims":null,"claimMetadataMapping":{"returned-canary":["value-canary"]}
                 """, StringComparison.Ordinal));
         await Assert.That(workload.AccessTokenTrustedIps.IsPresent).IsFalse();
@@ -282,11 +282,11 @@ public sealed class AuthenticationProjectionTests
         foreach (string node in Nodes.OfType<string>())
         {
             using var request = read
-                ? ExternalIdentityAuthenticationOperations.GetTlsCertAuth("org", IdentityId)
-                : ExternalIdentityAuthenticationOperations.DeleteTlsCertAuth("org", IdentityId);
-            string response = Response("tls-cert", null).Replace("\"encryptedCaCertificate\":null",
-                "\"encryptedCaCertificate\":" + node, StringComparison.Ordinal);
-            if (!read) response = response.Replace(",\"caCertificate\":\"ca-canary\"", "", StringComparison.Ordinal);
+                ? ExternalIdentityAuthenticationOperations.GetTlsCertAuth(organizationId: "org", IdentityId)
+                : ExternalIdentityAuthenticationOperations.DeleteTlsCertAuth(organizationId: "org", IdentityId);
+            string response = Response(strategy: "tls-cert", null).Replace(oldValue: "\"encryptedCaCertificate\":null",
+                newValue: "\"encryptedCaCertificate\":" + node, StringComparison.Ordinal);
+            if (!read) response = response.Replace(oldValue: ",\"caCertificate\":\"ca-canary\"", newValue: "", StringComparison.Ordinal);
             TlsCertAuthConfiguration parsed;
             using (var document = JsonDocument.Parse(response))
                 parsed = await request.ReadFixtureAsync(document.RootElement);
@@ -340,16 +340,16 @@ public sealed class AuthenticationProjectionTests
     [Test]
     public async Task EncryptedCaMissingStillFailsTheRequiredFieldContract()
     {
-        using var request = ExternalIdentityAuthenticationOperations.GetTlsCertAuth("org", IdentityId);
-        string response = Response("tls-cert", null)
-            .Replace(",\"encryptedCaCertificate\":null", "", StringComparison.Ordinal);
+        using var request = ExternalIdentityAuthenticationOperations.GetTlsCertAuth(organizationId: "org", IdentityId);
+        string response = Response(strategy: "tls-cert", null)
+            .Replace(oldValue: ",\"encryptedCaCertificate\":null", newValue: "", StringComparison.Ordinal);
         using var document = JsonDocument.Parse(response);
         await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
         using var transport = Transport(response);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)));
+            authority.IssueGrant(request.OperationId, new(organizationId: "org", resourceId: IdentityId)));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(result.ToString()!.Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
@@ -361,23 +361,23 @@ public sealed class AuthenticationProjectionTests
     [Arguments("extra")]
     public async Task PreservingJsonDoesNotBypassClientResponseValidation(string defect)
     {
-        using var request = WorkloadIdentityAuthenticationOperations.GetJwtAuth("org", IdentityId);
+        using var request = WorkloadIdentityAuthenticationOperations.GetJwtAuth(organizationId: "org", IdentityId);
         string node = defect switch
         {
             "duplicate" => """{"nested":{"value-canary":1,"value-canary":2}}""",
             "depth" => new string('[', 65) + "\"value-canary\"" + new string(']', 65),
             _ => """{"value-canary":[false,null]}"""
         };
-        string response = Response("jwt", node);
-        if (defect == "identity") response = response.Replace(IdentityId,
-            "33333333-3333-4333-8333-333333333333", StringComparison.Ordinal);
-        if (defect == "extra") response = response.Replace("\"jwksUrl\":\"\"",
-            "\"jwksUrl\":\"\",\"undeclared\":\"value-canary\"", StringComparison.Ordinal);
+        string response = Response(strategy: "jwt", node);
+        if (defect == "identity") response = response.Replace(oldValue: IdentityId,
+            newValue: "33333333-3333-4333-8333-333333333333", StringComparison.Ordinal);
+        if (defect == "extra") response = response.Replace(oldValue: "\"jwksUrl\":\"\"",
+            newValue: "\"jwksUrl\":\"\",\"undeclared\":\"value-canary\"", StringComparison.Ordinal);
         using var transport = Transport(response);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)));
+            authority.IssueGrant(request.OperationId, new(organizationId: "org", resourceId: IdentityId)));
         await Assert.That(result.Error?.Category).IsEqualTo(defect == "identity" ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
@@ -467,7 +467,7 @@ public sealed class AuthenticationProjectionTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)),
+            authority.IssueGrant(request.OperationId, new(organizationId: "org", resourceId: IdentityId)),
             request.IsMutation ? client.CreateReceipt(request) : null);
         await Assert.That(result.IsSuccess).IsTrue();
         return result.Value;
@@ -521,7 +521,7 @@ public sealed class AuthenticationProjectionTests
     }
 
     private static ManagementTransport Transport(string response) =>
-        new(new("https://management.test"), 1024 * 1024, null, false, new Wire(response));
+        new(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire(response));
 
     private sealed class Tokens : IInfisicalTokenSource
     {

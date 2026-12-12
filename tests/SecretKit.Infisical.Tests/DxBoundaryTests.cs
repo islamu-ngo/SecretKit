@@ -36,7 +36,7 @@ public sealed class DxBoundaryTests
     {
         try
         {
-            _ = new InfisicalSecretAddress("canary-project", "canary-environment", "/", "key", version: 0);
+            _ = new InfisicalSecretAddress(projectId: "canary-project", environment: "canary-environment", folder: "/", key: "key", version: 0);
             throw new InvalidOperationException("Invalid version was accepted.");
         }
         catch (ArgumentException error)

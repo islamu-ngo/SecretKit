@@ -141,7 +141,7 @@ public sealed class OrganizationIdentityMembershipTests
     }
 
     private static ManagementTransport Transport(string body, string? expectedQuery = null) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, new Wire(body, expectedQuery));
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire(body, expectedQuery));
 
     private sealed class Wire(string body, string? expectedQuery) : HttpMessageHandler
     {

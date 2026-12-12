@@ -19,8 +19,8 @@ public sealed class DynamicEndpointPolicyTests
     {
         await Assert.That(() =>
         {
-            using var profile = new NativeCouchbaseDefinitionProfile(origin + "/cluster", "test", "org", "project",
-                "cluster", ["role"], trustedEndpointOrigin: new(origin));
+            using var profile = new NativeCouchbaseDefinitionProfile(url: origin + "/cluster", apiKey: "test", organizationId: "org", projectId: "project",
+                clusterId: "cluster", ["role"], trustedEndpointOrigin: new(origin));
         }).Throws<ArgumentException>();
     }
 
@@ -36,8 +36,8 @@ public sealed class DynamicEndpointPolicyTests
     {
         await Assert.That(() =>
         {
-            using var profile = new NativeOauthDefinitionProfile("client", "test", NativeOauthClientAuthentication.Basic,
-                "https://oauth.test/token", "https://10.0.0.1:6443/revoke", trustedEndpointOrigin: new(origin));
+            using var profile = new NativeOauthDefinitionProfile(clientId: "client", clientSecret: "test", NativeOauthClientAuthentication.Basic,
+                tokenUrl: "https://oauth.test/token", revocationUrl: "https://10.0.0.1:6443/revoke", trustedEndpointOrigin: new(origin));
         }).Throws<ArgumentException>();
     }
 
@@ -51,7 +51,7 @@ public sealed class DynamicEndpointPolicyTests
     {
         await Assert.That(() =>
         {
-            using var profile = new NativeKubernetesDefinitionProfile("ns", "role", true, [], url: endpoint);
+            using var profile = new NativeKubernetesDefinitionProfile(nameSpace: "ns", role: "role", NativeKubernetesRoleScope.Cluster, [], url: endpoint);
         }).Throws<ArgumentException>();
     }
 

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Rotation;
 
 namespace SecretKit.Infisical.Tests;
 
@@ -109,7 +110,7 @@ public sealed class RotationOutcomeTests
                 "list" => client.ListAsync(new(client.Authority,
                     new InfisicalRotationScope("private-project")), cancellationToken: cancellation.Token).AsTask(),
                 "rotate" => client.RotateSecretsAsync(target, receipt, cancellationToken: cancellation.Token).AsTask(),
-                _ => client.SetAutomaticRotationAsync(target, true, receipt,
+                _ => client.SetAutomaticRotationAsync(target, enabled: true, receipt,
                     cancellationToken: cancellation.Token).AsTask()
             };
             await entered.Task.WaitAsync(deadline.Token);
@@ -221,8 +222,8 @@ public sealed class RotationOutcomeTests
     [Arguments("id", 2)]
     public async Task ListValidatesScopeAndUniquenessBeyondTheReturnedPrefix(string field, int maximumItems)
     {
-        var first = RotationWire.Sample(InfisicalRotationProfile.PostgresCredentials, Id, "success", true);
-        var second = RotationWire.Sample(InfisicalRotationProfile.PostgresCredentials, OtherId, "success", true);
+        var first = RotationWire.Sample(InfisicalRotationProfile.PostgresCredentials, Id, status: "success", enabled: true);
+        var second = RotationWire.Sample(InfisicalRotationProfile.PostgresCredentials, id: OtherId, status: "success", enabled: true);
         second[field] = field == "id" ? Id : "foreign-project";
         using var wire = new RotationWire
         {
@@ -254,21 +255,21 @@ public sealed class RotationOutcomeTests
         var trigger = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         var sameCoordinates = Target(client);
         await Assert.That((await client.RotateSecretsAsync(sameCoordinates, trigger)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
-        await Assert.That((await client.SetAutomaticRotationAsync(target, false, trigger)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.SetAutomaticRotationAsync(target, enabled: false, trigger)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         foreach (var condition in new[] { InfisicalRotationPrecondition.RequireCompareAndSwap,
             InfisicalRotationPrecondition.RequireIdempotency })
         {
             await Assert.That((await client.RotateSecretsAsync(target, trigger, condition)).Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
         }
         var otherProject = new SecretReference(client.Authority,
-            new InfisicalRotationAddress("other-project", "private-env", "/private-path",
+            new InfisicalRotationAddress(projectId: "other-project", environment: "private-env", path: "/private-path",
                 InfisicalRotationProfile.PostgresCredentials, Id));
         await Assert.That((await client.GetAsync(otherProject)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var otherInstance = new SecretReference(new SecretAuthority(), target.Address);
         await Assert.That((await client.GetAsync(otherInstance)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await using var scopedConnection = Connection(http, tokens);
         await using var scoped = new InfisicalRotationClient(scopedConnection,
-            new(scopedConnection.Authority, tokens, "private-project", environment: "different-env", folder: "/different-path"));
+            new(scopedConnection.Authority, tokens, projectId: "private-project", environment: "different-env", folder: "/different-path"));
         await Assert.That((await scoped.GetAsync(Target(scoped))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That((await scoped.ListAsync(new(scoped.Authority, new InfisicalRotationScope("private-project")))).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
@@ -483,7 +484,7 @@ public sealed class RotationOutcomeTests
             new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.DisableAutomaticRotation);
-        await Assert.That((await client.SetAutomaticRotationAsync(target, false, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That((await client.SetAutomaticRotationAsync(target, enabled: false, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseUnknown);
         await Assert.That(wire.Enabled).IsTrue();
     }
@@ -505,13 +506,15 @@ public sealed class RotationOutcomeTests
             await Assert.That(() => new InfisicalConnection(new(invalid), tokens))
                 .Throws<ArgumentException>();
         }
-        await Assert.That(() => new InfisicalRotationAddress(new string('p', 1025), "env", "/",
+        await Assert.That(() => new InfisicalRotationAddress(projectId: new string('p', 1025), environment: "env", path: "/",
             InfisicalRotationProfile.PostgresCredentials, Id)).Throws<ArgumentException>();
-        await Assert.That(() => new InfisicalRotationAddress("project", "env", "/private/../path",
+        await Assert.That(() => new InfisicalRotationAddress(projectId: "project", environment: "env", path: "/private/../path",
             InfisicalRotationProfile.PostgresCredentials, Id)).Throws<ArgumentException>();
-        await Assert.That(() => new InfisicalRotationAddress("project", "env", "/",
+        await Assert.That(() => new InfisicalRotationAddress(projectId: "project", environment: "env", path: "/",
             InfisicalRotationProfile.PostgresCredentials, "private-invalid-id")).Throws<ArgumentException>();
-        await Assert.That(() => new InfisicalRotationAddress("project", "env", "/",
+        await Assert.That(() => new InfisicalRotationAddress(projectId: "project", environment: "env", path: "/",
+            InfisicalRotationProfile.PostgresCredentials, Id + " ")).Throws<ArgumentException>();
+        await Assert.That(() => new InfisicalRotationAddress(projectId: "project", environment: "env", path: "/",
             (InfisicalRotationProfile)999, Id)).Throws<ArgumentException>();
         await Assert.That(wire.Requests).IsEqualTo(0);
     }
@@ -563,7 +566,7 @@ public sealed class RotationOutcomeTests
         var rotate = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         await Assert.That(async () => await client.RotateSecretsAsync(target, rotate)).Throws<ObjectDisposedException>();
         var automatic = new InfisicalRotationReceipt(target, InfisicalRotationAction.EnableAutomaticRotation);
-        await Assert.That(async () => await client.SetAutomaticRotationAsync(target, true, automatic))
+        await Assert.That(async () => await client.SetAutomaticRotationAsync(target, enabled: true, automatic))
             .Throws<ObjectDisposedException>();
         await Assert.That(acquired).IsFalse();
         await Assert.That(rotate.Dispatch).IsEqualTo(InfisicalRotationDispatch.NotDispatched);
@@ -572,7 +575,7 @@ public sealed class RotationOutcomeTests
         {
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 "https://rotation.example/api/v2/secret-rotations?projectId=private-project");
-            request.Headers.Authorization = new("Bearer", "private-token");
+            request.Headers.Authorization = new(scheme: "Bearer", parameter: "private-token");
             using var response = await http.SendAsync(request);
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         }
@@ -801,7 +804,7 @@ public sealed class RotationOutcomeTests
         await Assert.That(pending.IsCompleted).IsFalse();
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            secretRotation = RotationWire.Sample(InfisicalRotationProfile.PostgresCredentials, Id, "pending", true)
+            secretRotation = RotationWire.Sample(InfisicalRotationProfile.PostgresCredentials, Id, status: "pending", enabled: true)
         });
         await stream.WriteAsync(Encoding.ASCII.GetBytes(
             $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n"), deadline.Token);
@@ -909,7 +912,7 @@ public sealed class RotationOutcomeTests
 
     private static SecretReference Target(InfisicalRotationClient client,
         InfisicalRotationProfile profile = InfisicalRotationProfile.PostgresCredentials) =>
-        new(client.Authority, new InfisicalRotationAddress("private-project", "private-env", "/private-path", profile, Id));
+        new(client.Authority, new InfisicalRotationAddress(projectId: "private-project", environment: "private-env", path: "/private-path", profile, Id));
 
     private sealed class Tokens : IInfisicalTokenSource, IDisposable
     {
@@ -964,7 +967,7 @@ public sealed class RotationOutcomeTests
         {
             Requests++;
             string collection = "/api/v2/secret-rotations";
-            string native = collection + "/" + InfisicalRotationClient.WireProfile(profile) + "/" + Id;
+            string native = collection + "/" + RotationProjection.WireProfile(profile) + "/" + Id;
             string? path = request.RequestUri?.AbsolutePath;
             bool list = request.Method == HttpMethod.Get && path == collection &&
                 request.RequestUri?.Query == "?projectId=private-project";
@@ -1017,7 +1020,7 @@ public sealed class RotationOutcomeTests
             string body = RawBody ?? JsonSerializer.Serialize(list ?
                 new Dictionary<string, object>
                 {
-                    ["secretRotations"] = Enumerable.Range(0, ListCount)
+                    ["secretRotations"] = Enumerable.Range(start: 0, count: ListCount)
                     .Select(index => Rotation(index == 0 ? Id : OtherId)).ToArray()
                 } :
                 new Dictionary<string, object> { ["secretRotation"] = Rotation(Id) });
@@ -1118,7 +1121,7 @@ public sealed class RotationOutcomeTests
             {
                 ["id"] = id,
                 ["projectId"] = "private-project",
-                ["type"] = InfisicalRotationClient.WireProfile(profile),
+                ["type"] = RotationProjection.WireProfile(profile),
                 ["environment"] = new { slug = "private-env", id = OtherId, name = "private-env-name" },
                 ["folder"] = new { path = "/private-path", id = OtherId },
                 ["rotationStatus"] = status,

@@ -23,7 +23,7 @@ public sealed class ConnectionLifetimeTests
         var tokens = new FailureEvidenceTests.Tokens();
         await using var connection = new InfisicalConnection(new("https://api.test"), tokens,
             new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
-        await using var dynamic = new InfisicalDynamicClient(connection, new("project", "dev", "/", Guid.NewGuid()));
+        await using var dynamic = new InfisicalDynamicClient(connection, new(projectSlug: "project", environmentSlug: "dev", path: "/", Guid.NewGuid()));
         await using var rotation = new InfisicalRotationClient(connection, new(connection.Authority, tokens, "project"));
         var inventory = new InfisicalInventoryClient(connection);
         var secrets = new InfisicalSecretClient(connection);
@@ -39,7 +39,7 @@ public sealed class ConnectionLifetimeTests
             await rotation.DisposeAsync();
             await Assert.That((await dynamic.ListDefinitionsAsync()).IsSuccess).IsTrue();
         }
-        var observed = await inventory.InspectAsync(new InfisicalInventoryScope(secrets.Authority, "project", "dev", "/"));
+        var observed = await inventory.InspectAsync(new InfisicalInventoryScope(secrets.Authority, projectId: "project", environment: "dev", folder: "/"));
         await Assert.That(observed.IsSuccess).IsTrue();
         await Assert.That(observed.Value.IsComplete).IsTrue();
     }
@@ -52,7 +52,7 @@ public sealed class ConnectionLifetimeTests
         var runtime = new HeldTokens();
         var administration = new HeldTokens();
         await using var connection = new InfisicalConnection(new("https://api.test"), runtime);
-        await using var dynamic = new InfisicalDynamicClient(connection, new("project", "dev", "/", Guid.NewGuid()));
+        await using var dynamic = new InfisicalDynamicClient(connection, new(projectSlug: "project", environmentSlug: "dev", path: "/", Guid.NewGuid()));
         await using var rotation = new InfisicalRotationClient(connection, new(connection.Authority, administration, "project"));
         Task listDefinitions = dynamic.ListDefinitionsAsync().AsTask();
         var listRotations = rotation.ListAsync(new(connection.Authority, new InfisicalRotationScope("project"))).AsTask();

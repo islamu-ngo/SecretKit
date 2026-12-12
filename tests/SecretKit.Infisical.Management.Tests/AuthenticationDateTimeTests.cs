@@ -65,7 +65,7 @@ public sealed class AuthenticationDateTimeTests
             Dates(row, route, Zulu);
             DateOwner(row, field)[field] = invalid;
             // When dispatched, then the result is Unknown and mutations stay uncertain.
-            await Execute(route, row, false);
+            await Execute(route, row, valid: false);
         }
     }
 
@@ -86,18 +86,18 @@ public sealed class AuthenticationDateTimeTests
     {
         foreach (var (text, expected) in new[]
         {
-            (Zulu, new DateTimeOffset(2026, 10, 11, 3, 4, 5, TimeSpan.Zero)),
+            (Zulu, new DateTimeOffset(year: 2026, month: 10, day: 11, hour: 3, minute: 4, second: 5, TimeSpan.Zero)),
             ("2026-10-11T03:04:05.1234567+02:30",
-                new DateTimeOffset(2026, 10, 11, 3, 4, 5, TimeSpan.FromMinutes(150)).AddTicks(1234567)),
+                new DateTimeOffset(year: 2026, month: 10, day: 11, hour: 3, minute: 4, second: 5, TimeSpan.FromMinutes(150)).AddTicks(1234567)),
             ("2026-10-11T03:04:05-04:00",
-                new DateTimeOffset(2026, 10, 11, 3, 4, 5, TimeSpan.FromHours(-4)))
+                new DateTimeOffset(year: 2026, month: 10, day: 11, hour: 3, minute: 4, second: 5, TimeSpan.FromHours(-4)))
         })
         {
             // Given independently specified Z/offset dates in the native response.
             var row = Row(route);
             Dates(row, route, text);
             // When the public adapter finishes and its request/transport/material are disposed.
-            object metadata = await Execute(route, row, true)
+            object metadata = await Execute(route, row, valid: true)
                 ?? throw new InvalidOperationException("Expected date metadata.");
             // Then copied values retain their original offset and remain private.
             foreach (DateTimeOffset date in CopiedDates(metadata))
@@ -127,7 +127,7 @@ public sealed class AuthenticationDateTimeTests
                 row["accessTokenLastRenewedAt"] = null;
             }
             // When parsed through each public token adapter.
-            var token = (TokenAuthToken)(await Execute(route, row, true)
+            var token = (TokenAuthToken)(await Execute(route, row, valid: true)
                 ?? throw new InvalidOperationException("Expected token metadata."));
             // Then presence survives disposal without a manufactured date.
             foreach (var date in new[] { token.AccessTokenLastUsedAt, token.AccessTokenLastRenewedAt })
@@ -302,28 +302,28 @@ public sealed class AuthenticationDateTimeTests
         };
         string method = route is 5 or 7 or 9 ? "POST" : route == 11 ? "PATCH" : "GET";
         var wire = new Wire(response.ToJsonString());
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
-        var identityTarget = new ManagementTarget("org", resourceId: Identity);
+        var identityTarget = new ManagementTarget(organizationId: "org", resourceId: Identity);
         return route switch
         {
-            0 => await Verify(CloudIdentityAuthenticationOperations.GetAwsAuth("org", Identity), identityTarget, value => value),
-            1 => await Verify(WorkloadIdentityAuthenticationOperations.GetJwtAuth("org", Identity), identityTarget, value => value),
-            2 => await Verify(IdentityAuthenticationOperations.GetUniversalAuth("org", Identity), identityTarget, value => value),
-            3 => await Verify(IdentityAuthenticationOperations.GetTokenAuth("org", Identity), identityTarget, value => value),
-            4 => await Verify(ExternalIdentityAuthenticationOperations.GetSpiffeAuth("org", Identity), identityTarget, value => value),
-            5 => await Verify(ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle("org", Identity), identityTarget, value => value),
-            6 => await Verify(IdentityAuthenticationOperations.GetUniversalClientSecret("org", Identity, Secret),
-                new("org", resourceId: Identity, secondaryId: Secret), value => value),
-            7 => await Verify(IdentityAuthenticationOperations.CreateUniversalClientSecret("org", Identity),
-                IdentityAuthenticationOperations.ClientSecretCreateTarget("org", Identity), value => value.Metadata),
-            8 => await Verify(IdentityAuthenticationOperations.ListTokens("org", Identity), identityTarget, value => value.Items.Single()),
-            9 => await Verify(IdentityAuthenticationOperations.CreateToken("org", Identity),
-                IdentityAuthenticationOperations.TokenCreateTarget("org", Identity), value => value.Metadata),
-            10 => await Verify(IdentityAuthenticationOperations.GetToken("org", Token), new("org", resourceId: Token), value => value),
-            11 => await Verify(IdentityAuthenticationOperations.RenameToken("org", Token),
-                IdentityAuthenticationOperations.TokenRenameTarget("org", Token), value => value),
+            0 => await Verify(CloudIdentityAuthenticationOperations.GetAwsAuth(organizationId: "org", identityId: Identity), identityTarget, value => value),
+            1 => await Verify(WorkloadIdentityAuthenticationOperations.GetJwtAuth(organizationId: "org", identityId: Identity), identityTarget, value => value),
+            2 => await Verify(IdentityAuthenticationOperations.GetUniversalAuth(organizationId: "org", identityId: Identity), identityTarget, value => value),
+            3 => await Verify(IdentityAuthenticationOperations.GetTokenAuth(organizationId: "org", identityId: Identity), identityTarget, value => value),
+            4 => await Verify(ExternalIdentityAuthenticationOperations.GetSpiffeAuth(organizationId: "org", identityId: Identity), identityTarget, value => value),
+            5 => await Verify(ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle(organizationId: "org", identityId: Identity), identityTarget, value => value),
+            6 => await Verify(IdentityAuthenticationOperations.GetUniversalClientSecret(organizationId: "org", identityId: Identity, clientSecretId: Secret),
+                new(organizationId: "org", resourceId: Identity, secondaryId: Secret), value => value),
+            7 => await Verify(IdentityAuthenticationOperations.CreateUniversalClientSecret(organizationId: "org", identityId: Identity),
+                IdentityAuthenticationOperations.ClientSecretCreateTarget(organizationId: "org", identityId: Identity), value => value.Metadata),
+            8 => await Verify(IdentityAuthenticationOperations.ListTokens(organizationId: "org", identityId: Identity), identityTarget, value => value.Items.Single()),
+            9 => await Verify(IdentityAuthenticationOperations.CreateToken(organizationId: "org", identityId: Identity),
+                IdentityAuthenticationOperations.TokenCreateTarget(organizationId: "org", identityId: Identity), value => value.Metadata),
+            10 => await Verify(IdentityAuthenticationOperations.GetToken(organizationId: "org", tokenId: Token), new(organizationId: "org", resourceId: Token), value => value),
+            11 => await Verify(IdentityAuthenticationOperations.RenameToken(organizationId: "org", tokenId: Token),
+                IdentityAuthenticationOperations.TokenRenameTarget(organizationId: "org", tokenId: Token), value => value),
             _ => throw new InvalidOperationException("Unexpected date adapter.")
         };
 

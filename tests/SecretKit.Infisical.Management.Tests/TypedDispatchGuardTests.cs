@@ -64,7 +64,7 @@ public sealed class TypedDispatchGuardTests
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, "organization-fixture");
         bool constructed = false;
-        using var established = ProjectOperations.ListProjects("organization-fixture", null, null);
+        using var established = ProjectOperations.ListProjects("organization-fixture", type: null, includeRoles: null);
         using var request = new ManagementRequest<string>("infisical.get.v1.projects",
             (body, token) =>
             {
@@ -89,7 +89,7 @@ public sealed class TypedDispatchGuardTests
         var origin = new Uri("https://management.test");
         using var transport = new ManagementTransport(origin,
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(cannotSend) });
-        using var request = ProjectOperations.GetProject("organization-fixture", "project/with space");
+        using var request = ProjectOperations.GetProject(organizationId: "organization-fixture", projectId: "project/with space");
         using HttpRequestMessage message = await transport.BuildAsync(request, null, CancellationToken.None);
         await Assert.That(message.Method).IsEqualTo(HttpMethod.Get);
         await Assert.That(new Uri(origin, message.RequestUri!).AbsolutePath)

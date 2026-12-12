@@ -37,29 +37,29 @@ public sealed class IdentitySelectionIntentTests
         bool protection = field != "protection";
         IdentityAttribute[]? metadata = field switch
         {
-            "metadata" => [new("key", "changed")],
+            "metadata" => [new(key: "key", value: "changed")],
             "empty" => [],
             "omitted" => null,
-            _ => [new("key", "value")]
+            _ => [new(key: "key", value: "value")]
         };
         using var request = operation switch
         {
-            "create" => IdentityOperations.CreateOrganizationIdentity(Org, name, role, protection, metadata),
-            "organization-update" => IdentityOperations.UpdateOrganizationIdentity(Org, Identity, name, role, protection, metadata),
-            _ => IdentityOperations.UpdateProjectIdentity(Org, "project", Identity, name, protection, metadata)
+            "create" => IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name, role, protection, metadata),
+            "organization-update" => IdentityOperations.UpdateOrganizationIdentity(organizationId: Org, identityId: Identity, name, role, protection, metadata),
+            _ => IdentityOperations.UpdateProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity, name, protection, metadata)
         };
         ManagementTarget approved = operation switch
         {
-            "create" => IdentityOperations.OrganizationIdentityCreateTarget(Org, "private-name", "viewer", true, [new("key", "value")]),
-            "organization-update" => IdentityOperations.OrganizationIdentityUpdateTarget(Org, Identity, "private-name", "viewer", true, [new("key", "value")]),
-            _ => IdentityOperations.ProjectIdentityUpdateTarget(Org, "project", Identity, "private-name", true, [new("key", "value")])
+            "create" => IdentityOperations.OrganizationIdentityCreateTarget(organizationId: Org, name: "private-name", role: "viewer", deleteProtection: true, [new(key: "key", value: "value")]),
+            "organization-update" => IdentityOperations.OrganizationIdentityUpdateTarget(organizationId: Org, identityId: Identity, name: "private-name", role: "viewer", deleteProtection: true, [new(key: "key", value: "value")]),
+            _ => IdentityOperations.ProjectIdentityUpdateTarget(organizationId: Org, projectId: "project", identityId: Identity, name: "private-name", deleteProtection: true, [new(key: "key", value: "value")])
         };
         var wire = new Wire("{}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org,
-            operation == "project-update" ? "project" : null);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org,
+            projectId: operation == "project-update" ? "project" : null);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -177,32 +177,32 @@ public sealed class IdentitySelectionIntentTests
     [Arguments("project-update", "false-omitted")]
     public async Task MetadataOrderKeysAndOmittedFalseAreNotInterchangeable(string operation, string change)
     {
-        IdentityAttribute[] metadata = [new("first", "value"), new("second", "value")];
+        IdentityAttribute[] metadata = [new(key: "first", value: "value"), new(key: "second", value: "value")];
         IdentityAttribute[] altered = change switch
         {
-            "key" => [new("changed", "value"), new("second", "value")],
+            "key" => [new(key: "changed", value: "value"), new(key: "second", value: "value")],
             "order" => [metadata[1], metadata[0]],
             _ => metadata
         };
         bool? protection = change == "false-omitted" ? null : false;
         using var request = operation switch
         {
-            "create" => IdentityOperations.CreateOrganizationIdentity(Org, "private-name", "viewer", false, altered),
-            "organization-update" => IdentityOperations.UpdateOrganizationIdentity(Org, Identity, "private-name", "viewer", protection, altered),
-            _ => IdentityOperations.UpdateProjectIdentity(Org, "project", Identity, "private-name", protection, altered)
+            "create" => IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name: "private-name", role: "viewer", deleteProtection: false, altered),
+            "organization-update" => IdentityOperations.UpdateOrganizationIdentity(organizationId: Org, identityId: Identity, name: "private-name", role: "viewer", protection, altered),
+            _ => IdentityOperations.UpdateProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity, name: "private-name", protection, altered)
         };
         ManagementTarget target = operation switch
         {
-            "create" => IdentityOperations.OrganizationIdentityCreateTarget(Org, "private-name", "viewer", false, metadata),
-            "organization-update" => IdentityOperations.OrganizationIdentityUpdateTarget(Org, Identity, "private-name", "viewer", false, metadata),
-            _ => IdentityOperations.ProjectIdentityUpdateTarget(Org, "project", Identity, "private-name", false, metadata)
+            "create" => IdentityOperations.OrganizationIdentityCreateTarget(organizationId: Org, name: "private-name", role: "viewer", deleteProtection: false, metadata),
+            "organization-update" => IdentityOperations.OrganizationIdentityUpdateTarget(organizationId: Org, identityId: Identity, name: "private-name", role: "viewer", deleteProtection: false, metadata),
+            _ => IdentityOperations.ProjectIdentityUpdateTarget(organizationId: Org, projectId: "project", identityId: Identity, name: "private-name", deleteProtection: false, metadata)
         };
         var wire = new Wire("{}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org,
-            operation == "project-update" ? "project" : null);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org,
+            projectId: operation == "project-update" ? "project" : null);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -218,16 +218,16 @@ public sealed class IdentitySelectionIntentTests
     [Arguments("omitted")]
     public async Task TemplatePagingCannotBorrowApprovedQuery(string field)
     {
-        using var request = IdentityTemplateOperations.SearchIdentityTemplates(Org,
-            field == "search" ? "changed" : field == "omitted" ? null : "private-name",
-            field == "offset" ? 1 : 0, field == "limit" ? 1 : 5);
+        using var request = IdentityTemplateOperations.SearchIdentityTemplates(organizationId: Org,
+            search: field == "search" ? "changed" : field == "omitted" ? null : "private-name",
+            offset: field == "offset" ? 1 : 0, limit: field == "limit" ? 1 : 5);
         var wire = new Wire("{}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            IdentityTemplateOperations.IdentityTemplateSearchTarget(Org, "private-name")));
+            IdentityTemplateOperations.IdentityTemplateSearchTarget(organizationId: Org, search: "private-name")));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Path).IsNull();
@@ -246,9 +246,9 @@ public sealed class IdentitySelectionIntentTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = IdentityTemplateOperations.SearchIdentityTemplates(Org, filtered ? "private?name" : null, 1, 2);
+        using var request = IdentityTemplateOperations.SearchIdentityTemplates(organizationId: Org, search: filtered ? "private?name" : null, offset: 1, limit: 2);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            IdentityTemplateOperations.IdentityTemplateSearchTarget(Org, filtered ? "private?name" : null, 1, 2)));
+            IdentityTemplateOperations.IdentityTemplateSearchTarget(organizationId: Org, search: filtered ? "private?name" : null, offset: 1, limit: 2)));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsFalse();
         await Assert.That(result.Value.NextOffset).IsEqualTo(2);
@@ -275,27 +275,27 @@ public sealed class IdentitySelectionIntentTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         string? project = operation == "project-update" ? "project" : null;
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: project);
         if (operation is "create" or "organization-update" or "project-update")
         {
             using var request = operation switch
             {
-                "create" => IdentityOperations.CreateOrganizationIdentity(Org, "private-name", "admin", true),
-                "organization-update" => IdentityOperations.UpdateOrganizationIdentity(Org, Identity, role: "admin"),
-                _ => IdentityOperations.UpdateProjectIdentity(Org, "project", Identity, deleteProtection: true)
+                "create" => IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name: "private-name", role: "admin", deleteProtection: true),
+                "organization-update" => IdentityOperations.UpdateOrganizationIdentity(organizationId: Org, identityId: Identity, role: "admin"),
+                _ => IdentityOperations.UpdateProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity, deleteProtection: true)
             };
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Org, project,
-                    operation == "create" ? "private-name" : Identity)), receipt);
+                authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: project,
+                    resourceId: operation == "create" ? "private-name" : Identity)), receipt);
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         }
         else if (operation == "template-search")
         {
-            using var request = IdentityTemplateOperations.SearchIdentityTemplates(Org, "private-name", 1, 2);
+            using var request = IdentityTemplateOperations.SearchIdentityTemplates(organizationId: Org, search: "private-name", offset: 1, limit: 2);
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Org, secondaryId: "private-name")));
+                authority.IssueGrant(request.OperationId, new(organizationId: Org, secondaryId: "private-name")));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         else if (operation == "search")
@@ -303,7 +303,7 @@ public sealed class IdentitySelectionIntentTests
             using var request = IdentitySearchOperations.SearchIdentities(Org, IdentitySearchScope.Organization,
                 new(new(name: new(equal: "private-name"))));
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Org, secondaryId: "organization")));
+                authority.IssueGrant(request.OperationId, new(organizationId: Org, secondaryId: "organization")));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         else
@@ -311,7 +311,7 @@ public sealed class IdentitySelectionIntentTests
             using var request = IdentitySearchOperations.CountIdentities(Org, IdentitySearchScope.Organization,
                 new(new(name: new(equal: "private-name"))));
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Org, secondaryId: "organization")));
+                authority.IssueGrant(request.OperationId, new(organizationId: Org, secondaryId: "organization")));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         await Assert.That(tokens.Acquired).IsFalse();
@@ -465,25 +465,25 @@ public sealed class IdentitySelectionIntentTests
         if (defect == "metadata") row["metadata"]![0]!["key"] = false;
         using var request = operation switch
         {
-            "create" => IdentityOperations.CreateOrganizationIdentity(Org, "private-name", "viewer"),
-            "organization-update" => IdentityOperations.UpdateOrganizationIdentity(Org, Identity, name: "private-name"),
-            "organization-delete" => IdentityOperations.DeleteOrganizationIdentity(Org, Identity),
-            "project-create" => IdentityOperations.CreateProjectIdentity(Org, "project", "private-name"),
-            "project-update" => IdentityOperations.UpdateProjectIdentity(Org, "project", Identity, name: "private-name"),
-            _ => IdentityOperations.DeleteProjectIdentity(Org, "project", Identity)
+            "create" => IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name: "private-name", role: "viewer"),
+            "organization-update" => IdentityOperations.UpdateOrganizationIdentity(organizationId: Org, identityId: Identity, name: "private-name"),
+            "organization-delete" => IdentityOperations.DeleteOrganizationIdentity(organizationId: Org, identityId: Identity),
+            "project-create" => IdentityOperations.CreateProjectIdentity(organizationId: Org, projectId: "project", name: "private-name"),
+            "project-update" => IdentityOperations.UpdateProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity, name: "private-name"),
+            _ => IdentityOperations.DeleteProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity)
         };
         ManagementTarget approved = operation switch
         {
-            "create" => IdentityOperations.OrganizationIdentityCreateTarget(Org, "private-name", "viewer"),
-            "organization-update" => IdentityOperations.OrganizationIdentityUpdateTarget(Org, Identity, name: "private-name"),
-            "project-create" => IdentityOperations.ProjectIdentityCreateTarget(Org, "project", "private-name"),
-            "project-update" => IdentityOperations.ProjectIdentityUpdateTarget(Org, "project", Identity, name: "private-name"),
-            _ => new(Org, project ? "project" : null, Identity)
+            "create" => IdentityOperations.OrganizationIdentityCreateTarget(organizationId: Org, name: "private-name", role: "viewer"),
+            "organization-update" => IdentityOperations.OrganizationIdentityUpdateTarget(organizationId: Org, identityId: Identity, name: "private-name"),
+            "project-create" => IdentityOperations.ProjectIdentityCreateTarget(organizationId: Org, projectId: "project", name: "private-name"),
+            "project-update" => IdentityOperations.ProjectIdentityUpdateTarget(organizationId: Org, projectId: "project", identityId: Identity, name: "private-name"),
+            _ => new(organizationId: Org, projectId: project ? "project" : null, resourceId: Identity)
         };
         var wire = new Wire(new JsonObject { ["identity"] = row }.ToJsonString());
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, project ? "project" : null);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: project ? "project" : null);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(defect == "positive" ? null :
@@ -563,9 +563,9 @@ public sealed class IdentitySelectionIntentTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = IdentityTemplateOperations.GetIdentityTemplateUsage(Org, Template);
+        using var request = IdentityTemplateOperations.GetIdentityTemplateUsage(organizationId: Org, templateId: Template);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant("infisical.get.v1.identity.templates.by.templateId.usage", new(Org, resourceId: Template)));
+            authority.IssueGrant("infisical.get.v1.identity.templates.by.templateId.usage", new(organizationId: Org, resourceId: Template)));
         await Assert.That(result.Error?.Category).IsEqualTo(defect == "positive" ? null : SecretErrorCategory.Unknown);
         await Assert.That(wire.Method).IsEqualTo("GET");
         await Assert.That(wire.Path).IsEqualTo("/api/v1/identity-templates/" + Template + "/usage");
@@ -584,10 +584,10 @@ public sealed class IdentitySelectionIntentTests
     [Test]
     public async Task IdentityInputCopyAndDisposalNeverExposeOrDispatchPrivateBytes()
     {
-        IdentityAttribute[] metadata = [new("private-key", "private-value")];
-        var approved = IdentityOperations.OrganizationIdentityCreateTarget(Org, "private-name", "viewer", metadata: metadata);
-        using var request = IdentityOperations.CreateOrganizationIdentity(Org, "private-name", "viewer", metadata: metadata);
-        metadata[0] = new("changed-key", "changed-value");
+        IdentityAttribute[] metadata = [new(key: "private-key", value: "private-value")];
+        var approved = IdentityOperations.OrganizationIdentityCreateTarget(organizationId: Org, name: "private-name", role: "viewer", metadata: metadata);
+        using var request = IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name: "private-name", role: "viewer", metadata: metadata);
+        metadata[0] = new(key: "changed-key", value: "changed-value");
         byte[] copy = request.CopyBody()!;
         Array.Clear(copy);
         var wire = new Wire($$$$$"""{"identity":{"id":"{{{{{Identity}}}}}","orgId":"{{{{{Org}}}}}","name":"private-name","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","authMethods":[],"metadata":[]}}""");
@@ -624,7 +624,7 @@ public sealed class IdentitySelectionIntentTests
         """)!.AsObject();
 
     private static ManagementTransport Transport(Wire wire) => new(new Uri("https://management.test"),
-        1024 * 1024, null, false, wire);
+        1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
 
     private sealed class Tokens : IInfisicalTokenSource
     {

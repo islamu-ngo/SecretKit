@@ -22,7 +22,7 @@ public sealed class OrganizationWireTests
         }
         await using InfisicalConnection client = Phase5TestSupport.Client(new Reply(body));
         var target = new SecretReference(client.Authority,
-            new InfisicalEnvironmentAddress("project", "dev", InfisicalOrganizationSelector.Slug));
+            new InfisicalEnvironmentAddress(projectId: "project", selector: "dev", InfisicalOrganizationSelector.Slug));
         var receipt = client.CreateReceipt(target);
 
         var result = await new InfisicalPolicyClient(client).CreateEnvironmentAsync(target, "Development", Phase5TestSupport.Admin(client), receipt);
@@ -40,7 +40,7 @@ public sealed class OrganizationWireTests
             "createdAt":"2026-10-09T10:00:00Z","updatedAt":"2026-10-09T10:00:00Z"}}
             """);
         await using InfisicalConnection client = Phase5TestSupport.Client(backend);
-        var target = new SecretReference(client.Authority, new InfisicalTagAddress("project", Phase5TestSupport.Id));
+        var target = new SecretReference(client.Authority, new InfisicalTagAddress(projectId: "project", selector: Phase5TestSupport.Id));
 
         var result = await new InfisicalInventoryClient(client).GetTagAsync(target);
 
@@ -58,8 +58,8 @@ public sealed class OrganizationWireTests
             "createdAt":"2026-10-09T10:00:00Z","updatedAt":"2026-10-09T10:00:00Z"}}
             """);
         await using InfisicalConnection client = Phase5TestSupport.Client(backend);
-        var target = new SecretReference(client.Authority, new InfisicalFolderAddress("project", "dev",
-            Phase5TestSupport.EnvironmentId, "/", Phase5TestSupport.Id));
+        var target = new SecretReference(client.Authority, new InfisicalFolderAddress(projectId: "project", environment: "dev",
+            Phase5TestSupport.EnvironmentId, parentPath: "/", Phase5TestSupport.Id));
 
         var result = await new InfisicalInventoryClient(client).GetFolderAsync(target);
 

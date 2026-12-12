@@ -96,7 +96,7 @@ public sealed class OrganizationBulkMetadataTests
     {
         string[] ids = [Membership];
         using var request = MembershipMutationOperations.DeleteOrganizationMemberships(Org, ids);
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false,
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false,
             new Wire(JsonSerializer.Serialize(new { memberships = new[] { row } })));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);

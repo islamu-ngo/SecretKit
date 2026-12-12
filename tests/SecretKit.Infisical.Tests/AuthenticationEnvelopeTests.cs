@@ -37,7 +37,7 @@ public sealed class AuthenticationEnvelopeTests
                     Lifetime = InfisicalTokenLifetime.Periodic,
                     Period = TimeSpan.FromMinutes(2),
                     ReportedMaximumTtl = TimeSpan.Zero
-                }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock);
+                }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), network, clock);
             await Assert.That((await session.RenewAsync()).IsSuccess).IsTrue();
         }
         await Assert.That(wire.Requests).IsEqualTo(1);
@@ -116,7 +116,7 @@ public sealed class AuthenticationEnvelopeTests
                     Lifetime = InfisicalTokenLifetime.Periodic,
                     Period = TimeSpan.FromMinutes(2),
                     ReportedMaximumTtl = TimeSpan.Zero
-                }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock);
+                }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), network, clock);
             reason = (await session.RenewAsync()).Error?.Code;
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
         }
@@ -179,7 +179,7 @@ public sealed class AuthenticationEnvelopeTests
                     Lifetime = InfisicalTokenLifetime.Periodic,
                     Period = TimeSpan.FromMinutes(2),
                     ReportedMaximumTtl = TimeSpan.Zero
-                }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock);
+                }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), network, clock);
             outcome = (await session.RenewAsync()).ConvertFailure<object>();
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
@@ -216,9 +216,9 @@ public sealed class AuthenticationEnvelopeTests
         const string valid = """{"accessToken":"issued-token","expiresIn":120,"accessTokenMaxTTL":0,"tokenType":"Bearer"}""";
         string body = mode switch
         {
-            "type" => valid.Replace("\"tokenType\":\"Bearer\"", "\"tokenType\":12", StringComparison.Ordinal),
-            "missing" => valid.Replace("\"expiresIn\":120,", "", StringComparison.Ordinal),
-            "lifetime" => valid.Replace("\"expiresIn\":120", "\"expiresIn\":-1", StringComparison.Ordinal),
+            "type" => valid.Replace(oldValue: "\"tokenType\":\"Bearer\"", newValue: "\"tokenType\":12", StringComparison.Ordinal),
+            "missing" => valid.Replace(oldValue: "\"expiresIn\":120,", newValue: "", StringComparison.Ordinal),
+            "lifetime" => valid.Replace(oldValue: "\"expiresIn\":120", newValue: "\"expiresIn\":-1", StringComparison.Ordinal),
             "deep" => valid[..^1] + ""","metadata":{"a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":{"i":1}}}}}}}}}}""",
             "large" => valid[..^1] + ",\"metadata\":\"" + new string('x', 2048) + "\"}",
             _ => throw new InvalidOperationException("Unexpected envelope fixture.")
@@ -258,7 +258,7 @@ public sealed class AuthenticationEnvelopeTests
                     Lifetime = InfisicalTokenLifetime.Periodic,
                     Period = TimeSpan.FromMinutes(2),
                     ReportedMaximumTtl = TimeSpan.Zero
-                }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock);
+                }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), network, clock);
             await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
@@ -286,7 +286,7 @@ public sealed class AuthenticationEnvelopeTests
                 Lifetime = InfisicalTokenLifetime.Periodic,
                 Period = TimeSpan.FromMinutes(2),
                 ReportedMaximumTtl = TimeSpan.Zero
-            }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5),
+            }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
         var status = (await session.RenewAsync()).Error?.Category;
         await Assert.That(status).IsEqualTo(duplicate ? SecretErrorCategory.Unknown : null);

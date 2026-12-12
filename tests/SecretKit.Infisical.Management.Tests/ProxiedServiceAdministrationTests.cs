@@ -16,6 +16,34 @@ public sealed class ProxiedServiceAdministrationTests
     private const string Name = "service-private";
 
     [Test]
+    public async Task InvalidUnicodePathCannotAliasAnotherProxySelection()
+    {
+        await Assert.That(() => ProxiedServiceAdministrationOperations.NameTarget(organizationId: Org, projectId: Project,
+            environment: EnvironmentName, Name, secretPath: "/\uDC00")).Throws<ArgumentException>();
+        await Assert.That(() => ProxiedServiceAdministrationOperations.List(organizationId: Org, projectId: Project,
+            environment: EnvironmentName, secretPath: "/\uDC00").Dispose()).Throws<ArgumentException>();
+    }
+
+    [Test]
+    [Arguments(" " + Id)]
+    [Arguments(Id + " ")]
+    public async Task PaddedProxiedServiceUuidCannotEnterInventory(string serviceId)
+    {
+        // Keep the parent and child in agreement so only UUID grammar can reject this row.
+        var service = Metadata(credentials: true, access: true);
+        service["id"] = serviceId;
+        service["credentials"]![0]!["serviceId"] = serviceId;
+        var page = new JsonObject { ["projectSlug"] = "slug-private", ["services"] = new JsonArray(service) };
+        using var json = JsonDocument.Parse(page.ToJsonString());
+        using var request = ProxiedServiceAdministrationOperations.List(
+            organizationId: Org, projectId: Project, environment: EnvironmentName);
+        await Assert.That(async () =>
+        {
+            using var inventory = await request.ReadFixtureAsync(json.RootElement);
+        }).Throws<ManagementContractException>();
+    }
+
+    [Test]
     [Arguments(0)]
     [Arguments(1)]
     [Arguments(2)]
@@ -27,15 +55,15 @@ public sealed class ProxiedServiceAdministrationTests
         using var wire = new Wire(Response(route));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         using var credential = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.HeaderRewrite);
-        using var creation = new ProxiedServiceCreation(Project, EnvironmentName, Name, "host-private", [credential]);
+        using var creation = new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName, Name, hostPattern: "host-private", [credential]);
         using var update = new ProxiedServiceUpdate(isEnabled: false);
         if (route == 0)
         {
-            using var request = ProxiedServiceAdministrationOperations.List(Org, Project, EnvironmentName);
+            using var request = ProxiedServiceAdministrationOperations.List(organizationId: Org, projectId: Project, environment: EnvironmentName);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(
-                "infisical.get.v1.proxied.services", ProxiedServiceAdministrationOperations.ListTarget(Org, Project, EnvironmentName)));
+                "infisical.get.v1.proxied.services", ProxiedServiceAdministrationOperations.ListTarget(organizationId: Org, projectId: Project, environment: EnvironmentName)));
             await Assert.That(result.IsSuccess).IsTrue();
             using var value = result.Value;
             await Assert.That(value.Services.Single().CanProxy).IsTrue();
@@ -80,13 +108,13 @@ public sealed class ProxiedServiceAdministrationTests
         var origin = new Uri("https://management.test");
         using var transport = Transport(wire);
         using var credential = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.HeaderRewrite);
-        using var creation = new ProxiedServiceCreation(Project, EnvironmentName, Name, "host-private", [credential]);
+        using var creation = new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName, Name, hostPattern: "host-private", [credential]);
         using var update = new ProxiedServiceUpdate(isEnabled: false);
         using var body = new StringContent("{}");
         using var message = await (route switch
         {
-            0 => Build(ProxiedServiceAdministrationOperations.List(Org, Project, EnvironmentName), null),
-            5 => Build(ProxiedServiceAdministrationOperations.GetByName(Org, Project, EnvironmentName, Name, ""), null),
+            0 => Build(ProxiedServiceAdministrationOperations.List(organizationId: Org, projectId: Project, environment: EnvironmentName), null),
+            5 => Build(ProxiedServiceAdministrationOperations.GetByName(organizationId: Org, projectId: Project, environment: EnvironmentName, Name, secretPath: ""), null),
             _ => Build(Request(route, creation, update), route is 1 or 3 ? body : null)
         });
         await Assert.That(message.Method).IsEqualTo(route switch { 1 => HttpMethod.Post, 3 => HttpMethod.Patch, 4 => HttpMethod.Delete, _ => HttpMethod.Get });
@@ -120,14 +148,14 @@ public sealed class ProxiedServiceAdministrationTests
     public async Task EachSuccessShapeOwnsProtectedNativeMetadata(int route)
     {
         using var credential = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.HeaderRewrite);
-        using var creation = new ProxiedServiceCreation(Project, EnvironmentName, Name, "host-private", [credential]);
+        using var creation = new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName, Name, hostPattern: "host-private", [credential]);
         using var update = new ProxiedServiceUpdate();
         using var json = JsonDocument.Parse(Response(route));
         ProxiedServiceList? list = null;
         ProxiedServiceSummary service;
         if (route == 0)
         {
-            using var request = ProxiedServiceAdministrationOperations.List(Org, Project, EnvironmentName);
+            using var request = ProxiedServiceAdministrationOperations.List(organizationId: Org, projectId: Project, environment: EnvironmentName);
             list = await request.ReadFixtureAsync(json.RootElement);
             service = list.Services.Single();
             await Assert.That(list.ProjectSlug).IsEqualTo("slug-private");
@@ -180,19 +208,19 @@ public sealed class ProxiedServiceAdministrationTests
             ProxiedServiceSubstitutionSurface.Query, ProxiedServiceSubstitutionSurface.Body };
         using var credential = Credential(variant, placeholder, surfaces);
         placeholder.Dispose();
-        using var creation = new ProxiedServiceCreation(Project, EnvironmentName, Name, "host-private", [credential], variant == 0 ? null : "", variant == 0 ? null : false);
-        using var update = new ProxiedServiceUpdate(Name, "host-private", variant == 0 ? null : false, [credential]);
+        using var creation = new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName, Name, hostPattern: "host-private", [credential], variant == 0 ? null : "", variant == 0 ? null : false);
+        using var update = new ProxiedServiceUpdate(Name, hostPattern: "host-private", variant == 0 ? null : false, [credential]);
         credential.Dispose();
         Array.Fill(surfaces, (ProxiedServiceSubstitutionSurface)99);
         using var request = ProxiedServiceAdministrationOperations.Create(Org, creation);
         using var independentValue = SecretMaterial.FromText("placeholder-private");
         using var independent = Credential(variant, independentValue, [ProxiedServiceSubstitutionSurface.Header,
             ProxiedServiceSubstitutionSurface.Path, ProxiedServiceSubstitutionSurface.Query, ProxiedServiceSubstitutionSurface.Body]);
-        using var selection = new ProxiedServiceCreation(Project, EnvironmentName, Name, "host-private", [independent], variant == 0 ? null : "", variant == 0 ? null : false);
+        using var selection = new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName, Name, hostPattern: "host-private", [independent], variant == 0 ? null : "", variant == 0 ? null : false);
         await Assert.That(request.Target.SecondaryId).IsEqualTo(ProxiedServiceAdministrationOperations.CreationTarget(Org, selection).SecondaryId);
-        using var patch = ProxiedServiceAdministrationOperations.Update(Org, Project, Id, update);
-        using var independentlySelectedPatch = new ProxiedServiceUpdate(Name, "host-private", variant == 0 ? null : false, [independent]);
-        await Assert.That(patch.Target.SecondaryId).IsEqualTo(ProxiedServiceAdministrationOperations.UpdateTarget(Org, Project, Id, independentlySelectedPatch).SecondaryId);
+        using var patch = ProxiedServiceAdministrationOperations.Update(organizationId: Org, projectId: Project, serviceId: Id, update);
+        using var independentlySelectedPatch = new ProxiedServiceUpdate(Name, hostPattern: "host-private", variant == 0 ? null : false, [independent]);
+        await Assert.That(patch.Target.SecondaryId).IsEqualTo(ProxiedServiceAdministrationOperations.UpdateTarget(organizationId: Org, projectId: Project, serviceId: Id, independentlySelectedPatch).SecondaryId);
         creation.Dispose();
         update.Dispose();
         byte[] bytes = request.CopyBody()!;
@@ -219,7 +247,7 @@ public sealed class ProxiedServiceAdministrationTests
             await Assert.That(value.ToString()!.Contains("private", StringComparison.Ordinal)).IsFalse();
         }
         await Assert.That(() => ProxiedServiceAdministrationOperations.Create(Org, creation)).Throws<ObjectDisposedException>();
-        await Assert.That(() => ProxiedServiceAdministrationOperations.Update(Org, Project, Id, update)).Throws<ObjectDisposedException>();
+        await Assert.That(() => ProxiedServiceAdministrationOperations.Update(organizationId: Org, projectId: Project, serviceId: Id, update)).Throws<ObjectDisposedException>();
         request.Dispose();
         await Assert.That(() => request.CopyBody()).Throws<ObjectDisposedException>();
     }
@@ -227,16 +255,16 @@ public sealed class ProxiedServiceAdministrationTests
     [Test]
     public async Task ReadSelectionHashesDistinguishEnvironmentPathOmissionEmptyAndName()
     {
-        var omitted = ProxiedServiceAdministrationOperations.ListTarget(Org, Project, EnvironmentName);
-        var empty = ProxiedServiceAdministrationOperations.ListTarget(Org, Project, EnvironmentName, "");
-        var root = ProxiedServiceAdministrationOperations.ListTarget(Org, Project, EnvironmentName, "/");
+        var omitted = ProxiedServiceAdministrationOperations.ListTarget(organizationId: Org, projectId: Project, environment: EnvironmentName);
+        var empty = ProxiedServiceAdministrationOperations.ListTarget(organizationId: Org, projectId: Project, environment: EnvironmentName, secretPath: "");
+        var root = ProxiedServiceAdministrationOperations.ListTarget(organizationId: Org, projectId: Project, environment: EnvironmentName, secretPath: "/");
         await Assert.That(omitted.SecondaryId == empty.SecondaryId).IsFalse();
         await Assert.That(empty.SecondaryId == root.SecondaryId).IsFalse();
-        await Assert.That(root.SecondaryId == ProxiedServiceAdministrationOperations.ListTarget(Org, Project, "another-private", "/").SecondaryId).IsFalse();
-        var byName = ProxiedServiceAdministrationOperations.NameTarget(Org, Project, EnvironmentName, Name, "/");
+        await Assert.That(root.SecondaryId == ProxiedServiceAdministrationOperations.ListTarget(organizationId: Org, projectId: Project, environment: "another-private", secretPath: "/").SecondaryId).IsFalse();
+        var byName = ProxiedServiceAdministrationOperations.NameTarget(organizationId: Org, projectId: Project, environment: EnvironmentName, Name, secretPath: "/");
         await Assert.That(byName.ResourceId).IsEqualTo(Name);
         await Assert.That(byName.SecondaryId).IsEqualTo(root.SecondaryId);
-        using var request = ProxiedServiceAdministrationOperations.GetByName(Org, Project, EnvironmentName, "name/private", "");
+        using var request = ProxiedServiceAdministrationOperations.GetByName(organizationId: Org, projectId: Project, environment: EnvironmentName, name: "name/private", secretPath: "");
         await Assert.That(request.Path).IsEqualTo("/api/v1/proxied-services/slug/name%2Fprivate?projectId=" + Project + "&environment=" + EnvironmentName + "&secretPath=");
     }
 
@@ -246,7 +274,7 @@ public sealed class ProxiedServiceAdministrationTests
     [Arguments(2)]
     public async Task OptionalCredentialMetadataKeepsEachNullAndOmission(int variant)
     {
-        var service = Metadata(true, true);
+        var service = Metadata(credentials: true, access: true);
         var credential = service["credentials"]![0]!.AsObject();
         string[] fields = ["dynamicSecretField", "dynamicSecretName", "headerName", "headerPrefix", "headerPurpose",
             "placeholderKey", "placeholderValue", "secretKey", "substitutionSurfaces"];
@@ -256,7 +284,7 @@ public sealed class ProxiedServiceAdministrationTests
             if (variant > 0) credential[field] = variant == 1 ? null :
                 field == "substitutionSurfaces" ? new JsonArray() : JsonValue.Create("");
         }
-        using var request = ProxiedServiceAdministrationOperations.Get(Org, Project, Id);
+        using var request = ProxiedServiceAdministrationOperations.Get(organizationId: Org, projectId: Project, serviceId: Id);
         using var json = JsonDocument.Parse(new JsonObject { ["service"] = service }.ToJsonString());
         using var result = await request.ReadFixtureAsync(json.RootElement);
         var value = result.Credentials.Value.Single();
@@ -277,7 +305,7 @@ public sealed class ProxiedServiceAdministrationTests
     [Arguments(false, SecretErrorCategory.Unknown)]
     public async Task CredentialRowsKeepCorrespondenceAndMaterialFailureInResponseOrder(bool foreignFirst, SecretErrorCategory? expected)
     {
-        var row = Metadata(true, false);
+        var row = Metadata(credentials: true, access: false);
         var credentials = row["credentials"]!.AsArray();
         var foreign = credentials[0]!.DeepClone();
         foreign["serviceId"] = Guid.Empty.ToString();
@@ -288,12 +316,12 @@ public sealed class ProxiedServiceAdministrationTests
         using var wire = new Wire(new JsonObject { ["service"] = row }.ToJsonString());
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         using var update = new ProxiedServiceUpdate();
-        using var request = ProxiedServiceAdministrationOperations.Update(Org, Project, Id, update);
+        using var request = ProxiedServiceAdministrationOperations.Update(organizationId: Org, projectId: Project, serviceId: Id, update);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            ProxiedServiceAdministrationOperations.UpdateTarget(Org, Project, Id, update)), receipt);
+            ProxiedServiceAdministrationOperations.UpdateTarget(organizationId: Org, projectId: Project, serviceId: Id, update)), receipt);
         if (result.IsSuccess) result.Value.Dispose();
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
@@ -303,7 +331,7 @@ public sealed class ProxiedServiceAdministrationTests
     public async Task EmptyPatchNonemptyCredentialAndResponseBudgetsStayIndependent()
     {
         using var update = new ProxiedServiceUpdate();
-        using var request = ProxiedServiceAdministrationOperations.Update(Org, Project, Id, update);
+        using var request = ProxiedServiceAdministrationOperations.Update(organizationId: Org, projectId: Project, serviceId: Id, update);
         byte[] bytes = request.CopyBody()!;
         try { await Assert.That(Encoding.UTF8.GetString(bytes)).IsEqualTo("{}"); }
         finally { Array.Clear(bytes); }
@@ -311,17 +339,17 @@ public sealed class ProxiedServiceAdministrationTests
         using var input = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.CredentialSubstitution,
             dynamicSecretField: new string('x', 255), dynamicSecretName: new string('x', 255), headerName: new string('x', 255),
             headerPrefix: new string('x', 255), placeholderKey: new string('x', 255), secretKey: new string('x', 255));
-        await Assert.That(() => new ProxiedServiceCreation(Project, EnvironmentName, Name, "host-private",
+        await Assert.That(() => new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName, Name, hostPattern: "host-private",
             Enumerable.Repeat(input, 1001))).Throws<ArgumentException>();
-        await Assert.That(() => new ProxiedServiceCreation(Project, EnvironmentName, Name, "host-private",
+        await Assert.That(() => new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName, Name, hostPattern: "host-private",
             Enumerable.Repeat(input, 100))).Throws<ArgumentException>();
         var root = new JsonObject
         {
             ["projectSlug"] = "slug-private",
             ["services"] = new JsonArray(
-                Enumerable.Range(0, 1001).Select(_ => (JsonNode)Metadata(true, true)).ToArray())
+                Enumerable.Range(start: 0, count: 1001).Select(_ => (JsonNode)Metadata(credentials: true, access: true)).ToArray())
         };
-        using var list = ProxiedServiceAdministrationOperations.List(Org, Project, EnvironmentName);
+        using var list = ProxiedServiceAdministrationOperations.List(organizationId: Org, projectId: Project, environment: EnvironmentName);
         using var json = JsonDocument.Parse(root.ToJsonString());
         await Assert.That(async () => await list.ReadFixtureAsync(json.RootElement)).Throws<ManagementContractException>();
     }
@@ -355,10 +383,10 @@ public sealed class ProxiedServiceAdministrationTests
                 6 => new(ProxiedServiceCredentialRole.HeaderRewrite, placeholderValue: value),
                 _ => new(ProxiedServiceCredentialRole.HeaderRewrite)
             };
-            using var creation = new ProxiedServiceCreation(Project, EnvironmentName,
-                defect == 7 ? "" : Name, defect == 8 ? new string('x', 256) : "host-private", defect == 9 ? [] : [credential]);
-            if (defect == 10) _ = ProxiedServiceAdministrationOperations.Get(Org, Project, "invalid-private");
-            if (defect == 11) _ = ProxiedServiceAdministrationOperations.List(Org, Project, "");
+            using var creation = new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName,
+                name: defect == 7 ? "" : Name, hostPattern: defect == 8 ? new string('x', 256) : "host-private", defect == 9 ? [] : [credential]);
+            if (defect == 10) _ = ProxiedServiceAdministrationOperations.Get(organizationId: Org, projectId: Project, serviceId: "invalid-private");
+            if (defect == 11) _ = ProxiedServiceAdministrationOperations.List(organizationId: Org, projectId: Project, environment: "");
         };
         await Assert.That(action).Throws<ArgumentException>();
     }
@@ -374,7 +402,7 @@ public sealed class ProxiedServiceAdministrationTests
     [Arguments(7)]
     public async Task IndependentResponseFailuresDoNotWeakenPublishedShapes(int defect)
     {
-        var service = Metadata(true, true);
+        var service = Metadata(credentials: true, access: true);
         switch (defect)
         {
             case 0: service.Remove("canProxy"); break;
@@ -386,7 +414,7 @@ public sealed class ProxiedServiceAdministrationTests
             case 6: service["credentials"]![0]!["callerCanLease"] = null; break;
             case 7: service["credentials"]![0]!["substitutionSurfaces"] = new JsonArray(1); break;
         }
-        using var request = ProxiedServiceAdministrationOperations.Get(Org, Project, Id);
+        using var request = ProxiedServiceAdministrationOperations.Get(organizationId: Org, projectId: Project, serviceId: Id);
         using var json = JsonDocument.Parse(new JsonObject { ["service"] = service }.ToJsonString());
         await Assert.That(async () => await request.ReadFixtureAsync(json.RootElement)).Throws<ManagementContractException>();
     }
@@ -400,19 +428,19 @@ public sealed class ProxiedServiceAdministrationTests
     public async Task IndependentGrantsRejectOriginProjectResourceOperationAndFullBody(int defect)
     {
         using var credential = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.HeaderRewrite);
-        using var creation = new ProxiedServiceCreation(Project, EnvironmentName, Name, "host-private", [credential]);
+        using var creation = new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName, Name, hostPattern: "host-private", [credential]);
         using var request = ProxiedServiceAdministrationOperations.Create(Org, creation);
         using var wire = new Wire(Response(1));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, Project);
-        using var selected = new ProxiedServiceCreation(Project, EnvironmentName, Name, defect == 4 ? "other-private" : "host-private", [credential]);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: Project);
+        using var selected = new ProxiedServiceCreation(projectId: Project, environment: EnvironmentName, Name, hostPattern: defect == 4 ? "other-private" : "host-private", [credential]);
         var target = ProxiedServiceAdministrationOperations.CreationTarget(Org, selected);
-        if (defect == 2) target = new(Org, Project, "another-private", target.SecondaryId);
-        var issuer = defect == 0 ? new ManagementAuthority(new(), tokens, Org, Project) :
-            defect == 1 ? new ManagementAuthority(client.Authority, tokens, Org, "another-private") : authority;
-        if (defect == 1) target = new(Org, "another-private", Name, target.SecondaryId);
+        if (defect == 2) target = new(organizationId: Org, projectId: Project, resourceId: "another-private", target.SecondaryId);
+        var issuer = defect == 0 ? new ManagementAuthority(new(), tokens, organizationId: Org, projectId: Project) :
+            defect == 1 ? new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: "another-private") : authority;
+        if (defect == 1) target = new(organizationId: Org, projectId: "another-private", resourceId: Name, target.SecondaryId);
         var grant = issuer.IssueGrant(defect == 3 ? "infisical.patch.v1.proxied.services.by.serviceId" : request.OperationId, target);
         await Assert.That((await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
@@ -426,9 +454,9 @@ public sealed class ProxiedServiceAdministrationTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, Project);
-        using var request = ProxiedServiceAdministrationOperations.Delete(Org, Project, Id);
-        var grant = authority.IssueGrant(request.OperationId, new(Org, Project, Id));
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: Project);
+        using var request = ProxiedServiceAdministrationOperations.Delete(organizationId: Org, projectId: Project, serviceId: Id);
+        var grant = authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: Project, resourceId: Id));
         var receipt = client.CreateReceipt(request);
         using var cancel = new CancellationTokenSource();
         cancel.Cancel();
@@ -447,16 +475,16 @@ public sealed class ProxiedServiceAdministrationTests
         using var wire = new Wire(Response(4)) { Lost = !cancel, Hold = cancel };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
-        using var request = ProxiedServiceAdministrationOperations.Delete(Org, Project, Id);
-        var grant = authority.IssueGrant(request.OperationId, new(Org, Project, Id));
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
+        using var request = ProxiedServiceAdministrationOperations.Delete(organizationId: Org, projectId: Project, serviceId: Id);
+        var grant = authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: Project, resourceId: Id));
         var receipt = client.CreateReceipt(request);
         using var cancellation = new CancellationTokenSource();
         if (cancel)
         {
             Task committed = wire.Committed.Task;
             Task result = client.ExecuteAsync(request, authority, grant, receipt, cancellation.Token).AsTask();
-            await Task.WhenAny(committed, result).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.WhenAny(task1: committed, task2: result).WaitAsync(TimeSpan.FromSeconds(10));
             await Assert.That(committed.IsCompletedSuccessfully).IsTrue();
             await committed.WaitAsync(TimeSpan.FromSeconds(10));
             cancellation.Cancel();
@@ -471,29 +499,29 @@ public sealed class ProxiedServiceAdministrationTests
     private static ManagementRequest<ProxiedServiceSummary> Request(int route, ProxiedServiceCreation creation, ProxiedServiceUpdate update) => route switch
     {
         1 => ProxiedServiceAdministrationOperations.Create(Org, creation),
-        2 => ProxiedServiceAdministrationOperations.Get(Org, Project, Id),
-        3 => ProxiedServiceAdministrationOperations.Update(Org, Project, Id, update),
-        4 => ProxiedServiceAdministrationOperations.Delete(Org, Project, Id),
-        _ => ProxiedServiceAdministrationOperations.GetByName(Org, Project, EnvironmentName, Name)
+        2 => ProxiedServiceAdministrationOperations.Get(organizationId: Org, projectId: Project, serviceId: Id),
+        3 => ProxiedServiceAdministrationOperations.Update(organizationId: Org, projectId: Project, serviceId: Id, update),
+        4 => ProxiedServiceAdministrationOperations.Delete(organizationId: Org, projectId: Project, serviceId: Id),
+        _ => ProxiedServiceAdministrationOperations.GetByName(organizationId: Org, projectId: Project, environment: EnvironmentName, Name)
     };
     private static ManagementTarget Target(int route, ProxiedServiceCreation creation, ProxiedServiceUpdate update) => route switch
     {
         1 => ProxiedServiceAdministrationOperations.CreationTarget(Org, creation),
-        3 => ProxiedServiceAdministrationOperations.UpdateTarget(Org, Project, Id, update),
-        5 => ProxiedServiceAdministrationOperations.NameTarget(Org, Project, EnvironmentName, Name),
-        _ => new(Org, Project, Id)
+        3 => ProxiedServiceAdministrationOperations.UpdateTarget(organizationId: Org, projectId: Project, serviceId: Id, update),
+        5 => ProxiedServiceAdministrationOperations.NameTarget(organizationId: Org, projectId: Project, environment: EnvironmentName, Name),
+        _ => new(organizationId: Org, projectId: Project, resourceId: Id)
     };
     private static ProxiedServiceCredentialInput Credential(int variant, SecretMaterial value, IEnumerable<ProxiedServiceSubstitutionSurface> surfaces) =>
         new(variant % 2 == 0 ? ProxiedServiceCredentialRole.HeaderRewrite : ProxiedServiceCredentialRole.CredentialSubstitution,
-            variant >= 2 ? "field-private" : null, variant >= 2 ? "dynamic-private" : null,
-            variant >= 2 ? "header-private" : null, variant >= 2 ? "" : null,
+            dynamicSecretField: variant >= 2 ? "field-private" : null, dynamicSecretName: variant >= 2 ? "dynamic-private" : null,
+            headerName: variant >= 2 ? "header-private" : null, headerPrefix: variant >= 2 ? "" : null,
             variant < 2 ? null : variant == 2 ? ProxiedServiceHeaderPurpose.Username : ProxiedServiceHeaderPurpose.Password,
             variant >= 2 ? "key-private" : null, variant >= 2 ? value : null, variant >= 2 ? "secret-private" : null,
             variant >= 2 ? surfaces : null);
 
     private static string Response(int route)
     {
-        JsonObject service = Metadata(route != 4, route is 0 or 2 or 5);
+        JsonObject service = Metadata(credentials: route != 4, access: route is 0 or 2 or 5);
         return (route == 0 ? new JsonObject { ["projectSlug"] = "slug-private", ["services"] = new JsonArray(service) } :
             new JsonObject { ["service"] = service }).ToJsonString();
     }
@@ -527,7 +555,7 @@ public sealed class ProxiedServiceAdministrationTests
         }
         return service;
     }
-    private static ManagementTransport Transport(Wire wire) => new(new("https://management.test"), 65536, null, false, wire);
+    private static ManagementTransport Transport(Wire wire) => new(new("https://management.test"), 65536, null, allowLoopbackDevelopmentHttp: false, wire);
     private sealed class Tokens : IInfisicalTokenSource
     {
         public bool Acquired { get; private set; }

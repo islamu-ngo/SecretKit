@@ -140,7 +140,7 @@ public sealed class IdentitySearchTests
         names[0] = "changed";
         using var request = IdentitySearchOperations.SearchIdentities(Org, scope, filter, limit: 1,
             order: IdentitySearchOrder.LastLogin, direction: ManagementListOrder.Descending);
-        var wire = new Wire(false, SearchBody(scope));
+        var wire = new Wire(count: false, SearchBody(scope));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -173,7 +173,7 @@ public sealed class IdentitySearchTests
     public async Task CountRejectsValuesOutsideItsLexicalInt32Domain(string number)
     {
         using var request = IdentitySearchOperations.CountIdentities(Org, IdentitySearchScope.Organization);
-        using var transport = Transport(new Wire(true, "{\"counts\":{\"organization\":" + number + "}}"));
+        using var transport = Transport(new Wire(count: true, "{\"counts\":{\"organization\":" + number + "}}"));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var result = await client.ExecuteAsync(request, authority,
@@ -192,7 +192,7 @@ public sealed class IdentitySearchTests
         var counts = new Dictionary<string, int>();
         if ((scope & IdentitySearchScope.Organization) != 0) counts["organization"] = 2;
         if ((scope & IdentitySearchScope.Projects) != 0) counts["project"] = 3;
-        var wire = new Wire(true, JsonSerializer.Serialize(new { counts }));
+        var wire = new Wire(count: true, JsonSerializer.Serialize(new { counts }));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -220,7 +220,7 @@ public sealed class IdentitySearchTests
         if (defect == "scope") { row["scope"] = "project"; row["projectId"] = "project"; }
         if (defect == "project") row["projectId"] = "project";
         using var request = IdentitySearchOperations.SearchIdentities(Org, IdentitySearchScope.Organization);
-        var wire = new Wire(false, JsonSerializer.Serialize(new { identities = new[] { row }, totalCount = 1 }));
+        var wire = new Wire(count: false, JsonSerializer.Serialize(new { identities = new[] { row }, totalCount = 1 }));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -236,7 +236,7 @@ public sealed class IdentitySearchTests
     public async Task CountRequiresNonnegativeRequestedNativeField(string response)
     {
         using var request = IdentitySearchOperations.CountIdentities(Org, IdentitySearchScope.Organization);
-        var wire = new Wire(true, response);
+        var wire = new Wire(count: true, response);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -252,7 +252,7 @@ public sealed class IdentitySearchTests
         using var request = IdentitySearchOperations.SearchIdentities(Org,
             IdentitySearchScope.Organization | IdentitySearchScope.Projects);
         var tokens = new Tokens();
-        using var transport = Transport(new Wire(false, "{}"));
+        using var transport = Transport(new Wire(count: false, "{}"));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         var result = await client.ExecuteAsync(request, authority,
@@ -266,7 +266,7 @@ public sealed class IdentitySearchTests
     public async Task SearchCancellationPropagatesAtExactTransportBarrier()
     {
         using var request = IdentitySearchOperations.SearchIdentities(Org, IdentitySearchScope.Organization);
-        var wire = new Wire(false, "{}") { Hold = true };
+        var wire = new Wire(count: false, "{}") { Hold = true };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -352,7 +352,7 @@ public sealed class IdentitySearchTests
         Dictionary<string, object?> row)
     {
         using var request = IdentitySearchOperations.SearchIdentities(Org, IdentitySearchScope.Organization);
-        var wire = new Wire(false, JsonSerializer.Serialize(new { identities = new[] { row }, totalCount = 1 }));
+        var wire = new Wire(count: false, JsonSerializer.Serialize(new { identities = new[] { row }, totalCount = 1 }));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -363,7 +363,7 @@ public sealed class IdentitySearchTests
     private static string SearchBody(IdentitySearchScope scope) =>
         JsonSerializer.Serialize(new { identities = new[] { Row(scope) }, totalCount = 2 });
     private static ManagementTransport Transport(HttpMessageHandler wire) => new(new Uri("https://management.test"),
-        1024 * 1024, null, false, wire);
+        1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
 
     private sealed class Tokens : IInfisicalTokenSource
     {

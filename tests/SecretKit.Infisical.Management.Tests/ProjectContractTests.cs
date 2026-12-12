@@ -30,7 +30,8 @@ public sealed class ProjectContractTests
         using var transport = Transport(new StatefulServer(state));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = ProjectOperations.CreateProject(Org, "private-project", "project");
+        using var request = ProjectOperations.CreateProject(organizationId: Org,
+            new ProjectCreation(name: "private-project", slug: "project"));
         var receipt = client.CreateReceipt(request);
 
         var result = await client.ExecuteAsync(request, authority,
@@ -112,11 +113,11 @@ public sealed class ProjectContractTests
             details = "protected-payload-canary"
         }), (HttpStatusCode)code));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
-        using var request = ProjectOperations.GetProject(Org, "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
+        using var request = ProjectOperations.GetProject(organizationId: Org, projectId: "project");
 
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, "project")));
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project")));
 
         await Assert.That(result.Error?.Code).IsEqualTo(expected);
         await Assert.That(result.Error?.CorrelationId?.Reveal()).IsEqualTo("management-private-canary");
@@ -132,10 +133,10 @@ public sealed class ProjectContractTests
             "position":1.5,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z"}}
             """));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
-        using var request = ProjectOperations.GetEnvironment(Org, "project", Environment);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
+        using var request = ProjectOperations.GetEnvironment(organizationId: Org, projectId: "project", environmentId: Environment);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project", resourceId: Environment)));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(Convert.ToDouble(result.Value.Position)).IsEqualTo(1.5);
     }
@@ -151,10 +152,10 @@ public sealed class ProjectContractTests
             "position":{{{token}}},"createdAt":"2026-01-01T00:00:00.1200+00:00","updatedAt":"2026-01-02T00:00:00Z"}}
             """));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
-        using var request = ProjectOperations.GetEnvironment(Org, "project", Environment);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
+        using var request = ProjectOperations.GetEnvironment(organizationId: Org, projectId: "project", environmentId: Environment);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project", resourceId: Environment)));
         await Assert.That(result.Error?.Category).IsEqualTo(status);
         if (result.IsSuccess)
         {
@@ -170,9 +171,11 @@ public sealed class ProjectContractTests
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, "project");
-        using var expected = ProjectOperations.UpdateProject(Org, "project", secretSharing: false);
-        using var incoming = ProjectOperations.UpdateProject(Org, "project", secretSharing: true);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: "project");
+        using var expected = ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { SecretSharing = false });
+        using var incoming = ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { SecretSharing = true });
         var receipt = client.CreateReceipt(incoming);
         var result = await client.ExecuteAsync(incoming, authority,
             authority.IssueGrant(incoming.OperationId, expected.Target), receipt);
@@ -190,10 +193,10 @@ public sealed class ProjectContractTests
             "slug":"project","hasDeleteProtection":"false"}}
             """));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
-        using var request = ProjectOperations.GetProject(Org, "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
+        using var request = ProjectOperations.GetProject(organizationId: Org, projectId: "project");
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, "project")));
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project")));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -234,7 +237,7 @@ public sealed class ProjectContractTests
             if (type is not null) await Assert.That(server.Query["type"]).IsEqualTo(wireType);
             await Assert.That(server.Query.ContainsKey("includeRoles")).IsEqualTo(roles is not null);
             if (roles is not null) await Assert.That(server.Query["includeRoles"]).IsEqualTo(roles.Value ? "true" : "false");
-            await AssertProjectMetadata(result.Value.Items[0], true);
+            await AssertProjectMetadata(result.Value.Items[0], detailed: true);
             var role = result.Value.Items[0].Roles.Value[0];
             await Assert.That(role.Id).IsEqualTo(Role);
             await Assert.That(role.Name).IsEqualTo("private-role");
@@ -259,7 +262,7 @@ public sealed class ProjectContractTests
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectOperations.ProjectListTarget(Org)));
         await Assert.That(result.IsSuccess).IsTrue();
-        await AssertProjectMetadata(result.Value.Items[0], true);
+        await AssertProjectMetadata(result.Value.Items[0], detailed: true);
         var role = result.Value.Items[0].Roles.Value[0];
         await Assert.That(role.Id).IsEqualTo(Role);
         await Assert.That(role.Name).IsEqualTo("private-role");
@@ -306,22 +309,26 @@ public sealed class ProjectContractTests
         var server = new StatefulServer(FullProject());
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org,
-            operation is "create" or "slug" ? null : "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org,
+            projectId: operation is "create" or "slug" ? null : "project");
         using var request = operation switch
         {
-            "get" => ProjectOperations.GetProject(Org, "project"),
-            "slug" => ProjectOperations.GetProjectBySlug(Org, "project"),
-            "create" => ProjectOperations.CreateProject(Org, "private-project", "project"),
-            "update" => ProjectOperations.UpdateProject(Org, "project", secretSharing: false),
-            _ => ProjectOperations.DeleteProject(Org, "project")
+            "get" => ProjectOperations.GetProject(organizationId: Org, projectId: "project"),
+            "slug" => ProjectOperations.GetProjectBySlug(organizationId: Org, projectSlug: "project"),
+            "create" => ProjectOperations.CreateProject(organizationId: Org,
+                new ProjectCreation(name: "private-project", slug: "project")),
+            "update" => ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+                new ProjectUpdate { SecretSharing = false }),
+            _ => ProjectOperations.DeleteProject(organizationId: Org, projectId: "project")
         };
         var target = operation switch
         {
-            "create" => ProjectOperations.ProjectCreateTarget(Org, "private-project", "project"),
-            "update" => ProjectOperations.ProjectUpdateTarget(Org, "project", secretSharing: false),
-            "slug" => new(Org, resourceId: "project"),
-            _ => new ManagementTarget(Org, "project")
+            "create" => ProjectOperations.ProjectCreateTarget(organizationId: Org,
+                new ProjectCreation(name: "private-project", slug: "project")),
+            "update" => ProjectOperations.ProjectUpdateTarget(organizationId: Org, projectId: "project",
+                new ProjectUpdate { SecretSharing = false }),
+            "slug" => new(organizationId: Org, resourceId: "project"),
+            _ => new ManagementTarget(organizationId: Org, projectId: "project")
         };
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
@@ -356,17 +363,36 @@ public sealed class ProjectContractTests
     [Arguments("ignoreValues")]
     public async Task EveryProjectUpdateFieldParticipatesInWholeChangeGrant(string changed)
     {
-        using var incoming = ProjectOperations.UpdateProject(Org, "project",
-            name: changed == "name" ? "other" : "private-project", slug: changed == "slug" ? "other" : "project",
-            description: changed == "description" ? "other" : "", deleteProtection: changed == "deleteProtection",
-            auditRetentionDays: changed == "retention" ? 31 : 30, secretSharing: changed == "sharing",
-            autoCapitalization: changed == "capitalization", encryptedMetadata: changed == "encryption",
-            pointInTimeVersionLimit: changed == "versionLimit" ? 11 : 10, showLegacySnapshots: changed == "snapshots",
-            secretDetectionIgnoreValues: changed == "ignoreValues" ? ["other"] : ["private-value"]);
-        var target = ProjectOperations.ProjectUpdateTarget(Org, "project", name: "private-project", slug: "project",
-            description: "", deleteProtection: false, auditRetentionDays: 30, secretSharing: false,
-            autoCapitalization: false, encryptedMetadata: false, pointInTimeVersionLimit: 10,
-            showLegacySnapshots: false, secretDetectionIgnoreValues: ["private-value"]);
+        using var incoming = ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate
+            {
+                Name = changed == "name" ? "other" : "private-project",
+                Slug = changed == "slug" ? "other" : "project",
+                Description = changed == "description" ? "other" : "",
+                DeleteProtection = changed == "deleteProtection",
+                AuditRetentionDays = changed == "retention" ? 31 : 30,
+                SecretSharing = changed == "sharing",
+                AutoCapitalization = changed == "capitalization",
+                EncryptedMetadata = changed == "encryption",
+                PointInTimeVersionLimit = changed == "versionLimit" ? 11 : 10,
+                ShowLegacySnapshots = changed == "snapshots",
+                SecretDetectionIgnoreValues = changed == "ignoreValues" ? ["other"] : ["private-value"]
+            });
+        var target = ProjectOperations.ProjectUpdateTarget(organizationId: Org, projectId: "project",
+            new ProjectUpdate
+            {
+                Name = "private-project",
+                Slug = "project",
+                Description = "",
+                DeleteProtection = false,
+                AuditRetentionDays = 30,
+                SecretSharing = false,
+                AutoCapitalization = false,
+                EncryptedMetadata = false,
+                PointInTimeVersionLimit = 10,
+                ShowLegacySnapshots = false,
+                SecretDetectionIgnoreValues = ["private-value"]
+            });
         await AssertDeniedChange(incoming, target, "project");
     }
 
@@ -380,13 +406,24 @@ public sealed class ProjectContractTests
     [Arguments("kmsKey")]
     public async Task EveryProjectCreateFieldParticipatesInWholeChangeGrant(string changed)
     {
-        using var incoming = ProjectOperations.CreateProject(Org,
-            changed == "name" ? "other" : "private-project", changed == "slug" ? "other-slug" : "project",
-            changed == "description" ? "other" : "private-description", changed == "deleteProtection",
-            changed != "environments", changed == "template" ? "other" : "private-template",
-            changed == "kmsKey" ? "other" : "private-kms");
-        var target = ProjectOperations.ProjectCreateTarget(Org, "private-project", "project",
-            "private-description", false, true, "private-template", "private-kms");
+        using var incoming = ProjectOperations.CreateProject(organizationId: Org,
+            new ProjectCreation(name: changed == "name" ? "other" : "private-project", slug: changed == "slug" ? "other-slug" : "project")
+            {
+                Description = changed == "description" ? "other" : "private-description",
+                DeleteProtection = changed == "deleteProtection",
+                CreateDefaultEnvironments = changed != "environments",
+                Template = changed == "template" ? "other" : "private-template",
+                KmsKeyId = changed == "kmsKey" ? "other" : "private-kms"
+            });
+        var target = ProjectOperations.ProjectCreateTarget(organizationId: Org,
+            new ProjectCreation(name: "private-project", slug: "project")
+            {
+                Description = "private-description",
+                DeleteProtection = false,
+                CreateDefaultEnvironments = true,
+                Template = "private-template",
+                KmsKeyId = "private-kms"
+            });
         await AssertDeniedChange(incoming, target, null);
     }
 
@@ -396,33 +433,38 @@ public sealed class ProjectContractTests
         var server = new StatefulServer(FullProject());
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
         string[] values = ["", "private-value\nline", "\u2603"];
-        using var request = ProjectOperations.UpdateProject(Org, "project", secretDetectionIgnoreValues: values);
+        using var request = ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { SecretDetectionIgnoreValues = values });
         values[1] = "attacker";
         byte[] copy = request.CopyBody()!;
         Array.Fill(copy, (byte)0);
         Array.Clear(copy);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            ProjectOperations.ProjectUpdateTarget(Org, "project", secretDetectionIgnoreValues: ["", "private-value\nline", "\u2603"])),
+            ProjectOperations.ProjectUpdateTarget(organizationId: Org, projectId: "project",
+                new ProjectUpdate { SecretDetectionIgnoreValues = ["", "private-value\nline", "\u2603"] })),
             client.CreateReceipt(request));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(server.Body!.Count).IsEqualTo(1);
         await Assert.That(result.Value.SecretDetectionIgnoreValues.Value[1]).IsEqualTo("private-value\nline");
-        using var read = ProjectOperations.GetProject(Org, "project");
-        var fresh = await client.ExecuteAsync(read, authority, authority.IssueGrant(read.OperationId, new(Org, "project")));
+        using var read = ProjectOperations.GetProject(organizationId: Org, projectId: "project");
+        var fresh = await client.ExecuteAsync(read, authority, authority.IssueGrant(read.OperationId, new(organizationId: Org, projectId: "project")));
         await Assert.That(fresh.Value.SecretDetectionIgnoreValues.Value[1]).IsEqualTo("private-value\nline");
         await AssertProtected(result.Value);
 
-        using var clear = ProjectOperations.UpdateProject(Org, "project", secretSharing: false, secretDetectionIgnoreValues: []);
+        using var clear = ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { SecretSharing = false, SecretDetectionIgnoreValues = [] });
         var cleared = await client.ExecuteAsync(clear, authority, authority.IssueGrant(clear.OperationId,
-            ProjectOperations.ProjectUpdateTarget(Org, "project", secretSharing: false, secretDetectionIgnoreValues: [])),
+            ProjectOperations.ProjectUpdateTarget(organizationId: Org, projectId: "project",
+                new ProjectUpdate { SecretSharing = false, SecretDetectionIgnoreValues = [] })),
             client.CreateReceipt(clear));
         await Assert.That(cleared.IsSuccess).IsTrue();
         await Assert.That(cleared.Value.SecretDetectionIgnoreValues.Value.Count).IsEqualTo(0);
         await Assert.That(cleared.Value.SecretSharing.Value).IsFalse();
         await Assert.That(server.Body!.Count).IsEqualTo(2);
-        using var omitted = ProjectOperations.UpdateProject(Org, "project", description: "");
+        using var omitted = ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { Description = "" });
         byte[] omittedBytes = omitted.CopyBody()!;
         try
         {
@@ -433,7 +475,8 @@ public sealed class ProjectContractTests
         }
         finally { Array.Clear(omittedBytes); }
         await AssertDeniedChange(clear,
-            ProjectOperations.ProjectUpdateTarget(Org, "project", secretSharing: false), "project");
+            ProjectOperations.ProjectUpdateTarget(organizationId: Org, projectId: "project",
+                new ProjectUpdate { SecretSharing = false }), "project");
     }
 
     [Test]
@@ -452,10 +495,10 @@ public sealed class ProjectContractTests
         }
         using var transport = Transport(new StatefulServer(state));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
-        using var request = ProjectOperations.GetProject(Org, "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
+        using var request = ProjectOperations.GetProject(organizationId: Org, projectId: "project");
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, "project")));
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project")));
         await Assert.That(result.IsSuccess).IsTrue();
         var value = result.Value;
         bool present = shape != "absent", nil = shape == "null";
@@ -490,26 +533,26 @@ public sealed class ProjectContractTests
     {
         double position = operation == "update" ? -0.5 : 1.5;
         var environment = FullEnvironment(position);
-        var server = new StatefulServer(FullProject(), environment);
+        var server = new StatefulServer(project: FullProject(), environment);
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
         using var request = operation switch
         {
-            "get" => ProjectOperations.GetEnvironment(Org, "project", Environment),
-            "slug" => ProjectOperations.GetEnvironmentBySlug(Org, "project", "dev"),
-            "create" => ProjectOperations.CreateEnvironment(Org, "project", "private-env", "dev", position),
-            "update" => ProjectOperations.UpdateEnvironment(Org, "project", Environment, position: position),
-            "delete" => ProjectOperations.DeleteEnvironment(Org, "project", Environment),
-            _ => ProjectOperations.RestoreEnvironment(Org, "project", Environment)
+            "get" => ProjectOperations.GetEnvironment(organizationId: Org, projectId: "project", environmentId: Environment),
+            "slug" => ProjectOperations.GetEnvironmentBySlug(organizationId: Org, projectId: "project", slug: "dev"),
+            "create" => ProjectOperations.CreateEnvironment(organizationId: Org, projectId: "project", name: "private-env", slug: "dev", position),
+            "update" => ProjectOperations.UpdateEnvironment(organizationId: Org, projectId: "project", environmentId: Environment, position: position),
+            "delete" => ProjectOperations.DeleteEnvironment(organizationId: Org, projectId: "project", environmentId: Environment),
+            _ => ProjectOperations.RestoreEnvironment(organizationId: Org, projectId: "project", environmentId: Environment)
         };
         var target = operation switch
         {
-            "create" => ProjectOperations.EnvironmentCreateTarget(Org, "project", "private-env", "dev", position),
-            "update" => ProjectOperations.EnvironmentUpdateTarget(Org, "project", Environment, position: position),
-            "slug" => new(Org, "project", "dev"),
-            "delete" => new(Org, "project", Environment, "soft-delete"),
-            _ => new ManagementTarget(Org, "project", Environment)
+            "create" => ProjectOperations.EnvironmentCreateTarget(organizationId: Org, projectId: "project", name: "private-env", slug: "dev", position),
+            "update" => ProjectOperations.EnvironmentUpdateTarget(organizationId: Org, projectId: "project", environmentId: Environment, position: position),
+            "slug" => new(organizationId: Org, projectId: "project", resourceId: "dev"),
+            "delete" => new(organizationId: Org, projectId: "project", resourceId: Environment, secondaryId: "soft-delete"),
+            _ => new ManagementTarget(organizationId: Org, projectId: "project", resourceId: Environment)
         };
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
@@ -548,13 +591,13 @@ public sealed class ProjectContractTests
         var server = new StatefulServer(FullProject());
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
         ProjectTag value;
         if (operation == "list")
         {
-            using var request = ProjectOperations.ListTags(Org, "project");
+            using var request = ProjectOperations.ListTags(organizationId: Org, projectId: "project");
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Org, "project")));
+                authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project")));
             await Assert.That(result.IsSuccess).IsTrue();
             value = result.Value.Items[0];
         }
@@ -562,18 +605,18 @@ public sealed class ProjectContractTests
         {
             using var request = operation switch
             {
-                "get" => ProjectOperations.GetTag(Org, "project", Tag),
-                "slug" => ProjectOperations.GetTagBySlug(Org, "project", "private-tag"),
-                "create" => ProjectOperations.CreateTag(Org, "project", "private-tag", "blue"),
-                "update" => ProjectOperations.UpdateTag(Org, "project", Tag, "private-tag", "blue"),
-                _ => ProjectOperations.DeleteTag(Org, "project", Tag)
+                "get" => ProjectOperations.GetTag(organizationId: Org, projectId: "project", tagId: Tag),
+                "slug" => ProjectOperations.GetTagBySlug(organizationId: Org, projectId: "project", slug: "private-tag"),
+                "create" => ProjectOperations.CreateTag(organizationId: Org, projectId: "project", slug: "private-tag", color: "blue"),
+                "update" => ProjectOperations.UpdateTag(organizationId: Org, projectId: "project", tagId: Tag, slug: "private-tag", color: "blue"),
+                _ => ProjectOperations.DeleteTag(organizationId: Org, projectId: "project", tagId: Tag)
             };
             var target = operation switch
             {
-                "create" => ProjectOperations.TagCreateTarget(Org, "project", "private-tag", "blue"),
-                "update" => ProjectOperations.TagUpdateTarget(Org, "project", Tag, "private-tag", "blue"),
-                "slug" => new(Org, "project", "private-tag"),
-                _ => new ManagementTarget(Org, "project", Tag)
+                "create" => ProjectOperations.TagCreateTarget(organizationId: Org, projectId: "project", slug: "private-tag", color: "blue"),
+                "update" => ProjectOperations.TagUpdateTarget(organizationId: Org, projectId: "project", tagId: Tag, slug: "private-tag", color: "blue"),
+                "slug" => new(organizationId: Org, projectId: "project", resourceId: "private-tag"),
+                _ => new ManagementTarget(organizationId: Org, projectId: "project", resourceId: Tag)
             };
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target),
                 request.IsMutation ? client.CreateReceipt(request) : null);
@@ -592,24 +635,24 @@ public sealed class ProjectContractTests
             server.ExcludedMember = "name";
             if (operation == "list")
             {
-                using var request = ProjectOperations.ListTags(Org, "project");
+                using var request = ProjectOperations.ListTags(organizationId: Org, projectId: "project");
                 var rejected = await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(request.OperationId, new(Org, "project")));
+                    authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project")));
                 await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             }
             else
             {
                 using var request = operation switch
                 {
-                    "create" => ProjectOperations.CreateTag(Org, "project", "private-tag", "blue"),
-                    "update" => ProjectOperations.UpdateTag(Org, "project", Tag, "private-tag", "blue"),
-                    _ => ProjectOperations.DeleteTag(Org, "project", Tag)
+                    "create" => ProjectOperations.CreateTag(organizationId: Org, projectId: "project", slug: "private-tag", color: "blue"),
+                    "update" => ProjectOperations.UpdateTag(organizationId: Org, projectId: "project", tagId: Tag, slug: "private-tag", color: "blue"),
+                    _ => ProjectOperations.DeleteTag(organizationId: Org, projectId: "project", tagId: Tag)
                 };
                 var target = operation switch
                 {
-                    "create" => ProjectOperations.TagCreateTarget(Org, "project", "private-tag", "blue"),
-                    "update" => ProjectOperations.TagUpdateTarget(Org, "project", Tag, "private-tag", "blue"),
-                    _ => new ManagementTarget(Org, "project", Tag)
+                    "create" => ProjectOperations.TagCreateTarget(organizationId: Org, projectId: "project", slug: "private-tag", color: "blue"),
+                    "update" => ProjectOperations.TagUpdateTarget(organizationId: Org, projectId: "project", tagId: Tag, slug: "private-tag", color: "blue"),
+                    _ => new ManagementTarget(organizationId: Org, projectId: "project", resourceId: Tag)
                 };
                 var receipt = client.CreateReceipt(request);
                 var rejected = await client.ExecuteAsync(request, authority,
@@ -628,13 +671,13 @@ public sealed class ProjectContractTests
         foreach (string field in new[] { "name", "slug", "position" })
         {
             using var request = operation == "create"
-                ? ProjectOperations.CreateEnvironment(Org, "project", field == "name" ? "other" : "private-env",
-                    field == "slug" ? "other" : "dev", field == "position" ? 2.5 : 1.5)
-                : ProjectOperations.UpdateEnvironment(Org, "project", Environment, field == "name" ? "other" : "private-env",
-                    field == "slug" ? "other" : "dev", field == "position" ? 2.5 : 1.5);
+                ? ProjectOperations.CreateEnvironment(organizationId: Org, projectId: "project", name: field == "name" ? "other" : "private-env",
+                    slug: field == "slug" ? "other" : "dev", field == "position" ? 2.5 : 1.5)
+                : ProjectOperations.UpdateEnvironment(organizationId: Org, projectId: "project", environmentId: Environment, name: field == "name" ? "other" : "private-env",
+                    slug: field == "slug" ? "other" : "dev", field == "position" ? 2.5 : 1.5);
             var target = operation == "create"
-                ? ProjectOperations.EnvironmentCreateTarget(Org, "project", "private-env", "dev", 1.5)
-                : ProjectOperations.EnvironmentUpdateTarget(Org, "project", Environment, "private-env", "dev", 1.5);
+                ? ProjectOperations.EnvironmentCreateTarget(organizationId: Org, projectId: "project", name: "private-env", slug: "dev", 1.5)
+                : ProjectOperations.EnvironmentUpdateTarget(organizationId: Org, projectId: "project", environmentId: Environment, name: "private-env", slug: "dev", 1.5);
             await AssertDeniedChange(request, target, "project");
         }
     }
@@ -648,10 +691,12 @@ public sealed class ProjectContractTests
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, "project");
-        using var request = ProjectOperations.UpdateProject(Org, "project", secretDetectionIgnoreValues: []);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: "project");
+        using var request = ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { SecretDetectionIgnoreValues = [] });
         var grant = authority.IssueGrant(request.OperationId,
-            ProjectOperations.ProjectUpdateTarget(Org, "project", secretDetectionIgnoreValues: []));
+            ProjectOperations.ProjectUpdateTarget(organizationId: Org, projectId: "project",
+                new ProjectUpdate { SecretDetectionIgnoreValues = [] }));
         var receipt = client.CreateReceipt(request);
         using var cancellation = new CancellationTokenSource();
         if (!duringDispatch) cancellation.Cancel();
@@ -685,9 +730,9 @@ public sealed class ProjectContractTests
         using var transport = Transport(new StatefulServer(state));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = ProjectOperations.GetProjectBySlug(Org, "project");
+        using var request = ProjectOperations.GetProjectBySlug(organizationId: Org, projectSlug: "project");
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, resourceId: "project")));
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: "project")));
         await Assert.That(result.Error?.Category).IsEqualTo(field == "id" ? null : SecretErrorCategory.Invalid);
     }
 
@@ -696,24 +741,24 @@ public sealed class ProjectContractTests
     {
         foreach (double value in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
         {
-            await Assert.That(() => ProjectOperations.CreateEnvironment(Org, "project", "env", "dev", value))
+            await Assert.That(() => ProjectOperations.CreateEnvironment(organizationId: Org, projectId: "project", name: "env", slug: "dev", value))
                 .Throws<ArgumentException>();
-            await Assert.That(() => ProjectOperations.UpdateEnvironment(Org, "project", Environment, position: value))
+            await Assert.That(() => ProjectOperations.UpdateEnvironment(organizationId: Org, projectId: "project", environmentId: Environment, position: value))
                 .Throws<ArgumentException>();
         }
-        await Assert.That(() => ProjectOperations.CreateEnvironment(Org, "project", "env", "dev", 0.5))
+        await Assert.That(() => ProjectOperations.CreateEnvironment(organizationId: Org, projectId: "project", name: "env", slug: "dev", 0.5))
             .Throws<ArgumentException>();
-        using var large = ProjectOperations.CreateEnvironment(Org, "project", "env", "dev", double.MaxValue);
-        using var negative = ProjectOperations.UpdateEnvironment(Org, "project", Environment, position: -double.MaxValue);
+        using var large = ProjectOperations.CreateEnvironment(organizationId: Org, projectId: "project", name: "env", slug: "dev", double.MaxValue);
+        using var negative = ProjectOperations.UpdateEnvironment(organizationId: Org, projectId: "project", environmentId: Environment, position: -double.MaxValue);
         await Assert.That(() => ProjectOperations.ListProjects(Org, (ProjectType)999)).Throws<ArgumentOutOfRangeException>();
-        await Assert.That(() => ProjectOperations.UpdateProject(Org, "project",
-            secretDetectionIgnoreValues: Enumerable.Repeat("", 1001).ToArray())).Throws<ArgumentException>();
-        await Assert.That(() => ProjectOperations.UpdateProject(Org, "project",
-            secretDetectionIgnoreValues: [null!])).Throws<ArgumentException>();
-        await Assert.That(() => ProjectOperations.UpdateProject(Org, "project",
-            secretDetectionIgnoreValues: [new string('x', 16385)])).Throws<ArgumentException>();
-        await Assert.That(() => ProjectOperations.UpdateProject(Org, "project",
-            secretDetectionIgnoreValues: Enumerable.Repeat(new string('x', 16384), 5).ToArray())).Throws<ArgumentException>();
+        await Assert.That(() => ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { SecretDetectionIgnoreValues = Enumerable.Repeat("", 1001).ToArray() })).Throws<ArgumentException>();
+        await Assert.That(() => ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { SecretDetectionIgnoreValues = [null!] })).Throws<ArgumentException>();
+        await Assert.That(() => ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { SecretDetectionIgnoreValues = [new string('x', 16385)] })).Throws<ArgumentException>();
+        await Assert.That(() => ProjectOperations.UpdateProject(organizationId: Org, projectId: "project",
+            new ProjectUpdate { SecretDetectionIgnoreValues = Enumerable.Repeat(new string('x', 16384), 5).ToArray() })).Throws<ArgumentException>();
     }
 
     [Test]
@@ -801,17 +846,17 @@ public sealed class ProjectContractTests
     {
         var environment = FullEnvironment(1.5);
         if (field == "scope") environment["projectId"] = "other";
-        else environment[field] = field == "position" ? JsonNode.Parse("1e400") : JsonValue.Create(false);
-        using var transport = Transport(new StatefulServer(FullProject(), environment));
+        else environment[field] = field == "position" ? JsonNode.Parse("1e400") : JsonValue.Create(value: false);
+        using var transport = Transport(new StatefulServer(project: FullProject(), environment));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
         // Omit a body update of the field under test when it is the returned position.
         using var incoming = field == "position"
-            ? ProjectOperations.UpdateEnvironment(Org, "project", Environment, name: "private-env")
-            : ProjectOperations.UpdateEnvironment(Org, "project", Environment, position: 1.5);
+            ? ProjectOperations.UpdateEnvironment(organizationId: Org, projectId: "project", environmentId: Environment, name: "private-env")
+            : ProjectOperations.UpdateEnvironment(organizationId: Org, projectId: "project", environmentId: Environment, position: 1.5);
         var target = field == "position"
-            ? ProjectOperations.EnvironmentUpdateTarget(Org, "project", Environment, name: "private-env")
-            : ProjectOperations.EnvironmentUpdateTarget(Org, "project", Environment, position: 1.5);
+            ? ProjectOperations.EnvironmentUpdateTarget(organizationId: Org, projectId: "project", environmentId: Environment, name: "private-env")
+            : ProjectOperations.EnvironmentUpdateTarget(organizationId: Org, projectId: "project", environmentId: Environment, position: 1.5);
         var receipt = client.CreateReceipt(incoming);
         var result = await client.ExecuteAsync(incoming, authority, authority.IssueGrant(incoming.OperationId, target), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(field == "scope" ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
@@ -821,7 +866,7 @@ public sealed class ProjectContractTests
     [Test]
     public async Task NativeOmittedPositionAndEmptyDescriptionHaveExactEncoding()
     {
-        using var create = ProjectOperations.CreateEnvironment(Org, "project", "env", "dev");
+        using var create = ProjectOperations.CreateEnvironment(organizationId: Org, projectId: "project", name: "env", slug: "dev");
         byte[] bytes = create.CopyBody()!;
         try
         {
@@ -829,7 +874,8 @@ public sealed class ProjectContractTests
             await Assert.That(body.RootElement.TryGetProperty("position", out _)).IsFalse();
         }
         finally { Array.Clear(bytes); }
-        using var project = ProjectOperations.CreateProject(Org, "name", "project", description: "");
+        using var project = ProjectOperations.CreateProject(organizationId: Org,
+            new ProjectCreation(name: "name", slug: "project") { Description = "" });
         byte[] projectBytes = project.CopyBody()!;
         try
         {
@@ -849,10 +895,10 @@ public sealed class ProjectContractTests
         foreach (bool changeColor in new[] { false, true })
         {
             using var request = update
-                ? ProjectOperations.UpdateTag(Org, "project", Tag, changeColor ? "tag" : "other", changeColor ? "red" : "blue")
-                : ProjectOperations.CreateTag(Org, "project", changeColor ? "tag" : "other", changeColor ? "red" : "blue");
-            var target = update ? ProjectOperations.TagUpdateTarget(Org, "project", Tag, "tag", "blue")
-                : ProjectOperations.TagCreateTarget(Org, "project", "tag", "blue");
+                ? ProjectOperations.UpdateTag(organizationId: Org, projectId: "project", tagId: Tag, slug: changeColor ? "tag" : "other", color: changeColor ? "red" : "blue")
+                : ProjectOperations.CreateTag(organizationId: Org, projectId: "project", slug: changeColor ? "tag" : "other", color: changeColor ? "red" : "blue");
+            var target = update ? ProjectOperations.TagUpdateTarget(organizationId: Org, projectId: "project", tagId: Tag, slug: "tag", color: "blue")
+                : ProjectOperations.TagCreateTarget(organizationId: Org, projectId: "project", slug: "tag", color: "blue");
             await AssertDeniedChange(request, target, "project");
         }
     }
@@ -871,12 +917,12 @@ public sealed class ProjectContractTests
                 field == "deletedByUserId" ? DeletedUser : field == "deletedByIdentityId" ? DeletedIdentity :
                 "2026-01-03T03:04:05+02:30";
         }
-        using var transport = Transport(new StatefulServer(FullProject(), environment));
+        using var transport = Transport(new StatefulServer(project: FullProject(), environment));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
-        using var request = ProjectOperations.GetEnvironment(Org, "project", Environment);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
+        using var request = ProjectOperations.GetEnvironment(organizationId: Org, projectId: "project", environmentId: Environment);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project", resourceId: Environment)));
         await Assert.That(result.IsSuccess).IsTrue();
         foreach (var field in new[] { result.Value.DeleteAfter, result.Value.SoftDeletedAt })
         {
@@ -897,7 +943,7 @@ public sealed class ProjectContractTests
             {
                 environment[field] = "";
                 var invalid = await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
+                    authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project", resourceId: Environment)));
                 await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 environment[field] = "2026-01-03T03:04:05+02:30";
             }
@@ -905,7 +951,7 @@ public sealed class ProjectContractTests
             {
                 environment[field] = "";
                 var invalid = await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
+                    authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project", resourceId: Environment)));
                 await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 environment[field] = field == "deletedByUserId" ? DeletedUser : DeletedIdentity;
             }
@@ -916,7 +962,7 @@ public sealed class ProjectContractTests
             tag["color"] = shape == "null" ? null : "";
             tag["createdBy"] = shape == "null" ? null : Creator;
         }
-        using var getTag = ProjectOperations.GetTag(Org, "project", Tag);
+        using var getTag = ProjectOperations.GetTag(organizationId: Org, projectId: "project", tagId: Tag);
         using var response = JsonDocument.Parse(new JsonObject { ["tag"] = tag }.ToJsonString());
         var value = await getTag.ReadFixtureAsync(response.RootElement);
         await Assert.That(value.Color.IsPresent).IsEqualTo(shape != "absent");
@@ -930,9 +976,9 @@ public sealed class ProjectContractTests
             tag["createdBy"] = "";
             using var invalidTransport = Transport(new Server(new JsonObject { ["tag"] = tag.DeepClone() }.ToJsonString()));
             var invalidClient = new ManagementClient(invalidTransport);
-            var invalidAuthority = new ManagementAuthority(invalidClient.Authority, new Tokens(), Org, "project");
+            var invalidAuthority = new ManagementAuthority(invalidClient.Authority, new Tokens(), organizationId: Org, projectId: "project");
             var invalid = await invalidClient.ExecuteAsync(getTag, invalidAuthority,
-                invalidAuthority.IssueGrant(getTag.OperationId, new(Org, "project", Tag)));
+                invalidAuthority.IssueGrant(getTag.OperationId, new(organizationId: Org, projectId: "project", resourceId: Tag)));
             await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
@@ -944,7 +990,7 @@ public sealed class ProjectContractTests
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: project);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -1059,7 +1105,7 @@ public sealed class ProjectContractTests
         """;
 
     private static ManagementTransport Transport(HttpMessageHandler handler) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, handler);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
 
     private sealed class Tokens : IInfisicalTokenSource
     {
@@ -1100,8 +1146,8 @@ public sealed class ProjectContractTests
         {
             if (request.Headers.Authorization?.Scheme != "Bearer") return new(HttpStatusCode.Unauthorized);
             Query = request.RequestUri!.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
-                .Select(part => part.Split('=', 2)).ToDictionary(pair => Uri.UnescapeDataString(pair[0]),
-                    pair => Uri.UnescapeDataString(pair[1]), StringComparer.Ordinal);
+                .Select(part => part.Split('=', 2)).ToDictionary(keySelector: pair => Uri.UnescapeDataString(pair[0]),
+                    elementSelector: pair => Uri.UnescapeDataString(pair[1]), StringComparer.Ordinal);
             string path = request.RequestUri.AbsolutePath;
             if (request.Content is not null)
             {

@@ -10,7 +10,7 @@ public sealed class InfisicalTestingFakesTests
     public async Task ReadsAreIndependentAndForeignAuthoritiesCannotRead()
     {
         using var reader = new InMemoryInfisicalSecretReader();
-        var address = new InfisicalSecretAddress("test-project", "test-env", "/", "test-key");
+        var address = new InfisicalSecretAddress(projectId: "test-project", environment: "test-env", folder: "/", key: "test-key");
         using var material = SecretMaterial.FromText("fixture-value");
         reader.Set(address, material);
         var reference = new SecretReference(reader.Authority, address);
@@ -27,11 +27,11 @@ public sealed class InfisicalTestingFakesTests
     public async Task ConcurrentReplacementsNeverReturnDisposedOrPartialMaterial()
     {
         using var reader = new InMemoryInfisicalSecretReader();
-        var address = new InfisicalSecretAddress("test-project", "test-env", "/", "test-key");
+        var address = new InfisicalSecretAddress(projectId: "test-project", environment: "test-env", folder: "/", key: "test-key");
         var reference = new SecretReference(reader.Authority, address);
         using var material = SecretMaterial.FromText("complete-fixture-value");
         reader.Set(address, material);
-        await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(async () =>
+        await Task.WhenAll(Enumerable.Range(start: 0, count: 32).Select(_ => Task.Run(async () =>
         {
             reader.Set(address, material);
             using SecretRead read = (await reader.ReadAsync(reference)).Value;
@@ -44,15 +44,15 @@ public sealed class InfisicalTestingFakesTests
     {
         using var reader = new InMemoryInfisicalSecretReader();
         using var material = SecretMaterial.FromText("fixture-value");
-        reader.Set(new InfisicalSecretAddress("test-project", "test-env", "/", "first"), material);
-        reader.Set(new InfisicalSecretAddress("test-project", "test-env", "/", "second"), material);
-        reader.Set(new InfisicalSecretAddress("other-project", "test-env", "/", "third"), material);
-        var scope = new InfisicalInventoryScope(reader.Authority, "test-project", "test-env", "/", 1);
+        reader.Set(new InfisicalSecretAddress(projectId: "test-project", environment: "test-env", folder: "/", key: "first"), material);
+        reader.Set(new InfisicalSecretAddress(projectId: "test-project", environment: "test-env", folder: "/", key: "second"), material);
+        reader.Set(new InfisicalSecretAddress(projectId: "other-project", environment: "test-env", folder: "/", key: "third"), material);
+        var scope = new InfisicalInventoryScope(reader.Authority, projectId: "test-project", environment: "test-env", folder: "/", 1);
         SecretInventory inventory = (await reader.InspectAsync(scope)).Value;
         await Assert.That(inventory.Items.Count).IsEqualTo(1);
         await Assert.That(inventory.IsComplete).IsFalse();
         await Assert.That(inventory.Items[0].Reference.BelongsTo(reader.Authority)).IsTrue();
-        await Assert.That((await new InfisicalSecretScope(reader.Authority, reader, reader, "other-project", "test-env")
+        await Assert.That((await new InfisicalSecretScope(reader.Authority, reader, reader, new(projectId: "other-project", environment: "test-env"))
             .InspectAsync("first")).Value.Selection.Error?.Category)
             .IsEqualTo(SecretErrorCategory.Unknown);
         reader.Dispose();
@@ -65,7 +65,7 @@ public sealed class InfisicalTestingFakesTests
     {
         using var reader = new InMemoryInfisicalSecretReader();
         var reference = new SecretReference(reader.Authority,
-            new InfisicalSecretAddress("test-project", "test-env", "/", "test-key"));
+            new InfisicalSecretAddress(projectId: "test-project", environment: "test-env", folder: "/", key: "test-key"));
         foreach (SecretErrorCode code in new[] { SecretErrorCode.Absent, SecretErrorCode.Denied, SecretErrorCode.Unavailable })
         {
             reader.Failure = code;
@@ -96,7 +96,7 @@ public sealed class InfisicalTestingFakesTests
 
     private sealed class FixtureClock : TimeProvider
     {
-        public DateTimeOffset Now { get; set; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        public DateTimeOffset Now { get; set; } = new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
     }
 }

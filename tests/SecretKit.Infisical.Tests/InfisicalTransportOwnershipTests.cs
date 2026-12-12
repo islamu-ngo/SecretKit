@@ -34,7 +34,7 @@ public sealed class InfisicalTransportOwnershipTests
         if (dynamic)
         {
             var dynamicConnection = new InfisicalConnection(origin, tokens, network, clock);
-            var native = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid()));
+            var native = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: "project", environmentSlug: "test", path: "/", Guid.NewGuid()));
             client = dynamicConnection;
             begin = async () => (await native.ListDefinitionsAsync(caller.Token)).Error?.Category;
         }
@@ -210,7 +210,7 @@ public sealed class InfisicalTransportOwnershipTests
                 Transport = InfisicalTransportOptions.HostControlled(wire),
                 ShutdownTimeout = TimeSpan.FromSeconds(5)
             }, clock);
-            var native = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid()));
+            var native = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: "project", environmentSlug: "test", path: "/", Guid.NewGuid()));
             client = dynamicConnection;
             begin = async () => { await native.ListDefinitionsAsync(); };
         }
@@ -314,7 +314,7 @@ public sealed class InfisicalTransportOwnershipTests
         using (var diagnostic = new DiagnosticListener("SecretKitBoundaryProbe"))
         using (var request = new HttpRequestMessage(HttpMethod.Get, "https://probe.invalid/"))
         {
-            request.Headers.Authorization = new("Bearer", probe);
+            request.Headers.Authorization = new(scheme: "Bearer", parameter: probe);
             diagnostic.Write("probe", new { Probe = probe, Request = request });
         }
         await Assert.That(capture.Activities.Contains(probe)).IsTrue();
@@ -346,11 +346,11 @@ public sealed class InfisicalTransportOwnershipTests
                 secretValueHidden = false
             }
         }) : JsonSerializer.Serialize(new { message = canary });
-        Task<bool> response = RespondAsync(listener, $"{code} Result", body, deadline.Token);
+        Task<bool> response = RespondAsync(listener, status: $"{code} Result", body, deadline.Token);
         await using var client = new InfisicalConnection(origin, new DiagnosticTokens(canary),
             new() { AllowLoopbackDevelopmentHttp = true });
         var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
-            new InfisicalSecretAddress(canary, canary, "/" + canary, canary)), deadline.Token);
+            new InfisicalSecretAddress(projectId: canary, environment: canary, folder: "/" + canary, key: canary)), deadline.Token);
         if (result.IsSuccess) result.Value.Dispose();
         await response;
         await Assert.That(result.Error?.Category).IsEqualTo(code switch
@@ -482,13 +482,13 @@ public sealed class InfisicalTransportOwnershipTests
         using var handler = SafeHandler();
         var client = new InfisicalConnection(origin, new Tokens(),
             new() { Transport = InfisicalTransportOptions.HostControlled(handler) });
-        Task<bool> firstServer = RespondAsync(listener, "200 OK", NativeBody, deadline.Token);
+        Task<bool> firstServer = RespondAsync(listener, status: "200 OK", body: NativeBody, deadline.Token);
         using InfisicalSecretRead read = (await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client), deadline.Token)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
         await Assert.That(await firstServer).IsTrue();
         await client.DisposeAsync();
 
-        Task<bool> secondServer = RespondAsync(listener, "200 OK", "{}", deadline.Token);
+        Task<bool> secondServer = RespondAsync(listener, status: "200 OK", body: "{}", deadline.Token);
         using var hostClient = new HttpClient(handler, disposeHandler: false);
         using HttpResponseMessage response = await hostClient.GetAsync(origin, deadline.Token);
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
@@ -507,7 +507,7 @@ public sealed class InfisicalTransportOwnershipTests
         string location = $"http://127.0.0.1:{((IPEndPoint)foreign.LocalEndpoint).Port}/foreign";
         using var foreignStop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         Task<TcpClient> foreignConnection = foreign.AcceptTcpClientAsync(foreignStop.Token).AsTask();
-        Task<bool> server = RespondAsync(listener, "302 Found", "", deadline.Token, location);
+        Task<bool> server = RespondAsync(listener, status: "302 Found", body: "", deadline.Token, location);
         await using var client = new InfisicalConnection(
             new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"), new Tokens(),
             new() { AllowLoopbackDevelopmentHttp = true });
@@ -571,7 +571,7 @@ public sealed class InfisicalTransportOwnershipTests
         """;
 
     private static SecretReference Reference(InfisicalConnection client) =>
-        new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
+        new(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
 
     private static async Task<bool> RespondAsync(TcpListener listener, string status, string body,
         CancellationToken token, string? location = null)

@@ -19,12 +19,12 @@ public sealed class GovernanceGrantTests
     public async Task IndependentlySelectedGovernanceInputsMustMatch(string selection, bool changed)
     {
         var tokens = new Tokens();
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, new Wire());
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire());
         var client = new ManagementClient(transport);
         string? project = selection == "project" ? ProjectId : null;
-        var authority = new ManagementAuthority(client.Authority, tokens, "org", project);
-        AuditClassSetting[] trusted = [new(AuditEventClass.Authentication, true), new(AuditEventClass.Authorization, false)];
-        AuditClassSetting[] incoming = [new(AuditEventClass.Authentication, !changed), new(AuditEventClass.Authorization, false)];
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: "org", projectId: project);
+        AuditClassSetting[] trusted = [new(AuditEventClass.Authentication, isEnabled: true), new(AuditEventClass.Authorization, isEnabled: false)];
+        AuditClassSetting[] incoming = [new(AuditEventClass.Authentication, !changed), new(AuditEventClass.Authorization, isEnabled: false)];
         using var proof = SecretMaterial.FromText(changed ? "other-proof" : "private-proof");
         using var approved = SecretMaterial.FromText("private-proof");
         switch (selection)
@@ -34,16 +34,16 @@ public sealed class GovernanceGrantTests
                     GovernanceOperations.AuditSettingsTarget("org", trusted));
                 break;
             case "project":
-                await Verify(GovernanceOperations.SetProjectAuditSettings("org", ProjectId, incoming),
+                await Verify(GovernanceOperations.SetProjectAuditSettings(organizationId: "org", ProjectId, incoming),
                     GovernanceOperations.AuditSettingsTarget("org", trusted, ProjectId));
                 break;
             case "list":
-                await Verify(SharingOperations.ListShares("org", changed ? 1 : 0, 3),
-                    SharingOperations.ListSharesTarget("org", 0, 3));
+                await Verify(SharingOperations.ListShares("org", offset: changed ? 1 : 0, limit: 3),
+                    SharingOperations.ListSharesTarget("org", offset: 0, limit: 3));
                 break;
             default:
-                await Verify(SharingOperations.AccessShare("org", "share", proof),
-                    SharingOperations.AccessShareTarget("org", "share", approved));
+                await Verify(SharingOperations.AccessShare(organizationId: "org", shareId: "share", proof),
+                    SharingOperations.AccessShareTarget(organizationId: "org", shareId: "share", approved));
                 break;
         }
         await Assert.That(tokens.Acquired).IsEqualTo(!changed);
@@ -69,24 +69,24 @@ public sealed class GovernanceGrantTests
     public async Task CoordinateOnlyApprovalCannotAuthorizeGovernanceInputs(string selection)
     {
         var tokens = new Tokens();
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, new Wire());
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire());
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, tokens, "org", selection == "project" ? ProjectId : null);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: "org", projectId: selection == "project" ? ProjectId : null);
         using var proof = SecretMaterial.FromText("private-proof");
-        AuditClassSetting[] settings = [new(AuditEventClass.Authentication, true), new(AuditEventClass.Authorization, false)];
+        AuditClassSetting[] settings = [new(AuditEventClass.Authentication, isEnabled: true), new(AuditEventClass.Authorization, isEnabled: false)];
         switch (selection)
         {
             case "organization":
                 await Denied(GovernanceOperations.SetOrganizationAuditSettings("org", settings), new("org"));
                 break;
             case "project":
-                await Denied(GovernanceOperations.SetProjectAuditSettings("org", ProjectId, settings), new("org", ProjectId));
+                await Denied(GovernanceOperations.SetProjectAuditSettings(organizationId: "org", ProjectId, settings), new(organizationId: "org", ProjectId));
                 break;
             case "list":
-                await Denied(SharingOperations.ListShares("org", 1, 3), new("org"));
+                await Denied(SharingOperations.ListShares("org", offset: 1, limit: 3), new("org"));
                 break;
             default:
-                await Denied(SharingOperations.AccessShare("org", "share", proof), new("org", resourceId: "share"));
+                await Denied(SharingOperations.AccessShare(organizationId: "org", shareId: "share", proof), new(organizationId: "org", resourceId: "share"));
                 break;
         }
         await Assert.That(tokens.Acquired).IsFalse();

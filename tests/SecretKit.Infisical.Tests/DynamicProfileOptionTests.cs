@@ -24,21 +24,21 @@ public sealed class DynamicProfileOptionTests
     [Arguments("ibm", "cleared")]
     public async Task GatewayAndPasswordFieldsPreserveOmissionSelectionAndClearing(string kind, string mode)
     {
-        using var gateway = new NativeGatewayOptions(mode == "selected" ? "gateway" : null,
-            mode == "selected" ? "pool" : null, mode == "cleared", mode == "cleared");
-        using var password = mode == "selected" ? new NativePasswordRequirements(24, 4, 4, 4, 4, "") : null;
+        using var gateway = new NativeGatewayOptions(gatewayId: mode == "selected" ? "gateway" : null,
+            gatewayPoolId: mode == "selected" ? "pool" : null, new() { GatewayId = mode == "cleared", GatewayPoolId = mode == "cleared" });
+        using var password = mode == "selected" ? new NativePasswordRequirements(length: 24, lowercase: 4, uppercase: 4, digits: 4, symbols: 4, "") : null;
         using InfisicalDynamicProfile profile = kind switch
         {
-            "clickhouse" => new NativeClickhouseDefinitionProfile("db.test", 8123, "user", "password",
-                "db", "", "", gateway: gateway, passwordRequirements: password),
-            "vertica" => new NativeVerticaDefinitionProfile("db.test", 5433, "user", "password",
-                "db", "", "", gateway, password),
-            "azure" => new NativeAzureSqlDefinitionProfile("db.test", 1433, "user", "password",
-                "db", "", "", "", gateway: gateway, passwordRequirements: password,
+            "clickhouse" => new NativeClickhouseDefinitionProfile("db.test", 8123, username: "user", password: "password",
+                database: "db", creation: "", revocation: "", gateway: gateway, passwordRequirements: password),
+            "vertica" => new NativeVerticaDefinitionProfile("db.test", 5433, username: "user", password: "password",
+                database: "db", creation: "", revocation: "", gateway, password),
+            "azure" => new NativeAzureSqlDefinitionProfile("db.test", 1433, username: "user", password: "password",
+                database: "db", creation: "", masterCreation: "", revocation: "", gateway: gateway, passwordRequirements: password,
                 sslEnabled: mode == "selected" ? false : null),
-            "milvus" => new NativeMilvusDefinitionProfile("db.test", 19530, "user", "password", gateway: gateway),
-            _ => new NativeIbmApiDefinitionProfile("key", "app", "client", "secret",
-                "org", "catalog", "consumer", "https://ibm.test", gateway)
+            "milvus" => new NativeMilvusDefinitionProfile("db.test", 19530, username: "user", password: "password", gateway: gateway),
+            _ => new NativeIbmApiDefinitionProfile(apiKey: "key", applicationId: "app", clientId: "client", clientSecret: "secret",
+                organizationId: "org", catalogId: "catalog", consumerOrganizationId: "consumer", instanceUrl: "https://ibm.test", gateway)
         };
         gateway.Dispose(); password?.Dispose();
         JsonElement inputs = await Create(profile);
@@ -75,15 +75,15 @@ public sealed class DynamicProfileOptionTests
     public async Task AwsPoliciesGroupsAndTagsUseExactStringAndArrayContracts(string method)
     {
         string secret = DynamicWireFixture.Material();
-        using var tag = new NativeAwsTag(secret, "");
+        using var tag = new NativeAwsTag(key: secret, value: "");
         using var absentTag = new NativeAwsTag("absent");
         NativeAwsTag[] tags = [tag, absentTag];
-        using var options = new NativeAwsIamOptions("", secret, secret, secret, "",
-            tags, method == "assume-role" ? secret : null, method == "assume-role" ? "" : null);
+        using var options = new NativeAwsIamOptions(awsPath: "", permissionBoundaryPolicyArn: secret, policyArns: secret, policyDocument: secret, userGroups: "",
+            tags, sessionPolicyArns: method == "assume-role" ? secret : null, sessionPolicyDocument: method == "assume-role" ? "" : null);
         using NativeAwsIamDefinitionProfile profile = method switch
         {
-            "access-key" => new(secret, secret, "region", options: options),
-            "assume-role" => NativeAwsIamDefinitionProfile.ForAssumeRole("role", "region", options: options),
+            "access-key" => new(accessKey: secret, secretAccessKey: secret, region: "region", options: options),
+            "assume-role" => NativeAwsIamDefinitionProfile.ForAssumeRole(roleArn: "role", region: "region", options: options),
             _ => NativeAwsIamDefinitionProfile.ForIrsa("region", options: options)
         };
         tag.Dispose(); absentTag.Dispose(); options.Dispose(); tags[0] = absentTag;
@@ -131,19 +131,19 @@ public sealed class DynamicProfileOptionTests
     public async Task TypedOptionalAlternativesAreCopiedAndWrittenAtPublicRequestSeam(string kind)
     {
         string secret = DynamicWireFixture.Material();
-        using var gateway = new NativeGatewayOptions(clearGatewayId: true, clearGatewayPoolId: true);
-        using var privilege = new NativeMilvusPrivilege(secret, secret, secret, secret);
-        using var minimalPrivilege = new NativeMilvusPrivilege("Global", "All");
+        using var gateway = new NativeGatewayOptions(clear: new() { GatewayId = true, GatewayPoolId = true });
+        using var privilege = new NativeMilvusPrivilege(objectType: secret, privilege: secret, objectName: secret, dbName: secret);
+        using var minimalPrivilege = new NativeMilvusPrivilege(objectType: "Global", privilege: "All");
         using var scope = new NativeCouchbaseScope(secret, [secret]);
         using var bucket = new NativeCouchbaseBucket(secret, [scope]);
         using var minimalBucket = new NativeCouchbaseBucket("minimal");
         using var buckets = kind == "couch-text" ? NativeCouchbaseBuckets.FromText(secret) :
             NativeCouchbaseBuckets.FromBuckets(kind == "couch-empty" ? [] : [bucket, minimalBucket]);
-        using var tailscale = new NativeTailscaleOptions(secret, [], "",
-            kind.StartsWith("tailscale-federated", StringComparison.Ordinal) ? "" : null,
-            kind == "tailscale-auth" ? false : null, kind == "tailscale-auth" ? false : null);
-        using var parameter = new NativeOauthExtraParameter(secret, secret);
-        using var password = new NativePasswordRequirements(16, 2, 2, 2, 2, "");
+        using var tailscale = new NativeTailscaleOptions(secret, [], description: "",
+            audience: kind.StartsWith("tailscale-federated", StringComparison.Ordinal) ? "" : null,
+            kind == "tailscale-auth" ? new() { Reusable = false, Preauthorized = false } : default);
+        using var parameter = new NativeOauthExtraParameter(key: secret, value: secret);
+        using var password = new NativePasswordRequirements(length: 16, lowercase: 2, uppercase: 2, digits: 2, symbols: 2, "");
         var algorithms = new Dictionary<string, (NativeSshKeyAlgorithm Algorithm, string Wire)>
         {
             ["ssh-rsa2048"] = (NativeSshKeyAlgorithm.Rsa2048, "RSA_2048"),
@@ -154,25 +154,25 @@ public sealed class DynamicProfileOptionTests
         };
         using InfisicalDynamicProfile profile = kind switch
         {
-            "elastic-ca" => NativeElasticsearchDefinitionProfile.ForApiKey("db.test", 9200, secret, secret, ["role"], secret),
-            "mongo-null" => new NativeMongoDefinitionProfile("db.test", secret, secret, "db", ["role"], clearPort: true, clearCa: true),
-            "kube-dynamic" => new NativeKubernetesDefinitionProfile("namespace", "role", false, [],
+            "elastic-ca" => NativeElasticsearchDefinitionProfile.ForApiKey("db.test", 9200, apiKeyId: secret, apiKey: secret, ["role"], secret),
+            "mongo-null" => new NativeMongoDefinitionProfile(host: "db.test", username: secret, password: secret, database: "db", ["role"], clear: new() { Port = true, Ca = true }),
+            "kube-dynamic" => new NativeKubernetesDefinitionProfile(nameSpace: "namespace", role: "role", NativeKubernetesRoleScope.Namespace, [],
                 authentication: NativeKubernetesAuthentication.Gateway, gateway: gateway, sslEnabled: false),
-            "kube-static" => NativeKubernetesDefinitionProfile.ForStaticAccount("namespace", "account", [],
+            "kube-static" => NativeKubernetesDefinitionProfile.ForStaticAccount(nameSpace: "namespace", serviceAccountName: "account", [],
                 authentication: NativeKubernetesAuthentication.Gateway, gateway: gateway, sslEnabled: false),
-            "milvus-privileges" => new NativeMilvusDefinitionProfile("db.test", 19530, secret, secret,
+            "milvus-privileges" => new NativeMilvusDefinitionProfile("db.test", 19530, username: secret, password: secret,
                 privileges: [privilege, minimalPrivilege]),
             "couch-text" or "couch-structured" or "couch-empty" => new NativeCouchbaseDefinitionProfile(
-                "https://couchbase.test", secret, "org", "project", "cluster", ["role"], buckets,
+                url: "https://couchbase.test", apiKey: secret, organizationId: "org", projectId: "project", clusterId: "cluster", ["role"], buckets,
                 password),
-            "tailscale-auth" => NativeTailscaleDefinitionProfile.ForOAuthAuthority("client", secret, tailscale),
-            "tailscale-federated-api" => NativeTailscaleDefinitionProfile.ForFederatedApiKey(secret, "issuer", "subject", ["scope"], tailscale),
-            "tailscale-federated-oauth" => NativeTailscaleDefinitionProfile.ForFederatedOAuth("client", secret, "issuer", "subject", ["scope"], tailscale),
+            "tailscale-auth" => NativeTailscaleDefinitionProfile.ForOAuthAuthority(clientId: "client", clientSecret: secret, tailscale),
+            "tailscale-federated-api" => NativeTailscaleDefinitionProfile.ForFederatedApiKey(apiKey: secret, issuer: "issuer", subject: "subject", ["scope"], tailscale),
+            "tailscale-federated-oauth" => NativeTailscaleDefinitionProfile.ForFederatedOAuth(clientId: "client", clientSecret: secret, issuer: "issuer", subject: "subject", ["scope"], tailscale),
             "tailscale-oauth-api" => NativeTailscaleDefinitionProfile.ForOAuthKeyApiKey(secret, ["scope"], tailscale),
-            "tailscale-oauth-oauth" => NativeTailscaleDefinitionProfile.ForOAuthKeyOAuth("client", secret, ["scope"], tailscale),
-            "oauth-extra" => new NativeOauthDefinitionProfile("client", secret, NativeOauthClientAuthentication.Post,
-                "https://oauth.test/token", "https://oauth.test/revoke", extraParameters: [parameter]),
-            _ => new NativeSshDefinitionProfile(["principal"], algorithms[kind].Algorithm, algorithms[kind].Algorithm)
+            "tailscale-oauth-oauth" => NativeTailscaleDefinitionProfile.ForOAuthKeyOAuth(clientId: "client", clientSecret: secret, ["scope"], tailscale),
+            "oauth-extra" => new NativeOauthDefinitionProfile(clientId: "client", clientSecret: secret, NativeOauthClientAuthentication.Post,
+                tokenUrl: "https://oauth.test/token", revocationUrl: "https://oauth.test/revoke", extraParameters: [parameter]),
+            _ => new NativeSshDefinitionProfile(["principal"], keyAlgorithm: algorithms[kind].Algorithm, caKeyAlgorithm: algorithms[kind].Algorithm)
         };
         gateway.Dispose(); privilege.Dispose(); minimalPrivilege.Dispose(); scope.Dispose(); bucket.Dispose();
         minimalBucket.Dispose(); buckets.Dispose(); tailscale.Dispose(); parameter.Dispose(); password.Dispose();
@@ -288,40 +288,40 @@ public sealed class DynamicProfileOptionTests
         var receipt = new InfisicalDynamicMutationReceipt(client.Definition("invalid"), InfisicalDynamicOperation.CreateDefinition);
         using var session = new NativeAwsIamOptions(sessionPolicyDocument: "");
         using var audience = new NativeTailscaleOptions(audience: "");
-        using var flags = new NativeTailscaleOptions(reusable: false);
-        using var parameter = new NativeOauthExtraParameter("key", "value");
+        using var flags = new NativeTailscaleOptions(settings: new() { Reusable = false });
+        using var parameter = new NativeOauthExtraParameter(key: "key", value: "value");
         using var bucket = new NativeCouchbaseBucket("bucket");
-        using var password = kind == "couch-length-low" ? new NativePasswordRequirements(7, 1, 1, 1, 1) :
-            kind == "couch-length-high" ? new NativePasswordRequirements(129, 1, 1, 1, 1) :
-            new NativePasswordRequirements(16, 0, 1, 1, 1);
+        using var password = kind == "couch-length-low" ? new NativePasswordRequirements(length: 7, lowercase: 1, uppercase: 1, digits: 1, symbols: 1) :
+            kind == "couch-length-high" ? new NativePasswordRequirements(length: 129, lowercase: 1, uppercase: 1, digits: 1, symbols: 1) :
+            new NativePasswordRequirements(length: 16, lowercase: 0, uppercase: 1, digits: 1, symbols: 1);
         Action construct = kind switch
         {
-            "gateway-id" => () => _ = new NativeGatewayOptions(gatewayId: "", clearGatewayId: true),
-            "gateway-pool" => () => _ = new NativeGatewayOptions(gatewayPoolId: "", clearGatewayPoolId: true),
-            "mongo-port" => () => _ = new NativeMongoDefinitionProfile("db", "u", "p", "db", ["role"], port: 1, clearPort: true),
-            "mongo-ca" => () => _ = new NativeMongoDefinitionProfile("db", "u", "p", "db", ["role"], ca: "", clearCa: true),
-            "aws-key-session" => () => _ = new NativeAwsIamDefinitionProfile("key", "secret", "region", options: session),
+            "gateway-id" => () => _ = new NativeGatewayOptions(gatewayId: "", clear: new() { GatewayId = true }),
+            "gateway-pool" => () => _ = new NativeGatewayOptions(gatewayPoolId: "", clear: new() { GatewayPoolId = true }),
+            "mongo-port" => () => _ = new NativeMongoDefinitionProfile(host: "db", username: "u", password: "p", database: "db", ["role"], port: 1, clear: new() { Port = true }),
+            "mongo-ca" => () => _ = new NativeMongoDefinitionProfile(host: "db", username: "u", password: "p", database: "db", ["role"], ca: "", clear: new() { Ca = true }),
+            "aws-key-session" => () => _ = new NativeAwsIamDefinitionProfile(accessKey: "key", secretAccessKey: "secret", region: "region", options: session),
             "aws-irsa-session" => () => _ = NativeAwsIamDefinitionProfile.ForIrsa("region", options: session),
-            "tailscale-auth-audience" => () => _ = NativeTailscaleDefinitionProfile.ForOAuthAuthority("client", "secret", audience),
+            "tailscale-auth-audience" => () => _ = NativeTailscaleDefinitionProfile.ForOAuthAuthority(clientId: "client", clientSecret: "secret", audience),
             "tailscale-oauth-audience" => () => _ = NativeTailscaleDefinitionProfile.ForOAuthKeyApiKey("key", ["scope"], audience),
-            "tailscale-oauth-flags" => () => _ = NativeTailscaleDefinitionProfile.ForOAuthKeyOAuth("client", "secret", ["scope"], flags),
-            "tailscale-federated-flags" => () => _ = NativeTailscaleDefinitionProfile.ForFederatedApiKey("key", "issuer", "subject", ["scope"], flags),
+            "tailscale-oauth-flags" => () => _ = NativeTailscaleDefinitionProfile.ForOAuthKeyOAuth(clientId: "client", clientSecret: "secret", ["scope"], flags),
+            "tailscale-federated-flags" => () => _ = NativeTailscaleDefinitionProfile.ForFederatedApiKey(apiKey: "key", issuer: "issuer", subject: "subject", ["scope"], flags),
             "ssh-key" => () => _ = new NativeSshDefinitionProfile(["principal"], (NativeSshKeyAlgorithm)99),
             "ssh-ca" => () => _ = new NativeSshDefinitionProfile(["principal"], caKeyAlgorithm: (NativeSshKeyAlgorithm)99),
-            "kube-auth" => () => _ = new NativeKubernetesDefinitionProfile("ns", "role", true, [],
+            "kube-auth" => () => _ = new NativeKubernetesDefinitionProfile(nameSpace: "ns", role: "role", NativeKubernetesRoleScope.Cluster, [],
                 authentication: (NativeKubernetesAuthentication)99),
             "couch-length-low" or "couch-length-high" or "couch-count" => () => _ = new NativeCouchbaseDefinitionProfile(
-                "https://couch.test", "key", "org", "project", "cluster", ["role"], passwordRequirements: password),
-            "oauth-count" => () => _ = new NativeOauthDefinitionProfile("client", "secret", NativeOauthClientAuthentication.Basic,
-                "https://oauth.test", "https://oauth.test", extraParameters: Enumerable.Repeat(parameter, 21).ToArray()),
-            "oauth-key" => () => _ = new NativeOauthExtraParameter("", "value"),
-            "oauth-value" => () => _ = new NativeOauthExtraParameter("key", ""),
-            "oauth-key-length" => () => _ = new NativeOauthExtraParameter(new string('x', 129), "value"),
-            "oauth-value-length" => () => _ = new NativeOauthExtraParameter("key", new string('x', 2049)),
+                url: "https://couch.test", apiKey: "key", organizationId: "org", projectId: "project", clusterId: "cluster", ["role"], passwordRequirements: password),
+            "oauth-count" => () => _ = new NativeOauthDefinitionProfile(clientId: "client", clientSecret: "secret", NativeOauthClientAuthentication.Basic,
+                tokenUrl: "https://oauth.test", revocationUrl: "https://oauth.test", extraParameters: Enumerable.Repeat(parameter, 21).ToArray()),
+            "oauth-key" => () => _ = new NativeOauthExtraParameter(key: "", value: "value"),
+            "oauth-value" => () => _ = new NativeOauthExtraParameter(key: "key", value: ""),
+            "oauth-key-length" => () => _ = new NativeOauthExtraParameter(key: new string('x', 129), value: "value"),
+            "oauth-value-length" => () => _ = new NativeOauthExtraParameter(key: "key", value: new string('x', 2049)),
             "tag-key" => () => _ = new NativeAwsTag(""),
-            "tag-value-length" => () => _ = new NativeAwsTag("key", new string('x', 1021)),
-            "milvus-object" => () => _ = new NativeMilvusPrivilege("", "privilege"),
-            "milvus-database" => () => _ = new NativeMilvusPrivilege("object", "privilege", dbName: ""),
+            "tag-value-length" => () => _ = new NativeAwsTag(key: "key", value: new string('x', 1021)),
+            "milvus-object" => () => _ = new NativeMilvusPrivilege(objectType: "", privilege: "privilege"),
+            "milvus-database" => () => _ = new NativeMilvusPrivilege(objectType: "object", privilege: "privilege", dbName: ""),
             "bucket-count" => () => _ = NativeCouchbaseBuckets.FromBuckets(Enumerable.Repeat(bucket, 129).ToArray()),
             "collection-empty" => () => _ = new NativeCouchbaseScope("scope", [""]),
             "tailnet-empty" => () => _ = new NativeTailscaleOptions(tailnet: ""),
@@ -336,47 +336,47 @@ public sealed class DynamicProfileOptionTests
     public async Task DisposedOptionsRejectNewOwnersButIndependentProfilesRemainUsable()
     {
         string secret = DynamicWireFixture.Material();
-        using var tag = new NativeAwsTag(secret, secret);
+        using var tag = new NativeAwsTag(key: secret, value: secret);
         using var options = new NativeAwsIamOptions(tags: [tag]);
-        using var first = new NativeAwsIamDefinitionProfile("key", "secret", "region", options: options);
-        using var second = new NativeAwsIamDefinitionProfile("key", "secret", "region", options: options);
+        using var first = new NativeAwsIamDefinitionProfile(accessKey: "key", secretAccessKey: "secret", region: "region", options: options);
+        using var second = new NativeAwsIamDefinitionProfile(accessKey: "key", secretAccessKey: "secret", region: "region", options: options);
         tag.Dispose(); options.Dispose(); first.Dispose();
         JsonElement inputs = await Create(second);
         await Assert.That(inputs.GetProperty("tags")[0].GetProperty("key").GetString() == secret).IsTrue();
         await Assert.That(() => new NativeAwsIamOptions(tags: [tag])).Throws<ObjectDisposedException>();
-        await Assert.That(() => new NativeAwsIamDefinitionProfile("key", "secret", "region", options: options))
+        await Assert.That(() => new NativeAwsIamDefinitionProfile(accessKey: "key", secretAccessKey: "secret", region: "region", options: options))
             .Throws<ObjectDisposedException>();
-        using var policy = new NativePasswordRequirements(16, 1, 1, 1, 1, secret);
-        using var sql = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432, "user", "password",
-            "db", "", "", passwordRequirements: policy);
+        using var policy = new NativePasswordRequirements(length: 16, lowercase: 1, uppercase: 1, digits: 1, symbols: 1, secret);
+        using var sql = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432, username: "user", password: "password",
+            database: "db", creationStatement: "", revocationStatement: "", passwordRequirements: policy);
         policy.Dispose();
         await Assert.That((await Create(sql)).GetProperty("passwordRequirements").GetProperty("allowedSymbols").GetString() == secret).IsTrue();
         await Assert.That(() => policy.AllowedSymbols).Throws<ObjectDisposedException>();
-        await Assert.That(() => new NativeClickhouseDefinitionProfile("db", 8123, "u", "p", "db", "", "",
+        await Assert.That(() => new NativeClickhouseDefinitionProfile("db", 8123, username: "u", password: "p", database: "db", creation: "", revocation: "",
             passwordRequirements: policy)).Throws<ObjectDisposedException>();
     }
 
     [Test]
     public async Task EmptyOptionalArraysAndNestedOmissionRemainDistinctFromAbsentFields()
     {
-        using var tag = new NativeAwsTag(new string('x', 255), new string('v', 1020));
+        using var tag = new NativeAwsTag(key: new string('x', 255), value: new string('v', 1020));
         using var emptyAws = new NativeAwsIamOptions(tags: []);
         using var maxAws = new NativeAwsIamOptions(tags: [tag]);
         using var aws = NativeAwsIamDefinitionProfile.ForIrsa("region", options: emptyAws);
         await Assert.That((await Create(aws)).GetProperty("tags").GetArrayLength()).IsEqualTo(0);
-        using var awsBound = new NativeAwsIamDefinitionProfile("key", "secret", "region", options: maxAws);
+        using var awsBound = new NativeAwsIamDefinitionProfile(accessKey: "key", secretAccessKey: "secret", region: "region", options: maxAws);
         await Assert.That((await Create(awsBound)).GetProperty("tags")[0].GetProperty("key").GetString()!.Length).IsEqualTo(255);
-        using var oauth = new NativeOauthDefinitionProfile("client", "secret", NativeOauthClientAuthentication.Basic,
-            "https://oauth.test", "https://oauth.test", extraParameters: []);
+        using var oauth = new NativeOauthDefinitionProfile(clientId: "client", clientSecret: "secret", NativeOauthClientAuthentication.Basic,
+            tokenUrl: "https://oauth.test", revocationUrl: "https://oauth.test", extraParameters: []);
         await Assert.That((await Create(oauth)).GetProperty("extraParams").GetArrayLength()).IsEqualTo(0);
-        using var milvus = new NativeMilvusDefinitionProfile("db", 19530, "u", "p", privileges: []);
+        using var milvus = new NativeMilvusDefinitionProfile("db", 19530, username: "u", password: "p", privileges: []);
         await Assert.That((await Create(milvus)).GetProperty("privileges").GetArrayLength()).IsEqualTo(0);
         using var emptyScope = new NativeCouchbaseScope("empty", []);
         using var absentScope = new NativeCouchbaseScope("absent");
         using var scopedBucket = new NativeCouchbaseBucket("scoped", [emptyScope, absentScope]);
         using var emptyBucket = new NativeCouchbaseBucket("empty", []);
         using var buckets = NativeCouchbaseBuckets.FromBuckets([scopedBucket, emptyBucket]);
-        using var couch = new NativeCouchbaseDefinitionProfile("https://couch.test", "key", "org", "project", "cluster", ["role"], buckets);
+        using var couch = new NativeCouchbaseDefinitionProfile(url: "https://couch.test", apiKey: "key", organizationId: "org", projectId: "project", clusterId: "cluster", ["role"], buckets);
         JsonElement inputs = await Create(couch);
         await Assert.That(inputs.GetProperty("buckets")[0].GetProperty("scopes")[0].GetProperty("collections").GetArrayLength()).IsEqualTo(0);
         await Assert.That(inputs.GetProperty("buckets")[0].GetProperty("scopes")[1].TryGetProperty("collections", out _)).IsFalse();
@@ -389,11 +389,11 @@ public sealed class DynamicProfileOptionTests
         using var wire = new DynamicWireFixture();
         await using var clientConnection = wire.Connection();
         await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
-        using var first = new NativeMongoDefinitionProfile("db", "u", "p", "db", ["role"], port: 27017, ca: "ca");
+        using var first = new NativeMongoDefinitionProfile(host: "db", username: "u", password: "p", database: "db", ["role"], port: 27017, ca: "ca");
         var target = client.Definition("mongo-options");
         var create = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
-        var definition = (await client.CreateDefinitionAsync(target, first, new(TimeSpan.FromMinutes(1)), null, create)).Value;
-        using var cleared = new NativeMongoDefinitionProfile("db", "u", "p", "db", ["role"], clearPort: true, clearCa: true);
+        var definition = (await client.CreateDefinitionAsync(target, first, defaultTtl: new(TimeSpan.FromMinutes(1)), null, create)).Value;
+        using var cleared = new NativeMongoDefinitionProfile(host: "db", username: "u", password: "p", database: "db", ["role"], clear: new() { Port = true, Ca = true });
         var update = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.UpdateDefinition);
         await Assert.That((await client.UpdateDefinitionAsync(definition, new(inputs: cleared), update)).IsSuccess).IsTrue();
         await Assert.That(update.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -415,7 +415,7 @@ public sealed class DynamicProfileOptionTests
         InfisicalDynamicTarget target = client.Definition("profile-options");
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         await Assert.That((await client.CreateDefinitionAsync(target, profile,
-            new(TimeSpan.FromMinutes(1)), null, receipt)).IsSuccess).IsTrue();
+            defaultTtl: new(TimeSpan.FromMinutes(1)), null, receipt)).IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(wire.LeaseCount).IsEqualTo(0);
         return wire.Inputs(target.Name).Clone();
@@ -433,15 +433,15 @@ public sealed class DynamicProfileOptionTests
         string endpoint = origin + "native/path";
         using InfisicalDynamicProfile profile = kind switch
         {
-            "dynamic" => new NativeKubernetesDefinitionProfile("ns", "role", true, [],
+            "dynamic" => new NativeKubernetesDefinitionProfile(nameSpace: "ns", role: "role", NativeKubernetesRoleScope.Cluster, [],
                 url: endpoint, trustedEndpointOrigin: origin),
-            "static" => NativeKubernetesDefinitionProfile.ForStaticAccount("ns", "account", [],
+            "static" => NativeKubernetesDefinitionProfile.ForStaticAccount(nameSpace: "ns", serviceAccountName: "account", [],
                 url: endpoint, trustedEndpointOrigin: origin),
-            "oauth" => new NativeOauthDefinitionProfile("client", "test", NativeOauthClientAuthentication.Basic,
-                "https://oauth.test/token", endpoint, trustedEndpointOrigin: origin),
-            "ibm" => new NativeIbmApiDefinitionProfile("key", "app", "id", "test", "org", "catalog", "consumer",
-                endpoint, trustedEndpointOrigin: origin),
-            _ => new NativeCouchbaseDefinitionProfile(endpoint, "test", "org", "project", "cluster", ["role"],
+            "oauth" => new NativeOauthDefinitionProfile(clientId: "client", clientSecret: "test", NativeOauthClientAuthentication.Basic,
+                tokenUrl: "https://oauth.test/token", revocationUrl: endpoint, trustedEndpointOrigin: origin),
+            "ibm" => new NativeIbmApiDefinitionProfile(apiKey: "key", applicationId: "app", clientId: "id", clientSecret: "test", organizationId: "org", catalogId: "catalog", consumerOrganizationId: "consumer",
+                instanceUrl: endpoint, trustedEndpointOrigin: origin),
+            _ => new NativeCouchbaseDefinitionProfile(url: endpoint, apiKey: "test", organizationId: "org", projectId: "project", clusterId: "cluster", ["role"],
                 trustedEndpointOrigin: origin)
         };
         var inputs = await Create(profile);
@@ -473,12 +473,12 @@ public sealed class DynamicProfileOptionTests
         await using var clientConnection = wire.Connection();
         await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         using NativeKubernetesDefinitionProfile profile = staticAccount
-            ? NativeKubernetesDefinitionProfile.ForStaticAccount("namespace", "account", [], null!, null!)
-            : new("namespace", "role", true, [], null!, null!);
+            ? NativeKubernetesDefinitionProfile.ForStaticAccount(nameSpace: "namespace", serviceAccountName: "account", [], null!, null!)
+            : new(nameSpace: "namespace", role: "role", NativeKubernetesRoleScope.Cluster, [], null!, null!);
         InfisicalDynamicTarget target = client.Definition("optional-cluster");
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         await Assert.That((await client.CreateDefinitionAsync(target, profile,
-            new(TimeSpan.FromMinutes(1)), null, receipt)).IsSuccess).IsTrue();
+            defaultTtl: new(TimeSpan.FromMinutes(1)), null, receipt)).IsSuccess).IsTrue();
         JsonElement inputs = wire.Inputs(target.Name);
         await Assert.That(inputs.TryGetProperty("url", out _)).IsFalse();
         await Assert.That(inputs.TryGetProperty("clusterToken", out _)).IsFalse();

@@ -26,7 +26,7 @@ public sealed class ManagementUuidFormatTests
     public async Task DeclaredInputUuidFormatsRejectBeforeDispatch(string operation)
     {
         using var valid = Request(Id);
-        foreach (string invalid in new[] { "not-a-uuid", Id.Replace("-", ""), "{" + Id + "}", " " + Id + " " })
+        foreach (string invalid in new[] { "not-a-uuid", Id.Replace(oldValue: "-", newValue: ""), "{" + Id + "}", " " + Id + " " })
             await Assert.That(() =>
             {
                 using var request = Request(invalid);
@@ -34,18 +34,18 @@ public sealed class ManagementUuidFormatTests
 
         IDisposable Request(string coordinate) => operation switch
         {
-            "organization-group-get" => MembershipOperations.GetOrganizationGroup(Org, coordinate),
-            "organization-group-add" => MembershipOperations.AddOrganizationGroup(Org, coordinate, [new("member")]),
-            "organization-group-update" => MembershipOperations.UpdateOrganizationGroupRoles(Org, coordinate, [new("member")]),
-            "organization-group-delete" => MembershipOperations.RemoveOrganizationGroup(Org, coordinate),
-            "project-group-get" => MembershipOperations.GetProjectGroup(Org, Id, coordinate),
-            "project-group-add" => MembershipOperations.AddProjectGroup(Org, Id, coordinate, Array.Empty<MembershipRole>()),
-            "project-group-update" => MembershipOperations.UpdateProjectGroupRoles(Org, Id, coordinate, Id, [new("member")]),
-            "project-group-delete" => MembershipOperations.RemoveProjectGroup(Org, Id, coordinate),
-            "project-audit-get" => GovernanceOperations.GetProjectAuditSettings(Org, coordinate),
-            "project-audit-update" => GovernanceOperations.SetProjectAuditSettings(Org, coordinate,
-                [new(AuditEventClass.Authentication, true), new(AuditEventClass.Authorization, false)]),
-            _ => ProjectOperations.GetProjectRole(Org, Id, coordinate)
+            "organization-group-get" => MembershipOperations.GetOrganizationGroup(organizationId: Org, groupId: coordinate),
+            "organization-group-add" => MembershipOperations.AddOrganizationGroup(organizationId: Org, groupId: coordinate, [new("member")]),
+            "organization-group-update" => MembershipOperations.UpdateOrganizationGroupRoles(organizationId: Org, groupId: coordinate, [new("member")]),
+            "organization-group-delete" => MembershipOperations.RemoveOrganizationGroup(organizationId: Org, groupId: coordinate),
+            "project-group-get" => MembershipOperations.GetProjectGroup(organizationId: Org, projectId: Id, groupId: coordinate),
+            "project-group-add" => MembershipOperations.AddProjectGroup(organizationId: Org, projectId: Id, groupId: coordinate, Array.Empty<MembershipRole>()),
+            "project-group-update" => MembershipOperations.UpdateProjectGroupRoles(organizationId: Org, projectId: Id, groupId: coordinate, expectedMembershipId: Id, [new("member")]),
+            "project-group-delete" => MembershipOperations.RemoveProjectGroup(organizationId: Org, projectId: Id, groupId: coordinate),
+            "project-audit-get" => GovernanceOperations.GetProjectAuditSettings(organizationId: Org, projectId: coordinate),
+            "project-audit-update" => GovernanceOperations.SetProjectAuditSettings(organizationId: Org, projectId: coordinate,
+                [new(AuditEventClass.Authentication, isEnabled: true), new(AuditEventClass.Authorization, isEnabled: false)]),
+            _ => ProjectOperations.GetProjectRole(organizationId: Org, projectId: Id, roleId: coordinate)
         };
     }
 
@@ -58,12 +58,12 @@ public sealed class ManagementUuidFormatTests
     [Arguments("project-template", "orgId")]
     public async Task MatchingSelectedCoordinatesDoNotReplaceDeclaredUuidValidation(string family, string field)
     {
-        foreach (string invalid in new[] { "not-a-uuid", Id.Replace("-", ""), "{" + Id + "}", " " + Id + " " })
+        foreach (string invalid in new[] { "not-a-uuid", Id.Replace(oldValue: "-", newValue: ""), "{" + Id + "}", " " + Id + " " })
         {
             string selectedOrg = field == "orgId" ? invalid : Org;
             string selectedId = field == "id" ? invalid : Id;
-            var row = Row(selectedOrg, selectedId, family);
-            await Assert.That(await Execute(family, selectedOrg, selectedId, row,
+            var row = Row(organization: selectedOrg, id: selectedId, family);
+            await Assert.That(await Execute(family, organization: selectedOrg, id: selectedId, row,
                 listTemplate: family == "project-template" && field == "id")).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
@@ -76,21 +76,21 @@ public sealed class ManagementUuidFormatTests
     {
         const string upperOrg = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
         const string upperId = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB";
-        await Assert.That(await Execute(family, upperOrg, upperId, Row(upperOrg, upperId, family)))
+        await Assert.That(await Execute(family, organization: upperOrg, id: upperId, Row(organization: upperOrg, id: upperId, family)))
             .IsNull();
-        var foreign = Row(upperOrg, upperId, family);
+        var foreign = Row(organization: upperOrg, id: upperId, family);
         foreign["orgId"] = Org;
-        await Assert.That(await Execute(family, upperOrg, upperId, foreign)).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(await Execute(family, organization: upperOrg, id: upperId, foreign)).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
     public async Task OpaqueRoleSlugDoesNotAcquireAnInventedUuidRequirement()
     {
         const string opaque = "opaque-role-slug";
-        var row = Row(Org, Id, "role");
+        var row = Row(organization: Org, Id, family: "role");
         row["slug"] = opaque;
-        using var request = ScopedAccessOperations.GetOrganizationRoleBySlug(Org, opaque);
-        await Assert.That(await Read(request, new(Org, resourceId: opaque), new JsonObject { ["role"] = row },
+        using var request = ScopedAccessOperations.GetOrganizationRoleBySlug(organizationId: Org, roleSlug: opaque);
+        await Assert.That(await Read(request, new(organizationId: Org, resourceId: opaque), new JsonObject { ["role"] = row },
             "/api/v1/organization/roles/slug/" + opaque)).IsNull();
     }
 
@@ -119,7 +119,7 @@ public sealed class ManagementUuidFormatTests
     private static async Task<SecretErrorCategory?> Execute(string family, string organization, string id, JsonObject row,
         bool listTemplate = false)
     {
-        var target = new ManagementTarget(organization, resourceId: id);
+        var target = new ManagementTarget(organizationId: organization, resourceId: id);
         if (listTemplate)
         {
             using var request = ProjectTemplateOperations.ListProjectTemplates(organization);
@@ -129,14 +129,14 @@ public sealed class ManagementUuidFormatTests
         switch (family)
         {
             case "group":
-                using (var request = ScopedAccessOperations.GetGroup(organization, id))
+                using (var request = ScopedAccessOperations.GetGroup(organizationId: organization, groupId: id))
                     return await Read(request, target, row, "/api/v1/groups/" + Uri.EscapeDataString(id));
             case "role":
-                using (var request = ScopedAccessOperations.GetOrganizationRole(organization, id))
+                using (var request = ScopedAccessOperations.GetOrganizationRole(organizationId: organization, roleId: id))
                     return await Read(request, target, new JsonObject { ["role"] = row },
                         "/api/v1/organization/roles/" + Uri.EscapeDataString(id));
             default:
-                using (var request = ProjectTemplateOperations.GetProjectTemplate(organization, id))
+                using (var request = ProjectTemplateOperations.GetProjectTemplate(organizationId: organization, templateId: id))
                     return await Read(request, target, new JsonObject { ["projectTemplate"] = row },
                         "/api/v1/project-templates/" + Uri.EscapeDataString(id));
         }
@@ -145,8 +145,8 @@ public sealed class ManagementUuidFormatTests
     private static async Task<SecretErrorCategory?> Read<T>(ManagementRequest<T> request, ManagementTarget target,
         JsonObject response, string path) where T : notnull
     {
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false,
-            new Wire(response.ToJsonString(), path));
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false,
+            new Wire(response: response.ToJsonString(), path));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), target.OrganizationId);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));

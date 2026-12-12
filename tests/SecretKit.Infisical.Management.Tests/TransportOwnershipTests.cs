@@ -16,7 +16,7 @@ public sealed class TransportOwnershipTests
             BaseAddress = new Uri("https://host.example/"),
             Timeout = TimeSpan.FromSeconds(19)
         };
-        http.DefaultRequestHeaders.Add("X-Host-Setting", "retained");
+        http.DefaultRequestHeaders.Add(name: "X-Host-Setting", value: "retained");
         using (var transport = new ManagementTransport(new Uri("https://provider.example/"), new()
         {
             Transport = borrowClient

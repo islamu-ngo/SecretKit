@@ -80,12 +80,12 @@ public sealed class RoleChangeTests
             RoleDescription? description = choice == 0 ? null : new(choice == 1 ? null : "");
             using var request = route < 2
                 ? MakeOrganization(route, new(name: "Description choice", slug: Slug,
-                    description: description, permissions: []))
+                    description, permissions: []))
                 : MakeProject(route, new(name: "Description choice", slug: Slug,
-                    description: description, permissions: []));
+                    description, permissions: []));
             var target = route < 2
-                ? OrganizationTarget(route, new(name: "Description choice", slug: Slug, description: description, permissions: []))
-                : ProjectTarget(route, new(name: "Description choice", slug: Slug, description: description, permissions: []));
+                ? OrganizationTarget(route, new(name: "Description choice", slug: Slug, description, permissions: []))
+                : ProjectTarget(route, new(name: "Description choice", slug: Slug, description, permissions: []));
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(Operation(route), target), client.CreateReceipt(request));
             await Assert.That(result.IsSuccess).IsTrue();
@@ -103,11 +103,11 @@ public sealed class RoleChangeTests
     public async Task RenameOnlyUpdatePreservesExistingPermissionsAndDescription(int route)
     {
         using var request = route == 1
-            ? RoleChangeOperations.UpdateOrganizationRole(Org, Role, new(name: "Rename only"))
-            : RoleChangeOperations.UpdateProjectRole(Org, Project, Role, new(name: "Rename only"));
+            ? RoleChangeOperations.UpdateOrganizationRole(organizationId: Org, roleId: Role, new(name: "Rename only"))
+            : RoleChangeOperations.UpdateProjectRole(organizationId: Org, projectId: Project, roleId: Role, new(name: "Rename only"));
         var target = route == 1
-            ? RoleChangeOperations.OrganizationUpdateTarget(Org, Role, new(name: "Rename only"))
-            : RoleChangeOperations.ProjectUpdateTarget(Org, Project, Role, new(name: "Rename only"));
+            ? RoleChangeOperations.OrganizationUpdateTarget(organizationId: Org, roleId: Role, new(name: "Rename only"))
+            : RoleChangeOperations.ProjectUpdateTarget(organizationId: Org, projectId: Project, roleId: Role, new(name: "Rename only"));
         var wire = new Wire(route);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
@@ -155,9 +155,9 @@ public sealed class RoleChangeTests
         string org = defect == "organization" ? "other" : Org;
         string project = defect == "project" ? "other" : Project;
         var issuer = defect is "issuer" or "organization" or "project"
-            ? new ManagementAuthority(client.Authority, tokens, org, route < 2 ? null : project) : authority;
+            ? new ManagementAuthority(client.Authority, tokens, organizationId: org, projectId: route < 2 ? null : project) : authority;
         var target = route < 2
-            ? OrganizationTarget(route, OrganizationChange(defect), org, defect == "role" ? "other" : Role)
+            ? OrganizationTarget(route, OrganizationChange(defect), org, role: defect == "role" ? "other" : Role)
             : ProjectTarget(route, ProjectChange(defect), org, project);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, defect == "missing" ? null :
@@ -323,7 +323,7 @@ public sealed class RoleChangeTests
         string[] selectors = ["original-private"];
         RoleCondition[] conditions = [new(RoleConditionField.ConnectionId, RoleStringClause.Compare(included: selectors))];
         OrganizationRolePermission[] permissions = [OrganizationRolePermission.WithActions(OrganizationRoleSubject.AppConnections, actions, conditions: conditions)];
-        var change = new OrganizationRoleChange("Original role", Slug, permissions: permissions);
+        var change = new OrganizationRoleChange(name: "Original role", Slug, permissions: permissions);
         using var request = RoleChangeOperations.CreateOrganizationRole(Org, change);
         var target = RoleChangeOperations.OrganizationCreationTarget(Org, change);
         actions[0] = OrganizationRoleAction.Delete;
@@ -373,13 +373,13 @@ public sealed class RoleChangeTests
         await Assert.That(() => new OrganizationRoleChange()).Throws<ArgumentException>();
         await Assert.That(() => new OrganizationRoleChange(slug: new string('x', 65))).Throws<ArgumentException>();
         await Assert.That(() => RoleChangeOperations.CreateOrganizationRole(Org, new(name: "missing fields"))).Throws<ArgumentException>();
-        await Assert.That(() => RoleChangeOperations.CreateProjectRole(Org, Project, new(name: "", slug: Slug, permissions: []))).Throws<ArgumentException>();
+        await Assert.That(() => RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: Project, new(name: "", slug: Slug, permissions: []))).Throws<ArgumentException>();
         await Assert.That(() => new ProjectRoleChange(permissions: Enumerable.Repeat(
             new ProjectRolePermission(ProjectRoleSubject.Secrets, ProjectRoleAction.Read), 129).ToArray())).Throws<ArgumentException>();
-        var large = new ProjectRoleChange("Large", Slug, permissions: Enumerable.Range(0, 128).Select(_ =>
+        var large = new ProjectRoleChange(name: "Large", Slug, permissions: Enumerable.Range(start: 0, count: 128).Select(_ =>
             new ProjectRolePermission(ProjectRoleSubject.Secrets, ProjectRoleAction.Read, conditions:
                 [new(RoleConditionField.SecretName, RoleStringClause.Literal(new string('\u4e00', 1024)))])).ToArray());
-        await Assert.That(() => RoleChangeOperations.CreateProjectRole(Org, Project, large)).Throws<ArgumentException>();
+        await Assert.That(() => RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: Project, large)).Throws<ArgumentException>();
     }
 
     [Test]
@@ -387,7 +387,7 @@ public sealed class RoleChangeTests
     [Arguments(3)]
     public async Task ConcreteMetadataEntryMatchPreservesSameEntrySemantics(int route)
     {
-        var change = new ProjectRoleChange("Metadata role", Slug, permissions:
+        var change = new ProjectRoleChange(name: "Metadata role", Slug, permissions:
         [
             new(ProjectRoleSubject.DynamicSecrets, ProjectRoleAction.Lease,
                 metadata: new(key: RoleStringClause.Compare(equal: "owner", notEqual: "public"),
@@ -449,8 +449,8 @@ public sealed class RoleChangeTests
                 ProjectRoleSubject.ProjectFolderGrant => ProjectRoleAction.ReadGrant,
                 _ => ProjectRoleAction.Read
             })).ToArray();
-        var orgChange = new OrganizationRoleChange("All organization selections", Slug, permissions: organizationPermissions);
-        var projectChange = new ProjectRoleChange("All project selections", Slug, permissions: projectPermissions);
+        var orgChange = new OrganizationRoleChange(name: "All organization selections", Slug, permissions: organizationPermissions);
+        var projectChange = new ProjectRoleChange(name: "All project selections", Slug, permissions: projectPermissions);
         using var orgRequest = MakeOrganization(0, orgChange);
         using var projectRequest = MakeProject(2, projectChange);
         foreach (int route in new[] { 0, 2 })
@@ -494,7 +494,7 @@ public sealed class RoleChangeTests
             ProjectRoleSubject.ProjectFolderGrant => ProjectRoleAction.ReadGrant,
             _ => ProjectRoleAction.Read
         };
-        var change = new ProjectRoleChange("Constrained", Slug, permissions:
+        var change = new ProjectRoleChange(name: "Constrained", Slug, permissions:
             [new(subject, action, inverted: false, conditions: [new(field, RoleStringClause.Compare(equal: "selected",
                 notEqual: "excluded", included: ["selected"], glob: glob ? "reviewed*" : null))])]);
         using var request = MakeProject(2, change);
@@ -517,13 +517,13 @@ public sealed class RoleChangeTests
     private static RoleStringClause Clause() =>
         RoleStringClause.Compare(equal: "selected-private", notEqual: "excluded-private", included: ["selected-private", "another-private"]);
     private static OrganizationRoleChange OrganizationChange(string? defect = null) =>
-        new(defect == "intent" ? "Other role" : "Reviewed role", Slug,
+        new(name: defect == "intent" ? "Other role" : "Reviewed role", Slug,
             defect == "description" ? new(null) : new("Reviewed description"),
             [OrganizationRolePermission.WithActions(OrganizationRoleSubject.AppConnections, new[] { OrganizationRoleAction.Read, OrganizationRoleAction.Connect },
                 inverted: defect != "inversion", conditions: [new(RoleConditionField.ConnectionId,
                     defect == "condition" ? RoleStringClause.Literal("broader") : Clause())])]);
     private static ProjectRoleChange ProjectChange(string? defect = null) =>
-        new(defect == "intent" ? "Other role" : "Reviewed role", Slug,
+        new(name: defect == "intent" ? "Other role" : "Reviewed role", Slug,
             defect == "description" ? new(null) : new("Reviewed description"),
             [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.DescribeSecret, ProjectRoleAction.ReadValue },
                 inverted: defect != "inversion", conditions:
@@ -534,18 +534,18 @@ public sealed class RoleChangeTests
         route < 2 ? MakeOrganization(route, OrganizationChange()) : MakeProject(route, ProjectChange());
     private static ManagementRequest<RoleSummary> MakeOrganization(int route, OrganizationRoleChange change) =>
         route == 0 ? RoleChangeOperations.CreateOrganizationRole(Org, change) :
-            RoleChangeOperations.UpdateOrganizationRole(Org, Role, change);
+            RoleChangeOperations.UpdateOrganizationRole(organizationId: Org, roleId: Role, change);
     private static ManagementRequest<RoleSummary> MakeProject(int route, ProjectRoleChange change) =>
-        route == 2 ? RoleChangeOperations.CreateProjectRole(Org, Project, change) :
-            RoleChangeOperations.UpdateProjectRole(Org, Project, Role, change);
+        route == 2 ? RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: Project, change) :
+            RoleChangeOperations.UpdateProjectRole(organizationId: Org, projectId: Project, roleId: Role, change);
     private static ManagementTarget OrganizationTarget(int route, OrganizationRoleChange change,
         string org = Org, string role = Role) =>
         route == 0 ? RoleChangeOperations.OrganizationCreationTarget(org, change) :
-            RoleChangeOperations.OrganizationUpdateTarget(org, role, change);
+            RoleChangeOperations.OrganizationUpdateTarget(organizationId: org, roleId: role, change);
     private static ManagementTarget ProjectTarget(int route, ProjectRoleChange change,
         string org = Org, string project = Project) =>
-        route == 2 ? RoleChangeOperations.ProjectCreationTarget(org, project, change) :
-            RoleChangeOperations.ProjectUpdateTarget(org, project, Role, change);
+        route == 2 ? RoleChangeOperations.ProjectCreationTarget(organizationId: org, projectId: project, change) :
+            RoleChangeOperations.ProjectUpdateTarget(organizationId: org, projectId: project, roleId: Role, change);
     private static string Operation(int route) => route switch
     {
         0 => "infisical.post.v1.organization.roles",
@@ -557,9 +557,9 @@ public sealed class RoleChangeTests
         authority.IssueGrant(Operation(route), route < 2
             ? OrganizationTarget(route, OrganizationChange()) : ProjectTarget(route, ProjectChange()));
     private static ManagementAuthority Authority(ManagementClient client, int route, Tokens? tokens = null) =>
-        new(client.Authority, tokens ?? new Tokens(), Org, route < 2 ? null : Project);
+        new(client.Authority, tokens ?? new Tokens(), organizationId: Org, projectId: route < 2 ? null : Project);
     private static ManagementTransport Transport(Wire wire) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
     private static async Task<SecretOutcome<RoleSummary>> Execute(ManagementRequest<RoleSummary> request, int route, Wire wire)
     {
         using var transport = Transport(wire);

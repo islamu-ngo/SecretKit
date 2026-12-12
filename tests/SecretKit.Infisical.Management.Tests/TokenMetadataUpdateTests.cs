@@ -19,9 +19,9 @@ public sealed class TokenMetadataUpdateTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
-        using var request = name is null ? IdentityAuthenticationOperations.RenameToken("org", Token) :
-            IdentityAuthenticationOperations.RenameToken("org", Token, name);
-        var approved = IdentityAuthenticationOperations.TokenRenameTarget("org", Token, name);
+        using var request = name is null ? IdentityAuthenticationOperations.RenameToken(organizationId: "org", tokenId: Token) :
+            IdentityAuthenticationOperations.RenameToken(organizationId: "org", tokenId: Token, name);
+        var approved = IdentityAuthenticationOperations.TokenRenameTarget(organizationId: "org", tokenId: Token, name);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(
             "infisical.patch.v1.auth.token.auth.tokens.by.tokenId", approved), receipt);
@@ -53,10 +53,10 @@ public sealed class TokenMetadataUpdateTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
-        using var request = IdentityAuthenticationOperations.RenameToken("org", Token, supplied);
+        using var request = IdentityAuthenticationOperations.RenameToken(organizationId: "org", tokenId: Token, name: supplied);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            IdentityAuthenticationOperations.TokenRenameTarget("org", Token, selected)), receipt);
+            IdentityAuthenticationOperations.TokenRenameTarget(organizationId: "org", tokenId: Token, name: selected)), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Dispatched).IsEqualTo(0);
@@ -64,7 +64,7 @@ public sealed class TokenMetadataUpdateTests
     }
 
     private static ManagementTransport Transport(Wire wire) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
     private sealed class Tokens : IInfisicalTokenSource
     {
         public bool Acquired { get; private set; }

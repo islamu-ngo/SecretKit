@@ -31,7 +31,7 @@ public sealed class MembershipAuditWitnessTests
     [Arguments("identity-update")]
     public async Task EndpointSchemaValidBaselineSucceeds(string route)
     {
-        await VerifyResponse(route, Fixture(route).ToJsonString(), null);
+        await VerifyResponse(route, body: Fixture(route).ToJsonString(), null);
     }
 
     // Each argument changes exactly one required field. Fact IDs map to the frozen registry.
@@ -246,7 +246,7 @@ public sealed class MembershipAuditWitnessTests
         JsonNode body = Fixture(route);
         if (field == "$") body = JsonValue.Create(123)!;
         else ChangeField(body, field, variant == "missing", JsonValue.Create(123));
-        await VerifyResponse(route, body.ToJsonString(), SecretErrorCategory.Unknown);
+        await VerifyResponse(route, body: body.ToJsonString(), SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -278,8 +278,8 @@ public sealed class MembershipAuditWitnessTests
     {
         await Assert.That(factId.StartsWith("field-", StringComparison.Ordinal)).IsTrue();
         JsonNode body = Fixture(route);
-        ChangeField(body, field, false, JsonValue.Create(Foreign));
-        await VerifyResponse(route, body.ToJsonString(), SecretErrorCategory.Invalid);
+        ChangeField(body, field, remove: false, JsonValue.Create(Foreign));
+        await VerifyResponse(route, body: body.ToJsonString(), SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -298,12 +298,12 @@ public sealed class MembershipAuditWitnessTests
         }
         using var detail = route switch
         {
-            "org-get" => MembershipOperations.GetOrganizationGroup(Foreign, Group),
-            "org-add" => MembershipOperations.AddOrganizationGroup(Foreign, Group, [new("viewer")]),
-            _ => MembershipOperations.UpdateOrganizationGroupRoles(Foreign, Group, [new("viewer")])
+            "org-get" => MembershipOperations.GetOrganizationGroup(organizationId: Foreign, groupId: Group),
+            "org-add" => MembershipOperations.AddOrganizationGroup(organizationId: Foreign, groupId: Group, [new("viewer")]),
+            _ => MembershipOperations.UpdateOrganizationGroupRoles(organizationId: Foreign, groupId: Group, [new("viewer")])
         };
-        var approved = route == "org-get" ? new ManagementTarget(Org, resourceId: Group)
-            : MembershipOperations.RoleChangeTarget(Org, null, Group, new MembershipRole[] { new("viewer") });
+        var approved = route == "org-get" ? new ManagementTarget(organizationId: Org, resourceId: Group)
+            : MembershipOperations.RoleChangeTarget(organizationId: Org, null, principalId: Group, new MembershipRole[] { new("viewer") });
         await Execute(detail, approved, Fixture(route).ToJsonString(), SecretErrorCategory.Denied);
     }
 
@@ -328,7 +328,7 @@ public sealed class MembershipAuditWitnessTests
     {
         string? role = "admin";
         bool? active = false;
-        IdentityAttribute[]? metadata = [new("first", "same-value"), new("second", "same-value")];
+        IdentityAttribute[]? metadata = [new(key: "first", value: "same-value"), new(key: "second", value: "same-value")];
         string? otherRole = role;
         bool? otherActive = active;
         IdentityAttribute[]? otherMetadata = metadata;
@@ -339,13 +339,13 @@ public sealed class MembershipAuditWitnessTests
             case "metadata-omission-empty": metadata = []; otherMetadata = null; break;
             case "metadata-omission-value": otherMetadata = null; break;
             case "metadata-empty-value": otherMetadata = []; break;
-            case "metadata-order": otherMetadata = [new("second", "same-value"), new("first", "same-value")]; break;
-            case "metadata-key": otherMetadata = [new("different", "same-value"), new("second", "same-value")]; break;
+            case "metadata-order": otherMetadata = [new(key: "second", value: "same-value"), new(key: "first", value: "same-value")]; break;
+            case "metadata-key": otherMetadata = [new(key: "different", value: "same-value"), new(key: "second", value: "same-value")]; break;
         }
-        using var request = OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Member,
-            reverse ? otherRole : role, reverse ? otherActive : active, reverse ? otherMetadata : metadata);
-        var approved = OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(Org, Member,
-            reverse ? role : otherRole, reverse ? active : otherActive, reverse ? metadata : otherMetadata);
+        using var request = OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Member,
+            role: reverse ? otherRole : role, reverse ? otherActive : active, reverse ? otherMetadata : metadata);
+        var approved = OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(organizationId: Org, membershipId: Member,
+            role: reverse ? role : otherRole, reverse ? active : otherActive, reverse ? metadata : otherMetadata);
         string body = new JsonObject
         {
             ["membership"] = new JsonObject
@@ -373,16 +373,16 @@ public sealed class MembershipAuditWitnessTests
         SecretErrorCategory? expected = field == "same" ? null : SecretErrorCategory.Denied;
         if (route == "project-identities")
         {
-            using var request = IdentityOperations.ListProjectIdentities(Org, Project, 0, 2, "selected");
-            var approved = IdentityOperations.ProjectIdentityListTarget(Org, Project,
-                field == "offset" ? 1 : 0, field == "limit" ? 3 : 2, "selected");
+            using var request = IdentityOperations.ListProjectIdentities(organizationId: Org, projectId: Project, offset: 0, limit: 2, "selected");
+            var approved = IdentityOperations.ProjectIdentityListTarget(organizationId: Org, projectId: Project,
+                offset: field == "offset" ? 1 : 0, limit: field == "limit" ? 3 : 2, "selected");
             await Execute(request, approved, "{\"identities\":[],\"totalCount\":0}", expected);
         }
         else
         {
-            using var request = MembershipOperations.ListOrganizationGroups(Org, 0, 2,
+            using var request = MembershipOperations.ListOrganizationGroups(Org, offset: 0, limit: 2,
                 OrganizationGroupOrder.Name, ManagementListOrder.Ascending, "selected");
-            var approved = MembershipOperations.OrganizationGroupListTarget(Org, field == "offset" ? 1 : 0, 2,
+            var approved = MembershipOperations.OrganizationGroupListTarget(Org, offset: field == "offset" ? 1 : 0, limit: 2,
                 OrganizationGroupOrder.Name,
                 field == "orderDirection" ? ManagementListOrder.Descending : ManagementListOrder.Ascending, "selected");
             await Execute(request, approved, "{\"groupMemberships\":[],\"totalCount\":0}", expected);
@@ -452,30 +452,30 @@ public sealed class MembershipAuditWitnessTests
         }
         if (route == "project-list")
         {
-            using var list = MembershipOperations.ListProjectGroups(Org, Project);
-            await Execute(list, new(Org, Project), body, expected);
+            using var list = MembershipOperations.ListProjectGroups(organizationId: Org, projectId: Project);
+            await Execute(list, new(organizationId: Org, projectId: Project), body, expected);
             return;
         }
         using var request = route switch
         {
-            "org-delete" => MembershipOperations.RemoveOrganizationGroup(Org, Group),
-            "org-get" => MembershipOperations.GetOrganizationGroup(Org, Group),
-            "org-update" => MembershipOperations.UpdateOrganizationGroupRoles(Org, Group, [new("viewer")]),
-            "org-add" => MembershipOperations.AddOrganizationGroup(Org, Group, [new("viewer")]),
-            "project-delete" => MembershipOperations.RemoveProjectGroup(Org, Project, Group),
-            "project-add" => MembershipOperations.AddProjectGroup(Org, Project, Group, [new MembershipRole("viewer")]),
-            "identity-delete" => MembershipOperations.RemoveProjectIdentity(Org, Project, Identity),
-            "identity-update" => MembershipOperations.UpdateProjectIdentityRoles(Org, Project, Identity, [new("viewer")]),
+            "org-delete" => MembershipOperations.RemoveOrganizationGroup(organizationId: Org, groupId: Group),
+            "org-get" => MembershipOperations.GetOrganizationGroup(organizationId: Org, groupId: Group),
+            "org-update" => MembershipOperations.UpdateOrganizationGroupRoles(organizationId: Org, groupId: Group, [new("viewer")]),
+            "org-add" => MembershipOperations.AddOrganizationGroup(organizationId: Org, groupId: Group, [new("viewer")]),
+            "project-delete" => MembershipOperations.RemoveProjectGroup(organizationId: Org, projectId: Project, groupId: Group),
+            "project-add" => MembershipOperations.AddProjectGroup(organizationId: Org, projectId: Project, groupId: Group, [new MembershipRole("viewer")]),
+            "identity-delete" => MembershipOperations.RemoveProjectIdentity(organizationId: Org, projectId: Project, identityId: Identity),
+            "identity-update" => MembershipOperations.UpdateProjectIdentityRoles(organizationId: Org, projectId: Project, identityId: Identity, [new("viewer")]),
             _ => throw new ArgumentOutOfRangeException(nameof(route))
         };
         ManagementTarget approved = route switch
         {
-            "org-delete" or "org-get" => new(Org, resourceId: Group),
-            "org-update" or "org-add" => MembershipOperations.RoleChangeTarget(Org, null, Group, new MembershipRole[] { new("viewer") }),
-            "project-delete" => new(Org, Project, Group),
-            "project-add" => MembershipOperations.RoleChangeTarget(Org, Project, Group, new MembershipRole[] { new("viewer") }),
-            "identity-delete" => new(Org, Project, Identity),
-            "identity-update" => MembershipOperations.RoleChangeTarget(Org, Project, Identity, new MembershipRole[] { new("viewer") }),
+            "org-delete" or "org-get" => new(organizationId: Org, resourceId: Group),
+            "org-update" or "org-add" => MembershipOperations.RoleChangeTarget(organizationId: Org, null, principalId: Group, new MembershipRole[] { new("viewer") }),
+            "project-delete" => new(organizationId: Org, projectId: Project, resourceId: Group),
+            "project-add" => MembershipOperations.RoleChangeTarget(organizationId: Org, projectId: Project, principalId: Group, new MembershipRole[] { new("viewer") }),
+            "identity-delete" => new(organizationId: Org, projectId: Project, resourceId: Identity),
+            "identity-update" => MembershipOperations.RoleChangeTarget(organizationId: Org, projectId: Project, principalId: Identity, new MembershipRole[] { new("viewer") }),
             _ => throw new ArgumentOutOfRangeException(nameof(route))
         };
         await Execute(request, approved, body, expected);
@@ -486,9 +486,9 @@ public sealed class MembershipAuditWitnessTests
     {
         var tokens = new Tokens();
         var wire = new Wire(body);
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 64 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 64 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, approved.ProjectId);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, approved.ProjectId);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(expected);

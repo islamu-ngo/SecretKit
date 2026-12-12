@@ -19,7 +19,7 @@ public sealed class InfisicalInventoryTests
         await using var client = Client(wire);
         var inventory = (await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client))).Value;
         using var read = (await new InfisicalSecretClient(client).ReadNativeAsync(new(client.Authority,
-            new InfisicalSecretAddress("project", "test", "/", "key")))).Value;
+            new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key")))).Value;
 
         await Assert.That(inventory.IsComplete).IsTrue();
         await Assert.That(inventory.Entries.Single().Revision == read.Revision).IsTrue();
@@ -139,8 +139,8 @@ public sealed class InfisicalInventoryTests
             Content = new StreamContent(new MemoryStream(request.RequestUri!.AbsolutePath == "/api/v4/secrets" ? first : second))
         }));
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/",
-            recursive: true, environmentId: EnvironmentId, maximumResponseBytes: first.Length + second.Length - (oneOver ? 1 : 0)))).Value;
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/",
+            traversal: InfisicalInventoryTraversal.Recursive, environmentId: EnvironmentId, maximumResponseBytes: first.Length + second.Length - (oneOver ? 1 : 0)))).Value;
         await Assert.That(result.IsComplete).IsEqualTo(!oneOver);
         await Assert.That(result.IncompleteReasons.Contains(InfisicalInventoryIncompleteReason.ByteLimit)).IsEqualTo(oneOver);
     }
@@ -168,11 +168,11 @@ public sealed class InfisicalInventoryTests
     [Test]
     public async Task ImportedCandidatesRetainGroupsWithoutInventingWinnersOrDirectRevisions()
     {
-        var imported = Row("/source", "upstream");
+        var imported = Row(path: "/source", environment: "upstream");
         var group = new { environment = "upstream", secretPath = "/source", secrets = new[] { imported } };
         using var wire = new Wire((_, _) => Task.FromResult(Json(new { secrets = new[] { Row() }, imports = new[] { group, group } })));
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/", includeImports: true))).Value;
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/", includeImports: true))).Value;
         await Assert.That(result.Entries.Count).IsEqualTo(3);
         await Assert.That(result.ImportGroups.Count).IsEqualTo(2);
         await Assert.That(result.ImportGroups.Select(group => group.Order).SequenceEqual([0, 1])).IsTrue();
@@ -224,7 +224,7 @@ public sealed class InfisicalInventoryTests
     {
         using var wire = new Wire((_, _) => throw new InvalidOperationException("Foreign selection dispatched."));
         await using var client = Client(wire, tokens: new Phase5TestSupport.Tokens("token", forbidden: true));
-        var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(new SecretAuthority(), "project", "test", "/"));
+        var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(new SecretAuthority(), projectId: "project", environment: "test", folder: "/"));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.AuthorityMismatch);
     }
@@ -238,7 +238,7 @@ public sealed class InfisicalInventoryTests
     [Arguments("/a\\b")]
     public async Task NoncanonicalSelectionsAreRejectedBeforeTransport(string path)
     {
-        await Assert.That(() => new InfisicalInventorySelection(new(), "project", "test", path)).Throws<ArgumentException>();
+        await Assert.That(() => new InfisicalInventorySelection(new(), projectId: "project", environment: "test", folder: path)).Throws<ArgumentException>();
     }
 
     [Test]
@@ -246,7 +246,7 @@ public sealed class InfisicalInventoryTests
     {
         using var wire = new Wire((_, _) => Task.FromResult(Json(new { secrets = new[] { new { secretKey = "key", version = 1 } } })));
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, "project", "test", "/"))).Value;
+        var result = (await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, projectId: "project", environment: "test", folder: "/"))).Value;
         await Assert.That(result.IsComplete).IsTrue();
         await Assert.That(result.Items.Single().Version).IsEqualTo("1");
         await Assert.That(result.Items.Single().Reference.BelongsTo(client.Authority)).IsTrue();
@@ -267,13 +267,13 @@ public sealed class InfisicalInventoryTests
             object[] folders = path switch
             {
                 "/" => [Folder("/child")],
-                "/child" => [Folder(null, TagId, "next", ChildId)],
+                "/child" => [Folder(null, id: TagId, name: "next", parentId: ChildId)],
                 _ => []
             };
             return Task.FromResult(Json(new { folders }));
         });
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Value;
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, recursive: true))).Value;
         await Assert.That(result.IsComplete).IsTrue();
         await Assert.That(result.Entries.Select(entry => entry.Folder).SequenceEqual(["/", "/child", "/child/next"])).IsTrue();
         await Assert.That(result.Entries.All(entry => entry.Key == "key" && entry.Revision is not null)).IsTrue();
@@ -293,12 +293,12 @@ public sealed class InfisicalInventoryTests
                 return Task.FromResult(Json(new { secrets = Array.Empty<object>() }));
             string next = path == "/" ? "/child" : path + "/child";
             object[] folders = current < depth || extraChild
-                ? [Folder(next, new Guid(current + 1, 0, 0, new byte[8]).ToString())] : [];
+                ? [Folder(path: next, id: new Guid(current + 1, b: 0, c: 0, new byte[8]).ToString())] : [];
             return Task.FromResult(Json(new { folders }));
         });
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/",
-            recursive: true, environmentId: EnvironmentId, maximumDepth: depth))).Value;
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/",
+            traversal: InfisicalInventoryTraversal.Recursive, environmentId: EnvironmentId, maximumDepth: depth))).Value;
         await Assert.That(result.IsComplete).IsEqualTo(!extraChild);
         await Assert.That(result.IncompleteReasons.Contains(InfisicalInventoryIncompleteReason.DepthLimit)).IsEqualTo(extraChild);
         await Assert.That(wire.Requests.Count).IsEqualTo((depth + 1) * 2);
@@ -313,7 +313,7 @@ public sealed class InfisicalInventoryTests
         using var wire = new Wire((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath == "/api/v4/secrets"
             ? Json(new { secrets = new[] { Row() } }) : Json(new { folders = new[] { Folder("/child") } })));
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/", recursive: true,
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/", traversal: InfisicalInventoryTraversal.Recursive,
             environmentId: EnvironmentId, maximumFolders: folders, maximumRequests: requests))).Value;
         await Assert.That(result.IsComplete).IsFalse();
         await Assert.That(result.IncompleteReasons).Contains(expected);
@@ -327,10 +327,10 @@ public sealed class InfisicalInventoryTests
     public async Task ItemLimitIsSharedByDirectAndImportedCandidates(bool oneOver)
     {
         object[] imports = oneOver
-            ? [new { environment = "upstream", secretPath = "/source", secrets = new[] { Row("/source", "upstream") } }] : [];
+            ? [new { environment = "upstream", secretPath = "/source", secrets = new[] { Row(path: "/source", environment: "upstream") } }] : [];
         using var wire = new Wire((_, _) => Task.FromResult(Json(new { secrets = new[] { Row() }, imports })));
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/",
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/",
             includeImports: true, maximumItems: 1))).Value;
         await Assert.That(result.Entries.Count).IsEqualTo(1);
         await Assert.That(result.IsComplete).IsEqualTo(!oneOver);
@@ -351,7 +351,7 @@ public sealed class InfisicalInventoryTests
                     : new[] { Folder("/child"), Folder("/child") }
             })));
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, recursive: true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -366,7 +366,7 @@ public sealed class InfisicalInventoryTests
             { Content = new StreamContent(new MemoryStream(success ? first : failure)) });
         });
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/", recursive: true,
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/", traversal: InfisicalInventoryTraversal.Recursive,
             environmentId: EnvironmentId, maximumResponseBytes: first.Length + failure.Length - 1))).Value;
         await Assert.That(result.IsComplete).IsFalse();
         await Assert.That(result.IncompleteReasons).Contains(InfisicalInventoryIncompleteReason.ByteLimit);
@@ -389,8 +389,8 @@ public sealed class InfisicalInventoryTests
             return Json(new { folders = Array.Empty<object>() });
         });
         await using var client = Client(wire, clock);
-        Task<SecretOutcome<InfisicalInventory>> pending = new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/",
-            recursive: true, environmentId: EnvironmentId, timeout: TimeSpan.FromSeconds(2)), cancellation.Token).AsTask();
+        Task<SecretOutcome<InfisicalInventory>> pending = new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/",
+            traversal: InfisicalInventoryTraversal.Recursive, environmentId: EnvironmentId, timeout: TimeSpan.FromSeconds(2)), cancellation.Token).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         if (callerCancellation) await cancellation.CancelAsync();
         else clock.Advance(TimeSpan.FromSeconds(3));
@@ -413,10 +413,10 @@ public sealed class InfisicalInventoryTests
         using var wire = new Wire((_, _) => Task.FromResult(Json(new
         {
             secrets = Array.Empty<object>(),
-            imports = new[] { new { environment = "upstream", secretPath = source, secrets = new[] { Row("/source", "upstream") } } }
+            imports = new[] { new { environment = "upstream", secretPath = source, secrets = new[] { Row(path: "/source", environment: "upstream") } } }
         })));
         await using var client = Client(wire);
-        var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/", includeImports: true));
+        var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/", includeImports: true));
         if (source is not null) await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         else
         {
@@ -438,11 +438,11 @@ public sealed class InfisicalInventoryTests
                 : Json(new
                 {
                     folders = new[] { path == "/" ? Folder("/child") :
-                        Folder("/child/next", TagId, "next", EnvironmentId) }
+                        Folder(path: "/child/next", id: TagId, name: "next", parentId: EnvironmentId) }
                 }));
         });
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, recursive: true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -456,7 +456,7 @@ public sealed class InfisicalInventoryTests
                     createdAt = "2026-11-01T00:00:00Z", updatedAt = "2026-11-01T00:00:00Z" } }
             })));
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, recursive: true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -466,7 +466,7 @@ public sealed class InfisicalInventoryTests
         using var wire = new Wire((_, _) => Task.FromResult(Json(new { secrets = new[] { Row() } })));
         await using var client = Client(wire, tokens: new SelectedTokens(() => new(
             SecretMaterial.FromText("fixture-token"), ++credentials == 1 ? null : DateTimeOffset.MinValue)));
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Value;
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, recursive: true))).Value;
         await Assert.That(result.IsComplete).IsFalse();
         await Assert.That(result.IncompleteReasons).Contains(InfisicalInventoryIncompleteReason.FolderFailure);
         await Assert.That(result.Entries.Count).IsEqualTo(1);
@@ -496,7 +496,7 @@ public sealed class InfisicalInventoryTests
         using var wire = new Wire((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath == "/api/v4/secrets"
             ? Json(new { secrets = Array.Empty<object>() }) : Json(new { folders = Array.Empty<object>() })));
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/", recursive: true,
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/", traversal: InfisicalInventoryTraversal.Recursive,
             environmentId: EnvironmentId, maximumFolders: folderLimit ? 1 : 100, maximumRequests: 2))).Value;
         await Assert.That(result.IsComplete).IsTrue();
         await Assert.That(result.Entries.Count).IsEqualTo(0);
@@ -514,7 +514,7 @@ public sealed class InfisicalInventoryTests
                 ? new MemoryStream(first) : finalBody)
         }));
         await using var client = Client(wire);
-        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/", recursive: true,
+        var result = (await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, projectId: "project", environment: "test", folder: "/", traversal: InfisicalInventoryTraversal.Recursive,
             environmentId: EnvironmentId, maximumResponseBytes: first.Length + 100))).Value;
         await Assert.That(result.IncompleteReasons).Contains(InfisicalInventoryIncompleteReason.ByteLimit);
         await Assert.That(finalBody.Consumed).IsEqualTo(101);
@@ -539,7 +539,7 @@ public sealed class InfisicalInventoryTests
         }
         else
         {
-            var result = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, "project", "test", "/"));
+            var result = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, projectId: "project", environment: "test", folder: "/"));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
             await Assert.That(result.Error?.CorrelationId!.Reveal()).IsEqualTo("private-request");
@@ -574,7 +574,7 @@ public sealed class InfisicalInventoryTests
             new() { MaximumResponseBytes = limit, Transport = InfisicalTransportOptions.HostControlled(wire) });
         var client = new InfisicalInventoryClient(connection);
 
-        var outcome = await client.InspectAsync(new InfisicalInventoryScope(connection.Authority, "project", "test", "/"));
+        var outcome = await client.InspectAsync(new InfisicalInventoryScope(connection.Authority, projectId: "project", environment: "test", folder: "/"));
 
         await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(outcome.Error!.Code).IsEqualTo(SecretErrorCode.Denied);
@@ -627,11 +627,11 @@ public sealed class InfisicalInventoryTests
                 return Task.FromResult(Json(new { secrets = Array.Empty<object>() }));
             string path = QueryPath(request.RequestUri);
             object child = parentOnly && path == "/" ? Folder("/child") :
-                parentOnly ? Folder(null, TagId, longName, ChildId) : Folder("/" + longName, ChildId, longName);
+                parentOnly ? Folder(null, id: TagId, name: longName, parentId: ChildId) : Folder(path: "/" + longName, id: ChildId, name: longName);
             return Task.FromResult(Json(new { folders = new[] { child } }));
         });
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, recursive: true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -642,15 +642,15 @@ public sealed class InfisicalInventoryTests
     {
         string oversized = new('a', 1025);
         await Assert.That(() => new InfisicalInventoryScope(new(),
-            field == "project" ? oversized : "project",
-            field == "environment" ? oversized : "test",
-            field == "folder" ? "/" + oversized : "/")).Throws<ArgumentException>();
+            projectId: field == "project" ? oversized : "project",
+            environment: field == "environment" ? oversized : "test",
+            folder: field == "folder" ? "/" + oversized : "/")).Throws<ArgumentException>();
     }
 
     [Test]
     public async Task CommonScopeRejectsNoncanonicalPathsAtConstruction()
     {
-        await Assert.That(() => new InfisicalInventoryScope(new(), "project", "test", "/a%2fb")).Throws<ArgumentException>();
+        await Assert.That(() => new InfisicalInventoryScope(new(), projectId: "project", environment: "test", folder: "/a%2fb")).Throws<ArgumentException>();
     }
 
     [Test]
@@ -665,7 +665,7 @@ public sealed class InfisicalInventoryTests
         { Content = new StreamContent(new StalledFailureBody(entered)) }));
         await using var client = Client(wire, clock);
         Task<SecretOutcome<InfisicalInventory>> pending = new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority,
-            "project", "test", "/", timeout: TimeSpan.FromSeconds(2)), cancellation.Token).AsTask();
+            projectId: "project", environment: "test", folder: "/", timeout: TimeSpan.FromSeconds(2)), cancellation.Token).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         if (callerCancellation) cancellation.Cancel();
         else clock.Advance(TimeSpan.FromSeconds(3));
@@ -701,7 +701,7 @@ public sealed class InfisicalInventoryTests
     [Test]
     public async Task ImportedRowsWithoutUpdatedAtOrTagsSucceedWhilePersonalTypeFailsClosed()
     {
-        var imported = Row("/source", "upstream");
+        var imported = Row(path: "/source", environment: "upstream");
         imported.Remove("updatedAt");
         imported.Remove("tags");
         using var okWire = new Wire((_, _) => Task.FromResult(Json(new
@@ -710,7 +710,7 @@ public sealed class InfisicalInventoryTests
             imports = new[] { new { environment = "upstream", secretPath = "/source", secrets = new[] { imported } } }
         })));
         await using var okClient = Client(okWire);
-        var ok = await new InfisicalInventoryClient(okClient).InspectNativeAsync(new(okClient.Authority, "project", "test", "/", includeImports: true));
+        var ok = await new InfisicalInventoryClient(okClient).InspectNativeAsync(new(okClient.Authority, projectId: "project", environment: "test", folder: "/", includeImports: true));
         await Assert.That(ok.IsSuccess).IsTrue();
         await Assert.That(ok.Value.IsComplete).IsTrue();
         InfisicalInventoryEntry entry = ok.Value.Entries.Single();
@@ -721,7 +721,7 @@ public sealed class InfisicalInventoryTests
         foreach (bool importedPersonal in new[] { false, true })
         {
             var directRow = Row();
-            var importRow = Row("/source", "upstream");
+            var importRow = Row(path: "/source", environment: "upstream");
             (importedPersonal ? importRow : directRow)["type"] = "personal";
             using var personalWire = new Wire((_, _) => Task.FromResult(Json(new
             {
@@ -731,7 +731,7 @@ public sealed class InfisicalInventoryTests
                     : Array.Empty<object>()
             })));
             await using var personalClient = Client(personalWire);
-            var rejected = await new InfisicalInventoryClient(personalClient).InspectNativeAsync(new(personalClient.Authority, "project", "test", "/", includeImports: importedPersonal));
+            var rejected = await new InfisicalInventoryClient(personalClient).InspectNativeAsync(new(personalClient.Authority, projectId: "project", environment: "test", folder: "/", includeImports: importedPersonal));
             await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         }
     }
@@ -747,7 +747,8 @@ public sealed class InfisicalInventoryTests
         .Split('=', 2)[1]);
 
     private static InfisicalInventorySelection Selection(InfisicalConnection client, bool recursive = false) =>
-        new(client.Authority, "project", "test", "/", recursive, recursive ? EnvironmentId : null);
+        new(client.Authority, projectId: "project", environment: "test", folder: "/",
+            recursive ? InfisicalInventoryTraversal.Recursive : InfisicalInventoryTraversal.Direct, recursive ? EnvironmentId : null);
 
     private static Dictionary<string, object?> Row(string path = "/", string environment = "test") => new()
     {

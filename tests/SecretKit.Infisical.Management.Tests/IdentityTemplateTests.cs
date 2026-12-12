@@ -17,6 +17,16 @@ public sealed class IdentityTemplateTests
     private const string BasePath = "/api/v1/identity-templates";
 
     [Test]
+    [Arguments(" " + Template)]
+    [Arguments(Template + " ")]
+    public async Task KubernetesTemplateRejectsPaddedUuid(string value)
+    {
+        var coordinate = IdentityTemplateNullableText.FromValue(value);
+        await Assert.That(() => new IdentityTemplateKubernetesFields(gatewayId: coordinate)).Throws<ArgumentException>();
+        await Assert.That(() => new IdentityTemplateKubernetesFields(gatewayPoolId: coordinate)).Throws<ArgumentException>();
+    }
+
+    [Test]
     [Arguments(1000, true)]
     [Arguments(1001, false)]
     public async Task TemplateArrayBoundIsCheckedBeforeCertificateConversion(int count, bool accepted)
@@ -34,9 +44,9 @@ public sealed class IdentityTemplateTests
         var evidence = await WireMaterialScope.ReadAsync(response, 1024 * 1024,
             context.ListIdentityAuthTemplatesEvidence, CancellationToken.None);
         if (accepted)
-            await Assert.That(evidence!.Body.List(Org, "oidc").Items.Count).IsEqualTo(count);
+            await Assert.That(evidence!.Body.List(Org, IdentityTemplateAuthMethod.Oidc).Items.Count).IsEqualTo(count);
         else
-            await Assert.That(() => evidence!.Body.List(Org, "oidc")).Throws<ManagementContractException>();
+            await Assert.That(() => evidence!.Body.List(Org, IdentityTemplateAuthMethod.Oidc)).Throws<ManagementContractException>();
         await Assert.That(conversion.Count).IsEqualTo(accepted ? count : 0);
     }
 
@@ -89,8 +99,8 @@ public sealed class IdentityTemplateTests
                 caCert = ""
             }
         };
-        using var request = IdentityTemplateOperations.GetIdentityTemplate(Org, Template);
-        var result = await Execute(request, Fixture("get", JsonSerializer.Serialize(row)));
+        using var request = IdentityTemplateOperations.GetIdentityTemplate(organizationId: Org, templateId: Template);
+        var result = await Execute(request, Fixture(operation: "get", response: JsonSerializer.Serialize(row)));
         await Assert.That(result.IsSuccess).IsTrue();
         var settings = result.Value.Configuration;
         await Assert.That(JsonSerializer.Serialize(settings)).IsEqualTo("{}");
@@ -153,8 +163,8 @@ public sealed class IdentityTemplateTests
             _ => "invalid"
         };
         row["templateFields"] = fields;
-        using var request = IdentityTemplateOperations.GetIdentityTemplate(Org, Template);
-        var result = await Execute(request, Fixture("get", JsonSerializer.Serialize(row)));
+        using var request = IdentityTemplateOperations.GetIdentityTemplate(organizationId: Org, templateId: Template);
+        var result = await Execute(request, Fixture(operation: "get", response: JsonSerializer.Serialize(row)));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -164,8 +174,8 @@ public sealed class IdentityTemplateTests
         var row = Row();
         row["authMethod"] = "kubernetes";
         row["templateFields"] = new { hasTokenReviewerJwt = false };
-        using var request = IdentityTemplateOperations.GetIdentityTemplate(Org, Template);
-        var absent = await Execute(request, Fixture("get", JsonSerializer.Serialize(row)));
+        using var request = IdentityTemplateOperations.GetIdentityTemplate(organizationId: Org, templateId: Template);
+        var absent = await Execute(request, Fixture(operation: "get", response: JsonSerializer.Serialize(row)));
         await Assert.That(absent.IsSuccess).IsTrue();
         await Assert.That(absent.Value.Configuration.KubernetesHost.IsPresent).IsFalse();
         await Assert.That(absent.Value.Configuration.GatewayId.IsPresent).IsFalse();
@@ -180,7 +190,7 @@ public sealed class IdentityTemplateTests
             boundIssuer = "issuer",
             caCert = new string('x', 102400)
         };
-        var full = await Execute(request, Fixture("get", JsonSerializer.Serialize(row)));
+        var full = await Execute(request, Fixture(operation: "get", response: JsonSerializer.Serialize(row)));
         await Assert.That(full.IsSuccess).IsTrue();
         await Assert.That(full.Value.Configuration.CaCertificate!.Length).IsEqualTo(102400);
     }
@@ -188,8 +198,8 @@ public sealed class IdentityTemplateTests
     [Test]
     public async Task CompleteCreateIntentCannotBorrowApprovedIssuer()
     {
-        using var request = IdentityTemplateOperations.CreateIdentityTemplate(Org, "private-template",
-            new("https://id.test/.well-known/openid-configuration", "unapproved-issuer"));
+        using var request = IdentityTemplateOperations.CreateIdentityTemplate(organizationId: Org, name: "private-template",
+            new(discoveryUrl: "https://id.test/.well-known/openid-configuration", boundIssuer: "unapproved-issuer"));
         var wire = Fixture("create");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
@@ -226,18 +236,18 @@ public sealed class IdentityTemplateTests
                 using (var request = IdentityTemplateOperations.ListIdentityTemplates(Org, IdentityTemplateAuthMethod.Oidc))
                 {
                     var result = await client.ExecuteAsync(request, authority,
-                        authority.IssueGrant("infisical.get.v1.identity.templates", new(Org, secondaryId: "oidc")));
+                        authority.IssueGrant("infisical.get.v1.identity.templates", new(organizationId: Org, secondaryId: "oidc")));
                     await Assert.That(result.IsSuccess).IsTrue();
                     await Assert.That(result.Value.IsComplete).IsTrue();
                     await Protected(result.Value.Items.Single());
                 }
                 break;
             case "search":
-                using (var request = IdentityTemplateOperations.SearchIdentityTemplates(Org, "private?name", 0, 5))
+                using (var request = IdentityTemplateOperations.SearchIdentityTemplates(organizationId: Org, search: "private?name", offset: 0, limit: 5))
                 {
                     var result = await client.ExecuteAsync(request, authority,
                         authority.IssueGrant("infisical.get.v1.identity.templates.search",
-                            IdentityTemplateOperations.IdentityTemplateSearchTarget(Org, "private?name", 0, 5)));
+                            IdentityTemplateOperations.IdentityTemplateSearchTarget(organizationId: Org, search: "private?name", offset: 0, limit: 5)));
                     await Assert.That(result.IsSuccess).IsTrue();
                     await Assert.That(result.Value.IsComplete).IsFalse();
                     await Assert.That(result.Value.NextOffset).IsEqualTo(1);
@@ -245,11 +255,11 @@ public sealed class IdentityTemplateTests
                 }
                 break;
             case "delete":
-                using (var request = IdentityTemplateOperations.DeleteIdentityTemplate(Org, Template))
+                using (var request = IdentityTemplateOperations.DeleteIdentityTemplate(organizationId: Org, templateId: Template))
                 {
                     var receipt = client.CreateReceipt(request);
                     var result = await client.ExecuteAsync(request, authority,
-                        authority.IssueGrant("infisical.delete.v1.identity.templates.by.templateId", new(Org, resourceId: Template)), receipt);
+                        authority.IssueGrant("infisical.delete.v1.identity.templates.by.templateId", new(organizationId: Org, resourceId: Template)), receipt);
                     await Assert.That(result.IsSuccess).IsTrue();
                     await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("{}");
                     await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -263,7 +273,7 @@ public sealed class IdentityTemplateTests
                     var result = await client.ExecuteAsync(request, authority,
                         authority.IssueGrant("infisical." + (request.IsMutation ? "post" : "get") +
                             ".v1.identity.templates.by.templateId." + (request.IsMutation ? "delete.usage" : "usage"),
-                            request.IsMutation ? ApprovedTarget("delete-usage") : new(Org, resourceId: Template)), receipt);
+                            request.IsMutation ? ApprovedTarget("delete-usage") : new(organizationId: Org, resourceId: Template)), receipt);
                     await Assert.That(result.IsSuccess).IsTrue();
                     await Assert.That(result.Value.Items.Single().IdentityId).IsEqualTo(Identity);
                     await Assert.That(result.Value.Items.Single().AuthId).IsEqualTo(request.IsMutation ? "auth" : null);
@@ -272,7 +282,7 @@ public sealed class IdentityTemplateTests
                     if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
                     if (!request.IsMutation)
                     {
-                        var rejected = await Execute(request, Fixture("usage", "[" + UsageRow() + "]"));
+                        var rejected = await Execute(request, Fixture(operation: "usage", response: "[" + UsageRow() + "]"));
                         await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                     }
                 }
@@ -284,7 +294,7 @@ public sealed class IdentityTemplateTests
                     var result = await client.ExecuteAsync(request, authority,
                         authority.IssueGrant("infisical." + wire.Method.ToLowerInvariant() + ".v1.identity.templates" +
                             (operation == "create" ? "" : ".by.templateId"),
-                            operation is "create" or "update" ? ApprovedTarget(operation) : new(Org, resourceId: Template)), receipt);
+                            operation is "create" or "update" ? ApprovedTarget(operation) : new(organizationId: Org, resourceId: Template)), receipt);
                     await Assert.That(result.IsSuccess).IsTrue();
                     await Protected(result.Value);
                     if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -329,8 +339,8 @@ public sealed class IdentityTemplateTests
         using var request = Usage(true);
         var receipt = client.CreateReceipt(request);
         var grant = mismatch == "missing" ? null : issuer.IssueGrant(mismatch == "operation" ? "other" : request.OperationId,
-            IdentityTemplateOperations.IdentityTemplateUnlinkTarget(mismatch == "organization" ? OtherOrg : Org,
-                mismatch == "template" ? "other" : Template, [mismatch == "identity" ? "other" : Identity]));
+            IdentityTemplateOperations.IdentityTemplateUnlinkTarget(organizationId: mismatch == "organization" ? OtherOrg : Org,
+                templateId: mismatch == "template" ? "other" : Template, [mismatch == "identity" ? "other" : Identity]));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
@@ -353,8 +363,8 @@ public sealed class IdentityTemplateTests
         {
             using var request = Single(operation);
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, IdentityTemplateOperations.IdentityTemplateCreateTarget(Org, "other",
-                    new IdentityTemplateOidcFields("https://id.test/.well-known/openid-configuration", "private-issuer"))),
+                authority.IssueGrant(request.OperationId, IdentityTemplateOperations.IdentityTemplateCreateTarget(organizationId: Org, name: "other",
+                    new IdentityTemplateOidcFields(discoveryUrl: "https://id.test/.well-known/openid-configuration", boundIssuer: "private-issuer"))),
                 client.CreateReceipt(request));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
@@ -362,9 +372,9 @@ public sealed class IdentityTemplateTests
         {
             using var request = operation == "list"
                 ? IdentityTemplateOperations.ListIdentityTemplates(Org, IdentityTemplateAuthMethod.Oidc)
-                : IdentityTemplateOperations.SearchIdentityTemplates(Org, "private?name");
+                : IdentityTemplateOperations.SearchIdentityTemplates(organizationId: Org, search: "private?name");
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Org, secondaryId: "other")));
+                authority.IssueGrant(request.OperationId, new(organizationId: Org, secondaryId: "other")));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         await Assert.That(tokens.Acquired).IsFalse();
@@ -380,7 +390,7 @@ public sealed class IdentityTemplateTests
         row["createdAt"] = created;
         row["updatedAt"] = updated;
         using var request = Single("get");
-        var result = await Execute(request, Fixture("get", JsonSerializer.Serialize(row)));
+        var result = await Execute(request, Fixture(operation: "get", response: JsonSerializer.Serialize(row)));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.CreatedAt).IsEqualTo(created);
         await Assert.That(result.Value.UpdatedAt).IsEqualTo(updated);
@@ -395,7 +405,7 @@ public sealed class IdentityTemplateTests
         row["orgId"] = OtherOrg;
         row["templateFields"] = new { hasBindPass = true };
         using var request = Single("get");
-        var result = await Execute(request, Fixture("get", JsonSerializer.Serialize(row) + (brokenTail ? "!" : "")));
+        var result = await Execute(request, Fixture(operation: "get", response: JsonSerializer.Serialize(row) + (brokenTail ? "!" : "")));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
@@ -412,7 +422,7 @@ public sealed class IdentityTemplateTests
         if (value is null) row.Remove(field);
         else row[field] = value;
         using var request = Single("get");
-        var result = await Execute(request, Fixture("get", JsonSerializer.Serialize(row)));
+        var result = await Execute(request, Fixture(operation: "get", response: JsonSerializer.Serialize(row)));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
@@ -433,13 +443,13 @@ public sealed class IdentityTemplateTests
             "kubernetes" => (object)new { hasTokenReviewerJwt = false },
             _ => new { oidcDiscoveryUrl = "https://id.test", boundIssuer = "issuer" }
         };
-        var wire = new Wire("GET", BasePath + "?authMethod=" + method, JsonSerializer.Serialize(new[] { row }));
+        var wire = new Wire(method: "GET", path: BasePath + "?authMethod=" + method, response: JsonSerializer.Serialize(new[] { row }));
         var result = await Execute(request, wire, secondary: method);
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Single().AuthMethod).IsEqualTo(auth);
         row["templateFields"] = new { };
-        var invalid = await Execute(request, new Wire("GET", BasePath + "?authMethod=" + method,
-            JsonSerializer.Serialize(new[] { row })), secondary: method);
+        var invalid = await Execute(request, new Wire(method: "GET", path: BasePath + "?authMethod=" + method,
+            response: JsonSerializer.Serialize(new[] { row })), secondary: method);
         await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -457,8 +467,8 @@ public sealed class IdentityTemplateTests
             row["templateFields"] = new { hasBindPass = false };
         }
         using var request = IdentityTemplateOperations.ListIdentityTemplates(Org, IdentityTemplateAuthMethod.Oidc);
-        var result = await Execute(request, Fixture("list",
-            JsonSerializer.Serialize(Enumerable.Repeat(row, defect == "oversize" ? 1001 : 1))), secondary: "oidc");
+        var result = await Execute(request, Fixture(operation: "list",
+            response: JsonSerializer.Serialize(Enumerable.Repeat(row, defect == "oversize" ? 1001 : 1))), secondary: "oidc");
         await Assert.That(result.Error?.Category).IsEqualTo(defect == "oversize" ? SecretErrorCategory.Unknown : SecretErrorCategory.Invalid);
     }
 
@@ -476,8 +486,8 @@ public sealed class IdentityTemplateTests
                 templates = Enumerable.Repeat(Row(), defect == "too-many" ? 6 : defect == "stalled" ? 0 : 1),
                 totalCount = defect == "negative" ? -1 : defect == "small" ? 0 : 10
             });
-        using var request = IdentityTemplateOperations.SearchIdentityTemplates(Org, "private?name");
-        var result = await Execute(request, Fixture("search", response), secondary: "private?name");
+        using var request = IdentityTemplateOperations.SearchIdentityTemplates(organizationId: Org, search: "private?name");
+        var result = await Execute(request, Fixture(operation: "search", response), secondary: "private?name");
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -496,7 +506,7 @@ public sealed class IdentityTemplateTests
             _ => UsageRow()
         };
         using var request = Usage(true);
-        var result = await Execute(request, Fixture("delete-usage", "[" + row +
+        var result = await Execute(request, Fixture(operation: "delete-usage", response: "[" + row +
             (defect == "duplicate" ? "," + row : "") + "]"), secondary: Identity);
         await Assert.That(result.Error?.Category).IsEqualTo(defect is "foreign" or "duplicate" ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
     }
@@ -523,7 +533,7 @@ public sealed class IdentityTemplateTests
         await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using var usage = Usage(false);
         var observed = await client.ExecuteAsync(usage, authority,
-            authority.IssueGrant(usage.OperationId, new(Org, resourceId: Template)));
+            authority.IssueGrant(usage.OperationId, new(organizationId: Org, resourceId: Template)));
         await Assert.That(observed.IsSuccess).IsTrue();
         await Assert.That(observed.Value.Items.Count).IsEqualTo(0);
         await Assert.That(wire.Revision).IsEqualTo(1);
@@ -560,16 +570,16 @@ public sealed class IdentityTemplateTests
     [Test]
     public async Task TypedInputBudgetsAndFormattingProtectCoordinates()
     {
-        await Assert.That(() => IdentityTemplateOperations.CreateIdentityTemplate(Org, new string('x', 65),
-            new("https://id.test", "issuer"))).Throws<ArgumentException>();
-        await Assert.That(() => new IdentityTemplateOidcFields("not-uri", "issuer")).Throws<ArgumentException>();
-        await Assert.That(() => new IdentityTemplateOidcFields("https://id.test", new string('x', 2049))).Throws<ArgumentException>();
-        await Assert.That(() => IdentityTemplateOperations.UpdateIdentityTemplate(Org, Template, "")).Throws<ArgumentException>();
+        await Assert.That(() => IdentityTemplateOperations.CreateIdentityTemplate(organizationId: Org, name: new string('x', 65),
+            new(discoveryUrl: "https://id.test", boundIssuer: "issuer"))).Throws<ArgumentException>();
+        await Assert.That(() => new IdentityTemplateOidcFields(discoveryUrl: "not-uri", boundIssuer: "issuer")).Throws<ArgumentException>();
+        await Assert.That(() => new IdentityTemplateOidcFields(discoveryUrl: "https://id.test", boundIssuer: new string('x', 2049))).Throws<ArgumentException>();
+        await Assert.That(() => IdentityTemplateOperations.UpdateIdentityTemplate(organizationId: Org, templateId: Template, name: "")).Throws<ArgumentException>();
         await Assert.That(() => IdentityTemplateOperations.SearchIdentityTemplates(Org, limit: 101)).Throws<ArgumentException>();
-        await Assert.That(() => IdentityTemplateOperations.DeleteIdentityTemplateUsage(Org, Template, "")).Throws<ArgumentException>();
+        await Assert.That(() => IdentityTemplateOperations.DeleteIdentityTemplateUsage(organizationId: Org, templateId: Template, identityId: "")).Throws<ArgumentException>();
         await Assert.That(() => IdentityTemplateOperations.ListIdentityTemplates(Org, (IdentityTemplateAuthMethod)99))
             .Throws<ArgumentOutOfRangeException>();
-        var fields = new IdentityTemplateOidcFields("https://id.test", "private-issuer");
+        var fields = new IdentityTemplateOidcFields(discoveryUrl: "https://id.test", boundIssuer: "private-issuer");
         await Assert.That(JsonSerializer.Serialize(fields)).IsEqualTo("{}");
         await Assert.That(fields.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();
         using var request = Single("create");
@@ -589,7 +599,7 @@ public sealed class IdentityTemplateTests
         var row = Row();
         row[field] = field == "authMethod" ? "ldap" : field == "orgId" ? OtherOrg :
             field == "id" ? Identity : "other";
-        var wire = Fixture(operation, JsonSerializer.Serialize(row));
+        var wire = Fixture(operation, response: JsonSerializer.Serialize(row));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -614,8 +624,8 @@ public sealed class IdentityTemplateTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         if (operation == "delete")
         {
-            using var request = IdentityTemplateOperations.DeleteIdentityTemplate(Org, Template);
-            var grant = authority.IssueGrant(request.OperationId, new(Org, resourceId: Template));
+            using var request = IdentityTemplateOperations.DeleteIdentityTemplate(organizationId: Org, templateId: Template);
+            var grant = authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: Template));
             var absent = await client.ExecuteAsync(request, authority, grant);
             await Assert.That(absent.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(tokens.Acquired).IsFalse();
@@ -655,7 +665,7 @@ public sealed class IdentityTemplateTests
             var tokens = new Tokens();
             var authority = new ManagementAuthority(client.Authority, tokens, Org);
             var issuer = mismatch == "organization" ? new ManagementAuthority(client.Authority, tokens, OtherOrg) : authority;
-            var target = new ManagementTarget(mismatch == "organization" ? OtherOrg : Org,
+            var target = new ManagementTarget(organizationId: mismatch == "organization" ? OtherOrg : Org,
                 resourceId: mismatch == "template" ? "other" : Template);
             if (usage)
             {
@@ -678,13 +688,13 @@ public sealed class IdentityTemplateTests
     public async Task EscapedTemplateCoordinateCannotChangeUsageRoute()
     {
         const string template = "template/with?query#fragment";
-        using var request = IdentityTemplateOperations.GetIdentityTemplateUsage(Org, template);
-        var wire = new Wire("GET", BasePath + "/" + Uri.EscapeDataString(template) + "/usage", "[]");
+        using var request = IdentityTemplateOperations.GetIdentityTemplateUsage(organizationId: Org, templateId: template);
+        var wire = new Wire(method: "GET", path: BasePath + "/" + Uri.EscapeDataString(template) + "/usage", response: "[]");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, resourceId: template)));
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: template)));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Observed).IsTrue();
     }
@@ -693,8 +703,8 @@ public sealed class IdentityTemplateTests
     public async Task EmptySearchBeyondTotalIsCompleteWithoutInventedContinuation()
     {
         using var request = IdentityTemplateOperations.SearchIdentityTemplates(Org, offset: 10);
-        var result = await Execute(request, new Wire("GET", BasePath + "/search?offset=10&limit=5",
-            """{"templates":[],"totalCount":2}"""), offset: 10);
+        var result = await Execute(request, new Wire(method: "GET", path: BasePath + "/search?offset=10&limit=5",
+            response: """{"templates":[],"totalCount":2}"""), offset: 10);
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsTrue();
         await Assert.That(result.Value.NextOffset is null).IsTrue();
@@ -710,14 +720,14 @@ public sealed class IdentityTemplateTests
         using var request = Usage(false);
         if (operation == "usage")
         {
-            var result = await Execute(request, Fixture(operation, "[" + string.Join(",", Enumerable.Repeat(row, count)) + "]"));
+            var result = await Execute(request, Fixture(operation, response: "[" + string.Join(",", Enumerable.Repeat(row, count)) + "]"));
             await Assert.That(result.Error?.Category).IsEqualTo(count > 1000 ? SecretErrorCategory.Unknown : null);
             if (result.IsSuccess) await Assert.That(result.Value.Items.Count).IsEqualTo(count);
         }
         else
         {
             using var list = IdentityTemplateOperations.ListIdentityTemplates(Org, IdentityTemplateAuthMethod.Oidc);
-            var result = await Execute(list, Fixture("list", "[]"), secondary: "oidc");
+            var result = await Execute(list, Fixture(operation: "list", response: "[]"), secondary: "oidc");
             await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(0);
         }
@@ -726,8 +736,8 @@ public sealed class IdentityTemplateTests
     [Test]
     public async Task DeleteRequiresNativeAcknowledgementWithoutPublishingProviderMessage()
     {
-        using var request = IdentityTemplateOperations.DeleteIdentityTemplate(Org, Template);
-        var result = await Execute(request, Fixture("delete", "{}"));
+        using var request = IdentityTemplateOperations.DeleteIdentityTemplate(organizationId: Org, templateId: Template);
+        var result = await Execute(request, Fixture(operation: "delete", response: "{}"));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -742,13 +752,13 @@ public sealed class IdentityTemplateTests
     [Arguments("""[]""")]
     public async Task MalformedDeletionCannotPromoteTheOriginalReceipt(string response)
     {
-        using var request = IdentityTemplateOperations.DeleteIdentityTemplate(Org, Template);
-        using var transport = Transport(Fixture("delete", response));
+        using var request = IdentityTemplateOperations.DeleteIdentityTemplate(organizationId: Org, templateId: Template);
+        using var transport = Transport(Fixture(operation: "delete", response));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, resourceId: Template)), receipt);
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: Template)), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
@@ -758,9 +768,9 @@ public sealed class IdentityTemplateTests
     [Arguments(16385, SecretErrorCategory.Unknown)]
     public async Task DeletionRetainsTheDomainMessageBudget(int length, SecretErrorCategory? expected)
     {
-        using var request = IdentityTemplateOperations.DeleteIdentityTemplate(Org, Template);
-        var result = await Execute(request, Fixture("delete",
-            JsonSerializer.Serialize(new { message = new string('x', length) })));
+        using var request = IdentityTemplateOperations.DeleteIdentityTemplate(organizationId: Org, templateId: Template);
+        var result = await Execute(request, Fixture(operation: "delete",
+            response: JsonSerializer.Serialize(new { message = new string('x', length) })));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
         if (result.IsSuccess)
         {
@@ -780,22 +790,22 @@ public sealed class IdentityTemplateTests
 
     private static ManagementRequest<IdentityTemplateSummary> Single(string operation) => operation switch
     {
-        "create" => IdentityTemplateOperations.CreateIdentityTemplate(Org, "private-template",
-            new("https://id.test/.well-known/openid-configuration", "private-issuer")),
-        "update" => IdentityTemplateOperations.UpdateIdentityTemplate(Org, Template, "private-template"),
-        _ => IdentityTemplateOperations.GetIdentityTemplate(Org, Template)
+        "create" => IdentityTemplateOperations.CreateIdentityTemplate(organizationId: Org, name: "private-template",
+            new(discoveryUrl: "https://id.test/.well-known/openid-configuration", boundIssuer: "private-issuer")),
+        "update" => IdentityTemplateOperations.UpdateIdentityTemplate(organizationId: Org, templateId: Template, name: "private-template"),
+        _ => IdentityTemplateOperations.GetIdentityTemplate(organizationId: Org, templateId: Template)
     };
 
     private static ManagementRequest<ManagementPage<IdentityTemplateUsage>> Usage(bool delete) => delete
-        ? IdentityTemplateOperations.DeleteIdentityTemplateUsage(Org, Template, Identity)
-        : IdentityTemplateOperations.GetIdentityTemplateUsage(Org, Template);
+        ? IdentityTemplateOperations.DeleteIdentityTemplateUsage(organizationId: Org, templateId: Template, identityId: Identity)
+        : IdentityTemplateOperations.GetIdentityTemplateUsage(organizationId: Org, templateId: Template);
 
     private static ManagementTarget ApprovedTarget(string operation) => operation switch
     {
-        "create" => IdentityTemplateOperations.IdentityTemplateCreateTarget(Org, "private-template",
-            new IdentityTemplateOidcFields("https://id.test/.well-known/openid-configuration", "private-issuer")),
-        "update" => IdentityTemplateOperations.IdentityTemplateUpdateTarget(Org, Template, "private-template"),
-        _ => IdentityTemplateOperations.IdentityTemplateUnlinkTarget(Org, Template, [Identity])
+        "create" => IdentityTemplateOperations.IdentityTemplateCreateTarget(organizationId: Org, name: "private-template",
+            new IdentityTemplateOidcFields(discoveryUrl: "https://id.test/.well-known/openid-configuration", boundIssuer: "private-issuer")),
+        "update" => IdentityTemplateOperations.IdentityTemplateUpdateTarget(organizationId: Org, templateId: Template, name: "private-template"),
+        _ => IdentityTemplateOperations.IdentityTemplateUnlinkTarget(organizationId: Org, templateId: Template, [Identity])
     };
 
     private static Dictionary<string, object?> Row() => new()
@@ -815,15 +825,15 @@ public sealed class IdentityTemplateTests
 
     private static Wire Fixture(string operation, string? response = null) => operation switch
     {
-        "list" => new("GET", BasePath + "?authMethod=oidc", response ?? "[" + JsonSerializer.Serialize(Row()) + "]"),
-        "search" => new("GET", BasePath + "/search?offset=0&limit=5&search=private%3Fname",
-            response ?? JsonSerializer.Serialize(new { templates = new[] { Row() }, totalCount = 2 })),
-        "create" => new("POST", BasePath, response ?? JsonSerializer.Serialize(Row())),
-        "update" => new("PATCH", BasePath + "/" + Template, response ?? JsonSerializer.Serialize(Row())),
-        "delete" => new("DELETE", BasePath + "/" + Template, response ?? """{"message":"private-message"}"""),
-        "usage" => new("GET", BasePath + "/" + Template + "/usage", response ?? "[" + UsageRow(false) + "]"),
-        "delete-usage" => new("POST", BasePath + "/" + Template + "/delete-usage", response ?? "[" + UsageRow() + "]"),
-        _ => new("GET", BasePath + "/" + Template, response ?? JsonSerializer.Serialize(Row()))
+        "list" => new(method: "GET", path: BasePath + "?authMethod=oidc", response: response ?? "[" + JsonSerializer.Serialize(Row()) + "]"),
+        "search" => new(method: "GET", path: BasePath + "/search?offset=0&limit=5&search=private%3Fname",
+            response: response ?? JsonSerializer.Serialize(new { templates = new[] { Row() }, totalCount = 2 })),
+        "create" => new(method: "POST", path: BasePath, response: response ?? JsonSerializer.Serialize(Row())),
+        "update" => new(method: "PATCH", path: BasePath + "/" + Template, response: response ?? JsonSerializer.Serialize(Row())),
+        "delete" => new(method: "DELETE", path: BasePath + "/" + Template, response: response ?? """{"message":"private-message"}"""),
+        "usage" => new(method: "GET", path: BasePath + "/" + Template + "/usage", response: response ?? "[" + UsageRow(false) + "]"),
+        "delete-usage" => new(method: "POST", path: BasePath + "/" + Template + "/delete-usage", response: response ?? "[" + UsageRow() + "]"),
+        _ => new(method: "GET", path: BasePath + "/" + Template, response: response ?? JsonSerializer.Serialize(Row()))
     };
 
     private static async Task<SecretOutcome<T>> Execute<T>(ManagementRequest<T> request, Wire wire,
@@ -832,7 +842,7 @@ public sealed class IdentityTemplateTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        var target = new ManagementTarget(Org,
+        var target = new ManagementTarget(organizationId: Org,
             resourceId: request.OperationId.EndsWith(".search", StringComparison.Ordinal) ||
                 request.OperationId == "infisical.get.v1.identity.templates" ? null : Template,
             secondaryId: secondary);
@@ -840,13 +850,13 @@ public sealed class IdentityTemplateTests
             target = request.OperationId.Contains("delete.usage", StringComparison.Ordinal) ? ApprovedTarget("delete-usage") :
                 request.OperationId.StartsWith("infisical.patch", StringComparison.Ordinal) ? ApprovedTarget("update") : target;
         if (request.OperationId == "infisical.get.v1.identity.templates.search")
-            target = IdentityTemplateOperations.IdentityTemplateSearchTarget(Org, secondary, offset);
+            target = IdentityTemplateOperations.IdentityTemplateSearchTarget(organizationId: Org, search: secondary, offset);
         return await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target),
             request.IsMutation ? client.CreateReceipt(request) : null);
     }
 
     private static ManagementTransport Transport(HttpMessageHandler handler) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, handler);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
 
     private sealed class Wire(string method, string path, string response) : HttpMessageHandler
     {

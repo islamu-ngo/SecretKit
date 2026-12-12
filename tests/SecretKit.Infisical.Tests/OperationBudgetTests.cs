@@ -182,16 +182,16 @@ public sealed class OperationBudgetTests
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire), MaximumRequestBytes = 1024 });
         var authority = new InfisicalNativeAuthority(client.Authority, new FailureEvidenceTests.Tokens(), "project");
         string escaped = new('\u00e9', 600);
-        var tag = new SecretReference(client.Authority, new InfisicalTagAddress("project", "tag", InfisicalOrganizationSelector.Slug));
+        var tag = new SecretReference(client.Authority, new InfisicalTagAddress(projectId: "project", selector: "tag", InfisicalOrganizationSelector.Slug));
         var tagResult = await new InfisicalPolicyClient(client).CreateTagAsync(tag, escaped, authority, client.CreateReceipt(tag));
         var import = new SecretReference(client.Authority,
-            new InfisicalImportAddress("project", "test", "/", Guid.NewGuid().ToString()));
-        var importResult = await new InfisicalImportClient(client).CreateImportAsync(import, new(escaped, "/"), false, authority, client.CreateReceipt(import));
+            new InfisicalImportAddress(projectId: "project", environment: "test", folder: "/", folderId: Guid.NewGuid().ToString()));
+        var importResult = await new InfisicalImportClient(client).CreateImportAsync(import, new(environment: escaped, path: "/"), replication: false, authority, client.CreateReceipt(import));
         var rule = new SecretReference(client.Authority,
             new InfisicalValidationAddress("project", InfisicalValidationKind.StaticSecrets, secretPath: "/"));
         var ruleResult = await new InfisicalPolicyClient(client).CreateValidationRuleAsync(rule,
             new(name: "rule", keyConstraints: new(regexPattern: escaped)), authority, client.CreateReceipt(rule));
-        var bulk = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "test", "/"));
+        var bulk = new SecretReference(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "test", folder: "/"));
         using var material = SecretMaterial.FromText(escaped);
         InfisicalBulkSecret[] inputs = [new("key", material)];
         var bulkReceipt = new InfisicalBulkReceipt(client, bulk, inputs, InfisicalBulkOperation.Create);
@@ -298,7 +298,7 @@ public sealed class OperationBudgetTests
                         return (await new InfisicalSecretClient(client).ReadAsync(FailureEvidenceTests.Reference(client))).Error?.Category;
                 case "dynamic":
                     await using (var dynamicConnection = new InfisicalConnection(new("https://api.test"), tokens, network, clock))
-                    await using (var client = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid())))
+                    await using (var client = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: "project", environmentSlug: "test", path: "/", Guid.NewGuid())))
                         return (await client.ListDefinitionsAsync()).Error?.Category;
                 case "rotation":
                     await using (var rotationConnection = new InfisicalConnection(new("https://api.test"), tokens, network, clock))
@@ -323,7 +323,7 @@ public sealed class OperationBudgetTests
                             Lifetime = InfisicalTokenLifetime.Periodic,
                             Period = TimeSpan.FromMinutes(2),
                             ReportedMaximumTtl = TimeSpan.Zero
-                        }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock))
+                        }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(5), network, clock))
                         return (await session.RenewAsync()).Error?.Category;
                 default: throw new InvalidOperationException("Unexpected dispatch owner.");
             }
@@ -481,7 +481,7 @@ public sealed class OperationBudgetTests
 
         public override long GetTimestamp()
         {
-            Interlocked.Exchange(ref Next, null)?.Invoke();
+            Interlocked.Exchange(location1: ref Next, null)?.Invoke();
             return base.GetTimestamp();
         }
     }

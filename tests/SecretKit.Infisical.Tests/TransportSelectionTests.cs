@@ -17,7 +17,7 @@ public sealed class TransportSelectionTests
         {
             BaseAddress = new Uri("https://origin-canary.invalid/")
         };
-        client.DefaultRequestHeaders.Add("X-Private-Setting", "header-canary");
+        client.DefaultRequestHeaders.Add(name: "X-Private-Setting", value: "header-canary");
         var selection = borrowClient
             ? InfisicalTransportOptions.HostControlled(client)
             : InfisicalTransportOptions.HostControlled(handler);
@@ -32,7 +32,7 @@ public sealed class TransportSelectionTests
     {
         using var key = ECDsa.Create();
         var request = new CertificateRequest("CN=private-root-canary", key, HashAlgorithmName.SHA256);
-        using var original = request.CreateSelfSigned(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddYears(100));
+        using var original = request.CreateSelfSigned(notBefore: DateTimeOffset.UnixEpoch, notAfter: DateTimeOffset.UnixEpoch.AddYears(100));
         byte[] expected = original.RawData;
         var selection = InfisicalTransportOptions.SafeWithPrivateTrust(original);
         original.Dispose();

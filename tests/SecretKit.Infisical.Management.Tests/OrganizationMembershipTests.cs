@@ -21,7 +21,7 @@ public sealed class OrganizationMembershipTests
         var row = Row(list: true);
         row["lastLoginTime"] = login;
         row["userId"] = Membership;
-        using var transport = Transport(new Wire("GET", Path, ListBody(row)));
+        using var transport = Transport(new Wire(method: "GET", Path, response: ListBody(row)));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
@@ -32,7 +32,7 @@ public sealed class OrganizationMembershipTests
     [Test]
     public async Task ListUsesNativeUnpaginatedWireAndProtectedUserProjection()
     {
-        var wire = new Wire("GET", Path, ListBody(Row(list: true)));
+        var wire = new Wire(method: "GET", Path, response: ListBody(Row(list: true)));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -64,21 +64,21 @@ public sealed class OrganizationMembershipTests
     [Arguments("DELETE")]
     public async Task MutationsUseExactMembershipWireAndSingleUseReceipts(string method)
     {
-        var wire = new Wire(method, Path + "/" + Membership, MutationBody(Row()));
+        var wire = new Wire(method, path: Path + "/" + Membership, response: MutationBody(Row()));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        IdentityAttribute[] metadata = [new("private-key", "private-value")];
+        IdentityAttribute[] metadata = [new(key: "private-key", value: "private-value")];
         using var request = method == "PATCH"
-            ? OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership, "member", false, metadata)
-            : OrganizationMembershipOperations.DeleteOrganizationMembership(Org, Membership);
-        metadata[0] = new("changed-key", "changed-value");
+            ? OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership, role: "member", isActive: false, metadata)
+            : OrganizationMembershipOperations.DeleteOrganizationMembership(organizationId: Org, membershipId: Membership);
+        metadata[0] = new(key: "changed-key", value: "changed-value");
         var receipt = client.CreateReceipt(request);
         var grant = authority.IssueGrant("infisical." + method.ToLowerInvariant() +
             ".v2.organizations.by.organizationId.memberships.by.membershipId", method == "PATCH"
-                ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(Org, Membership, "member", false,
-                    [new("private-key", "private-value")])
-                : new(Org, resourceId: Membership));
+                ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(organizationId: Org, membershipId: Membership, role: "member", isActive: false,
+                    [new(key: "private-key", value: "private-value")])
+                : new(organizationId: Org, resourceId: Membership));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Id).IsEqualTo(Membership);
@@ -111,12 +111,12 @@ public sealed class OrganizationMembershipTests
     [Arguments("metadata")]
     public async Task PatchPreservesOmissionFalseAndEmptyMetadata(string field)
     {
-        var wire = new Wire("PATCH", Path + "/" + Membership, MutationBody(Row()));
-        using var request = OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership,
+        var wire = new Wire(method: "PATCH", path: Path + "/" + Membership, response: MutationBody(Row()));
+        using var request = OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership,
             role: field == "role" ? "custom-role" : null, isActive: field == "active" ? false : null,
             metadata: field == "metadata" ? [] : null);
         var result = await Execute(request, wire, mutation: true,
-            approved: OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(Org, Membership,
+            approved: OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(organizationId: Org, membershipId: Membership,
                 role: field == "role" ? "custom-role" : null, isActive: field == "active" ? false : null,
                 metadata: field == "metadata" ? [] : null));
         await Assert.That(result.IsSuccess).IsTrue();
@@ -141,14 +141,14 @@ public sealed class OrganizationMembershipTests
     [Arguments("DELETE", "missing")]
     public async Task IndependentTargetsRejectBeforeTokenAcquisition(string method, string mismatch)
     {
-        var wire = new Wire(method, Path + "/" + Membership, "{}");
+        var wire = new Wire(method, path: Path + "/" + Membership, response: "{}");
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         var issuer = mismatch is "organization" or "issuer"
             ? new ManagementAuthority(client.Authority, tokens, mismatch == "organization" ? "other" : Org) : authority;
-        var target = new ManagementTarget(mismatch == "organization" ? "other" : Org,
+        var target = new ManagementTarget(organizationId: mismatch == "organization" ? "other" : Org,
             resourceId: mismatch == "membership" ? "other" : method == "GET" ? null : Membership);
         if (method == "GET")
         {
@@ -184,7 +184,7 @@ public sealed class OrganizationMembershipTests
         var fields = Row();
         if (value is null) fields.Remove(field);
         else fields[field] = value;
-        var wire = new Wire(method, Path + "/" + Membership, MutationBody(fields));
+        var wire = new Wire(method, path: Path + "/" + Membership, response: MutationBody(fields));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -215,7 +215,7 @@ public sealed class OrganizationMembershipTests
         if (defect == "active-type") fields["isActive"] = "false";
         if (defect is "missing-id" or "missing-role" or "missing-orgId") fields.Remove(defect[8..]);
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
-        var result = await Execute(request, new Wire("GET", Path, ListBody(fields)));
+        var result = await Execute(request, new Wire(method: "GET", Path, response: ListBody(fields)));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
@@ -225,7 +225,7 @@ public sealed class OrganizationMembershipTests
         var fields = Row(list: true);
         foreach (string field in new[] { "userId", "isActive", "status", "roleId", "inviteEmail" }) fields.Remove(field);
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
-        var result = await Execute(request, new Wire("GET", Path, ListBody(fields)));
+        var result = await Execute(request, new Wire(method: "GET", Path, response: ListBody(fields)));
         await Assert.That(result.IsSuccess).IsTrue();
         var summary = result.Value.Items[0];
         await Assert.That(summary.UserId is null).IsTrue();
@@ -242,7 +242,7 @@ public sealed class OrganizationMembershipTests
     {
         string response = JsonSerializer.Serialize(new { users = Enumerable.Repeat(Row(list: true), count) });
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
-        var result = await Execute(request, new Wire("GET", Path, response));
+        var result = await Execute(request, new Wire(method: "GET", Path, response));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
         if (expected is null)
         {
@@ -258,7 +258,7 @@ public sealed class OrganizationMembershipTests
     [Arguments("DELETE", false)]
     public async Task CancellationPreservesExactDispatchBoundary(string method, bool before)
     {
-        var wire = new Wire(method, Path + "/" + Membership, MutationBody(Row())) { Hold = !before };
+        var wire = new Wire(method, path: Path + "/" + Membership, response: MutationBody(Row())) { Hold = !before };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
@@ -286,7 +286,7 @@ public sealed class OrganizationMembershipTests
     [Arguments(false)]
     public async Task InventoryCancellationPropagatesWithoutMutationReceipt(bool before)
     {
-        var wire = new Wire("GET", Path, ListBody(Row(list: true))) { Hold = !before };
+        var wire = new Wire(method: "GET", Path, response: ListBody(Row(list: true))) { Hold = !before };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
@@ -317,12 +317,12 @@ public sealed class OrganizationMembershipTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         using var request = method == "PATCH"
-            ? OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership, role: "admin", isActive: true)
-            : OrganizationMembershipOperations.DeleteOrganizationMembership(Org, Membership);
+            ? OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership, role: "admin", isActive: true)
+            : OrganizationMembershipOperations.DeleteOrganizationMembership(organizationId: Org, membershipId: Membership);
         var receipt = client.CreateReceipt(request);
         var grant = authority.IssueGrant(request.OperationId, method == "PATCH"
-            ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(Org, Membership, role: "admin", isActive: true)
-            : new(Org, resourceId: Membership));
+            ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(organizationId: Org, membershipId: Membership, role: "admin", isActive: true)
+            : new(organizationId: Org, resourceId: Membership));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(drop ? SecretErrorCategory.Unknown : null);
         await Assert.That(receipt.Evidence).IsEqualTo(drop ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
@@ -352,18 +352,18 @@ public sealed class OrganizationMembershipTests
         var row = Row();
         row["orgId"] = organization;
         row["id"] = membership;
-        var wire = new Wire(method, path, MutationBody(row));
+        var wire = new Wire(method, path, response: MutationBody(row));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), organization);
         using var request = method == "PATCH"
-            ? OrganizationMembershipOperations.UpdateOrganizationMembership(organization, membership, isActive: false)
-            : OrganizationMembershipOperations.DeleteOrganizationMembership(organization, membership);
+            ? OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: organization, membershipId: membership, isActive: false)
+            : OrganizationMembershipOperations.DeleteOrganizationMembership(organizationId: organization, membershipId: membership);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, method == "PATCH"
-                ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(organization, membership, isActive: false)
-                : new(organization, resourceId: membership)), receipt);
+                ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(organizationId: organization, membershipId: membership, isActive: false)
+                : new(organizationId: organization, resourceId: membership)), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Observed).IsTrue();
@@ -373,20 +373,20 @@ public sealed class OrganizationMembershipTests
     public async Task TypedBudgetsRejectInvalidInputsWithoutTransport()
     {
         await Assert.That(() => OrganizationMembershipOperations.ListOrganizationMemberships("..")).Throws<ArgumentException>();
-        await Assert.That(() => OrganizationMembershipOperations.DeleteOrganizationMembership(Org, "")).Throws<ArgumentException>();
+        await Assert.That(() => OrganizationMembershipOperations.DeleteOrganizationMembership(organizationId: Org, membershipId: "")).Throws<ArgumentException>();
         await Assert.That(() => OrganizationMembershipOperations.DeleteOrganizationMembership(Org, null!)).Throws<ArgumentException>();
         await Assert.That(() => OrganizationMembershipOperations.UpdateOrganizationMembership(Org, null!, isActive: true)).Throws<ArgumentException>();
-        await Assert.That(() => OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership)).Throws<ArgumentException>();
-        await Assert.That(() => OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership, role: "")).Throws<ArgumentException>();
-        await Assert.That(() => OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership,
-            metadata: Enumerable.Repeat(new IdentityAttribute("key", "value"), 101).ToArray())).Throws<ArgumentException>();
-        await Assert.That(() => OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership,
-            metadata: Enumerable.Repeat(new IdentityAttribute("key", new string('x', 4096)), 100).ToArray())).Throws<ArgumentException>();
+        await Assert.That(() => OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership)).Throws<ArgumentException>();
+        await Assert.That(() => OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership, role: "")).Throws<ArgumentException>();
+        await Assert.That(() => OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership,
+            metadata: Enumerable.Repeat(new IdentityAttribute(key: "key", value: "value"), 101).ToArray())).Throws<ArgumentException>();
+        await Assert.That(() => OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership,
+            metadata: Enumerable.Repeat(new IdentityAttribute(key: "key", value: new string('x', 4096)), 100).ToArray())).Throws<ArgumentException>();
     }
 
     private static ManagementRequest<OrganizationMembershipSummary> Single(string method) => method == "PATCH"
-        ? OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership, isActive: false)
-        : OrganizationMembershipOperations.DeleteOrganizationMembership(Org, Membership);
+        ? OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership, isActive: false)
+        : OrganizationMembershipOperations.DeleteOrganizationMembership(organizationId: Org, membershipId: Membership);
 
     [Test]
     [Arguments("GET", "lastInvitedAt", "2026-01-01")]
@@ -461,18 +461,18 @@ public sealed class OrganizationMembershipTests
         if (method == "GET")
         {
             using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
-            var result = await Execute(request, new Wire(method, Path, ListBody(row)));
+            var result = await Execute(request, new Wire(method, Path, response: ListBody(row)));
             return result.IsSuccess ? SecretOutcome<OrganizationMembershipSummary>.Success(result.Value.Items.Single())
                 : result.ConvertFailure<OrganizationMembershipSummary>();
         }
         using var single = Single(method);
-        return await Execute(single, new Wire(method, Path + "/" + Membership, MutationBody(row)),
+        return await Execute(single, new Wire(method, path: Path + "/" + Membership, response: MutationBody(row)),
             mutation: true, approved: SingleTarget(method));
     }
 
     private static ManagementTarget SingleTarget(string method) => method == "PATCH"
-        ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(Org, Membership, isActive: false)
-        : new(Org, resourceId: Membership);
+        ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(organizationId: Org, membershipId: Membership, isActive: false)
+        : new(organizationId: Org, resourceId: Membership);
 
     private static Dictionary<string, object?> Row(bool list = false)
     {
@@ -506,11 +506,11 @@ public sealed class OrganizationMembershipTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         return await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            approved ?? new(Org, resourceId: mutation ? Membership : null)), mutation ? client.CreateReceipt(request) : null);
+            approved ?? new(organizationId: Org, resourceId: mutation ? Membership : null)), mutation ? client.CreateReceipt(request) : null);
     }
 
     private static ManagementTransport Transport(HttpMessageHandler handler) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, handler);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
 
     private sealed class Wire(string method, string path, string response) : HttpMessageHandler
     {

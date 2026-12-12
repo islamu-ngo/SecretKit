@@ -243,7 +243,7 @@ public sealed class DiagnosticTimingTests
         ActivityTraceId trace = parent?.TraceId ?? default;
         ActivitySpanId span = parent?.SpanId ?? default;
         using var replacement = new Activity("replacement-canary").SetIdFormat(ActivityIdFormat.W3C).Start();
-        replacement.AddBaggage("replacement", "replacement-canary");
+        replacement.AddBaggage(key: "replacement", value: "replacement-canary");
         Activity.Current = parent;
         using var wire = new HeldWire();
         using var probe = new ActivitySource("SecretKit.Infisical");
@@ -559,8 +559,8 @@ public sealed class DiagnosticTimingTests
 
         async Task<SecretErrorCategory?> InspectAsync() => path switch
         {
-            "portable" => (await client.InspectAsync(new InfisicalInventoryScope(connection.Authority, "project-canary", "test", "/"))).Error?.Category,
-            "native" => (await client.InspectNativeAsync(new(connection.Authority, "project-canary", "test", "/"))).Error?.Category,
+            "portable" => (await client.InspectAsync(new InfisicalInventoryScope(connection.Authority, projectId: "project-canary", environment: "test", folder: "/"))).Error?.Category,
+            "native" => (await client.InspectNativeAsync(new(connection.Authority, projectId: "project-canary", environment: "test", folder: "/"))).Error?.Category,
             _ => (await client.ListTagsAsync(new(connection.Authority, new InfisicalTagAddress("project-canary")))).Error?.Category
         };
     }
@@ -668,7 +668,7 @@ public sealed class DiagnosticTimingTests
                 Lifetime = InfisicalTokenLifetime.Periodic,
                 Period = TimeSpan.FromMinutes(2),
                 ReportedMaximumTtl = TimeSpan.Zero
-            }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(2),
+            }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(2),
             new() { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
         Exception? callbackError = null;
         string? published = null;
@@ -726,7 +726,7 @@ public sealed class DiagnosticTimingTests
                 Lifetime = InfisicalTokenLifetime.Periodic,
                 Period = TimeSpan.FromMinutes(2),
                 ReportedMaximumTtl = TimeSpan.Zero
-            }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(2),
+            }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(2),
             new() { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
         var fatal = new OutOfMemoryException();
         using var cancellation = new CancellationTokenSource();
@@ -759,7 +759,7 @@ public sealed class DiagnosticTimingTests
     private static Activity Parent()
     {
         var parent = new Activity("parent-canary").SetIdFormat(ActivityIdFormat.W3C).Start();
-        parent.AddBaggage("material", "baggage-canary");
+        parent.AddBaggage(key: "material", value: "baggage-canary");
         parent.TraceStateString = "vendor=tracestate-canary";
         return parent;
     }
@@ -794,15 +794,15 @@ public sealed class DiagnosticTimingTests
         private long _utc;
         internal bool FailTimestamp;
         internal Func<Exception?>? TimestampFailure;
-        private static readonly DateTimeOffset Origin = new(2026, 11, 5, 0, 0, 0, TimeSpan.Zero);
+        private static readonly DateTimeOffset Origin = new(year: 2026, month: 11, day: 5, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         public override long TimestampFrequency => frequency;
         public override long GetTimestamp() => TimestampFailure?.Invoke() is { } error ? throw error :
             FailTimestamp ? throw new InvalidOperationException("diagnostic-clock-canary") : Interlocked.Read(ref _elapsed);
         public override DateTimeOffset GetUtcNow() => Origin.AddTicks(Interlocked.Read(ref _utc));
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             _timers.CreateTimer(callback, state, dueTime, period);
-        internal void JumpUtc(TimeSpan amount) => Interlocked.Add(ref _utc, amount.Ticks);
-        internal void AdvanceTimestamp(long amount) => Interlocked.Add(ref _elapsed, amount);
+        internal void JumpUtc(TimeSpan amount) => Interlocked.Add(location1: ref _utc, value: amount.Ticks);
+        internal void AdvanceTimestamp(long amount) => Interlocked.Add(location1: ref _elapsed, value: amount);
         internal void Advance(TimeSpan amount)
         {
             AdvanceTimestamp(amount.Ticks * frequency / TimeSpan.TicksPerSecond);
@@ -844,9 +844,18 @@ public sealed class DiagnosticTimingTests
         }
     }
 
-    private sealed record SpanObservation(DateTime Start, TimeSpan Duration, ActivityTraceId Trace,
-        ActivitySpanId ParentSpan, string Baggage, string? TraceState, bool HasParentObject,
-        Dictionary<string, object?> Tags);
+    private sealed class SpanObservation(Activity activity)
+    {
+        internal DateTime Start { get; } = activity.StartTimeUtc;
+        internal TimeSpan Duration { get; } = activity.Duration;
+        internal ActivityTraceId Trace { get; } = activity.TraceId;
+        internal ActivitySpanId ParentSpan { get; } = activity.ParentSpanId;
+        internal string Baggage { get; } = string.Join(";", activity.Baggage.Select(pair => pair.Value));
+        internal string? TraceState { get; } = activity.TraceStateString;
+        internal bool HasParentObject { get; } = activity.Parent is not null;
+        internal Dictionary<string, object?> Tags { get; } =
+            activity.TagObjects.ToDictionary(pair => pair.Key, pair => pair.Value);
+    }
 
     private sealed class Capture : IDisposable
     {
@@ -876,10 +885,7 @@ public sealed class DiagnosticTimingTests
                     ActivityStarted = activity => callback?.Invoke("start", activity),
                     ActivityStopped = activity =>
                     {
-                        Spans.Enqueue(new(activity.StartTimeUtc, activity.Duration, activity.TraceId,
-                            activity.ParentSpanId, string.Join(";", activity.Baggage.Select(pair => pair.Value)),
-                            activity.TraceStateString, activity.Parent is not null,
-                            activity.TagObjects.ToDictionary(pair => pair.Key, pair => pair.Value)));
+                        Spans.Enqueue(new(activity));
                         callback?.Invoke("stop", activity);
                     }
                 };

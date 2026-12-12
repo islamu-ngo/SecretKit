@@ -21,22 +21,22 @@ public sealed class GatewayAdministrationTests
     {
         using var auth = GatewayAuthenticationInput.Token();
         using var wire = new Wire(route == 3 ? """{"token":"enrollment-private","expiresAt":"2026-10-10T00:00:00Z"}""" : Metadata("token").ToJsonString());
-        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         if (route == 3)
         {
-            using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(Org, Id);
+            using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(organizationId: Org, gatewayId: Id);
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(
-                "infisical.post.v3.gateways.by.gatewayId.token.auth.generate.enrollment.token", new(Org, resourceId: Id)), receipt);
+                "infisical.post.v3.gateways.by.gatewayId.token.auth.generate.enrollment.token", new(organizationId: Org, resourceId: Id)), receipt);
             await Assert.That(result.IsSuccess).IsTrue();
             using var token = result.Value;
             await Assert.That(token.Material.Reveal()).IsEqualTo("enrollment-private");
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             await Assert.That(wire.LastPath).IsEqualTo("/api/v3/gateways/" + Id + "/token-auth/generate-enrollment-token");
             await Assert.That((await client.ExecuteAsync(request, authority, authority.IssueGrant(
-                request.OperationId, new(Org, resourceId: Id)), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+                request.OperationId, new(organizationId: Org, resourceId: Id)), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(wire.Revision).IsEqualTo(1);
         }
         else
@@ -44,14 +44,14 @@ public sealed class GatewayAdministrationTests
             using var request = route switch
             {
                 0 => GatewayAdministrationOperations.Create(Org, new(Name, auth)),
-                1 => GatewayAdministrationOperations.Get(Org, Id),
-                _ => GatewayAdministrationOperations.Update(Org, Id, new(Name, auth))
+                1 => GatewayAdministrationOperations.Get(organizationId: Org, gatewayId: Id),
+                _ => GatewayAdministrationOperations.Update(organizationId: Org, gatewayId: Id, new(Name, auth))
             };
             var target = route switch
             {
                 0 => GatewayAdministrationOperations.CreationTarget(Org, new(Name, auth)),
-                1 => new ManagementTarget(Org, resourceId: Id),
-                _ => GatewayAdministrationOperations.UpdateTarget(Org, Id, new(Name, auth))
+                1 => new ManagementTarget(organizationId: Org, resourceId: Id),
+                _ => GatewayAdministrationOperations.UpdateTarget(organizationId: Org, gatewayId: Id, new(Name, auth))
             };
             var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
@@ -78,15 +78,15 @@ public sealed class GatewayAdministrationTests
     {
         using var wire = new Wire("{}");
         var origin = new Uri("https://management.test");
-        using var transport = new ManagementTransport(origin, 65536, null, false, wire);
+        using var transport = new ManagementTransport(origin, 65536, null, allowLoopbackDevelopmentHttp: false, wire);
         using var auth = GatewayAuthenticationInput.Token();
         using var body = new StringContent("{}");
         using var message = await (route switch
         {
             0 => Build(GatewayAdministrationOperations.Create(Org, new(Name, auth)), body),
-            1 => Build(GatewayAdministrationOperations.Get(Org, Id), null),
-            2 => Build(GatewayAdministrationOperations.Update(Org, Id, new(Name, auth)), body),
-            _ => Build(GatewayAdministrationOperations.GenerateEnrollmentToken(Org, Id), null)
+            1 => Build(GatewayAdministrationOperations.Get(organizationId: Org, gatewayId: Id), null),
+            2 => Build(GatewayAdministrationOperations.Update(organizationId: Org, gatewayId: Id, new(Name, auth)), body),
+            _ => Build(GatewayAdministrationOperations.GenerateEnrollmentToken(organizationId: Org, gatewayId: Id), null)
         });
         await Assert.That(message.Method).IsEqualTo(route switch { 1 => HttpMethod.Get, 2 => HttpMethod.Patch, _ => HttpMethod.Post });
         await Assert.That(new Uri(origin, message.RequestUri!).PathAndQuery).IsEqualTo(route switch
@@ -117,7 +117,7 @@ public sealed class GatewayAdministrationTests
     public async Task IndependentlyPublishedSuccessVariantsRemainProtected(string method)
     {
         JsonObject fixture = Metadata(method);
-        using var request = GatewayAdministrationOperations.Get(Org, Id);
+        using var request = GatewayAdministrationOperations.Get(organizationId: Org, gatewayId: Id);
         using var json = JsonDocument.Parse(fixture.ToJsonString());
         var result = await request.ReadFixtureAsync(json.RootElement);
         await Assert.That(result.Id).IsEqualTo(Id);
@@ -180,6 +180,8 @@ public sealed class GatewayAdministrationTests
             if (variant == 3)
             {
                 await Assert.That(auth.GetProperty("tokenReviewerJwt").GetString()).IsEqualTo("jwt-private");
+                await Assert.That(auth.GetProperty("allowedAudience").GetString()).IsEqualTo("");
+                await Assert.That(auth.GetProperty("kubernetesHost").GetString()).IsEqualTo("host-private");
                 await Assert.That(auth.GetProperty("gatewayId").ValueKind).IsEqualTo(JsonValueKind.Null);
                 await Assert.That(auth.GetProperty("gatewayPoolId").GetString()).IsEqualTo(Id);
                 await Assert.That(auth.GetProperty("verifyTlsCertificate").GetBoolean()).IsFalse();
@@ -194,7 +196,7 @@ public sealed class GatewayAdministrationTests
         await Assert.That(() => GatewayAdministrationOperations.Create(Org, new(Name, input))).Throws<ObjectDisposedException>();
         request.Dispose();
         await Assert.That(() => request.CopyBody()).Throws<ObjectDisposedException>();
-        using var empty = GatewayAdministrationOperations.Update(Org, Id, new());
+        using var empty = GatewayAdministrationOperations.Update(organizationId: Org, gatewayId: Id, new());
         byte[] patch = empty.CopyBody()!;
         try { await Assert.That(System.Text.Encoding.UTF8.GetString(patch)).IsEqualTo("{}"); }
         finally { Array.Clear(patch); }
@@ -220,15 +222,15 @@ public sealed class GatewayAdministrationTests
                 0 => GatewayAuthenticationInput.Aws(new string('x', 4097)),
                 1 => GatewayAuthenticationInput.Gcp(allowedZones: new string('x', 1025)),
                 2 => GatewayAuthenticationInput.Gcp(type: (GatewayGcpType)99),
-                3 => GatewayAuthenticationInput.Kubernetes("", "", allowedAudience: new string('x', 256)),
-                4 => GatewayAuthenticationInput.Kubernetes("", "", caCertificate: new string('x', 10241)),
-                5 => GatewayAuthenticationInput.Kubernetes("", "", kubernetesHost: ""),
-                6 => GatewayAuthenticationInput.Kubernetes("", "", tokenReviewMode: (GatewayTokenReviewMode)99),
+                3 => GatewayAuthenticationInput.Kubernetes(allowedNames: "", allowedNamespaces: "", allowedAudience: new string('x', 256)),
+                4 => GatewayAuthenticationInput.Kubernetes(allowedNames: "", allowedNamespaces: "", caCertificate: new string('x', 10241)),
+                5 => GatewayAuthenticationInput.Kubernetes(allowedNames: "", allowedNamespaces: "", kubernetesHost: ""),
+                6 => GatewayAuthenticationInput.Kubernetes(allowedNames: "", allowedNamespaces: "", tokenReviewMode: (GatewayTokenReviewMode)99),
                 _ => GatewayAuthenticationInput.Token()
             };
             if (defect == 7) _ = new GatewayNullableId("invalid-private");
             if (defect == 8) _ = new GatewayCreation("", auth);
-            if (defect == 9) _ = GatewayAdministrationOperations.Get(Org, "invalid-private");
+            if (defect == 9) _ = GatewayAdministrationOperations.Get(organizationId: Org, gatewayId: "invalid-private");
         };
         await Assert.That(action).Throws<ArgumentException>();
     }
@@ -252,7 +254,7 @@ public sealed class GatewayAdministrationTests
             case 4: fixture["heartbeatTTL"] = "invalid-private"; break;
             case 5: fixture["authMethod"]!["method"] = "unsupported-private"; break;
         }
-        using var request = GatewayAdministrationOperations.Get(Org, Id);
+        using var request = GatewayAdministrationOperations.Get(organizationId: Org, gatewayId: Id);
         using var json = JsonDocument.Parse(fixture.ToJsonString());
         await Assert.That(async () => await request.ReadFixtureAsync(json.RootElement)).Throws<ManagementContractException>();
     }
@@ -266,11 +268,11 @@ public sealed class GatewayAdministrationTests
         if (foreign) row["id"] = Guid.Empty.ToString();
         row["authMethod"]!["method"] = "not-established";
         using var wire = new Wire(row.ToJsonString());
-        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = GatewayAdministrationOperations.Get(Org, Id);
-        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(Org, resourceId: Id)));
+        using var request = GatewayAdministrationOperations.Get(organizationId: Org, gatewayId: Id);
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: Id)));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
@@ -278,12 +280,12 @@ public sealed class GatewayAdministrationTests
     public async Task EnrollmentWithMaterialButInvalidExpiryCannotSettleReceipt()
     {
         using var wire = new Wire("""{"token":"synthetic-token","expiresAt":"not-a-date"}""");
-        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(Org, Id);
+        using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(organizationId: Org, gatewayId: Id);
         var receipt = client.CreateReceipt(request);
-        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(Org, resourceId: Id)), receipt);
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: Id)), receipt);
         if (result.IsSuccess) result.Value.Dispose();
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
@@ -292,7 +294,7 @@ public sealed class GatewayAdministrationTests
     [Test]
     public async Task EnrollmentMaterialIsCopiedProtectedAndDisposable()
     {
-        using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(Org, Id);
+        using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(organizationId: Org, gatewayId: Id);
         using var json = JsonDocument.Parse("""{"token":"enrollment-private","expiresAt":"2026-10-10T00:00:00Z"}""");
         using var result = await request.ReadFixtureAsync(json.RootElement);
         json.Dispose();
@@ -320,7 +322,7 @@ public sealed class GatewayAdministrationTests
             metadata["identityId"] = variant == 1 ? null : Id;
             metadata["relayId"] = variant == 1 ? null : Id;
         }
-        using var request = GatewayAdministrationOperations.Get(Org, Id);
+        using var request = GatewayAdministrationOperations.Get(organizationId: Org, gatewayId: Id);
         using var json = JsonDocument.Parse(metadata.ToJsonString());
         var value = await request.ReadFixtureAsync(json.RootElement);
         await Assert.That(value.DirectAddress.IsPresent).IsEqualTo(variant > 0);
@@ -342,9 +344,9 @@ public sealed class GatewayAdministrationTests
     public async Task PublishedGatewayInputMaximumsAndEmptyJwtRemainEstablished()
     {
         using var jwt = SecretMaterial.FromText(new string('x', 8192));
-        using var input = GatewayAuthenticationInput.Kubernetes(new string('x', 1024), new string('x', 1024),
-            new string('x', 255), new string('x', 10240), new(Id), new(null), new string('x', 255), jwt,
-            GatewayTokenReviewMode.Api, true);
+        using var input = GatewayAuthenticationInput.Kubernetes(allowedNames: new string('x', 1024), allowedNamespaces: new string('x', 1024),
+            allowedAudience: new string('x', 255), caCertificate: new string('x', 10240), gatewayId: new(Id), gatewayPoolId: new(null), new string('x', 255), jwt,
+            GatewayTokenReviewMode.Api, verifyTlsCertificate: true);
         using var request = GatewayAdministrationOperations.Create(Org, new(new string('n', 64), input));
         byte[] bytes = request.CopyBody()!;
         try
@@ -354,24 +356,24 @@ public sealed class GatewayAdministrationTests
         }
         finally { Array.Clear(bytes); }
         using var empty = SecretMaterial.FromText("");
-        using var emptyInput = GatewayAuthenticationInput.Kubernetes("", "", tokenReviewerJwt: empty);
+        using var emptyInput = GatewayAuthenticationInput.Kubernetes(allowedNames: "", allowedNamespaces: "", tokenReviewerJwt: empty);
         using var emptyRequest = GatewayAdministrationOperations.Create(Org, new(Name, emptyInput));
         await Assert.That(JsonSerializer.Serialize(input)).IsEqualTo("{}");
         await Assert.That(input.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();
         using var oversized = SecretMaterial.FromText(new string('x', 8193));
-        await Assert.That(() => GatewayAuthenticationInput.Kubernetes("", "", tokenReviewerJwt: oversized)).Throws<ArgumentException>();
+        await Assert.That(() => GatewayAuthenticationInput.Kubernetes(allowedNames: "", allowedNamespaces: "", tokenReviewerJwt: oversized)).Throws<ArgumentException>();
     }
 
     [Test]
     public async Task GatewayPreCancellationAndMissingReceiptNeverAcquireOrDispatch()
     {
         using var wire = new Wire(Metadata("token").ToJsonString());
-        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
-        using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(Org, Id);
-        var grant = authority.IssueGrant(request.OperationId, new(Org, resourceId: Id));
+        using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(organizationId: Org, gatewayId: Id);
+        var grant = authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: Id));
         var receipt = client.CreateReceipt(request);
         using var cancel = new CancellationTokenSource();
         cancel.Cancel();
@@ -392,12 +394,12 @@ public sealed class GatewayAdministrationTests
         using var auth = GatewayAuthenticationInput.Token();
         using var request = GatewayAdministrationOperations.Create(Org, new(Name, auth));
         using var wire = new Wire(Metadata("token").ToJsonString());
-        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         var target = GatewayAdministrationOperations.CreationTarget(Org, new(defect == 3 ? "changed-private" : Name, auth));
-        if (defect == 0) target = new(Org, resourceId: "other-private", secondaryId: target.SecondaryId);
+        if (defect == 0) target = new(organizationId: Org, resourceId: "other-private", secondaryId: target.SecondaryId);
         var issuer = defect == 1 ? new ManagementAuthority(new(), tokens, Org) : authority;
         var grant = issuer.IssueGrant(defect == 2 ? "infisical.patch.v3.gateways.by.gatewayId" : request.OperationId, target);
         var result = await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request));
@@ -412,7 +414,7 @@ public sealed class GatewayAdministrationTests
     public async Task CommittedLossAndCancellationRetainUnknownWithoutReplay(bool cancel)
     {
         using var wire = new Wire(Metadata("token").ToJsonString()) { Lost = !cancel, Hold = cancel };
-        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         using var auth = GatewayAuthenticationInput.Token();
@@ -425,7 +427,7 @@ public sealed class GatewayAdministrationTests
         {
             Task committed = wire.Committed.Task;
             Task result = client.ExecuteAsync(request, authority, grant, receipt, cancellation.Token).AsTask();
-            await Task.WhenAny(committed, result).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.WhenAny(task1: committed, task2: result).WaitAsync(TimeSpan.FromSeconds(10));
             await Assert.That(committed.IsCompletedSuccessfully).IsTrue();
             await committed.WaitAsync(TimeSpan.FromSeconds(10));
             cancellation.Cancel();
@@ -440,13 +442,13 @@ public sealed class GatewayAdministrationTests
     private static GatewayAuthenticationInput Input(int variant, SecretMaterial jwt) => variant switch
     {
         0 => GatewayAuthenticationInput.Aws(),
-        1 => GatewayAuthenticationInput.Aws("", "arn-private"),
-        2 => GatewayAuthenticationInput.Gcp("", "service-private", "zone-private", GatewayGcpType.Iam),
-        3 => GatewayAuthenticationInput.Kubernetes("", "", "", "", new(null), new(Id), "host-private", jwt, GatewayTokenReviewMode.Gateway, false),
+        1 => GatewayAuthenticationInput.Aws(allowedAccountIds: "", allowedPrincipalArns: "arn-private"),
+        2 => GatewayAuthenticationInput.Gcp(allowedProjects: "", allowedServiceAccounts: "service-private", allowedZones: "zone-private", GatewayGcpType.Iam),
+        3 => GatewayAuthenticationInput.Kubernetes(allowedNames: "", allowedNamespaces: "", allowedAudience: "", caCertificate: "", gatewayId: new(null), gatewayPoolId: new(Id), "host-private", jwt, GatewayTokenReviewMode.Gateway, verifyTlsCertificate: false),
         4 => GatewayAuthenticationInput.Token(),
         6 => GatewayAuthenticationInput.Gcp(),
         7 => GatewayAuthenticationInput.Gcp(type: GatewayGcpType.Gce),
-        _ => GatewayAuthenticationInput.Kubernetes("", "")
+        _ => GatewayAuthenticationInput.Kubernetes(allowedNames: "", allowedNamespaces: "")
     };
 
     private static JsonObject Metadata(string method)

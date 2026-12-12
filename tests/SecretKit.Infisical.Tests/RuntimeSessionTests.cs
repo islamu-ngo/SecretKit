@@ -512,7 +512,7 @@ public sealed class RuntimeSessionTests
             var stop = runtime.StopAsync();
             clock.Advance(TimeSpan.FromSeconds(3));
             await Assert.That(async () => await stop.WaitAsync(Bound)).Throws<TimeoutException>();
-            var foreign = new SecretReference(new SecretAuthority(), new InfisicalSecretAddress("project", "test", "/", "key"));
+            var foreign = new SecretReference(new SecretAuthority(), new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
             await Assert.That(async () => await new InfisicalSecretClient(runtime.Connection).ReadAsync(foreign)).Throws<ObjectDisposedException>();
             await Assert.That(wire.Paths.IsEmpty).IsTrue();
         }
@@ -605,7 +605,7 @@ public sealed class RuntimeSessionTests
         };
 
     private static SecretReference Reference(InfisicalConnection client) =>
-        new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
+        new(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
 
     private sealed class Wire : HttpMessageHandler
     {
@@ -696,7 +696,7 @@ public sealed class RuntimeSessionTests
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
-            if (Interlocked.Exchange(ref _disposed, 1) == 0) after?.Invoke();
+            if (Interlocked.Exchange(location1: ref _disposed, value: 1) == 0) after?.Invoke();
         }
     }
 
@@ -705,7 +705,7 @@ public sealed class RuntimeSessionTests
         private readonly object _gate = new();
         private readonly List<ManualTimer> _timers = [];
         private readonly Dictionary<TimeSpan, TaskCompletionSource> _watches = [];
-        private DateTimeOffset _now = new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset _now = new(year: 2026, month: 11, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         internal bool Fail { get; set; }
         internal Exception? Fatal { get; set; }
         internal Exception? NextTimerDisposalFault;
@@ -726,7 +726,7 @@ public sealed class RuntimeSessionTests
         }
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            var timer = new ManualTimer(this, callback, state, Interlocked.Exchange(ref NextTimerDisposalFault, null));
+            var timer = new ManualTimer(this, callback, state, Interlocked.Exchange(location1: ref NextTimerDisposalFault, null));
             lock (_gate)
             {
                 _timers.Add(timer);

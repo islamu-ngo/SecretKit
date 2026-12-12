@@ -73,9 +73,9 @@ public sealed class ManagementDateTimeFormatTests
                     ? new JsonObject { ["id"] = Id, ["username"] = "private-user" }
                     : new JsonObject { ["id"] = Id, ["name"] = "private-identity" }
             };
-            using var request = ScopedAccessOperations.ListGroupMembers(Org, Id);
+            using var request = ScopedAccessOperations.ListGroupMembers(organizationId: Org, groupId: Id);
             // When the typed branch is parsed before its date guard.
-            var result = await Read(request, ScopedAccessOperations.GroupMemberListTarget(Org, Id),
+            var result = await Read(request, ScopedAccessOperations.GroupMemberListTarget(organizationId: Org, groupId: Id),
                 new JsonObject { ["members"] = new JsonArray(row), ["totalCount"] = 1 });
             // Then null stays admitted and missing-zone text fails closed.
             await Assert.That(result.Error?.Category).IsEqualTo(date is null || date == Time ? null : SecretErrorCategory.Unknown);
@@ -97,9 +97,9 @@ public sealed class ManagementDateTimeFormatTests
             "valid" => JsonValue.Create(Time),
             _ => JsonValue.Create("2026-10-11T03:04:05")
         };
-        using var request = SharingOperations.GetShare(Org, Id);
+        using var request = SharingOperations.GetShare(organizationId: Org, shareId: Id);
         // When dispatched through the public client.
-        var result = await Read(request, new(Org, resourceId: Id), row);
+        var result = await Read(request, new(organizationId: Org, resourceId: Id), row);
         // Then presence and null survive, without accepting malformed text.
         await Assert.That(result.Error?.Category).IsEqualTo(shape == "invalid" ? SecretErrorCategory.Unknown : null);
         if (!result.IsSuccess) return;
@@ -119,11 +119,11 @@ public sealed class ManagementDateTimeFormatTests
         first["event"]!["metadata"] = new JsonObject { ["createdAt"] = "opaque-not-a-date" };
         var malformed = Audit(Time);
         malformed[field] = "2026-10-11T03:04:05";
-        using var request = GovernanceOperations.ReadAudit(Org, DateTimeOffset.Parse(Time),
-            DateTimeOffset.Parse(Time).AddDays(1), offset: 7);
+        using var request = GovernanceOperations.ReadAudit(Org, from: DateTimeOffset.Parse(Time),
+            until: DateTimeOffset.Parse(Time).AddDays(1), offset: 7);
         // When the audit envelope is parsed.
-        var result = await Read(request, GovernanceOperations.AuditReadTarget(Org, DateTimeOffset.Parse(Time),
-            DateTimeOffset.Parse(Time).AddDays(1), offset: 7),
+        var result = await Read(request, GovernanceOperations.AuditReadTarget(Org, from: DateTimeOffset.Parse(Time),
+            until: DateTimeOffset.Parse(Time).AddDays(1), offset: 7),
             new JsonObject { ["auditLogs"] = new JsonArray(first, malformed, Audit(Time)) });
         // Then the middle row alone fails and native ordinals are unchanged.
         await Assert.That(result.IsSuccess).IsTrue();
@@ -160,8 +160,8 @@ public sealed class ManagementDateTimeFormatTests
         if (defect == "missing-id") row.Remove("id");
         if (defect == "wrong-join-kind") row["joinedGroupAt"] = false;
         if (defect == "missing-join") row.Remove("joinedGroupAt");
-        using var request = ScopedAccessOperations.ListGroupMembers(Org, Id);
-        var result = await Read(request, ScopedAccessOperations.GroupMemberListTarget(Org, Id),
+        using var request = ScopedAccessOperations.ListGroupMembers(organizationId: Org, groupId: Id);
+        var result = await Read(request, ScopedAccessOperations.GroupMemberListTarget(organizationId: Org, groupId: Id),
             new JsonObject { ["members"] = new JsonArray(row), ["totalCount"] = 1 });
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
@@ -171,9 +171,9 @@ public sealed class ManagementDateTimeFormatTests
     {
         // Given an unsupported typed branch with a date defect.
         var row = new JsonObject { ["id"] = Id, ["type"] = "unknown", ["joinedGroupAt"] = "2026-10-11T03:04:05" };
-        using var request = ScopedAccessOperations.ListGroupMembers(Org, Id);
+        using var request = ScopedAccessOperations.ListGroupMembers(organizationId: Org, groupId: Id);
         // When typed parsing reaches the branch before the shared date guard.
-        var result = await Read(request, ScopedAccessOperations.GroupMemberListTarget(Org, Id),
+        var result = await Read(request, ScopedAccessOperations.GroupMemberListTarget(organizationId: Org, groupId: Id),
             new JsonObject { ["members"] = new JsonArray(row), ["totalCount"] = 1 });
         // Then Unsupported is not replaced by Unknown.
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
@@ -205,6 +205,22 @@ public sealed class ManagementDateTimeFormatTests
     }
 
     [Test]
+    [Arguments("orgId")]
+    [Arguments("id")]
+    public async Task ShareResponseOutsideApprovedTargetCannotTransferMaterial(string coordinate)
+    {
+        var row = Row("share");
+        row[coordinate] = "33333333-3333-4333-8333-333333333333";
+        row.Remove("isAuthorizedUser");
+        row.Remove("isPasswordProtected");
+        row["secretValue"] = "private-value";
+        using var request = SharingOperations.AccessShare(organizationId: Org, shareId: Id);
+        var result = await Read(request, SharingOperations.AccessShareTarget(organizationId: Org, shareId: Id), row);
+        if (result.IsSuccess) result.Value.Dispose();
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+    }
+
+    [Test]
     public async Task LaterDateFailureDisposesScopeOwnedMaterial()
     {
         var row = Row("share");
@@ -213,15 +229,15 @@ public sealed class ManagementDateTimeFormatTests
         row.Remove("isPasswordProtected");
         row["secretValue"] = "private-value";
         SecretMaterial? captured = null;
-        using var native = SharingOperations.AccessShare(Org, Id);
+        using var native = SharingOperations.AccessShare(organizationId: Org, shareId: Id);
         using var request = ManagementRequest<SharedValue>.Create(ManagementDescriptors.SharingOperations.AccessShare,
             body => ManagementWire.AccessSharedSecret(Id, body!), native.Path, native.Target,
             writer => { writer.WriteStartObject(); writer.WriteEndObject(); }, (wire, scope) =>
             {
                 captured = ShareCustodyWitness.SingleOwner(scope);
-                return wire.Body.Accessed(Org, Id, scope);
+                return wire.Body.Accessed(native.Target, scope);
             });
-        var result = await Read(request, SharingOperations.AccessShareTarget(Org, Id), row);
+        var result = await Read(request, SharingOperations.AccessShareTarget(organizationId: Org, shareId: Id), row);
         if (result.IsSuccess) result.Value.Dispose();
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(captured).IsNotNull();
@@ -282,25 +298,25 @@ public sealed class ManagementDateTimeFormatTests
         }
         if (route == "group")
         {
-            using var request = ScopedAccessOperations.GetGroup(Org, Id);
-            var result = await Read(request, new(Org, resourceId: Id), row);
+            using var request = ScopedAccessOperations.GetGroup(organizationId: Org, groupId: Id);
+            var result = await Read(request, new(organizationId: Org, resourceId: Id), row);
             return (result.Error?.Category, result.IsSuccess ? result.Value.CreatedAt : null);
         }
         if (route == "share")
         {
-            using var request = SharingOperations.GetShare(Org, Id);
-            var result = await Read(request, new(Org, resourceId: Id), row);
+            using var request = SharingOperations.GetShare(organizationId: Org, shareId: Id);
+            var result = await Read(request, new(organizationId: Org, resourceId: Id), row);
             return (result.Error?.Category, result.IsSuccess ? result.Value.ExpiresAt : null);
         }
-        using var template = IdentityTemplateOperations.GetIdentityTemplate(Org, Id);
-        var outcome = await Read(template, new(Org, resourceId: Id), row);
+        using var template = IdentityTemplateOperations.GetIdentityTemplate(organizationId: Org, templateId: Id);
+        var outcome = await Read(template, new(organizationId: Org, resourceId: Id), row);
         return (outcome.Error?.Category, outcome.IsSuccess ? outcome.Value.CreatedAt : null);
     }
 
     private static async Task<SecretOutcome<T>> Read<T>(ManagementRequest<T> request, ManagementTarget target,
         JsonNode response) where T : notnull
     {
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false,
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false,
             new Wire(response.ToJsonString(), request.Method, request.Path));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);

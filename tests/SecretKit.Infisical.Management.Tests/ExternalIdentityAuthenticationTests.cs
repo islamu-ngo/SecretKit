@@ -15,6 +15,21 @@ public sealed class ExternalIdentityAuthenticationTests
     private const string TemplateId = "44444444-4444-4444-8444-444444444444";
 
     [Test]
+    [Arguments(" " + TemplateId)]
+    [Arguments(TemplateId + " ")]
+    public async Task LdapTemplateResponseRejectsPaddedUuid(string templateId)
+    {
+        var root = JsonNode.Parse(Response("ldap"))!.AsObject();
+        root["identityLdapAuth"]!["templateId"] = templateId;
+        using var document = JsonDocument.Parse(root.ToJsonString());
+        using var request = Ldap("GET");
+        await Assert.That(async () =>
+        {
+            using var result = await request.ReadFixtureAsync(document.RootElement);
+        }).Throws<ManagementContractException>();
+    }
+
+    [Test]
     [Arguments("ldap", "GET")]
     [Arguments("ldap", "POST")]
     [Arguments("ldap", "PATCH")]
@@ -38,7 +53,7 @@ public sealed class ExternalIdentityAuthenticationTests
         switch (strategy)
         {
             case "ldap" when method == "clear-lockouts":
-                using (var request = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts("org", IdentityId))
+                using (var request = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts(organizationId: "org", IdentityId))
                     await Binding(request, strategy, method);
                 break;
             case "ldap": using (var request = Ldap(method)) await Binding(request, strategy, method); break;
@@ -51,7 +66,7 @@ public sealed class ExternalIdentityAuthenticationTests
     private static async Task Binding<T>(ManagementRequest<T> request, string strategy, string method) where T : notnull
     {
         var wire = new Wire(Response(strategy, method));
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
@@ -78,7 +93,7 @@ public sealed class ExternalIdentityAuthenticationTests
             var selected = nested ? response.First().Value!.AsObject() : response;
             selected["notDeclared"] = "private-extra";
             using var malformedTransport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-                null, false, new Wire(response.ToJsonString()));
+                null, allowLoopbackDevelopmentHttp: false, new Wire(response.ToJsonString()));
             var malformedClient = new ManagementClient(malformedTransport);
             var malformedAuthority = new ManagementAuthority(malformedClient.Authority, new Tokens(), "org");
             var malformedReceipt = request.IsMutation ? malformedClient.CreateReceipt(request) : null;
@@ -96,7 +111,7 @@ public sealed class ExternalIdentityAuthenticationTests
                 var root = JsonNode.Parse(Response(strategy, method))!.AsObject();
                 root.First().Value![field] = "not-a-uuid";
                 using var uuidTransport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-                    null, false, new Wire(root.ToJsonString()));
+                    null, allowLoopbackDevelopmentHttp: false, new Wire(root.ToJsonString()));
                 var uuidClient = new ManagementClient(uuidTransport);
                 var uuidAuthority = new ManagementAuthority(uuidClient.Authority, new Tokens(), "org");
                 var uuidReceipt = request.IsMutation ? uuidClient.CreateReceipt(request) : null;
@@ -133,7 +148,7 @@ public sealed class ExternalIdentityAuthenticationTests
         foreach (bool web in new[] { false, true })
             foreach (bool extra in new[] { false, true })
             {
-                var root = JsonNode.Parse(Response("spiffe", method))!.AsObject();
+                var root = JsonNode.Parse(Response(strategy: "spiffe", method))!.AsObject();
                 var bundle = web ? new JsonObject
                 {
                     ["profile"] = "https_web_bundle",
@@ -145,13 +160,13 @@ public sealed class ExternalIdentityAuthenticationTests
                 root["identitySpiffeAuth"]!["trustBundleDistribution"] = bundle;
                 if (extra) bundle[web ? "bundle" : "endpointUrl"] = "private-cross-branch";
                 using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-                    null, false, new Wire(root.ToJsonString()));
+                    null, allowLoopbackDevelopmentHttp: false, new Wire(root.ToJsonString()));
                 var client = new ManagementClient(transport);
                 var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
                 using var request = Spiffe(method);
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(request.OperationId, Approved("spiffe", method)), receipt);
+                    authority.IssueGrant(request.OperationId, Approved(strategy: "spiffe", method)), receipt);
                 if (result.IsSuccess) result.Value.Dispose();
                 await Assert.That(result.Error?.Category).IsEqualTo(extra ? SecretErrorCategory.Unknown : null);
                 if (receipt is not null)
@@ -175,7 +190,7 @@ public sealed class ExternalIdentityAuthenticationTests
             using (request)
             {
                 using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
-                    null, false, new Wire(Response(strategy)));
+                    null, allowLoopbackDevelopmentHttp: false, new Wire(Response(strategy)));
                 var client = new ManagementClient(transport);
                 var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
                 var receipt = client.CreateReceipt(request);
@@ -199,10 +214,10 @@ public sealed class ExternalIdentityAuthenticationTests
         using var oci = Oci(method);
         using var spiffe = Spiffe(method);
         using var tls = Tls(method);
-        using var ld = JsonDocument.Parse(Response("ldap", method));
-        using var od = JsonDocument.Parse(Response("oci", method));
-        using var sd = JsonDocument.Parse(Response("spiffe", method));
-        using var td = JsonDocument.Parse(Response("tls-cert", method));
+        using var ld = JsonDocument.Parse(Response(strategy: "ldap", method));
+        using var od = JsonDocument.Parse(Response(strategy: "oci", method));
+        using var sd = JsonDocument.Parse(Response(strategy: "spiffe", method));
+        using var td = JsonDocument.Parse(Response(strategy: "tls-cert", method));
         using var lr = await ldap.ReadFixtureAsync(ld.RootElement);
         var or = await oci.ReadFixtureAsync(od.RootElement);
         using var sr = await spiffe.ReadFixtureAsync(sd.RootElement);
@@ -269,14 +284,14 @@ public sealed class ExternalIdentityAuthenticationTests
     [Arguments(true)]
     public async Task LdapBothAttachAlternativesCopyAllMaterialAndFields(bool template)
     {
-        var fields = new List<LdapAuthAllowedField> { new("", "field-canary") };
+        var fields = new List<LdapAuthAllowedField> { new(key: "", value: "field-canary") };
         using var password = SecretMaterial.FromText("password-canary");
         using var ca = SecretMaterial.FromText("ca-canary");
-        var settings = new LdapAuthSettings("filter", fields, false, 1.5, 30.5, 5.5, new(0, 1, 0, []));
+        var settings = new LdapAuthSettings("filter", fields, lockoutEnabled: false, lockoutThreshold: 1.5, lockoutDurationSeconds: 30.5, lockoutCounterResetSeconds: 5.5, new(accessTokenTTL: 0, accessTokenMaxTTL: 1, 0, []));
         using var input = template ? LdapAuthConfigurationInput.FromTemplate("", ca, settings) :
-            LdapAuthConfigurationInput.FromConnection("", "", password, "", ca, settings);
-        using var request = ExternalIdentityAuthenticationOperations.AttachLdapAuth("org", IdentityId, input);
-        var independentlyApproved = ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget("org", IdentityId, input);
+            LdapAuthConfigurationInput.FromConnection(url: "", bindDN: "", password, "", ca, settings);
+        using var request = ExternalIdentityAuthenticationOperations.AttachLdapAuth(organizationId: "org", IdentityId, input);
+        var independentlyApproved = ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget(organizationId: "org", IdentityId, input);
         fields.Clear();
         password.Dispose();
         ca.Dispose();
@@ -305,7 +320,7 @@ public sealed class ExternalIdentityAuthenticationTests
         }
         await Assert.That(request.Target.SecondaryId).IsEqualTo(independentlyApproved.SecondaryId);
         await Assert.That(JsonSerializer.Serialize(input)).IsEqualTo("{}");
-        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachLdapAuth("org", IdentityId, input))
+        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachLdapAuth(organizationId: "org", IdentityId, input))
             .Throws<ObjectDisposedException>();
     }
 
@@ -313,9 +328,9 @@ public sealed class ExternalIdentityAuthenticationTests
     public async Task LdapPatchHasEveryAdmittedFieldAndNoInventedCertificateUpdate()
     {
         using var password = SecretMaterial.FromText("password-canary");
-        using var input = LdapAuthConfigurationInput.Patch("", "url", "bind", password, "base",
-            new("filter", [], false, 1, 30, 5, new(0, 0, 0, [])));
-        using var request = ExternalIdentityAuthenticationOperations.UpdateLdapAuth("org", IdentityId, input);
+        using var input = LdapAuthConfigurationInput.Patch(templateId: "", url: "url", bindDN: "bind", password, "base",
+            new("filter", [], lockoutEnabled: false, lockoutThreshold: 1, lockoutDurationSeconds: 30, lockoutCounterResetSeconds: 5, new(accessTokenTTL: 0, accessTokenMaxTTL: 0, 0, [])));
+        using var request = ExternalIdentityAuthenticationOperations.UpdateLdapAuth(organizationId: "org", IdentityId, input);
         using var document = Body(request);
         var body = document.RootElement;
         await Assert.That(body.EnumerateObject().Count()).IsEqualTo(15);
@@ -327,7 +342,7 @@ public sealed class ExternalIdentityAuthenticationTests
         await Assert.That(body.GetProperty("allowedFields").GetArrayLength()).IsEqualTo(0);
         await Assert.That(body.TryGetProperty("ldapCaCertificate", out _)).IsFalse();
         await Assert.That(body.GetProperty("accessTokenMaxTTL").GetInt32()).IsEqualTo(0);
-        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachLdapAuth("org", IdentityId, input))
+        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachLdapAuth(organizationId: "org", IdentityId, input))
             .Throws<ArgumentException>();
     }
 
@@ -339,10 +354,10 @@ public sealed class ExternalIdentityAuthenticationTests
         using var material = SecretMaterial.FromText("bundle-canary");
         using var distribution = https ? SpiffeTrustBundleInput.HttpsWebBundle("https://bundle.test", material, 0) :
             SpiffeTrustBundleInput.Static(material);
-        using var input = new SpiffeAuthConfigurationInput("domain", "ids", "aud", distribution, new(0, 0, 0, []));
+        using var input = new SpiffeAuthConfigurationInput(trustDomain: "domain", allowedSpiffeIds: "ids", allowedAudiences: "aud", distribution, new(accessTokenTTL: 0, accessTokenMaxTTL: 0, 0, []));
         material.Dispose();
         distribution.Dispose();
-        using var request = ExternalIdentityAuthenticationOperations.AttachSpiffeAuth("org", IdentityId, input);
+        using var request = ExternalIdentityAuthenticationOperations.AttachSpiffeAuth(organizationId: "org", IdentityId, input);
         input.Dispose();
         using var document = Body(request);
         var body = document.RootElement;
@@ -363,11 +378,11 @@ public sealed class ExternalIdentityAuthenticationTests
     [Test]
     public async Task NullableEmptyFalseAndOmittedUpdatesStayDistinct()
     {
-        using var omittedTls = ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth("org", IdentityId, new());
-        using var nullTls = ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth("org", IdentityId,
+        using var omittedTls = ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(organizationId: "org", IdentityId, new());
+        using var nullTls = ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(organizationId: "org", IdentityId,
             new(allowedCommonNames: WorkloadAuthNullableText.Null(), allowedSubjectAltNames: TlsAuthSubjectAltNames.Null(),
-                verifyClientCertificateChain: false, policy: new(0, 0, 0, [])));
-        using var emptyTls = ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth("org", IdentityId,
+                verifyClientCertificateChain: false, policy: new(accessTokenTTL: 0, accessTokenMaxTTL: 0, 0, [])));
+        using var emptyTls = ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(organizationId: "org", IdentityId,
             new(allowedSubjectAltNames: TlsAuthSubjectAltNames.FromValues([])));
         using var omitted = Body(omittedTls);
         using var clear = Body(nullTls);
@@ -377,10 +392,10 @@ public sealed class ExternalIdentityAuthenticationTests
         await Assert.That(clear.RootElement.GetProperty("allowedSubjectAltNames").ValueKind).IsEqualTo(JsonValueKind.Null);
         await Assert.That(clear.RootElement.GetProperty("verifyClientCertificateChain").GetBoolean()).IsFalse();
         await Assert.That(empty.RootElement.GetProperty("allowedSubjectAltNames").GetArrayLength()).IsEqualTo(0);
-        using var omitOci = ExternalIdentityAuthenticationOperations.UpdateOciAuth("org", IdentityId, new("tenancy"));
-        using var nullOci = ExternalIdentityAuthenticationOperations.UpdateOciAuth("org", IdentityId,
+        using var omitOci = ExternalIdentityAuthenticationOperations.UpdateOciAuth(organizationId: "org", IdentityId, new("tenancy"));
+        using var nullOci = ExternalIdentityAuthenticationOperations.UpdateOciAuth(organizationId: "org", IdentityId,
             new("tenancy", WorkloadAuthNullableText.Null()));
-        using var emptyOci = ExternalIdentityAuthenticationOperations.UpdateOciAuth("org", IdentityId,
+        using var emptyOci = ExternalIdentityAuthenticationOperations.UpdateOciAuth(organizationId: "org", IdentityId,
             new("tenancy", WorkloadAuthNullableText.FromValue("")));
         using var oo = Body(omitOci);
         using var no = Body(nullOci);
@@ -389,8 +404,8 @@ public sealed class ExternalIdentityAuthenticationTests
         await Assert.That(no.RootElement.GetProperty("allowedUsernames").ValueKind).IsEqualTo(JsonValueKind.Null);
         await Assert.That(eo.RootElement.GetProperty("allowedUsernames").GetString()).IsEqualTo("");
         await Assert.That(oo.RootElement.GetProperty("tenancyOcid").GetString()).IsEqualTo("tenancy");
-        using var omittedSpiffe = ExternalIdentityAuthenticationOperations.UpdateSpiffeAuth("org", IdentityId, new());
-        using var omittedLdap = ExternalIdentityAuthenticationOperations.UpdateLdapAuth("org", IdentityId,
+        using var omittedSpiffe = ExternalIdentityAuthenticationOperations.UpdateSpiffeAuth(organizationId: "org", IdentityId, new());
+        using var omittedLdap = ExternalIdentityAuthenticationOperations.UpdateLdapAuth(organizationId: "org", IdentityId,
             LdapAuthConfigurationInput.Patch());
         using var os = Body(omittedSpiffe);
         using var ol = Body(omittedLdap);
@@ -404,10 +419,10 @@ public sealed class ExternalIdentityAuthenticationTests
         using var certificate = SecretMaterial.FromText("certificate-canary");
         var names = new List<string> { "name-canary" };
         using var input = new TlsCertAuthConfigurationInput(certificate, WorkloadAuthNullableText.FromValue("name"),
-            TlsAuthSubjectAltNames.FromValues(names), false, new(0, 1, 0, []));
+            TlsAuthSubjectAltNames.FromValues(names), verifyClientCertificateChain: false, new(accessTokenTTL: 0, accessTokenMaxTTL: 1, 0, []));
         names.Clear();
         certificate.Dispose();
-        using var request = ExternalIdentityAuthenticationOperations.AttachTlsCertAuth("org", IdentityId, input);
+        using var request = ExternalIdentityAuthenticationOperations.AttachTlsCertAuth(organizationId: "org", IdentityId, input);
         input.Dispose();
         using var document = Body(request);
         await Assert.That(document.RootElement.GetProperty("caCertificate").GetString()).IsEqualTo("certificate-canary");
@@ -415,20 +430,20 @@ public sealed class ExternalIdentityAuthenticationTests
         await Assert.That(document.RootElement.GetProperty("allowedSubjectAltNames")[0].GetString()).IsEqualTo("name-canary");
         await Assert.That(document.RootElement.GetProperty("verifyClientCertificateChain").GetBoolean()).IsFalse();
         await Assert.That(JsonSerializer.Serialize(input)).IsEqualTo("{}");
-        await Assert.That(() => ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth("org", IdentityId, input))
+        await Assert.That(() => ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(organizationId: "org", IdentityId, input))
             .Throws<ObjectDisposedException>();
     }
 
     [Test]
     public async Task AuxiliaryResultsHaveNativeNumbersAndBundleUnion()
     {
-        using var clear = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts("org", IdentityId);
+        using var clear = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts(organizationId: "org", IdentityId);
         using var deleted = JsonDocument.Parse("""{"deleted":1.5}""");
         await Assert.That((await clear.ReadFixtureAsync(deleted.RootElement)).Deleted.GetDecimal()).IsEqualTo(1.5m);
-        using var refresh = ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle("org", IdentityId);
+        using var refresh = ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle(organizationId: "org", IdentityId);
         using var document = JsonDocument.Parse(Response("spiffe").Replace(
-            """{"profile":"https_web_bundle","endpointUrl":"","caCert":"ca-canary","refreshHintSeconds":0.5,"cachedBundleLastRefreshedAt":null}""",
-            """{"profile":"static","bundle":"bundle-canary"}""", StringComparison.Ordinal));
+            oldValue: """{"profile":"https_web_bundle","endpointUrl":"","caCert":"ca-canary","refreshHintSeconds":0.5,"cachedBundleLastRefreshedAt":null}""",
+            newValue: """{"profile":"static","bundle":"bundle-canary"}""", StringComparison.Ordinal));
         using var result = await refresh.ReadFixtureAsync(document.RootElement);
         using var copy = result.TrustBundleDistribution.Bundle!.Copy();
         result.Dispose();
@@ -445,8 +460,8 @@ public sealed class ExternalIdentityAuthenticationTests
     [Arguments("tls-cert")]
     public async Task ForeignEchoesNeverYieldData(string strategy)
     {
-        using var document = JsonDocument.Parse(Response(strategy).Replace($"\"identityId\":\"{IdentityId}\"",
-            $"\"identityId\":\"{ForeignIdentityId}\"", StringComparison.Ordinal));
+        using var document = JsonDocument.Parse(Response(strategy).Replace(oldValue: $"\"identityId\":\"{IdentityId}\"",
+            newValue: $"\"identityId\":\"{ForeignIdentityId}\"", StringComparison.Ordinal));
         switch (strategy)
         {
             case "ldap": using (var r = Ldap("GET")) await Assert.That(async () => await r.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>(); break;
@@ -483,14 +498,14 @@ public sealed class ExternalIdentityAuthenticationTests
     [Test]
     public async Task WholeIndependentChangeRejectsDifferentInputBeforeTokenAcquisition()
     {
-        using var request = ExternalIdentityAuthenticationOperations.UpdateOciAuth("org", IdentityId, new("changed"));
+        using var request = ExternalIdentityAuthenticationOperations.UpdateOciAuth(organizationId: "org", IdentityId, new("changed"));
         var wire = new Wire(Response("oci"));
         var tokens = new Tokens();
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
-        var approved = ExternalIdentityAuthenticationOperations.OciAuthConfigurationTarget("org", IdentityId,
-            new("approved"), true);
+        var approved = ExternalIdentityAuthenticationOperations.OciAuthConfigurationTarget(organizationId: "org", IdentityId,
+            new("approved"), update: true);
         var receipt = client.CreateReceipt(request);
         var outcome = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
         await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -504,28 +519,28 @@ public sealed class ExternalIdentityAuthenticationTests
     {
         var wire = new Wire("{}");
         var tokens = new Tokens();
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
         using var password = SecretMaterial.FromText("password");
         using var changedPassword = SecretMaterial.FromText("changed-password");
         using var ldapApproved = LdapAuthConfigurationInput.Patch(bindPass: password);
         using var ldapChanged = LdapAuthConfigurationInput.Patch(bindPass: changedPassword);
-        using var ldap = ExternalIdentityAuthenticationOperations.UpdateLdapAuth("org", IdentityId, ldapChanged);
+        using var ldap = ExternalIdentityAuthenticationOperations.UpdateLdapAuth(organizationId: "org", IdentityId, ldapChanged);
         await Denied(client, authority, ldap,
-            ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget("org", IdentityId, ldapApproved, true));
+            ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget(organizationId: "org", IdentityId, ldapApproved, update: true));
         using var approvedBundle = SpiffeTrustBundleInput.Static(password);
         using var changedBundle = SpiffeTrustBundleInput.Static(changedPassword);
         using var spiffeApproved = new SpiffeAuthConfigurationInput(trustBundleDistribution: approvedBundle);
         using var spiffeChanged = new SpiffeAuthConfigurationInput(trustBundleDistribution: changedBundle);
-        using var spiffe = ExternalIdentityAuthenticationOperations.UpdateSpiffeAuth("org", IdentityId, spiffeChanged);
+        using var spiffe = ExternalIdentityAuthenticationOperations.UpdateSpiffeAuth(organizationId: "org", IdentityId, spiffeChanged);
         await Denied(client, authority, spiffe,
-            ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget("org", IdentityId, spiffeApproved, true));
+            ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget(organizationId: "org", IdentityId, spiffeApproved, update: true));
         using var tlsApproved = new TlsCertAuthConfigurationInput(password, verifyClientCertificateChain: true);
         using var tlsChanged = new TlsCertAuthConfigurationInput(password, verifyClientCertificateChain: false);
-        using var tls = ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth("org", IdentityId, tlsChanged);
+        using var tls = ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(organizationId: "org", IdentityId, tlsChanged);
         await Denied(client, authority, tls,
-            ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget("org", IdentityId, tlsApproved, true));
+            ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget(organizationId: "org", IdentityId, tlsApproved, update: true));
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
     }
@@ -542,17 +557,17 @@ public sealed class ExternalIdentityAuthenticationTests
     [Test]
     public async Task CancellationBeforeDispatchPreservesCallerReceipt()
     {
-        using var request = ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle("org", IdentityId);
+        using var request = ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle(organizationId: "org", IdentityId);
         var wire = new Wire(Response("spiffe"));
         var tokens = new Tokens();
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
         var receipt = client.CreateReceipt(request);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         await Assert.That(async () => await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)), receipt, cancellation.Token))
+            authority.IssueGrant(request.OperationId, new(organizationId: "org", resourceId: IdentityId)), receipt, cancellation.Token))
             .Throws<OperationCanceledException>();
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
@@ -568,7 +583,7 @@ public sealed class ExternalIdentityAuthenticationTests
     {
         const string policy = "\"accessTokenTTL\":0.5,\"accessTokenMaxTTL\":1.5,\"accessTokenNumUsesLimit\":0," +
             "\"accessTokenTrustedIps\":{\"unknown\":\"canary\"},";
-        string response = Response(strategy).Replace(policy, "", StringComparison.Ordinal);
+        string response = Response(strategy).Replace(oldValue: policy, newValue: "", StringComparison.Ordinal);
         using var document = JsonDocument.Parse(response);
         switch (strategy)
         {
@@ -590,14 +605,14 @@ public sealed class ExternalIdentityAuthenticationTests
     public async Task ResultAndInputBudgetsRejectOversizedKnownNodes()
     {
         using var tls = Tls("GET");
-        using var hugeText = JsonDocument.Parse(Response("tls-cert").Replace("ca-canary", new string('x', 16385), StringComparison.Ordinal));
+        using var hugeText = JsonDocument.Parse(Response("tls-cert").Replace(oldValue: "ca-canary", newValue: new string('x', 16385), StringComparison.Ordinal));
         await Assert.That(async () => await tls.ReadFixtureAsync(hugeText.RootElement)).Throws<ManagementContractException>();
         string hugeArray = "[" + string.Join(",", Enumerable.Repeat("\"name\"", 101)) + "]";
-        using var hugeNames = JsonDocument.Parse(Response("tls-cert").Replace("\"allowedSubjectAltNames\":null",
-            "\"allowedSubjectAltNames\":" + hugeArray, StringComparison.Ordinal));
+        using var hugeNames = JsonDocument.Parse(Response("tls-cert").Replace(oldValue: "\"allowedSubjectAltNames\":null",
+            newValue: "\"allowedSubjectAltNames\":" + hugeArray, StringComparison.Ordinal));
         await Assert.That(async () => await tls.ReadFixtureAsync(hugeNames.RootElement)).Throws<ManagementContractException>();
         await Assert.That(() => TlsAuthSubjectAltNames.FromValues(Enumerable.Repeat("name", 101))).Throws<ArgumentException>();
-        await Assert.That(() => new LdapAuthSettings(allowedFields: Enumerable.Repeat(new LdapAuthAllowedField("", ""), 101)))
+        await Assert.That(() => new LdapAuthSettings(allowedFields: Enumerable.Repeat(new LdapAuthAllowedField(key: "", value: ""), 101)))
             .Throws<ArgumentException>();
         using var oversizedCertificate = SecretMaterial.FromText(new string('x', 10241));
         await Assert.That(() => new TlsCertAuthConfigurationInput(oversizedCertificate)).Throws<ArgumentException>();
@@ -624,14 +639,14 @@ public sealed class ExternalIdentityAuthenticationTests
         await Assert.That(() => new TlsCertAuthConfigurationInput(allowedCommonNames: WorkloadAuthNullableText.FromValue("")))
             .Throws<ArgumentException>();
         using var missingTls = new TlsCertAuthConfigurationInput();
-        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachTlsCertAuth("org", IdentityId, missingTls))
+        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachTlsCertAuth(organizationId: "org", IdentityId, missingTls))
             .Throws<ArgumentException>();
         using var missingSpiffe = new SpiffeAuthConfigurationInput();
-        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachSpiffeAuth("org", IdentityId, missingSpiffe))
+        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachSpiffeAuth(organizationId: "org", IdentityId, missingSpiffe))
             .Throws<ArgumentException>();
-        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachOciAuth("org", IdentityId, new("tenancy", policy: new(0, 0))))
+        await Assert.That(() => ExternalIdentityAuthenticationOperations.AttachOciAuth(organizationId: "org", IdentityId, new("tenancy", policy: new(accessTokenTTL: 0, accessTokenMaxTTL: 0))))
             .Throws<ArgumentException>();
-        await Assert.That(() => LdapAuthConfigurationInput.FromTemplate("template", settings: new(policy: new(0, 0))))
+        await Assert.That(() => LdapAuthConfigurationInput.FromTemplate("template", settings: new(policy: new(accessTokenTTL: 0, accessTokenMaxTTL: 0))))
             .Throws<ArgumentException>();
     }
 
@@ -648,58 +663,58 @@ public sealed class ExternalIdentityAuthenticationTests
 
     private static ManagementTarget Approved(string strategy, string method)
     {
-        if (method is "GET" or "DELETE" or "clear-lockouts" or "refresh-bundle") return new("org", resourceId: IdentityId);
+        if (method is "GET" or "DELETE" or "clear-lockouts" or "refresh-bundle") return new(organizationId: "org", resourceId: IdentityId);
         switch (strategy)
         {
             case "ldap":
                 using (var input = method == "PATCH" ? LdapAuthConfigurationInput.Patch() : LdapAuthConfigurationInput.FromTemplate("template"))
-                    return ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget("org", IdentityId, input, method == "PATCH");
-            case "oci": return ExternalIdentityAuthenticationOperations.OciAuthConfigurationTarget("org", IdentityId, new("tenancy"), method == "PATCH");
+                    return ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget(organizationId: "org", IdentityId, input, method == "PATCH");
+            case "oci": return ExternalIdentityAuthenticationOperations.OciAuthConfigurationTarget(organizationId: "org", IdentityId, new("tenancy"), method == "PATCH");
             case "spiffe":
                 using (var material = SecretMaterial.FromText("bundle"))
                 using (var distribution = SpiffeTrustBundleInput.Static(material))
-                using (var input = new SpiffeAuthConfigurationInput("domain", "ids", "aud", distribution))
-                    return ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget("org", IdentityId, input, method == "PATCH");
+                using (var input = new SpiffeAuthConfigurationInput(trustDomain: "domain", allowedSpiffeIds: "ids", allowedAudiences: "aud", distribution))
+                    return ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget(organizationId: "org", IdentityId, input, method == "PATCH");
             default:
                 using (var material = SecretMaterial.FromText("certificate"))
                 using (var input = new TlsCertAuthConfigurationInput(material))
-                    return ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget("org", IdentityId, input, method == "PATCH");
+                    return ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget(organizationId: "org", IdentityId, input, method == "PATCH");
         }
     }
     private static ManagementRequest<LdapAuthConfiguration> Ldap(string method)
     {
-        if (method == "GET") return ExternalIdentityAuthenticationOperations.GetLdapAuth("org", IdentityId);
-        if (method == "DELETE") return ExternalIdentityAuthenticationOperations.DeleteLdapAuth("org", IdentityId);
+        if (method == "GET") return ExternalIdentityAuthenticationOperations.GetLdapAuth(organizationId: "org", IdentityId);
+        if (method == "DELETE") return ExternalIdentityAuthenticationOperations.DeleteLdapAuth(organizationId: "org", IdentityId);
         using var input = method == "PATCH" ? LdapAuthConfigurationInput.Patch() : LdapAuthConfigurationInput.FromTemplate("template");
-        return method == "PATCH" ? ExternalIdentityAuthenticationOperations.UpdateLdapAuth("org", IdentityId, input) :
-            ExternalIdentityAuthenticationOperations.AttachLdapAuth("org", IdentityId, input);
+        return method == "PATCH" ? ExternalIdentityAuthenticationOperations.UpdateLdapAuth(organizationId: "org", IdentityId, input) :
+            ExternalIdentityAuthenticationOperations.AttachLdapAuth(organizationId: "org", IdentityId, input);
     }
     private static ManagementRequest<OciAuthConfiguration> Oci(string method) => method switch
     {
-        "GET" => ExternalIdentityAuthenticationOperations.GetOciAuth("org", IdentityId),
-        "DELETE" => ExternalIdentityAuthenticationOperations.DeleteOciAuth("org", IdentityId),
-        "PATCH" => ExternalIdentityAuthenticationOperations.UpdateOciAuth("org", IdentityId, new("tenancy")),
-        _ => ExternalIdentityAuthenticationOperations.AttachOciAuth("org", IdentityId, new("tenancy"))
+        "GET" => ExternalIdentityAuthenticationOperations.GetOciAuth(organizationId: "org", IdentityId),
+        "DELETE" => ExternalIdentityAuthenticationOperations.DeleteOciAuth(organizationId: "org", IdentityId),
+        "PATCH" => ExternalIdentityAuthenticationOperations.UpdateOciAuth(organizationId: "org", IdentityId, new("tenancy")),
+        _ => ExternalIdentityAuthenticationOperations.AttachOciAuth(organizationId: "org", IdentityId, new("tenancy"))
     };
     private static ManagementRequest<SpiffeAuthConfiguration> Spiffe(string method)
     {
-        if (method == "GET") return ExternalIdentityAuthenticationOperations.GetSpiffeAuth("org", IdentityId);
-        if (method == "DELETE") return ExternalIdentityAuthenticationOperations.DeleteSpiffeAuth("org", IdentityId);
-        if (method == "refresh-bundle") return ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle("org", IdentityId);
+        if (method == "GET") return ExternalIdentityAuthenticationOperations.GetSpiffeAuth(organizationId: "org", IdentityId);
+        if (method == "DELETE") return ExternalIdentityAuthenticationOperations.DeleteSpiffeAuth(organizationId: "org", IdentityId);
+        if (method == "refresh-bundle") return ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle(organizationId: "org", IdentityId);
         using var material = SecretMaterial.FromText("bundle");
         using var distribution = SpiffeTrustBundleInput.Static(material);
-        using var input = new SpiffeAuthConfigurationInput("domain", "ids", "aud", distribution);
-        return method == "PATCH" ? ExternalIdentityAuthenticationOperations.UpdateSpiffeAuth("org", IdentityId, input) :
-            ExternalIdentityAuthenticationOperations.AttachSpiffeAuth("org", IdentityId, input);
+        using var input = new SpiffeAuthConfigurationInput(trustDomain: "domain", allowedSpiffeIds: "ids", allowedAudiences: "aud", distribution);
+        return method == "PATCH" ? ExternalIdentityAuthenticationOperations.UpdateSpiffeAuth(organizationId: "org", IdentityId, input) :
+            ExternalIdentityAuthenticationOperations.AttachSpiffeAuth(organizationId: "org", IdentityId, input);
     }
     private static ManagementRequest<TlsCertAuthConfiguration> Tls(string method)
     {
-        if (method == "GET") return ExternalIdentityAuthenticationOperations.GetTlsCertAuth("org", IdentityId);
-        if (method == "DELETE") return ExternalIdentityAuthenticationOperations.DeleteTlsCertAuth("org", IdentityId);
+        if (method == "GET") return ExternalIdentityAuthenticationOperations.GetTlsCertAuth(organizationId: "org", IdentityId);
+        if (method == "DELETE") return ExternalIdentityAuthenticationOperations.DeleteTlsCertAuth(organizationId: "org", IdentityId);
         using var material = SecretMaterial.FromText("certificate");
         using var input = new TlsCertAuthConfigurationInput(material);
-        return method == "PATCH" ? ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth("org", IdentityId, input) :
-            ExternalIdentityAuthenticationOperations.AttachTlsCertAuth("org", IdentityId, input);
+        return method == "PATCH" ? ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(organizationId: "org", IdentityId, input) :
+            ExternalIdentityAuthenticationOperations.AttachTlsCertAuth(organizationId: "org", IdentityId, input);
     }
 
     private const string Common = $$"""

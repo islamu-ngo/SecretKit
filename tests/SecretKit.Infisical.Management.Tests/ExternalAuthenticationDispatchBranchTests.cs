@@ -29,17 +29,17 @@ public sealed class ExternalAuthenticationDispatchBranchTests
         using var approved = Ldap(basis, update);
         using var denied = Ldap(basis == "full" ? "omitted" : "full", update);
         using var request = update
-            ? ExternalIdentityAuthenticationOperations.UpdateLdapAuth("org", IdentityId, input)
-            : ExternalIdentityAuthenticationOperations.AttachLdapAuth("org", IdentityId, input);
-        var target = ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget("org", IdentityId, approved, update);
-        var wrong = ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget("org", IdentityId, denied, update);
+            ? ExternalIdentityAuthenticationOperations.UpdateLdapAuth(organizationId: "org", IdentityId, input)
+            : ExternalIdentityAuthenticationOperations.AttachLdapAuth(organizationId: "org", IdentityId, input);
+        var target = ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget(organizationId: "org", IdentityId, approved, update);
+        var wrong = ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget(organizationId: "org", IdentityId, denied, update);
         input.Dispose();
         approved.Dispose();
         denied.Dispose();
-        await Assert.That(() => ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget("org", IdentityId, input, update))
+        await Assert.That(() => ExternalIdentityAuthenticationOperations.LdapAuthConfigurationTarget(organizationId: "org", IdentityId, input, update))
             .Throws<ObjectDisposedException>();
         await PrivateInput(input);
-        await Dispatch(request, "ldap", update, ExpectedLdap(basis, update), target, wrong);
+        await Dispatch(request, "ldap", update, ExpectedLdap(basis, update), approved: target, denied: wrong);
     }
 
     [Test]
@@ -55,13 +55,13 @@ public sealed class ExternalAuthenticationDispatchBranchTests
     {
         var input = Oci(basis, update);
         using var request = update
-            ? ExternalIdentityAuthenticationOperations.UpdateOciAuth("org", IdentityId, input)
-            : ExternalIdentityAuthenticationOperations.AttachOciAuth("org", IdentityId, input);
-        var target = ExternalIdentityAuthenticationOperations.OciAuthConfigurationTarget("org", IdentityId, Oci(basis, update), update);
-        var wrong = ExternalIdentityAuthenticationOperations.OciAuthConfigurationTarget("org", IdentityId,
+            ? ExternalIdentityAuthenticationOperations.UpdateOciAuth(organizationId: "org", IdentityId, input)
+            : ExternalIdentityAuthenticationOperations.AttachOciAuth(organizationId: "org", IdentityId, input);
+        var target = ExternalIdentityAuthenticationOperations.OciAuthConfigurationTarget(organizationId: "org", IdentityId, Oci(basis, update), update);
+        var wrong = ExternalIdentityAuthenticationOperations.OciAuthConfigurationTarget(organizationId: "org", IdentityId,
             Oci(basis == "full" ? "omitted" : "full", update), update);
         await PrivateInput(input);
-        await Dispatch(request, "oci", update, ExpectedOci(basis, update), target, wrong);
+        await Dispatch(request, "oci", update, ExpectedOci(basis, update), approved: target, denied: wrong);
     }
 
     [Test]
@@ -78,17 +78,17 @@ public sealed class ExternalAuthenticationDispatchBranchTests
         using var approved = Spiffe(basis, update);
         using var denied = Spiffe(basis == "full" ? "minimal" : "full", update);
         using var request = update
-            ? ExternalIdentityAuthenticationOperations.UpdateSpiffeAuth("org", IdentityId, input)
-            : ExternalIdentityAuthenticationOperations.AttachSpiffeAuth("org", IdentityId, input);
-        var target = ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget("org", IdentityId, approved, update);
-        var wrong = ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget("org", IdentityId, denied, update);
+            ? ExternalIdentityAuthenticationOperations.UpdateSpiffeAuth(organizationId: "org", IdentityId, input)
+            : ExternalIdentityAuthenticationOperations.AttachSpiffeAuth(organizationId: "org", IdentityId, input);
+        var target = ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget(organizationId: "org", IdentityId, approved, update);
+        var wrong = ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget(organizationId: "org", IdentityId, denied, update);
         input.Dispose();
         approved.Dispose();
         denied.Dispose();
-        await Assert.That(() => ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget("org", IdentityId, input, update))
+        await Assert.That(() => ExternalIdentityAuthenticationOperations.SpiffeAuthConfigurationTarget(organizationId: "org", IdentityId, input, update))
             .Throws<ObjectDisposedException>();
         await PrivateInput(input);
-        await Dispatch(request, "spiffe", update, ExpectedSpiffe(basis, update), target, wrong);
+        await Dispatch(request, "spiffe", update, ExpectedSpiffe(basis, update), approved: target, denied: wrong);
     }
 
     [Test]
@@ -106,17 +106,17 @@ public sealed class ExternalAuthenticationDispatchBranchTests
         using var approved = Tls(basis, update);
         using var denied = Tls(basis == "full" ? "omitted" : "full", update);
         using var request = update
-            ? ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth("org", IdentityId, input)
-            : ExternalIdentityAuthenticationOperations.AttachTlsCertAuth("org", IdentityId, input);
-        var target = ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget("org", IdentityId, approved, update);
-        var wrong = ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget("org", IdentityId, denied, update);
+            ? ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(organizationId: "org", IdentityId, input)
+            : ExternalIdentityAuthenticationOperations.AttachTlsCertAuth(organizationId: "org", IdentityId, input);
+        var target = ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget(organizationId: "org", IdentityId, approved, update);
+        var wrong = ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget(organizationId: "org", IdentityId, denied, update);
         input.Dispose();
         approved.Dispose();
         denied.Dispose();
-        await Assert.That(() => ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget("org", IdentityId, input, update))
+        await Assert.That(() => ExternalIdentityAuthenticationOperations.TlsCertAuthConfigurationTarget(organizationId: "org", IdentityId, input, update))
             .Throws<ObjectDisposedException>();
         await PrivateInput(input);
-        await Dispatch(request, "tls-cert", update, ExpectedTls(basis, update), target, wrong);
+        await Dispatch(request, "tls-cert", update, ExpectedTls(basis, update), approved: target, denied: wrong);
     }
 
     [Test]
@@ -130,17 +130,17 @@ public sealed class ExternalAuthenticationDispatchBranchTests
             using var input = new TlsCertAuthConfigurationInput(certificate,
                 WorkloadAuthNullableText.FromValue(""));
             using var request = update
-                ? ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth("org", IdentityId, input)
-                : ExternalIdentityAuthenticationOperations.AttachTlsCertAuth("org", IdentityId, input);
+                ? ExternalIdentityAuthenticationOperations.UpdateTlsCertAuth(organizationId: "org", IdentityId, input)
+                : ExternalIdentityAuthenticationOperations.AttachTlsCertAuth(organizationId: "org", IdentityId, input);
         }).Throws<ArgumentException>();
     }
 
     private static WorkloadAuthTokenPolicy Policy(string basis, bool update, bool positiveAttachMax = true)
     {
         if (basis is "omitted" or "minimal" or "material") return new();
-        if (basis == "empty") return new(0, positiveAttachMax && !update ? 1 : 0, 0, []);
+        if (basis == "empty") return new(accessTokenTTL: 0, accessTokenMaxTTL: positiveAttachMax && !update ? 1 : 0, 0, []);
         var ips = new List<IdentityTrustedIp> { new("127.0.0.1/32"), new("::1") };
-        var policy = new WorkloadAuthTokenPolicy(17, 23, 5, ips);
+        var policy = new WorkloadAuthTokenPolicy(accessTokenTTL: 17, accessTokenMaxTTL: 23, 5, ips);
         ips.Clear();
         return policy;
     }
@@ -151,15 +151,15 @@ public sealed class ExternalAuthenticationDispatchBranchTests
         using var certificate = SecretMaterial.FromText(basis == "empty" ? "" : "ldap-ca-canary");
         if (basis == "material") return LdapAuthConfigurationInput.Patch(bindPass: password);
         if (basis == "omitted") return update ? LdapAuthConfigurationInput.Patch()
-            : LdapAuthConfigurationInput.FromConnection("ldaps://directory.test", "dn-canary", password, "base-canary");
-        var fields = new List<LdapAuthAllowedField> { new("attribute-canary", "value-canary"), new("", "") };
+            : LdapAuthConfigurationInput.FromConnection(url: "ldaps://directory.test", bindDN: "dn-canary", password, "base-canary");
+        var fields = new List<LdapAuthAllowedField> { new(key: "attribute-canary", value: "value-canary"), new(key: "", value: "") };
         var settings = basis == "empty"
             ? new LdapAuthSettings(allowedFields: [], lockoutEnabled: false, policy: Policy(basis, update))
-            : new LdapAuthSettings("(uid=filter-canary)", fields, false, 1.5, 30.5, 5.5, Policy(basis, update));
+            : new LdapAuthSettings("(uid=filter-canary)", fields, lockoutEnabled: false, lockoutThreshold: 1.5, lockoutDurationSeconds: 30.5, lockoutCounterResetSeconds: 5.5, Policy(basis, update));
         fields.Clear();
         return update
-            ? LdapAuthConfigurationInput.Patch(TemplateId, "ldaps://directory.test", "dn-canary", password, "base-canary", settings)
-            : LdapAuthConfigurationInput.FromConnection("ldaps://directory.test", "dn-canary", password, "base-canary", certificate, settings);
+            ? LdapAuthConfigurationInput.Patch(TemplateId, url: "ldaps://directory.test", bindDN: "dn-canary", password, "base-canary", settings)
+            : LdapAuthConfigurationInput.FromConnection(url: "ldaps://directory.test", bindDN: "dn-canary", password, "base-canary", certificate, settings);
     }
 
     private static OciAuthConfigurationInput Oci(string basis, bool update) => new("tenancy-canary", basis switch
@@ -177,7 +177,7 @@ public sealed class ExternalAuthenticationDispatchBranchTests
         using var distribution = basis == "minimal"
             ? SpiffeTrustBundleInput.HttpsWebBundle("https://bundle.test/keys")
             : SpiffeTrustBundleInput.HttpsWebBundle("https://bundle.test/keys", certificate, basis == "empty" ? 0 : 37);
-        return new("domain-canary", "spiffe://domain.test/id-canary", "audience-canary", distribution, Policy(basis, update, false));
+        return new(trustDomain: "domain-canary", allowedSpiffeIds: "spiffe://domain.test/id-canary", allowedAudiences: "audience-canary", distribution, Policy(basis, update, positiveAttachMax: false));
     }
 
     private static TlsCertAuthConfigurationInput Tls(string basis, bool update)
@@ -256,7 +256,7 @@ public sealed class ExternalAuthenticationDispatchBranchTests
         };
         return """
             {"trustDomain":"domain-canary","allowedSpiffeIds":"spiffe://domain.test/id-canary","allowedAudiences":"audience-canary","trustBundleDistribution":
-            """ + distribution + ExpectedPolicy(basis, update, false) + "}";
+            """ + distribution + ExpectedPolicy(basis, update, positiveAttachMax: false) + "}";
     }
 
     private static string ExpectedTls(string basis, bool update)
@@ -284,11 +284,11 @@ public sealed class ExternalAuthenticationDispatchBranchTests
         string method = update ? "PATCH" : "POST";
         var tokens = new Tokens();
         var wire = new Wire(strategy, method, expected, request.Dispose);
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
         await Assert.That(request.OperationId).IsEqualTo(
-            $"infisical.{method.ToLowerInvariant()}.v1.auth.{strategy.Replace('-', '.')}.auth.identities.by.identityId");
+            $"infisical.{method.ToLowerInvariant()}.v1.auth.{strategy.Replace(oldChar: '-', newChar: '.')}.auth.identities.by.identityId");
         await Assert.That(request.IsMutation).IsTrue();
         var receipt = client.CreateReceipt(request);
         wire.Receipt = receipt;
@@ -393,7 +393,7 @@ public sealed class ExternalAuthenticationDispatchBranchTests
             {
                 using var actual = JsonDocument.Parse(bytes);
                 using var literal = JsonDocument.Parse(expected);
-                await Assert.That(JsonElement.DeepEquals(actual.RootElement, literal.RootElement)).IsTrue();
+                await Assert.That(JsonElement.DeepEquals(element1: actual.RootElement, element2: literal.RootElement)).IsTrue();
             }
             finally { Array.Clear(bytes); }
             return new(HttpStatusCode.OK) { Content = new StringContent(Response(strategy), Encoding.UTF8, "application/json") };

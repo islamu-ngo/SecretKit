@@ -15,11 +15,11 @@ public sealed class SecretCoordinateTests
         foreach (string value in invalid)
         {
             ArgumentException? error = await Assert.That(() => Create(field,
-                field == "folder" ? "/" + value : value)).Throws<ArgumentException>();
+                value: field == "folder" ? "/" + value : value)).Throws<ArgumentException>();
             await Assert.That(error!.ToString().Contains("coordinate-canary", StringComparison.Ordinal)).IsFalse();
         }
         if (field == "key")
-            await Assert.That(() => Create(field, "parent/child")).Throws<ArgumentException>();
+            await Assert.That(() => Create(field, value: "parent/child")).Throws<ArgumentException>();
     }
 
     [Test]
@@ -27,18 +27,18 @@ public sealed class SecretCoordinateTests
     {
         string segment = new('a', 1024);
         string folder = "/" + new string('b', 1023);
-        var address = new InfisicalSecretAddress(segment, segment, folder, segment);
+        var address = new InfisicalSecretAddress(projectId: segment, environment: segment, folder, key: segment);
 
         await Assert.That(address.ProjectId).IsEqualTo(segment);
         await Assert.That(address.Environment).IsEqualTo(segment);
         await Assert.That(address.Folder).IsEqualTo(folder);
         await Assert.That(address.Key).IsEqualTo(segment);
-        await Assert.That(new InfisicalSecretAddress("opaque-project", "prod", "/", "key").Folder).IsEqualTo("/");
+        await Assert.That(new InfisicalSecretAddress(projectId: "opaque-project", environment: "prod", folder: "/", key: "key").Folder).IsEqualTo("/");
     }
 
     private static InfisicalSecretAddress Create(string field, string value) =>
-        new(field == "project" ? value : "project",
-            field == "environment" ? value : "prod",
-            field == "folder" ? value : "/",
-            field == "key" ? value : "key");
+        new(projectId: field == "project" ? value : "project",
+            environment: field == "environment" ? value : "prod",
+            folder: field == "folder" ? value : "/",
+            key: field == "key" ? value : "key");
 }

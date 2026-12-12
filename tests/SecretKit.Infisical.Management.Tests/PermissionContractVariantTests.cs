@@ -25,13 +25,13 @@ public sealed class PermissionContractVariantTests
     public async Task EmptyOperandsRemainDistinctThroughControlledRoleChange(int shape)
     {
         var change = Change(shape);
-        using var request = RoleChangeOperations.CreateProjectRole(Org, Project, change);
+        using var request = RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: Project, change);
         var wire = new Wire();
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, RoleChangeOperations.ProjectCreationTarget(Org, Project, Change(shape))),
+            authority.IssueGrant(request.OperationId, RoleChangeOperations.ProjectCreationTarget(organizationId: Org, projectId: Project, Change(shape))),
             client.CreateReceipt(request));
         await Assert.That(result.IsSuccess).IsTrue();
         var permission = wire.Body!["permissions"]![0]!.AsObject();
@@ -60,15 +60,15 @@ public sealed class PermissionContractVariantTests
     [Arguments(7, 6)]
     public async Task IndependentIntentRejectsDifferentEmptyShapeBeforeTokens(int selected, int granted)
     {
-        using var request = RoleChangeOperations.CreateProjectRole(Org, Project, Change(selected));
+        using var request = RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: Project, Change(selected));
         var wire = new Wire();
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, Project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: Project);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, RoleChangeOperations.ProjectCreationTarget(Org, Project, Change(granted))), receipt);
+            authority.IssueGrant(request.OperationId, RoleChangeOperations.ProjectCreationTarget(organizationId: Org, projectId: Project, Change(granted))), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Body).IsNull();
@@ -97,7 +97,7 @@ public sealed class PermissionContractVariantTests
     [Arguments(3)]
     public async Task OrganizationEmptyConditionsAndComparisonsRetainExactIntent(int shape)
     {
-        OrganizationRoleChange Change() => new("Reviewed", "reader-private", permissions:
+        OrganizationRoleChange Change() => new(name: "Reviewed", slug: "reader-private", permissions:
         [
             new(OrganizationRoleSubject.AppConnections, OrganizationRoleAction.Read, inverted: false,
                 conditions: shape switch
@@ -184,7 +184,7 @@ public sealed class PermissionContractVariantTests
             using var document = JsonDocument.Parse(json);
             await Assert.That(() => new RolePermissionSummary(document.RootElement)).Throws<ManagementContractException>();
         }
-        using var request = ScopedAccessOperations.GetOrganizationRole(Org, Role);
+        using var request = ScopedAccessOperations.GetOrganizationRole(organizationId: Org, roleId: Role);
         var role = new JsonObject
         {
             ["id"] = Role,
@@ -210,17 +210,17 @@ public sealed class PermissionContractVariantTests
     {
         string[] included = ["original-private"];
         RoleCondition[] conditions = [new(RoleConditionField.Environment, RoleStringClause.Compare(included: included))];
-        var change = new ProjectRoleChange("Reviewed", "reader-private", permissions:
+        var change = new ProjectRoleChange(name: "Reviewed", slug: "reader-private", permissions:
             [new(ProjectRoleSubject.Secrets, ProjectRoleAction.Read, conditions: conditions)]);
-        using var request = RoleChangeOperations.CreateProjectRole(Org, Project, change);
+        using var request = RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: Project, change);
         included[0] = "broadened-private";
         conditions[0] = new(RoleConditionField.Environment, RoleStringClause.Compare());
         var wire = new Wire();
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, RoleChangeOperations.ProjectCreationTarget(Org, Project, change)),
+            authority.IssueGrant(request.OperationId, RoleChangeOperations.ProjectCreationTarget(organizationId: Org, projectId: Project, change)),
             client.CreateReceipt(request));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Body!["permissions"]![0]!["conditions"]!["environment"]!["$in"]![0]!.GetValue<string>())
@@ -229,7 +229,7 @@ public sealed class PermissionContractVariantTests
         await Assert.That(() => request.CopyBody()).Throws<ObjectDisposedException>();
     }
 
-    private static ProjectRoleChange Change(int shape) => new("Reviewed", "reader-private", permissions:
+    private static ProjectRoleChange Change(int shape) => new(name: "Reviewed", slug: "reader-private", permissions:
     [
         new(shape >= 6 ? ProjectRoleSubject.DynamicSecrets : ProjectRoleSubject.Secrets,
             shape >= 6 ? ProjectRoleAction.Lease : ProjectRoleAction.Read,
@@ -245,7 +245,7 @@ public sealed class PermissionContractVariantTests
     ]);
 
     private static ManagementTransport Transport(Wire wire) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
 
     private sealed class Tokens : IInfisicalTokenSource
     {

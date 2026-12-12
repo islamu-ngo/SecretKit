@@ -25,7 +25,7 @@ public sealed class GovernanceContractVariantTests
 
         await Assert.That(async () =>
         {
-            using var request = SharingOperations.CreateShare(Org, "share", material, 5,
+            using var request = SharingOperations.CreateShare(organizationId: Org, name: "share", material, 5,
                 ShareAudience.Organization, password: password);
             using var result = (await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, request.Target), client.CreateReceipt(request))).Value;
@@ -48,8 +48,8 @@ public sealed class GovernanceContractVariantTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         using var first = SecretMaterial.FromText("selected-private-value");
         using var second = SecretMaterial.FromText("incoming-private-value");
-        using var selected = SharingOperations.CreateShare(Org, "share", first, 5, ShareAudience.Organization);
-        using var incoming = SharingOperations.CreateShare(Org, "share", second, 5, ShareAudience.Organization);
+        using var selected = SharingOperations.CreateShare(organizationId: Org, name: "share", first, 5, ShareAudience.Organization);
+        using var incoming = SharingOperations.CreateShare(organizationId: Org, name: "share", second, 5, ShareAudience.Organization);
         var receipt = client.CreateReceipt(incoming);
         var result = await client.ExecuteAsync(incoming, authority,
             authority.IssueGrant(incoming.OperationId, selected.Target), receipt);
@@ -63,13 +63,13 @@ public sealed class GovernanceContractVariantTests
     [Test]
     public async Task MalformedKnownShareBooleanIsNotDropped()
     {
-        using var transport = Transport(new Server(Share.Replace("\"allowExternalEmails\":false",
-            "\"allowExternalEmails\":\"false\"", StringComparison.Ordinal)));
+        using var transport = Transport(new Server(Share.Replace(oldValue: "\"allowExternalEmails\":false",
+            newValue: "\"allowExternalEmails\":\"false\"", StringComparison.Ordinal)));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = SharingOperations.GetShare(Org, "share");
+        using var request = SharingOperations.GetShare(organizationId: Org, shareId: "share");
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Org, resourceId: "share")));
+            authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: "share")));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -87,9 +87,9 @@ public sealed class GovernanceContractVariantTests
             var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
             using var material = SecretMaterial.FromText("private-value");
             using var password = SecretMaterial.FromText("private-password");
-            var target = SharingOperations.CreateShareTarget(Org, "share", material, 5,
+            var target = SharingOperations.CreateShareTarget(organizationId: Org, name: "share", material, 5,
                 ShareAudience.Anyone, 2, password, external, emails);
-            using var request = SharingOperations.CreateShare(Org, "share", material, 5,
+            using var request = SharingOperations.CreateShare(organizationId: Org, name: "share", material, 5,
                 ShareAudience.Anyone, 2, password, external, emails);
             if (emails?.Length > 0) emails[0] = "mutated@example.test";
             material.Dispose();
@@ -135,8 +135,8 @@ public sealed class GovernanceContractVariantTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         using var material = SecretMaterial.FromText("private-value");
         using var password = SecretMaterial.FromText("private-password");
-        var selected = SharingOperations.CreateShareTarget(Org, "share", material, 5, ShareAudience.Organization);
-        using var incoming = SharingOperations.CreateShare(Org, "share", material,
+        var selected = SharingOperations.CreateShareTarget(organizationId: Org, name: "share", material, 5, ShareAudience.Organization);
+        using var incoming = SharingOperations.CreateShare(organizationId: Org, name: "share", material,
             changed == "lifetime" ? 6 : 5, changed == "audience" ? ShareAudience.Anyone : ShareAudience.Organization,
             changed == "views" ? 1 : null, changed == "password" ? password : null,
             changed == "external" ? false : null, changed == "emails" ? [] : null);
@@ -173,26 +173,26 @@ public sealed class GovernanceContractVariantTests
             using var material = SecretMaterial.FromText("private-value");
             if (operation == "create")
             {
-                using var request = SharingOperations.CreateShare(Org, "share", material, 5, ShareAudience.Organization);
+                using var request = SharingOperations.CreateShare(organizationId: Org, name: "share", material, 5, ShareAudience.Organization);
                 using var result = (await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, SharingOperations.CreateShareTarget(
-                        Org, "share", material, 5, ShareAudience.Organization)), client.CreateReceipt(request))).Value;
+                        organizationId: Org, name: "share", material, 5, ShareAudience.Organization)), client.CreateReceipt(request))).Value;
                 metadata = result.Metadata;
             }
             else
             {
-                using var request = SharingOperations.AccessShare(Org, "share");
+                using var request = SharingOperations.AccessShare(organizationId: Org, shareId: "share");
                 using var result = (await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(request.OperationId, SharingOperations.AccessShareTarget(Org, "share")), client.CreateReceipt(request))).Value;
+                    authority.IssueGrant(request.OperationId, SharingOperations.AccessShareTarget(organizationId: Org, shareId: "share")), client.CreateReceipt(request))).Value;
                 metadata = result.Metadata;
             }
         }
         else
         {
-            using var request = operation == "get" ? SharingOperations.GetShare(Org, "share")
-                : SharingOperations.DeleteShare(Org, "share");
+            using var request = operation == "get" ? SharingOperations.GetShare(organizationId: Org, shareId: "share")
+                : SharingOperations.DeleteShare(organizationId: Org, shareId: "share");
             metadata = (await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Org, resourceId: "share")),
+                authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: "share")),
                 request.IsMutation ? client.CreateReceipt(request) : null)).Value;
         }
         await Assert.That(metadata.AllowExternalEmails.IsPresent).IsEqualTo(operation != "get");
@@ -240,11 +240,11 @@ public sealed class GovernanceContractVariantTests
             JsonSerializer.Serialize(fields) + "," + valid + "]}"));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = GovernanceOperations.ReadAudit(Org, DateTimeOffset.UnixEpoch,
-            DateTimeOffset.UnixEpoch.AddDays(1), offset: 7);
+        using var request = GovernanceOperations.ReadAudit(Org, from: DateTimeOffset.UnixEpoch,
+            until: DateTimeOffset.UnixEpoch.AddDays(1), offset: 7);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            GovernanceOperations.AuditReadTarget(Org, DateTimeOffset.UnixEpoch,
-                DateTimeOffset.UnixEpoch.AddDays(1), offset: 7)));
+            GovernanceOperations.AuditReadTarget(Org, from: DateTimeOffset.UnixEpoch,
+                until: DateTimeOffset.UnixEpoch.AddDays(1), offset: 7)));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Count).IsEqualTo(3);
         for (int index = 0; index < 3; index++)
@@ -278,10 +278,10 @@ public sealed class GovernanceContractVariantTests
         using var transport = Transport(new Server("{\"auditLogs\":[" + JsonSerializer.Serialize(fields) + "," + row + "]}"));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        using var request = GovernanceOperations.ReadAudit(Org, DateTimeOffset.UnixEpoch,
-            DateTimeOffset.UnixEpoch.AddDays(1), offset: 7);
+        using var request = GovernanceOperations.ReadAudit(Org, from: DateTimeOffset.UnixEpoch,
+            until: DateTimeOffset.UnixEpoch.AddDays(1), offset: 7);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            GovernanceOperations.AuditReadTarget(Org, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(1), offset: 7)));
+            GovernanceOperations.AuditReadTarget(Org, from: DateTimeOffset.UnixEpoch, until: DateTimeOffset.UnixEpoch.AddDays(1), offset: 7)));
         var first = result.Value.Items[0];
         await Assert.That(first.Ordinal).IsEqualTo(7);
         await Assert.That(first.Outcome.Error?.Category).IsEqualTo(value == "123" ? SecretErrorCategory.Unknown : null);
@@ -319,18 +319,18 @@ public sealed class GovernanceContractVariantTests
             var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
             if (access)
             {
-                using var request = SharingOperations.AccessShare(Org, "share");
+                using var request = SharingOperations.AccessShare(organizationId: Org, shareId: "share");
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(request.OperationId, SharingOperations.AccessShareTarget(Org, "share")), receipt);
+                    authority.IssueGrant(request.OperationId, SharingOperations.AccessShareTarget(organizationId: Org, shareId: "share")), receipt);
                 await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             }
             else
             {
-                using var request = SharingOperations.GetShare(Org, "share");
+                using var request = SharingOperations.GetShare(organizationId: Org, shareId: "share");
                 var result = await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(request.OperationId, new(Org, resourceId: "share")));
+                    authority.IssueGrant(request.OperationId, new(organizationId: Org, resourceId: "share")));
                 await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             }
         }
@@ -342,9 +342,9 @@ public sealed class GovernanceContractVariantTests
         using var nullableTransport = Transport(new Server(JsonSerializer.Serialize(nullableFields)));
         var nullableClient = new ManagementClient(nullableTransport);
         var nullableAuthority = new ManagementAuthority(nullableClient.Authority, new Tokens(), Org);
-        using var nullableRequest = SharingOperations.AccessShare(Org, "share");
+        using var nullableRequest = SharingOperations.AccessShare(organizationId: Org, shareId: "share");
         using var nullableResult = (await nullableClient.ExecuteAsync(nullableRequest, nullableAuthority,
-            nullableAuthority.IssueGrant(nullableRequest.OperationId, SharingOperations.AccessShareTarget(Org, "share")),
+            nullableAuthority.IssueGrant(nullableRequest.OperationId, SharingOperations.AccessShareTarget(organizationId: Org, shareId: "share")),
             nullableClient.CreateReceipt(nullableRequest))).Value;
         var metadata = nullableResult.Metadata;
         await Assert.That(metadata.AllowExternalEmails.IsNull).IsTrue();
@@ -359,7 +359,7 @@ public sealed class GovernanceContractVariantTests
         using var material = SecretMaterial.FromText("private-value");
         foreach (string[] emails in new[] { Enumerable.Repeat("a@example.test", 101).ToArray(),
             new[] { "not-an-email" }, new[] { "Display Name <a@example.test>" }, new string[] { null! } })
-            await Assert.That(() => SharingOperations.CreateShare(Org, "share", material, 5,
+            await Assert.That(() => SharingOperations.CreateShare(organizationId: Org, name: "share", material, 5,
                 ShareAudience.Organization, authorizedEmails: emails)).Throws<ArgumentException>();
     }
 
@@ -374,9 +374,9 @@ public sealed class GovernanceContractVariantTests
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         using var material = SecretMaterial.FromText("private-value");
-        using var request = SharingOperations.CreateShare(Org, "share", material, 5,
+        using var request = SharingOperations.CreateShare(organizationId: Org, name: "share", material, 5,
             ShareAudience.Organization, allowExternalEmails: false, authorizedEmails: []);
-        var target = SharingOperations.CreateShareTarget(Org, "share", material, 5,
+        var target = SharingOperations.CreateShareTarget(organizationId: Org, name: "share", material, 5,
             ShareAudience.Organization, allowExternalEmails: false, authorizedEmails: []);
         var receipt = client.CreateReceipt(request);
         using var cancel = new CancellationTokenSource();
@@ -410,8 +410,8 @@ public sealed class GovernanceContractVariantTests
         {
             fields.Remove("allowExternalEmails");
             fields.Remove("authorizedEmails");
-            fields["isAuthorizedUser"] = JsonSerializer.SerializeToElement(false);
-            fields["isPasswordProtected"] = JsonSerializer.SerializeToElement(true);
+            fields["isAuthorizedUser"] = JsonSerializer.SerializeToElement(value: false);
+            fields["isPasswordProtected"] = JsonSerializer.SerializeToElement(value: true);
         }
         if (operation == "access")
         {
@@ -422,7 +422,7 @@ public sealed class GovernanceContractVariantTests
     }
 
     private static ManagementTransport Transport(HttpMessageHandler handler) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, handler);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
 
     private sealed class Tokens : IInfisicalTokenSource
     {

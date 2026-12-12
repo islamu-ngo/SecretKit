@@ -36,7 +36,7 @@ public sealed class RoleTimestampTests
                 {
                     "null" => null,
                     "number" => JsonValue.Create(1),
-                    "boolean" => JsonValue.Create(false),
+                    "boolean" => JsonValue.Create(value: false),
                     "object" => new JsonObject(),
                     "empty" => JsonValue.Create(""),
                     "date-only" => JsonValue.Create("2026-01-01"),
@@ -83,8 +83,8 @@ public sealed class RoleTimestampTests
             if (route is 0 or 6)
             {
                 using var request = route == 0 ? ScopedAccessOperations.ListOrganizationRoles(Org) :
-                    ProjectOperations.ListProjectRoles(Org, "project");
-                await Execute(request, route, Envelope(role, route), value => Verify(value.Items[0], date, false));
+                    ProjectOperations.ListProjectRoles(organizationId: Org, projectId: "project");
+                await Execute(request, route, Envelope(role, route), value => Verify(value.Items[0], date, includesPermissions: false));
             }
             else
             {
@@ -130,16 +130,16 @@ public sealed class RoleTimestampTests
 
     private static ManagementRequest<RoleSummary> Single(int route) => route switch
     {
-        1 => RoleChangeOperations.CreateOrganizationRole(Org, new("Reviewed", "reader", permissions: [])),
-        2 => ScopedAccessOperations.DeleteOrganizationRole(Org, RoleId),
-        3 => ScopedAccessOperations.GetOrganizationRole(Org, RoleId),
-        4 => RoleChangeOperations.UpdateOrganizationRole(Org, RoleId, new(name: "Reviewed")),
-        5 => ScopedAccessOperations.GetOrganizationRoleBySlug(Org, "reader"),
-        7 => RoleChangeOperations.CreateProjectRole(Org, "project", new("Reviewed", "reader", permissions: [])),
-        8 => ProjectOperations.DeleteProjectRole(Org, "project", RoleId),
-        9 => RoleChangeOperations.UpdateProjectRole(Org, "project", RoleId, new(name: "Reviewed")),
-        10 => ProjectOperations.GetProjectRoleBySlug(Org, "project", "reader"),
-        11 => ProjectOperations.GetProjectRole(Org, "project", RoleId),
+        1 => RoleChangeOperations.CreateOrganizationRole(Org, new(name: "Reviewed", slug: "reader", permissions: [])),
+        2 => ScopedAccessOperations.DeleteOrganizationRole(organizationId: Org, RoleId),
+        3 => ScopedAccessOperations.GetOrganizationRole(organizationId: Org, RoleId),
+        4 => RoleChangeOperations.UpdateOrganizationRole(organizationId: Org, RoleId, new(name: "Reviewed")),
+        5 => ScopedAccessOperations.GetOrganizationRoleBySlug(organizationId: Org, roleSlug: "reader"),
+        7 => RoleChangeOperations.CreateProjectRole(organizationId: Org, projectId: "project", new(name: "Reviewed", slug: "reader", permissions: [])),
+        8 => ProjectOperations.DeleteProjectRole(organizationId: Org, projectId: "project", RoleId),
+        9 => RoleChangeOperations.UpdateProjectRole(organizationId: Org, projectId: "project", RoleId, new(name: "Reviewed")),
+        10 => ProjectOperations.GetProjectRoleBySlug(organizationId: Org, projectId: "project", roleSlug: "reader"),
+        11 => ProjectOperations.GetProjectRole(organizationId: Org, projectId: "project", RoleId),
         _ => throw new ArgumentOutOfRangeException(nameof(route))
     };
 
@@ -148,7 +148,7 @@ public sealed class RoleTimestampTests
         if (route is 0 or 6)
         {
             using var request = route == 0 ? ScopedAccessOperations.ListOrganizationRoles(Org) :
-                ProjectOperations.ListProjectRoles(Org, "project");
+                ProjectOperations.ListProjectRoles(organizationId: Org, projectId: "project");
             return await Execute(request, route, json);
         }
         using var single = Single(route);
@@ -158,18 +158,18 @@ public sealed class RoleTimestampTests
     private static async Task<SecretErrorCategory?> Execute<T>(ManagementRequest<T> request, int route, string json,
         Func<T, Task>? verify = null) where T : notnull
     {
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false,
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false,
             new GroupIntentTests.Wire(json));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new GroupIntentTests.Tokens(), Org, route < 6 ? null : "project");
+        var authority = new ManagementAuthority(client.Authority, new GroupIntentTests.Tokens(), organizationId: Org, projectId: route < 6 ? null : "project");
         ManagementTarget target = route switch
         {
-            1 => RoleChangeOperations.OrganizationCreationTarget(Org, new("Reviewed", "reader", permissions: [])),
-            4 => RoleChangeOperations.OrganizationUpdateTarget(Org, RoleId, new(name: "Reviewed")),
-            7 => RoleChangeOperations.ProjectCreationTarget(Org, "project", new("Reviewed", "reader", permissions: [])),
-            9 => RoleChangeOperations.ProjectUpdateTarget(Org, "project", RoleId, new(name: "Reviewed")),
-            _ => new(Org, route < 6 ? null : "project",
-                route is 0 or 6 ? null : route is 5 or 10 ? "reader" : RoleId)
+            1 => RoleChangeOperations.OrganizationCreationTarget(Org, new(name: "Reviewed", slug: "reader", permissions: [])),
+            4 => RoleChangeOperations.OrganizationUpdateTarget(organizationId: Org, RoleId, new(name: "Reviewed")),
+            7 => RoleChangeOperations.ProjectCreationTarget(organizationId: Org, projectId: "project", new(name: "Reviewed", slug: "reader", permissions: [])),
+            9 => RoleChangeOperations.ProjectUpdateTarget(organizationId: Org, projectId: "project", RoleId, new(name: "Reviewed")),
+            _ => new(organizationId: Org, projectId: route < 6 ? null : "project",
+                resourceId: route is 0 or 6 ? null : route is 5 or 10 ? "reader" : RoleId)
         };
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target),
             request.IsMutation ? client.CreateReceipt(request) : null);

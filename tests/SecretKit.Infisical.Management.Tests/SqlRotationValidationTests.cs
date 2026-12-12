@@ -25,7 +25,7 @@ public sealed class SqlRotationValidationTests
     {
         JsonObject requirements = JsonNode.Parse(Requirements)!.AsObject();
         (nested ? requirements["required"]!.AsObject() : requirements)["unexpected"] = true;
-        await Execute(provider, requirements.ToJsonString(), SecretErrorCategory.Unknown);
+        await Execute(provider, requirements: requirements.ToJsonString(), SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -40,7 +40,7 @@ public sealed class SqlRotationValidationTests
     [Arguments("mysql")]
     [Arguments("mssql")]
     public async Task OmittedRequirementsRemainAbsent(string provider) =>
-        await Execute(provider, null, null, (null, null));
+        await Execute(provider, requirements: null, expected: null, (null, null));
 
     [Test]
     [Arguments("null")]
@@ -116,30 +116,30 @@ public sealed class SqlRotationValidationTests
     [Arguments("statement", SecretErrorCategory.Invalid)]
     public async Task ForeignProjectWinsOnlyAfterRotationRowClosure(string fault, SecretErrorCategory? expected)
     {
-        var root = JsonNode.Parse(Response("postgres", Requirements))!.AsObject();
+        var root = JsonNode.Parse(Response(provider: "postgres", Requirements))!.AsObject();
         var row = root["secretRotation"]!.AsObject();
         row["projectId"] = "foreign-project";
         if (fault == "outer") row["unexpected"] = true;
         else if (fault == "connection") row["connection"]!["unexpected"] = true;
         else row["parameters"]!["rotationStatement"] = false;
-        await Execute("postgres", null, expected, response: root.ToJsonString());
+        await Execute(provider: "postgres", null, expected, response: root.ToJsonString());
     }
 
     private static async Task Execute(string provider, string? requirements, SecretErrorCategory? expected,
         (double? Length, double? Digits)? numbers = null, string? response = null)
     {
-        using var wire = new Wire(provider, response ?? Response(provider, requirements));
+        using var wire = new Wire(provider, response: response ?? Response(provider, requirements));
         using var transport = new ManagementTransport(new Uri("https://management.test"),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Organization, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Organization, projectId: Project);
         InfisicalRotationProfile profile = provider switch
         {
             "postgres" => InfisicalRotationProfile.PostgresCredentials,
             "mysql" => InfisicalRotationProfile.MysqlCredentials,
             _ => InfisicalRotationProfile.MssqlCredentials
         };
-        var address = new InfisicalRotationAddress(Project, "dev", "/", profile, Id);
+        var address = new InfisicalRotationAddress(projectId: Project, environment: "dev", path: "/", profile, Id);
         switch (provider)
         {
             case "postgres":

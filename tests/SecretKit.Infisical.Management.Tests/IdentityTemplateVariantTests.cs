@@ -94,13 +94,13 @@ public sealed class IdentityTemplateVariantTests
             "ldap" => new IdentityTemplateLdapFields(caCertificate: ""),
             _ => new IdentityTemplateKubernetesFields(verifyTlsCertificate: false)
         };
-        using var request = IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(Org, Template, fields);
-        var wire = new Wire(method, true);
+        using var request = IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(organizationId: Org, templateId: Template, fields);
+        var wire = new Wire(method, patch: true);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, IdentityTemplateOperations.IdentityTemplateUpdateTarget(Org, Template, fields: fields)),
+            authority.IssueGrant(request.OperationId, IdentityTemplateOperations.IdentityTemplateUpdateTarget(organizationId: Org, templateId: Template, fields: fields)),
             client.CreateReceipt(request));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Body!.Count).IsEqualTo(1);
@@ -143,31 +143,31 @@ public sealed class IdentityTemplateVariantTests
     {
         using var empty = SecretMaterial.FromText("");
         using var fields = new IdentityTemplateKubernetesFields(tokenReviewerJwt: empty);
-        using var request = Request(fields, true);
-        var wire = new Wire("kubernetes", true);
+        using var request = Request(fields, patch: true);
+        var wire = new Wire("kubernetes", patch: true);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, Target(fields, true)),
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, Target(fields, patch: true)),
             client.CreateReceipt(request));
         await Assert.That(result.IsSuccess).IsTrue();
         var config = wire.Configuration;
         await Assert.That(config.Count).IsEqualTo(1);
         await Assert.That(config["tokenReviewerJwt"]!.GetValue<string>()).IsEqualTo("");
         using var omitted = new IdentityTemplateKubernetesFields();
-        await Denied(request, Target(omitted, true));
+        await Denied(request, Target(omitted, patch: true));
     }
 
     [Test]
     public async Task PatchCanOmitBothOptionalTopLevelFields()
     {
-        using var request = IdentityTemplateOperations.UpdateIdentityTemplate(Org, Template);
-        var wire = new Wire("oidc", true);
+        using var request = IdentityTemplateOperations.UpdateIdentityTemplate(organizationId: Org, templateId: Template);
+        var wire = new Wire("oidc", patch: true);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            IdentityTemplateOperations.IdentityTemplateUpdateTarget(Org, Template)), client.CreateReceipt(request));
+            IdentityTemplateOperations.IdentityTemplateUpdateTarget(organizationId: Org, templateId: Template)), client.CreateReceipt(request));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Body!.Count).IsEqualTo(0);
     }
@@ -186,16 +186,16 @@ public sealed class IdentityTemplateVariantTests
     [Arguments("name", true)]
     public async Task OidcCompleteChangeCannotBorrowAnotherGrant(string difference, bool patch)
     {
-        var approved = new IdentityTemplateOidcFields("https://issuer.test", "issuer", "aud", "cert");
+        var approved = new IdentityTemplateOidcFields(discoveryUrl: "https://issuer.test", boundIssuer: "issuer", boundAudiences: "aud", caCertificate: "cert");
         IdentityTemplateFields changed = difference == "method" ? new IdentityTemplateKubernetesFields() :
-            new IdentityTemplateOidcFields(difference == "discovery" ? "https://other.test" : "https://issuer.test",
-                difference == "issuer" ? "other" : "issuer", difference == "audiences" ? "" : "aud",
-                difference == "certificate" ? null : "cert");
+            new IdentityTemplateOidcFields(discoveryUrl: difference == "discovery" ? "https://other.test" : "https://issuer.test",
+                boundIssuer: difference == "issuer" ? "other" : "issuer", boundAudiences: difference == "audiences" ? "" : "aud",
+                caCertificate: difference == "certificate" ? null : "cert");
         using var request = patch
-            ? IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(Org, Template, changed, difference == "name" ? "other" : "private-name")
+            ? IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(organizationId: Org, templateId: Template, changed, difference == "name" ? "other" : "private-name")
             : difference == "method"
-            ? IdentityTemplateOperations.CreateKubernetesIdentityTemplate(Org, "private-name", (IdentityTemplateKubernetesFields)changed)
-            : IdentityTemplateOperations.CreateIdentityTemplate(Org, difference == "name" ? "other" : "private-name", (IdentityTemplateOidcFields)changed);
+            ? IdentityTemplateOperations.CreateKubernetesIdentityTemplate(organizationId: Org, name: "private-name", (IdentityTemplateKubernetesFields)changed)
+            : IdentityTemplateOperations.CreateIdentityTemplate(organizationId: Org, name: difference == "name" ? "other" : "private-name", (IdentityTemplateOidcFields)changed);
         await Denied(request, Target(approved, patch));
         (changed as IDisposable)?.Dispose();
     }
@@ -222,14 +222,14 @@ public sealed class IdentityTemplateVariantTests
         using var originalJwt = SecretMaterial.FromText("jwt");
         using var changedJwt = SecretMaterial.FromText("other");
         using var approved = new IdentityTemplateKubernetesFields(IdentityTemplateTokenReviewMode.Api,
-            IdentityTemplateNullableText.FromValue("host"), "cert", true, originalJwt,
-            IdentityTemplateNullableText.FromValue(Gateway), IdentityTemplateNullableText.FromValue(Pool), "aud");
+            IdentityTemplateNullableText.FromValue("host"), "cert", verifyTlsCertificate: true, originalJwt,
+            gatewayId: IdentityTemplateNullableText.FromValue(Gateway), gatewayPoolId: IdentityTemplateNullableText.FromValue(Pool), "aud");
         using var changed = new IdentityTemplateKubernetesFields(difference == "mode" ? null : IdentityTemplateTokenReviewMode.Api,
             difference == "host" ? IdentityTemplateNullableText.Null() : IdentityTemplateNullableText.FromValue("host"),
             difference == "certificate" ? "" : "cert", difference == "tls" ? false : true,
             difference == "jwt" ? changedJwt : originalJwt,
-            difference == "gateway" ? IdentityTemplateNullableText.Null() : IdentityTemplateNullableText.FromValue(Gateway),
-            difference == "pool" ? null : IdentityTemplateNullableText.FromValue(Pool),
+            gatewayId: difference == "gateway" ? IdentityTemplateNullableText.Null() : IdentityTemplateNullableText.FromValue(Gateway),
+            gatewayPoolId: difference == "pool" ? null : IdentityTemplateNullableText.FromValue(Pool),
             difference == "audience" ? null : "aud");
         using var request = Request(changed, patch);
         await Denied(request, Target(approved, patch));
@@ -250,10 +250,10 @@ public sealed class IdentityTemplateVariantTests
     {
         using var password = SecretMaterial.FromText("password");
         using var other = SecretMaterial.FromText("other");
-        using var approved = new IdentityTemplateLdapFields("ldap://host", "dn", password, "base", "cert");
-        using var changed = new IdentityTemplateLdapFields(difference == "url" ? "ldap://other" : "ldap://host",
-            difference == "dn" ? "other" : "dn", difference == "password" ? other : password,
-            difference == "base" ? "other" : "base", difference == "certificate" ? null : "cert");
+        using var approved = new IdentityTemplateLdapFields(url: "ldap://host", bindDn: "dn", password, searchBase: "base", caCertificate: "cert");
+        using var changed = new IdentityTemplateLdapFields(url: difference == "url" ? "ldap://other" : "ldap://host",
+            bindDn: difference == "dn" ? "other" : "dn", difference == "password" ? other : password,
+            searchBase: difference == "base" ? "other" : "base", caCertificate: difference == "certificate" ? null : "cert");
         using var request = Request(changed, patch);
         await Denied(request, Target(approved, patch));
     }
@@ -270,10 +270,10 @@ public sealed class IdentityTemplateVariantTests
         var fields = Fields(strategy);
         try
         {
-            using var request = IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(Org, Template, fields,
+            using var request = IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(organizationId: Org, templateId: Template, fields,
                 selectedName ? null : "private-name");
-            var approved = IdentityTemplateOperations.IdentityTemplateUpdateTarget(Org, Template,
-                selectedName ? "private-name" : null, fields);
+            var approved = IdentityTemplateOperations.IdentityTemplateUpdateTarget(organizationId: Org, templateId: Template,
+                name: selectedName ? "private-name" : null, fields);
             await Denied(request, approved);
         }
         finally { (fields as IDisposable)?.Dispose(); }
@@ -286,12 +286,12 @@ public sealed class IdentityTemplateVariantTests
     public async Task UnlinkSupportsEmptySubsetAndMultipleAcknowledgments(int count)
     {
         string[] identities = count == 0 ? [] : ["identity-a", "identity-b"];
-        using var request = IdentityTemplateOperations.DeleteIdentityTemplateUsages(Org, Template, identities);
-        var approved = IdentityTemplateOperations.IdentityTemplateUnlinkTarget(Org, Template, identities);
+        using var request = IdentityTemplateOperations.DeleteIdentityTemplateUsages(organizationId: Org, templateId: Template, identities);
+        var approved = IdentityTemplateOperations.IdentityTemplateUnlinkTarget(organizationId: Org, templateId: Template, identities);
         if (identities.Length > 0) identities[0] = "tampered";
-        var response = new JsonArray(Enumerable.Range(0, count).Select(i => (JsonNode)new JsonObject
+        var response = new JsonArray(Enumerable.Range(start: 0, count).Select(i => (JsonNode)new JsonObject
         { ["identityId"] = i == 0 ? "identity-a" : "identity-b", ["identityName"] = "private", ["authId"] = "auth-" + i }).ToArray());
-        var wire = new Wire("oidc", false, response.ToJsonString(), unlink: true);
+        var wire = new Wire("oidc", patch: false, response.ToJsonString(), unlink: true);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -319,14 +319,14 @@ public sealed class IdentityTemplateVariantTests
         if (defect == "missing") row.Remove("authId");
         var response = new JsonArray(row);
         if (defect == "duplicate") response.Add(row.DeepClone());
-        using var request = IdentityTemplateOperations.DeleteIdentityTemplateUsages(Org, Template, ["identity-a", "identity-b"]);
-        var wire = new Wire("oidc", false, response.ToJsonString(), unlink: true);
+        using var request = IdentityTemplateOperations.DeleteIdentityTemplateUsages(organizationId: Org, templateId: Template, ["identity-a", "identity-b"]);
+        var wire = new Wire("oidc", patch: false, response.ToJsonString(), unlink: true);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            IdentityTemplateOperations.IdentityTemplateUnlinkTarget(Org, Template, ["identity-a", "identity-b"])), receipt);
+            IdentityTemplateOperations.IdentityTemplateUnlinkTarget(organizationId: Org, templateId: Template, ["identity-a", "identity-b"])), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(defect == "missing" ? SecretErrorCategory.Unknown : SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
@@ -337,9 +337,9 @@ public sealed class IdentityTemplateVariantTests
     [Arguments("empty")]
     public async Task UnlinkSelectionCannotBorrowApprovedGrant(string difference)
     {
-        using var request = IdentityTemplateOperations.DeleteIdentityTemplateUsages(Org, Template,
+        using var request = IdentityTemplateOperations.DeleteIdentityTemplateUsages(organizationId: Org, templateId: Template,
             difference == "empty" ? [] : difference == "order" ? ["b", "a"] : ["a", "c"]);
-        await Denied(request, IdentityTemplateOperations.IdentityTemplateUnlinkTarget(Org, Template, ["a", "b"]));
+        await Denied(request, IdentityTemplateOperations.IdentityTemplateUnlinkTarget(organizationId: Org, templateId: Template, ["a", "b"]));
     }
 
     [Test]
@@ -382,13 +382,13 @@ public sealed class IdentityTemplateVariantTests
         response[field] = field == "authMethod" ? "ldap" : field == "orgId" ? OtherOrg :
             field == "id" ? Gateway : "other";
         var fields = new IdentityTemplateOidcPatch(boundAudiences: "");
-        using var request = Request(fields, true);
-        var wire = new Wire("oidc", true, response.ToJsonString());
+        using var request = Request(fields, patch: true);
+        var wire = new Wire("oidc", patch: true, response.ToJsonString());
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var receipt = client.CreateReceipt(request);
-        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, Target(fields, true)), receipt);
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, Target(fields, patch: true)), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
@@ -397,28 +397,28 @@ public sealed class IdentityTemplateVariantTests
     public async Task CredentialsCopyClearAndRespectLocalRequestBudget()
     {
         using var source = SecretMaterial.FromText("private-password");
-        using var fields = new IdentityTemplateLdapFields("ldap://host", "dn", source, "base");
+        using var fields = new IdentityTemplateLdapFields(url: "ldap://host", bindDn: "dn", source, "base");
         source.Dispose();
-        using var request = Request(fields, false);
+        using var request = Request(fields, patch: false);
         fields.Dispose();
-        var wire = new Wire("ldap", false);
+        var wire = new Wire("ldap", patch: false);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         using var approvedSecret = SecretMaterial.FromText("private-password");
-        using var approved = new IdentityTemplateLdapFields("ldap://host", "dn", approvedSecret, "base");
+        using var approved = new IdentityTemplateLdapFields(url: "ldap://host", bindDn: "dn", approvedSecret, "base");
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
-        var grant = authority.IssueGrant(request.OperationId, Target(approved, false));
+        var grant = authority.IssueGrant(request.OperationId, Target(approved, patch: false));
         await Assert.That((await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request))).IsSuccess).IsTrue();
         await Assert.That(wire.Body!["templateFields"]!["bindPass"]!.GetValue<string>()).IsEqualTo("private-password");
         request.Dispose();
         await Assert.That(async () => await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request))).Throws<ObjectDisposedException>();
-        await Assert.That(() => Request(new IdentityTemplateOidcFields("https://issuer.test", "issuer", caCertificate: new string('x', 102400)), false))
+        await Assert.That(() => Request(new IdentityTemplateOidcFields(discoveryUrl: "https://issuer.test", boundIssuer: "issuer", caCertificate: new string('x', 102400)), patch: false))
             .Throws<ArgumentException>();
-        await Assert.That(() => IdentityTemplateOperations.CreateLdapIdentityTemplate(Org, "name", new())).Throws<ArgumentException>();
+        await Assert.That(() => IdentityTemplateOperations.CreateLdapIdentityTemplate(organizationId: Org, name: "name", new())).Throws<ArgumentException>();
         await Assert.That(() => new IdentityTemplateKubernetesFields(gatewayId: IdentityTemplateNullableText.FromValue("bad"))).Throws<ArgumentException>();
         await Assert.That(() => new IdentityTemplateKubernetesFields(tokenReviewMode: (IdentityTemplateTokenReviewMode)9)).Throws<ArgumentOutOfRangeException>();
-        await Assert.That(() => IdentityTemplateOperations.DeleteIdentityTemplateUsages(Org, Template, ["a", "a"])).Throws<ArgumentException>();
-        await Assert.That(() => IdentityTemplateOperations.DeleteIdentityTemplateUsages(Org, Template, Enumerable.Repeat("a", 1001).ToArray())).Throws<ArgumentException>();
+        await Assert.That(() => IdentityTemplateOperations.DeleteIdentityTemplateUsages(organizationId: Org, templateId: Template, ["a", "a"])).Throws<ArgumentException>();
+        await Assert.That(() => IdentityTemplateOperations.DeleteIdentityTemplateUsages(organizationId: Org, templateId: Template, Enumerable.Repeat("a", 1001).ToArray())).Throws<ArgumentException>();
     }
 
     private static IdentityTemplateFields Fields(string method)
@@ -427,30 +427,30 @@ public sealed class IdentityTemplateVariantTests
         using var jwt = SecretMaterial.FromText("private-jwt");
         return method switch
         {
-            "oidc" => new IdentityTemplateOidcFields("https://issuer.test", "private-issuer", "aud-one,aud-two", "cert\nprivate"),
-            "ldap" => new IdentityTemplateLdapFields("ldaps://ldap.test", "cn=bind", password, "ou=users", "cert\nprivate"),
+            "oidc" => new IdentityTemplateOidcFields(discoveryUrl: "https://issuer.test", boundIssuer: "private-issuer", boundAudiences: "aud-one,aud-two", caCertificate: "cert\nprivate"),
+            "ldap" => new IdentityTemplateLdapFields(url: "ldaps://ldap.test", bindDn: "cn=bind", password, searchBase: "ou=users", caCertificate: "cert\nprivate"),
             _ => new IdentityTemplateKubernetesFields(IdentityTemplateTokenReviewMode.Gateway,
-                IdentityTemplateNullableText.FromValue("kube.test:443"), "cert\nprivate", false, jwt,
-                IdentityTemplateNullableText.FromValue(Gateway), IdentityTemplateNullableText.FromValue(Pool), "")
+                IdentityTemplateNullableText.FromValue("kube.test:443"), "cert\nprivate", verifyTlsCertificate: false, jwt,
+                gatewayId: IdentityTemplateNullableText.FromValue(Gateway), gatewayPoolId: IdentityTemplateNullableText.FromValue(Pool), "")
         };
     }
 
     private static ManagementRequest<IdentityTemplateSummary> Request(IdentityTemplateFields fields, bool patch) => patch
-        ? IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(Org, Template, fields, "private-name")
+        ? IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(organizationId: Org, templateId: Template, fields, "private-name")
         : fields switch
         {
-            IdentityTemplateLdapFields ldap => IdentityTemplateOperations.CreateLdapIdentityTemplate(Org, "private-name", ldap),
-            IdentityTemplateKubernetesFields kubernetes => IdentityTemplateOperations.CreateKubernetesIdentityTemplate(Org, "private-name", kubernetes),
-            _ => IdentityTemplateOperations.CreateIdentityTemplate(Org, "private-name", (IdentityTemplateOidcFields)fields)
+            IdentityTemplateLdapFields ldap => IdentityTemplateOperations.CreateLdapIdentityTemplate(organizationId: Org, name: "private-name", ldap),
+            IdentityTemplateKubernetesFields kubernetes => IdentityTemplateOperations.CreateKubernetesIdentityTemplate(organizationId: Org, name: "private-name", kubernetes),
+            _ => IdentityTemplateOperations.CreateIdentityTemplate(organizationId: Org, name: "private-name", (IdentityTemplateOidcFields)fields)
         };
 
     private static ManagementTarget Target(IdentityTemplateFields fields, bool patch) => patch
-        ? IdentityTemplateOperations.IdentityTemplateUpdateTarget(Org, Template, "private-name", fields)
-        : IdentityTemplateOperations.IdentityTemplateCreateTarget(Org, "private-name", fields);
+        ? IdentityTemplateOperations.IdentityTemplateUpdateTarget(organizationId: Org, templateId: Template, name: "private-name", fields)
+        : IdentityTemplateOperations.IdentityTemplateCreateTarget(organizationId: Org, name: "private-name", fields);
 
     private static async Task Denied<T>(ManagementRequest<T> request, ManagementTarget approved) where T : notnull
     {
-        var wire = new Wire("oidc", false);
+        var wire = new Wire("oidc", patch: false);
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
@@ -480,7 +480,7 @@ public sealed class IdentityTemplateVariantTests
     };
 
     private static ManagementTransport Transport(HttpMessageHandler handler) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, handler);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
 
     private sealed class Wire(string method, bool patch, string? response = null, bool unlink = false) : HttpMessageHandler
     {

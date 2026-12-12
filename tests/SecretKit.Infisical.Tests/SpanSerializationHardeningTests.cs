@@ -37,7 +37,7 @@ public sealed class SpanSerializationHardeningTests
     {
         using var wire = new DynamicWireFixture();
         await using var dynamicConnection = new InfisicalConnection(new("https://dynamic.test"), new FailureEvidenceTests.Tokens(), new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }, wire.Time);
-        await using var client = new InfisicalDynamicClient(dynamicConnection, new(wire.Project, wire.Environment, wire.FolderPath, wire.FolderId));
+        await using var client = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: wire.Project, environmentSlug: wire.Environment, path: wire.FolderPath, wire.FolderId));
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using InfisicalDatabaseLease lease = (await client.AcquireDatabaseAsync(definition,
             new InfisicalDynamicMutationReceipt(definition.Target, InfisicalDynamicOperation.Acquire))).Value;

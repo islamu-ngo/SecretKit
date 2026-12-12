@@ -25,7 +25,7 @@ public sealed class JsonAndBufferHardeningTests
         {
             using var wire = new SyncWire(HttpStatusCode.OK, ReadJson);
             await using var client = new InfisicalConnection(new("https://api.test"), tokens, Options(wire));
-            var target = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
+            var target = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
             using (var warm = (await new InfisicalSecretClient(client).ReadAsync(target)).Value) { }
             long before = GC.GetTotalAllocatedBytes(precise: true);
             for (int i = 0; i < 16; i++)
@@ -39,7 +39,7 @@ public sealed class JsonAndBufferHardeningTests
         {
             using var wire = new SyncWire(HttpStatusCode.OK, DynamicListJson);
             await using var dynamicConnection = new InfisicalConnection(new("https://api.test"), tokens, Options(wire));
-            await using var client = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid()));
+            await using var client = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: "project", environmentSlug: "test", path: "/", Guid.NewGuid()));
             _ = await client.ListDefinitionsAsync();
             long before = GC.GetTotalAllocatedBytes(precise: true);
             for (int i = 0; i < 16; i++)
@@ -131,7 +131,7 @@ public sealed class JsonAndBufferHardeningTests
         {
             using var wire = new SyncWire(HttpStatusCode.Forbidden, ErrorJson);
             await using var client = new InfisicalConnection(new("https://api.test"), tokens, Options(wire));
-            var target = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
+            var target = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
             _ = await new InfisicalSecretClient(client).ReadAsync(target);
             long before = GC.GetTotalAllocatedBytes(precise: true);
             for (int i = 0; i < 16; i++)
@@ -151,7 +151,7 @@ public sealed class JsonAndBufferHardeningTests
             using var wire = new SyncWire(HttpStatusCode.OK,
                 """{"secret":{"_id":"resource","secretComment":"","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","id":"11111111-1111-4111-8111-111111111111","workspace":"project","environment":"test","secretPath":"/","type":"shared","secretKey":"key","secretValue":"v","secretValue":"evil","secretValueHidden":false,"version":1}}""");
             await using var client = new InfisicalConnection(new("https://api.test"), tokens, Options(wire));
-            var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key")));
+            var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key")));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.InvalidResponse);
         }
@@ -193,7 +193,7 @@ public sealed class JsonAndBufferHardeningTests
             using var wire = new SyncWire(HttpStatusCode.OK,
                 $$"""{"dynamicSecrets":[{"id":"{{id}}","name":"db","type":"sql-database","defaultTTL":"1h","maxTTL":"2h","inputs":{"k":1,"k":2},"status":null}]}""");
             await using var dynamicConnection = new InfisicalConnection(new("https://api.test"), tokens, Options(wire));
-            await using var client = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid()));
+            await using var client = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: "project", environmentSlug: "test", path: "/", Guid.NewGuid()));
             var result = await client.ListDefinitionsAsync();
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.InvalidResponse);
@@ -203,7 +203,7 @@ public sealed class JsonAndBufferHardeningTests
             using var wire = new SyncWire(HttpStatusCode.Forbidden,
                 """{"reqId":"req-1","statusCode":403,"error":"PermissionDenied","details":{"k":1,"k":2}}""");
             await using var client = new InfisicalConnection(new("https://api.test"), tokens, Options(wire));
-            var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key")));
+            var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key")));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Denied);
             await Assert.That(result.Error?.CorrelationId).IsNull();
@@ -219,7 +219,7 @@ public sealed class JsonAndBufferHardeningTests
         using var goodWire = new ChunkedWire(Encoding.UTF8.GetBytes(body), chunkSize: 128);
         await using var goodClient = new InfisicalConnection(new("https://api.test"), tokens,
             new InfisicalNetworkOptions { MaximumResponseBytes = 16 * 1024, Transport = InfisicalTransportOptions.HostControlled(goodWire) });
-        var target = new SecretReference(goodClient.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
+        var target = new SecretReference(goodClient.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
         using SecretRead read = (await new InfisicalSecretClient(goodClient).ReadAsync(target)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo(longValue);
 
@@ -259,13 +259,13 @@ public sealed class JsonAndBufferHardeningTests
                 ExpiresAt = now + TimeSpan.FromMinutes(2),
                 Period = TimeSpan.FromMinutes(2),
                 ReportedMaximumTtl = TimeSpan.Zero
-            }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(2),
+            }, renewBefore: TimeSpan.FromSeconds(10), requestTimeout: TimeSpan.FromSeconds(2),
             Options(wire), clock, wire, ownsTransport: false);
     }
 
     private sealed class FixedClock : TimeProvider
     {
-        private static readonly DateTimeOffset Now = new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero);
+        private static readonly DateTimeOffset Now = new(year: 2026, month: 11, day: 16, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
@@ -305,12 +305,12 @@ public sealed class JsonAndBufferHardeningTests
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override void Flush() { }
-        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(start: offset, length: count));
         public override int Read(Span<byte> buffer)
         {
-            int take = Math.Min(Math.Min(buffer.Length, chunkSize), bytes.Length - _offset);
+            int take = Math.Min(val1: Math.Min(val1: buffer.Length, val2: chunkSize), val2: bytes.Length - _offset);
             if (take <= 0) return 0;
-            bytes.AsSpan(_offset, take).CopyTo(buffer);
+            bytes.AsSpan(start: _offset, length: take).CopyTo(buffer);
             _offset += take;
             return take;
         }

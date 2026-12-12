@@ -188,22 +188,26 @@ public sealed class ProjectAuditWitnessTests
     public async Task ProjectMutationRequiredLeavesAndSelectedCoordinates(string row, string field, string defect)
     {
         var project = ProjectFixture(row);
-        if (defect != "valid") Defect(project, field, defect);
+        if (defect != "valid") Defect(project, path: field, defect);
         using var request = row switch
         {
-            "create" => ProjectOperations.CreateProject(Org, "audit-project", "audit-project"),
-            "update" => ProjectOperations.UpdateProject(Org, Project, name: "audit-project"),
-            _ => ProjectOperations.DeleteProject(Org, Project)
+            "create" => ProjectOperations.CreateProject(organizationId: Org,
+                new ProjectCreation(name: "audit-project", slug: "audit-project")),
+            "update" => ProjectOperations.UpdateProject(organizationId: Org, projectId: Project,
+                new ProjectUpdate { Name = "audit-project" }),
+            _ => ProjectOperations.DeleteProject(organizationId: Org, projectId: Project)
         };
         var approved = row switch
         {
-            "create" => ProjectOperations.ProjectCreateTarget(Org, "audit-project", "audit-project"),
-            "update" => ProjectOperations.ProjectUpdateTarget(Org, Project, name: "audit-project"),
-            _ => new ManagementTarget(Org, Project)
+            "create" => ProjectOperations.ProjectCreateTarget(organizationId: Org,
+                new ProjectCreation(name: "audit-project", slug: "audit-project")),
+            "update" => ProjectOperations.ProjectUpdateTarget(organizationId: Org, projectId: Project,
+                new ProjectUpdate { Name = "audit-project" }),
+            _ => new ManagementTarget(organizationId: Org, projectId: Project)
         };
         var result = await Execute(request, approved, new JsonObject { ["project"] = project },
-            HttpMethodFor(row), row == "create" ? "/api/v1/projects" : "/api/v1/projects/" + Project,
-            defect, row == "create" ? null : Project);
+            HttpMethodFor(row), path: row == "create" ? "/api/v1/projects" : "/api/v1/projects/" + Project,
+            defect, project: row == "create" ? null : Project);
         if (defect == "valid")
         {
             await Assert.That(result.Value.Id).IsEqualTo(Project);
@@ -336,20 +340,20 @@ public sealed class ProjectAuditWitnessTests
             envelope["projectId"] = Project;
             envelope["message"] = "done";
         }
-        if (defect != "valid") Defect(envelope, field, defect);
+        if (defect != "valid") Defect(envelope, path: field, defect);
         using var request = row switch
         {
-            "get" => ProjectOperations.GetEnvironment(Org, Project, EnvironmentId),
-            "slug" => ProjectOperations.GetEnvironmentBySlug(Org, Project, "dev"),
-            "delete" => ProjectOperations.DeleteEnvironment(Org, Project, EnvironmentId),
-            _ => ProjectOperations.RestoreEnvironment(Org, Project, EnvironmentId)
+            "get" => ProjectOperations.GetEnvironment(organizationId: Org, projectId: Project, EnvironmentId),
+            "slug" => ProjectOperations.GetEnvironmentBySlug(organizationId: Org, projectId: Project, slug: "dev"),
+            "delete" => ProjectOperations.DeleteEnvironment(organizationId: Org, projectId: Project, EnvironmentId),
+            _ => ProjectOperations.RestoreEnvironment(organizationId: Org, projectId: Project, EnvironmentId)
         };
-        var approved = new ManagementTarget(Org, Project, row == "slug" ? "dev" : EnvironmentId,
-            row == "delete" ? "soft-delete" : null);
+        var approved = new ManagementTarget(organizationId: Org, projectId: Project, resourceId: row == "slug" ? "dev" : EnvironmentId,
+            secondaryId: row == "delete" ? "soft-delete" : null);
         string path = "/api/v1/projects/" + Project + "/environments/" +
             (row == "slug" ? "slug/dev" : EnvironmentId) + (row == "restore" ? "/restore" : "");
         var result = await Execute(request, approved, envelope, HttpMethodFor(row), path, defect, Project,
-            row == "delete" ? "?hardDelete=false" : "");
+            query: row == "delete" ? "?hardDelete=false" : "");
         if (defect == "valid")
         {
             await Assert.That(result.Value.Position).IsEqualTo(1.5);
@@ -480,7 +484,7 @@ public sealed class ProjectAuditWitnessTests
     public async Task TagRequiredLeavesAndSelectedCoordinates(string row, string field, string defect)
     {
         var tag = TagFixture(row);
-        if (defect != "valid") Defect(tag, field, defect);
+        if (defect != "valid") Defect(tag, path: field, defect);
         var envelope = row == "list" ? new JsonObject { ["tags"] = new JsonArray(tag) }
             : new JsonObject { ["tag"] = tag };
         string path = "/api/v1/projects/" + Project + "/tags";
@@ -488,8 +492,8 @@ public sealed class ProjectAuditWitnessTests
         else if (row is "get" or "update" or "delete") path += "/" + Tag;
         if (row == "list")
         {
-            using var request = ProjectOperations.ListTags(Org, Project);
-            var result = await Execute(request, new(Org, Project), envelope, HttpMethod.Get, path, defect, Project);
+            using var request = ProjectOperations.ListTags(organizationId: Org, projectId: Project);
+            var result = await Execute(request, new(organizationId: Org, projectId: Project), envelope, HttpMethod.Get, path, defect, Project);
             if (defect == "valid")
             {
                 await Assert.That(result.Value.Items.Count).IsEqualTo(1);
@@ -500,18 +504,18 @@ public sealed class ProjectAuditWitnessTests
         {
             using var request = row switch
             {
-                "create" => ProjectOperations.CreateTag(Org, Project, "audit-tag", "blue"),
-                "get" => ProjectOperations.GetTag(Org, Project, Tag),
-                "slug" => ProjectOperations.GetTagBySlug(Org, Project, "audit-tag"),
-                "update" => ProjectOperations.UpdateTag(Org, Project, Tag, "audit-tag", "blue"),
-                _ => ProjectOperations.DeleteTag(Org, Project, Tag)
+                "create" => ProjectOperations.CreateTag(organizationId: Org, projectId: Project, slug: "audit-tag", color: "blue"),
+                "get" => ProjectOperations.GetTag(organizationId: Org, projectId: Project, tagId: Tag),
+                "slug" => ProjectOperations.GetTagBySlug(organizationId: Org, projectId: Project, slug: "audit-tag"),
+                "update" => ProjectOperations.UpdateTag(organizationId: Org, projectId: Project, tagId: Tag, slug: "audit-tag", color: "blue"),
+                _ => ProjectOperations.DeleteTag(organizationId: Org, projectId: Project, tagId: Tag)
             };
             var approved = row switch
             {
-                "create" => ProjectOperations.TagCreateTarget(Org, Project, "audit-tag", "blue"),
-                "update" => ProjectOperations.TagUpdateTarget(Org, Project, Tag, "audit-tag", "blue"),
-                "slug" => new(Org, Project, "audit-tag"),
-                _ => new ManagementTarget(Org, Project, Tag)
+                "create" => ProjectOperations.TagCreateTarget(organizationId: Org, projectId: Project, slug: "audit-tag", color: "blue"),
+                "update" => ProjectOperations.TagUpdateTarget(organizationId: Org, projectId: Project, tagId: Tag, slug: "audit-tag", color: "blue"),
+                "slug" => new(organizationId: Org, projectId: Project, resourceId: "audit-tag"),
+                _ => new ManagementTarget(organizationId: Org, projectId: Project, resourceId: Tag)
             };
             var result = await Execute(request, approved, envelope, HttpMethodFor(row), path, defect, Project);
             if (defect == "valid") await AssertTag(result.Value, row);
@@ -549,9 +553,9 @@ public sealed class ProjectAuditWitnessTests
     [Arguments("environments", "null")]
     public async Task TemplateCreationRejectsIndependentConfigurationChoices(string field, string shape)
     {
-        using var incoming = ProjectTemplateOperations.CreateProjectTemplate(Org,
-            field == "name" ? "other-template" : "audit-template", configuration: Configuration(field, shape));
-        var approved = ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "audit-template", configuration: Configuration());
+        using var incoming = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org,
+            name: field == "name" ? "other-template" : "audit-template", configuration: Configuration(changed: field, shape));
+        var approved = ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "audit-template", configuration: Configuration());
         var server = new Server(TemplateFixture(), HttpMethod.Post, "/api/v1/project-templates");
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
@@ -570,8 +574,8 @@ public sealed class ProjectAuditWitnessTests
     public async Task TemplateCreationCopiesAllSixCollectionsBeforeDispatch()
     {
         string[] assignedRoles = ["reader"];
-        ProjectTemplateRole[] roles = [new("Role", "reader", [])];
-        ProjectTemplateEnvironment[] environments = [new("Development", "dev", 1.5)];
+        ProjectTemplateRole[] roles = [new(name: "Role", slug: "reader", [])];
+        ProjectTemplateEnvironment[] environments = [new(name: "Development", slug: "dev", 1.5)];
         ProjectTemplateUser[] users = [new("user", assignedRoles)];
         ProjectTemplateGroup[] groups = [new("group", assignedRoles)];
         ProjectTemplateIdentity[] identities = [new(Tag, assignedRoles)];
@@ -582,17 +586,17 @@ public sealed class ProjectAuditWitnessTests
             ProjectTemplateCollection<ProjectTemplateGroup>.FromValues(groups),
             ProjectTemplateCollection<ProjectTemplateIdentity>.FromValues(identities),
             ProjectTemplateCollection<ProjectTemplateManagedIdentity>.FromValues(managed));
-        using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "audit-template", configuration: configuration);
+        using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "audit-template", configuration: configuration);
         assignedRoles[0] = "owner";
-        roles[0] = new("Other", "other", []);
-        environments[0] = new("Other", "other", 2);
+        roles[0] = new(name: "Other", slug: "other", []);
+        environments[0] = new(name: "Other", slug: "other", 2);
         users[0] = new("other", ["owner"]);
         groups[0] = new("other", ["owner"]);
         identities[0] = new(Foreign, ["owner"]);
         managed[0] = new("other", ["owner"]);
         byte[] wireCopy = request.CopyBody()!;
         Array.Clear(wireCopy);
-        var approved = ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "audit-template", configuration: SingleConfiguration());
+        var approved = ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "audit-template", configuration: SingleConfiguration());
         var server = new Server(TemplateFixture(single: true), HttpMethod.Post, "/api/v1/project-templates");
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
@@ -639,7 +643,7 @@ public sealed class ProjectAuditWitnessTests
                 projectManagedIdentities: ProjectTemplateCollection<ProjectTemplateManagedIdentity>.FromValues([])),
             _ => new ProjectTemplateConfiguration(environments: ProjectTemplateCollection<ProjectTemplateEnvironment>.Null())
         };
-        using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "audit-template", configuration: configuration);
+        using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "audit-template", configuration: configuration);
         var fixture = new JsonObject
         {
             ["projectTemplate"] = new JsonObject
@@ -665,7 +669,7 @@ public sealed class ProjectAuditWitnessTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "audit-template", configuration: configuration)), client.CreateReceipt(request));
+            ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "audit-template", configuration: configuration)), client.CreateReceipt(request));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Type is null).IsTrue();
         await Assert.That(result.Value.Description is null).IsTrue();
@@ -680,8 +684,8 @@ public sealed class ProjectAuditWitnessTests
     }
 
     private static ProjectTemplateConfiguration SingleConfiguration() => new(
-        roles: [new("Role", "reader", [])],
-        environments: ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Development", "dev", 1.5)]),
+        roles: [new(name: "Role", slug: "reader", [])],
+        environments: ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new(name: "Development", slug: "dev", 1.5)]),
         users: ProjectTemplateCollection<ProjectTemplateUser>.FromValues([new("user", ["reader"])]),
         groups: ProjectTemplateCollection<ProjectTemplateGroup>.FromValues([new("group", ["reader"])]),
         identities: ProjectTemplateCollection<ProjectTemplateIdentity>.FromValues([new(Tag, ["reader"])]),
@@ -689,17 +693,17 @@ public sealed class ProjectAuditWitnessTests
 
     private static ProjectTemplateConfiguration Configuration(string? changed = null, string shape = "value")
     {
-        ProjectTemplateRole[] roles = [new(changed == "roles" && shape == "value" ? "Other" : "Role", "reader", []), new("Second", "second", [])];
-        ProjectTemplateEnvironment[] environments = [new("Development", changed == "environments" && shape == "value" ? "other" : "dev", 1.5), new("Production", "prod", 2.5)];
+        ProjectTemplateRole[] roles = [new(name: changed == "roles" && shape == "value" ? "Other" : "Role", slug: "reader", []), new(name: "Second", slug: "second", [])];
+        ProjectTemplateEnvironment[] environments = [new(name: "Development", slug: changed == "environments" && shape == "value" ? "other" : "dev", 1.5), new(name: "Production", slug: "prod", 2.5)];
         ProjectTemplateUser[] users = [new(changed == "users" && shape == "value" ? "other" : "user", ["reader"]), new("second", ["reader"])];
         ProjectTemplateGroup[] groups = [new(changed == "groups" && shape == "value" ? "other" : "group", ["reader"]), new("second", ["reader"])];
         ProjectTemplateIdentity[] identities = [new(changed == "identities" && shape == "value" ? Foreign : Tag, ["reader"]), new(EnvironmentId, ["reader"])];
         ProjectTemplateManagedIdentity[] managed = [new(changed == "projectManagedIdentities" && shape == "value" ? "other" : "machine", ["reader"]), new("second", ["reader"])];
         if (changed == "roles" && shape == "order") Array.Reverse(roles);
         return new(roles: changed == "roles" && shape == "omitted" ? null : changed == "roles" && shape == "empty" ? [] : roles,
-            environments: changed == "environments" && shape == "null" ? ProjectTemplateCollection<ProjectTemplateEnvironment>.Null() : Choice(environments, "environments", changed, shape),
-            users: Choice(users, "users", changed, shape), groups: Choice(groups, "groups", changed, shape),
-            identities: Choice(identities, "identities", changed, shape), projectManagedIdentities: Choice(managed, "projectManagedIdentities", changed, shape));
+            environments: changed == "environments" && shape == "null" ? ProjectTemplateCollection<ProjectTemplateEnvironment>.Null() : Choice(environments, field: "environments", changed, shape),
+            users: Choice(users, field: "users", changed, shape), groups: Choice(groups, field: "groups", changed, shape),
+            identities: Choice(identities, field: "identities", changed, shape), projectManagedIdentities: Choice(managed, field: "projectManagedIdentities", changed, shape));
     }
 
     private static ProjectTemplateCollection<T>? Choice<T>(T[] values, string field, string? changed, string shape) where T : class
@@ -715,7 +719,7 @@ public sealed class ProjectAuditWitnessTests
 
     private static JsonObject TemplateFixture(bool single = false)
     {
-        using var selected = ProjectTemplateOperations.CreateProjectTemplate(Org, "audit-template",
+        using var selected = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "audit-template",
             configuration: single ? SingleConfiguration() : Configuration());
         byte[] bytes = selected.CopyBody()!;
         try
@@ -752,7 +756,7 @@ public sealed class ProjectAuditWitnessTests
         using var transport = Transport(server);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: project);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
         await Assert.That(tokens.Acquired).IsTrue();
@@ -861,7 +865,7 @@ public sealed class ProjectAuditWitnessTests
     };
 
     private static ManagementTransport Transport(HttpMessageHandler handler) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, handler);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
 
     private sealed class Tokens : IInfisicalTokenSource
     {

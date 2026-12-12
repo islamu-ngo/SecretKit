@@ -49,8 +49,8 @@ public sealed class ImportWireTests
     [Arguments("1e0")]
     public async Task ImportedRevisionRetainsIntegerWireRepresentation(string version)
     {
-        string item = Item("source").Replace("\"version\":1", "\"version\":" + version, StringComparison.Ordinal);
-        string json = $$"""{"secrets":[{{Group("source", "/shared", item)}}]}""";
+        string item = Item("source").Replace(oldValue: "\"version\":1", newValue: "\"version\":" + version, StringComparison.Ordinal);
+        string json = $$"""{"secrets":[{{Group(environment: "source", path: "/shared", items: item)}}]}""";
         await using var client = Phase5TestSupport.Client(new Response(json));
 
         var outcome = await new InfisicalImportClient(client).ReadImportedSecretsAsync(Target(client));
@@ -96,8 +96,8 @@ public sealed class ImportWireTests
     public async Task ItemCapPublishesOnlyValidatedMaterialInProviderGroupOrder(bool validTail)
     {
         string json = $$"""
-            {"secrets":[{{Group("first", "/one", Item("first"))}},
-                        {{Group("second", "/two", Item("second", validTail))}}]}
+            {"secrets":[{{Group(environment: "first", path: "/one", items: Item("first"))}},
+                        {{Group(environment: "second", path: "/two", items: Item("second", validTail))}}]}
             """;
         await using InfisicalConnection client = Phase5TestSupport.Client(new Response(json));
 
@@ -126,7 +126,7 @@ public sealed class ImportWireTests
     [Test]
     public async Task UnderreportedBodyLengthCannotPublishAnImportedPrefix()
     {
-        string json = $$"""{"secrets":[{{Group("first", "/one", Item("first") + "," + Item("first", padding: new string('v', 1200)))}}]}""";
+        string json = $$"""{"secrets":[{{Group(environment: "first", path: "/one", items: Item("first") + "," + Item(environment: "first", padding: new string('v', 1200)))}}]}""";
         await using InfisicalConnection client = Phase5TestSupport.Client(new Response(json, declaredLength: 1), responseLimit: 1024);
 
         var outcome = await new InfisicalImportClient(client).ReadImportedSecretsAsync(Target(client), maximumItems: 1);
@@ -137,7 +137,7 @@ public sealed class ImportWireTests
     }
 
     private static SecretReference Target(InfisicalConnection client, string? id = null) =>
-        new(client.Authority, new InfisicalImportAddress("project", "dev", "/", Phase5TestSupport.Id, id));
+        new(client.Authority, new InfisicalImportAddress(projectId: "project", environment: "dev", folder: "/", folderId: Phase5TestSupport.Id, importId: id));
 
     private static string Group(string environment, string path, string items) => $$"""
         {"environment":"{{environment}}","secretPath":"{{path}}","folderId":"{{Phase5TestSupport.OtherId}}",

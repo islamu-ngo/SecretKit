@@ -25,17 +25,17 @@ public sealed class OrganizationSelectionIntentTests
     public async Task WholeIndependentMembershipSelectionCannotBeBorrowed(string operation, string changed)
     {
         var tokens = new Tokens();
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, new Wire());
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire());
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, operation == "update" ? null : "project");
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: operation == "update" ? null : "project");
         if (operation == "update")
         {
-            IdentityAttribute[] metadata = [new("key", changed == "metadata" ? "other" : "value")];
-            using var request = OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership,
-                changed == "role" ? "member" : "admin", changed == "active" ? true : false, metadata);
-            metadata[0] = new("mutated", "after-copy");
-            await Verify(request, OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(Org, Membership,
-                "admin", false, [new("key", "value")]));
+            IdentityAttribute[] metadata = [new(key: "key", value: changed == "metadata" ? "other" : "value")];
+            using var request = OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership,
+                role: changed == "role" ? "member" : "admin", changed == "active" ? true : false, metadata);
+            metadata[0] = new(key: "mutated", value: "after-copy");
+            await Verify(request, OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(organizationId: Org, membershipId: Membership,
+                role: "admin", isActive: false, [new(key: "key", value: "value")]));
         }
         else
         {
@@ -44,14 +44,14 @@ public sealed class OrganizationSelectionIntentTests
             string name = changed == "name" ? "other" : "chosen";
             if (operation == "available")
             {
-                using var request = ProjectMembershipOperations.ListAvailableProjectIdentities(Org, "project", offset, limit, name);
-                await Verify(request, ProjectMembershipOperations.AvailableProjectIdentityListTarget(Org, "project", 0, 2, "chosen"));
+                using var request = ProjectMembershipOperations.ListAvailableProjectIdentities(organizationId: Org, projectId: "project", offset, limit, name);
+                await Verify(request, ProjectMembershipOperations.AvailableProjectIdentityListTarget(organizationId: Org, projectId: "project", offset: 0, limit: 2, "chosen"));
             }
             else
             {
-                using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(Org, "project", offset, limit,
-                    name, changed == "roles" ? "member" : "");
-                await Verify(request, ProjectMembershipOperations.ProjectIdentityMembershipListTarget(Org, "project", 0, 2, "chosen", ""));
+                using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: Org, projectId: "project", offset, limit,
+                    identityName: name, roles: changed == "roles" ? "member" : "");
+                await Verify(request, ProjectMembershipOperations.ProjectIdentityMembershipListTarget(organizationId: Org, projectId: "project", offset: 0, limit: 2, identityName: "chosen", roles: ""));
             }
         }
         await Assert.That(tokens.Acquired).IsEqualTo(changed == "same");
@@ -72,22 +72,22 @@ public sealed class OrganizationSelectionIntentTests
     public async Task CoordinateApprovalCannotAuthorizeMembershipSelections(string operation)
     {
         var tokens = new Tokens();
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, new Wire());
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire());
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, operation == "update" ? null : "project");
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: operation == "update" ? null : "project");
         switch (operation)
         {
             case "available":
-                await Denied(ProjectMembershipOperations.ListAvailableProjectIdentities(Org, "project", identityName: "chosen"),
-                    new(Org, "project"));
+                await Denied(ProjectMembershipOperations.ListAvailableProjectIdentities(organizationId: Org, projectId: "project", identityName: "chosen"),
+                    new(organizationId: Org, projectId: "project"));
                 break;
             case "members":
-                await Denied(ProjectMembershipOperations.ListProjectIdentityMemberships(Org, "project", identityName: "chosen", roles: "admin"),
-                    new(Org, "project"));
+                await Denied(ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: Org, projectId: "project", identityName: "chosen", roles: "admin"),
+                    new(organizationId: Org, projectId: "project"));
                 break;
             default:
-                await Denied(OrganizationMembershipOperations.UpdateOrganizationMembership(Org, Membership, role: "admin"),
-                    new(Org, resourceId: Membership));
+                await Denied(OrganizationMembershipOperations.UpdateOrganizationMembership(organizationId: Org, membershipId: Membership, role: "admin"),
+                    new(organizationId: Org, resourceId: Membership));
                 break;
         }
         await Assert.That(tokens.Acquired).IsFalse();

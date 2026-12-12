@@ -235,7 +235,7 @@ public sealed class NativeRequestIntentTests
             "userinfo" => "https://user@native.test" + path,
             "fragment" => path + "#fragment",
             "traversal" => "/api/v2/secret-rotations/discard/../postgres-credentials/" + id + "/rotate-secrets",
-            "escaped-separator" => path.Replace("/postgres-credentials/", "/postgres-credentials%2F", StringComparison.Ordinal),
+            "escaped-separator" => path.Replace(oldValue: "/postgres-credentials/", newValue: "/postgres-credentials%2F", StringComparison.Ordinal),
             _ => path
         };
         var tokens = new ObservedTokens();
@@ -243,7 +243,7 @@ public sealed class NativeRequestIntentTests
         var authority = new SecretAuthority();
         await using var rotationConnection = new InfisicalConnection(Origin, tokens, new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
         await using var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "selected"));
-        var address = new InfisicalRotationAddress("selected", "prod", "/",
+        var address = new InfisicalRotationAddress(projectId: "selected", environment: "prod", path: "/",
             InfisicalRotationProfile.PostgresCredentials, id);
         var target = new SecretReference(authority, address);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
@@ -289,7 +289,7 @@ public sealed class NativeRequestIntentTests
         var tokens = new ObservedTokens();
         using var wire = new ObservedWire();
         await using var dynamicConnection = new InfisicalConnection(Origin, tokens, new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
-        await using var client = new InfisicalDynamicClient(dynamicConnection, new("selected", "prod", "/", Guid.NewGuid()));
+        await using var client = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: "selected", environmentSlug: "prod", path: "/", Guid.NewGuid()));
         await using var state = dynamicConnection.CreateDynamicState(client, maximumItems: 128);
         var sender = dynamicConnection.CreateDynamicWire(client.Scope, state);
         var receipt = new InfisicalDynamicMutationReceipt(client.Definition("selected"),
@@ -324,16 +324,16 @@ public sealed class NativeRequestIntentTests
         await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         using var profile = new SecretKit.Infisical.Dynamic.NativeSqlDefinitionProfile(
             SecretKit.Infisical.Dynamic.NativeSqlEngine.Postgres, "database.test", 5432,
-            DynamicWireFixture.Material(), DynamicWireFixture.Material(), "database", "CREATE {{username}}", "DROP {{username}}");
+            username: DynamicWireFixture.Material(), password: DynamicWireFixture.Material(), database: "database", creationStatement: "CREATE {{username}}", revocationStatement: "DROP {{username}}");
         InfisicalDynamicTarget target = client.Definition("caf\u00e9 /?#%2F");
         InfisicalDynamicDefinition definition = (await client.CreateDefinitionAsync(target, profile,
-            new(TimeSpan.FromSeconds(60)), new(TimeSpan.FromSeconds(120)),
+            defaultTtl: new(TimeSpan.FromSeconds(60)), maximumTtl: new(TimeSpan.FromSeconds(120)),
             new(target, InfisicalDynamicOperation.CreateDefinition))).Value;
 
         await Assert.That((await client.InspectDefinitionAsync(target)).Value.Id).IsEqualTo(definition.Id);
         await Assert.That((await client.ListDefinitionsAsync()).Value.Items.Single().Id).IsEqualTo(definition.Id);
-        definition = (await client.UpdateDefinitionPolicyAsync(definition, new(TimeSpan.FromSeconds(60)),
-            new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.UpdateDefinition))).Value;
+        definition = (await client.UpdateDefinitionPolicyAsync(definition, defaultTtl: new(TimeSpan.FromSeconds(60)),
+            maximumTtl: new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.UpdateDefinition))).Value;
         using InfisicalDatabaseLease lease = (await client.AcquireDatabaseAsync(definition,
             new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         await Assert.That((await client.ListLeasesAsync(definition)).Value.Items.Single().Reference.Id)

@@ -342,7 +342,7 @@ public sealed class InfisicalMutationTests
     {
         var backend = new Backend();
         await using InfisicalConnection client = Client(backend);
-        var target = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "env", "/", "key", 7));
+        var target = new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "env", folder: "/", key: "key", 7));
         var receipt = client.CreateReceipt(target);
         using SecretMaterial material = SecretMaterial.FromText(Material());
 
@@ -355,7 +355,7 @@ public sealed class InfisicalMutationTests
 
     private static string Material() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     private static SecretReference Target(InfisicalConnection client) =>
-        new(client.Authority, new InfisicalSecretAddress("project", "env", "/", "key"));
+        new(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "env", folder: "/", key: "key"));
     private static InfisicalConnection Client(Backend backend) =>
         new(new Uri("https://infisical.test"), new Tokens(), new InfisicalNetworkOptions(), null, backend);
 

@@ -19,7 +19,7 @@ public sealed class LeaseLifecycleTests
         using var wire = new DynamicWireFixture();
         using var delayed = new CancelAtEofWire(wire);
         await using var dynamicConnection = new InfisicalConnection(new("https://dynamic.test"), new FailureEvidenceTests.Tokens(), new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(delayed) }, wire.Time);
-        await using var client = new InfisicalDynamicClient(dynamicConnection, new(wire.Project, wire.Environment, wire.FolderPath, wire.FolderId));
+        await using var client = new InfisicalDynamicClient(dynamicConnection, new(projectSlug: wire.Project, environmentSlug: wire.Environment, path: wire.FolderPath, wire.FolderId));
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using InfisicalDatabaseLease? lease = operation is InfisicalDynamicOperation.Renew or InfisicalDynamicOperation.Revoke
             ? (await client.AcquireDatabaseAsync(definition,
@@ -428,7 +428,7 @@ internal sealed class DynamicWireFixture : HttpMessageHandler
     {
         lock (_gate) { _leases[id].Expires = expires; _leases[id].Status = status; }
     }
-    internal InfisicalDynamicScope Scope => new(Project, Environment, FolderPath, FolderId);
+    internal InfisicalDynamicScope Scope => new(projectSlug: Project, environmentSlug: Environment, path: FolderPath, FolderId);
     internal InfisicalConnection Connection(int maximumBytes = 1024 * 1024,
         int maximumRequestBytes = 1024 * 1024) =>
         new(new Uri("https://dynamic.test"), new Tokens(this),
@@ -451,10 +451,10 @@ internal sealed class DynamicWireFixture : HttpMessageHandler
         string name = "database")
     {
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "database.test", 5432,
-            Material(), Material(), "database", "CREATE {{username}}", "DROP {{username}}");
+            username: Material(), password: Material(), database: "database", creationStatement: "CREATE {{username}}", revocationStatement: "DROP {{username}}");
         InfisicalDynamicTarget target = client.Definition(name);
-        return (await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(60)),
-            new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition))).Value;
+        return (await client.CreateDefinitionAsync(target, profile, defaultTtl: new(TimeSpan.FromSeconds(60)),
+            maximumTtl: new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition))).Value;
     }
     internal static string Material() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
@@ -641,7 +641,7 @@ internal sealed class DynamicWireFixture : HttpMessageHandler
                 value.GetProperty("environmentSlug").GetString() == Environment && value.GetProperty("path").GetString() == FolderPath;
         }
         Dictionary<string, string> query = uri.Query.TrimStart('?').Split('&').Select(pair => pair.Split('=', 2))
-            .ToDictionary(pair => pair[0], pair => Uri.UnescapeDataString(pair[1]), StringComparer.Ordinal);
+            .ToDictionary(keySelector: pair => pair[0], elementSelector: pair => Uri.UnescapeDataString(pair[1]), StringComparer.Ordinal);
         return query.GetValueOrDefault("projectSlug") == Project && query.GetValueOrDefault("environmentSlug") == Environment &&
             query.GetValueOrDefault("path") == FolderPath;
     }
@@ -699,7 +699,7 @@ internal sealed class DynamicWireFixture : HttpMessageHandler
     }
     internal sealed class ManualTime : TimeProvider
     {
-        private DateTimeOffset _now = new(2026, 10, 9, 12, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset _now = new(year: 2026, month: 10, day: 9, hour: 12, minute: 0, second: 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => _now;
         internal void Advance(TimeSpan duration) => _now += duration;
     }

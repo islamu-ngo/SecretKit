@@ -11,7 +11,7 @@ public sealed class AuditProjectScopeValidationTests
         {
             using var request = write ?
                 GovernanceOperations.SetProjectAuditSettings("org", null!,
-                    [new(AuditEventClass.Authentication, false), new(AuditEventClass.Authorization, false)]) :
+                    [new(AuditEventClass.Authentication, isEnabled: false), new(AuditEventClass.Authorization, isEnabled: false)]) :
                 GovernanceOperations.GetProjectAuditSettings("org", null!);
         }).Throws<ArgumentNullException>();
     }

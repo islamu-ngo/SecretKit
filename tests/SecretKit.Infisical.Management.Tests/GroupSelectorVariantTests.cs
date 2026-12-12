@@ -9,9 +9,9 @@ public sealed class GroupSelectorVariantTests
     [Test]
     public async Task MixedMemberSelectionCannotUseCoordinateOnlyGrant()
     {
-        using var request = ScopedAccessOperations.ListGroupMembers("org", "group", search: "private",
+        using var request = ScopedAccessOperations.ListGroupMembers(organizationId: "org", groupId: "group", search: "private",
             members: GroupMemberFilter.Users);
-        await Reject(request, 3, new("org", resourceId: "group"));
+        await Reject(request, 3, new(organizationId: "org", resourceId: "group"));
     }
 
     [Test]
@@ -31,31 +31,31 @@ public sealed class GroupSelectorVariantTests
         };
         var approved = source?.ToArray();
         var scalar = shape == "scalar" ? GroupMemberFilter.Users : GroupMemberFilter.All;
-        using var request = ScopedAccessOperations.ListGroupMembers("org", "group", search: "",
+        using var request = ScopedAccessOperations.ListGroupMembers(organizationId: "org", groupId: "group", search: "",
             members: scalar, memberTypes: source);
         if (source is { Length: > 0 }) source[0] = GroupMemberFilter.All;
         string query = "?offset=0&limit=100&orderBy=name&orderDirection=asc&search=";
         if (shape is "one" or "both" or "scalar") query += "&memberTypeFilter=users";
         if (shape == "both") query += "&memberTypeFilter=machineIdentities";
-        await Accept(request, ScopedAccessOperations.GroupMemberListTarget("org", "group", search: "",
+        await Accept(request, ScopedAccessOperations.GroupMemberListTarget(organizationId: "org", groupId: "group", search: "",
             members: scalar, memberTypes: approved), 3, query);
         if (shape == "one")
-            await Reject(request, 3, ScopedAccessOperations.GroupMemberListTarget("org", "group",
+            await Reject(request, 3, ScopedAccessOperations.GroupMemberListTarget(organizationId: "org", groupId: "group",
                 search: "", members: GroupMemberFilter.Users));
         if (shape == "empty")
-            await Reject(request, 3, ScopedAccessOperations.GroupMemberListTarget("org", "group", search: ""));
+            await Reject(request, 3, ScopedAccessOperations.GroupMemberListTarget(organizationId: "org", groupId: "group", search: ""));
     }
 
     [Test]
     public async Task MixedMemberArraysRejectUnsupportedItemsAndConflictingSelectors()
     {
-        await Assert.That(() => ScopedAccessOperations.ListGroupMembers("org", "group",
+        await Assert.That(() => ScopedAccessOperations.ListGroupMembers(organizationId: "org", groupId: "group",
             memberTypes: [GroupMemberFilter.All])).Throws<ArgumentException>();
-        await Assert.That(() => ScopedAccessOperations.ListGroupMembers("org", "group",
+        await Assert.That(() => ScopedAccessOperations.ListGroupMembers(organizationId: "org", groupId: "group",
             memberTypes: [(GroupMemberFilter)99])).Throws<ArgumentException>();
-        await Assert.That(() => ScopedAccessOperations.ListGroupMembers("org", "group",
+        await Assert.That(() => ScopedAccessOperations.ListGroupMembers(organizationId: "org", groupId: "group",
             members: GroupMemberFilter.Users, memberTypes: [])).Throws<ArgumentException>();
-        await Assert.That(() => ScopedAccessOperations.ListGroupMembers("org", "group",
+        await Assert.That(() => ScopedAccessOperations.ListGroupMembers(organizationId: "org", groupId: "group",
             memberTypes: Enumerable.Repeat(GroupMemberFilter.Users, 101).ToArray())).Throws<ArgumentException>();
     }
 
@@ -67,12 +67,12 @@ public sealed class GroupSelectorVariantTests
     {
         if (route == 0)
         {
-            using var request = ScopedAccessOperations.ListGroupIdentities("org", "group", offset: 1);
+            using var request = ScopedAccessOperations.ListGroupIdentities(organizationId: "org", groupId: "group", offset: 1);
             await Reject(request, route);
         }
         else if (route == 1)
         {
-            using var request = ScopedAccessOperations.ListGroupUsers("org", "group", offset: 1);
+            using var request = ScopedAccessOperations.ListGroupUsers(organizationId: "org", groupId: "group", offset: 1);
             await Reject(request, route);
         }
         else
@@ -86,10 +86,10 @@ public sealed class GroupSelectorVariantTests
     {
         var tokens = new Tokens();
         var wire = new Wire(route, null);
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
-        var target = approved ?? new ManagementTarget("org", resourceId: route < 2 ? "group" : null);
+        var target = approved ?? new ManagementTarget(organizationId: "org", resourceId: route < 2 ? "group" : null);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
@@ -107,25 +107,25 @@ public sealed class GroupSelectorVariantTests
     {
         if (route == 0)
         {
-            using var request = ScopedAccessOperations.ListGroupIdentities("org", "group",
+            using var request = ScopedAccessOperations.ListGroupIdentities(organizationId: "org", groupId: "group",
                 filter: changed == "filter" ? GroupIdentityFilter.Unassigned : GroupIdentityFilter.Assigned,
                 search: changed == "search" ? "other" : "approved");
-            await Reject(request, route, ScopedAccessOperations.GroupIdentityListTarget("org", "group",
+            await Reject(request, route, ScopedAccessOperations.GroupIdentityListTarget(organizationId: "org", groupId: "group",
                 filter: GroupIdentityFilter.Assigned, search: "approved"));
         }
         else if (route == 1)
         {
-            using var request = ScopedAccessOperations.ListGroupUsers("org", "group",
+            using var request = ScopedAccessOperations.ListGroupUsers(organizationId: "org", groupId: "group",
                 filter: changed == "filter" ? GroupUserFilter.NonMembers : GroupUserFilter.Members,
                 search: changed == "search" ? "other" : "approved",
                 username: changed == "username" ? "other" : "approved");
-            await Reject(request, route, ScopedAccessOperations.GroupUserListTarget("org", "group",
+            await Reject(request, route, ScopedAccessOperations.GroupUserListTarget(organizationId: "org", groupId: "group",
                 filter: GroupUserFilter.Members, search: "approved", username: "approved"));
         }
         else
         {
-            using var request = ScopedAccessOperations.AvailableIdentities("org", identityName: "other");
-            await Reject(request, route, ScopedAccessOperations.AvailableIdentityListTarget("org", identityName: "approved"));
+            using var request = ScopedAccessOperations.AvailableIdentities(organizationId: "org", identityName: "other");
+            await Reject(request, route, ScopedAccessOperations.AvailableIdentityListTarget(organizationId: "org", identityName: "approved"));
         }
     }
 
@@ -152,8 +152,8 @@ public sealed class GroupSelectorVariantTests
             if (filter is not null)
                 query += "&filter=" + (variant == 1 ? "assignedMachineIdentities" : "nonAssignedMachineIdentities");
             if (search is not null) query += "&search=" + Uri.EscapeDataString(search);
-            using var request = ScopedAccessOperations.ListGroupIdentities("org", "group", limit: 1, filter: filter, search: search);
-            await Accept(request, ScopedAccessOperations.GroupIdentityListTarget("org", "group", limit: 1, filter: filter, search: search), route, query);
+            using var request = ScopedAccessOperations.ListGroupIdentities(organizationId: "org", groupId: "group", limit: 1, filter: filter, search: search);
+            await Accept(request, ScopedAccessOperations.GroupIdentityListTarget(organizationId: "org", groupId: "group", limit: 1, filter: filter, search: search), route, query);
         }
         else if (route == 1)
         {
@@ -161,8 +161,8 @@ public sealed class GroupSelectorVariantTests
                 variant == 2 ? GroupUserFilter.NonMembers : null;
             if (filter is not null) query += "&filter=" + (variant == 1 ? "existingMembers" : "nonMembers");
             if (search is not null) query += "&search=" + Uri.EscapeDataString(search) + "&username=" + Uri.EscapeDataString(search);
-            using var request = ScopedAccessOperations.ListGroupUsers("org", "group", limit: 1, filter: filter, search: search, username: search);
-            await Accept(request, ScopedAccessOperations.GroupUserListTarget("org", "group", limit: 1, filter: filter, search: search, username: search), route, query);
+            using var request = ScopedAccessOperations.ListGroupUsers(organizationId: "org", groupId: "group", limit: 1, filter: filter, search: search, username: search);
+            await Accept(request, ScopedAccessOperations.GroupUserListTarget(organizationId: "org", groupId: "group", limit: 1, filter: filter, search: search, username: search), route, query);
         }
         else
         {
@@ -175,7 +175,7 @@ public sealed class GroupSelectorVariantTests
     private static async Task Accept<T>(ManagementRequest<T> request, ManagementTarget target, int route, string query) where T : notnull
     {
         var wire = new Wire(route, query);
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));

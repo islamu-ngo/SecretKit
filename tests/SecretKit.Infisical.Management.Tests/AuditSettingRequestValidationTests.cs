@@ -14,14 +14,14 @@ public sealed class AuditSettingRequestValidationTests
     {
         AuditClassSetting[][] invalid =
         [
-            [new(AuditEventClass.Management, true), new(AuditEventClass.Authorization, false)],
-            [new(AuditEventClass.Authentication, true), new(AuditEventClass.DataAccess, false)],
-            [new(AuditEventClass.Authorization, true)],
-            [new(AuditEventClass.Authentication, true)],
-            [new(AuditEventClass.Management, true), new(AuditEventClass.Authentication, true),
-                new(AuditEventClass.Authorization, false), new(AuditEventClass.DataAccess, true)],
-            [new(AuditEventClass.Authentication, true), new(AuditEventClass.Authentication, false)],
-            [new(AuditEventClass.Authorization, true), new(AuditEventClass.Authorization, false)],
+            [new(AuditEventClass.Management, isEnabled: true), new(AuditEventClass.Authorization, isEnabled: false)],
+            [new(AuditEventClass.Authentication, isEnabled: true), new(AuditEventClass.DataAccess, isEnabled: false)],
+            [new(AuditEventClass.Authorization, isEnabled: true)],
+            [new(AuditEventClass.Authentication, isEnabled: true)],
+            [new(AuditEventClass.Management, isEnabled: true), new(AuditEventClass.Authentication, isEnabled: true),
+                new(AuditEventClass.Authorization, isEnabled: false), new(AuditEventClass.DataAccess, isEnabled: true)],
+            [new(AuditEventClass.Authentication, isEnabled: true), new(AuditEventClass.Authentication, isEnabled: false)],
+            [new(AuditEventClass.Authorization, isEnabled: true), new(AuditEventClass.Authorization, isEnabled: false)],
             []
         ];
         foreach (AuditClassSetting[] settings in invalid)
@@ -67,7 +67,7 @@ public sealed class AuditSettingRequestValidationTests
         }
         else if (route == 1)
         {
-            using var request = GovernanceOperations.SetProjectAuditSettings(Org, Project, settings);
+            using var request = GovernanceOperations.SetProjectAuditSettings(organizationId: Org, projectId: Project, settings);
         }
         else
         {

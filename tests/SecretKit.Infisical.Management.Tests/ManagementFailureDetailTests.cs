@@ -89,7 +89,7 @@ public sealed class ManagementFailureDetailTests
         private readonly ManagementClient _client;
         private readonly ManagementAuthority _authority;
         private readonly ManagementGrant _grant;
-        private readonly ManagementRequest<SharedValue> _request = SharingOperations.AccessShare(Org, "share");
+        private readonly ManagementRequest<SharedValue> _request = SharingOperations.AccessShare(organizationId: Org, shareId: "share");
         internal ManagementReceipt Receipt { get; }
 
         internal ResponseScenario(Func<HttpResponseMessage> respond, TimeProvider? clock = null)
@@ -101,7 +101,7 @@ public sealed class ManagementFailureDetailTests
             });
             _client = new ManagementClient(_transport, clock);
             _authority = new ManagementAuthority(_client.Authority, new Tokens(), Org);
-            _grant = _authority.IssueGrant(_request.OperationId, SharingOperations.AccessShareTarget(Org, "share"));
+            _grant = _authority.IssueGrant(_request.OperationId, SharingOperations.AccessShareTarget(organizationId: Org, shareId: "share"));
             Receipt = _client.CreateReceipt(_request);
         }
 

@@ -21,11 +21,11 @@ public sealed class ManagementBudgetTests
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Organization);
         using var password = SecretMaterial.FromText(new string('x', 2000));
-        using var request = SharingOperations.AccessShare(Organization, "share", password);
+        using var request = SharingOperations.AccessShare(organizationId: Organization, shareId: "share", password);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
-                SharingOperations.AccessShareTarget(Organization, "share", password)), receipt);
+                SharingOperations.AccessShareTarget(organizationId: Organization, shareId: "share", password)), receipt);
         await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
         await Assert.That(tokens.Material is null).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -53,7 +53,7 @@ public sealed class ManagementBudgetTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport, clock);
         var authority = new ManagementAuthority(client.Authority, tokens, Organization);
-        using var original = ScopedAccessOperations.GetGroup(Organization, Group);
+        using var original = ScopedAccessOperations.GetGroup(organizationId: Organization, groupId: Group);
         using var request = new ManagementRequest<GroupMetadata>(original.OperationId, async (body, token) =>
         {
             var message = await original.Build(body, token);
@@ -67,7 +67,7 @@ public sealed class ManagementBudgetTests
             mutation: original.IsMutation, repeatedQueryKeys: original.RepeatedQueryKeys.ToArray());
         using var caller = new CancellationTokenSource();
         var pending = client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Organization, resourceId: Group)),
+            authority.IssueGrant(request.OperationId, new(organizationId: Organization, resourceId: Group)),
             cancellationToken: caller.Token).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         clock.Advance(TimeSpan.FromSeconds(3));
@@ -97,9 +97,9 @@ public sealed class ManagementBudgetTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport, clock);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Organization);
-        using var request = ScopedAccessOperations.CreateGroup(Organization, "created", "created");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: Organization, name: "created", slug: "created");
         var grant = authority.IssueGrant(request.OperationId,
-            ScopedAccessOperations.GroupCreationTarget(Organization, "created", "created"));
+            ScopedAccessOperations.GroupCreationTarget(organizationId: Organization, name: "created", slug: "created"));
         var receipt = client.CreateReceipt(request);
         using var caller = new CancellationTokenSource();
         var pending = client.ExecuteAsync(request, authority, grant, receipt, caller.Token).AsTask();
@@ -131,9 +131,9 @@ public sealed class ManagementBudgetTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport, clock);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Organization);
-        using var request = ScopedAccessOperations.GetGroup(Organization, Group);
+        using var request = ScopedAccessOperations.GetGroup(organizationId: Organization, groupId: Group);
         var pending = client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Organization, resourceId: Group))).AsTask();
+            authority.IssueGrant(request.OperationId, new(organizationId: Organization, resourceId: Group))).AsTask();
         await wire.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         clock.UtcOffset = TimeSpan.FromSeconds(seconds);
         wire.Release.SetResult();
@@ -173,10 +173,10 @@ public sealed class ManagementBudgetTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport, new Clock());
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Organization);
-        using var request = ScopedAccessOperations.CreateGroup(Organization, "created", "created");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: Organization, name: "created", slug: "created");
         var receipt = client.CreateReceipt(request);
         var grant = authority.IssueGrant(request.OperationId,
-            ScopedAccessOperations.GroupCreationTarget(Organization, "created", "created"));
+            ScopedAccessOperations.GroupCreationTarget(organizationId: Organization, name: "created", slug: "created"));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         var replay = await client.ExecuteAsync(request, authority, grant, receipt);
         await Assert.That(result.Error?.Code).IsEqualTo(status == 429 ? SecretErrorCode.Throttled : SecretErrorCode.Unavailable);
@@ -195,11 +195,11 @@ public sealed class ManagementBudgetTests
         var error = new SecretError(SecretErrorCode.TransportFailure, TimeSpan.FromSeconds(7), correlation);
         var tokens = new Tokens { Failure = SecretOutcome<InfisicalAccessToken>.Failure(error) };
         var authority = new ManagementAuthority(client.Authority, tokens, Organization);
-        using var request = ScopedAccessOperations.CreateGroup(Organization, "created", "created");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: Organization, name: "created", slug: "created");
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
-                ScopedAccessOperations.GroupCreationTarget(Organization, "created", "created")), receipt);
+                ScopedAccessOperations.GroupCreationTarget(organizationId: Organization, name: "created", slug: "created")), receipt);
         await Assert.That(ReferenceEquals(error, result.Error)).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
@@ -221,10 +221,10 @@ public sealed class ManagementBudgetTests
             ? new OperationCanceledException("Synthetic private cancellation", cause)
             : new InvalidOperationException("Synthetic private failure", cause);
         var authority = new ManagementAuthority(client.Authority, new ThrowingTokens(failure), Organization);
-        using var request = ScopedAccessOperations.CreateGroup(Organization, "created", "created");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: Organization, name: "created", slug: "created");
         var receipt = client.CreateReceipt(request);
         var grant = authority.IssueGrant(request.OperationId,
-            ScopedAccessOperations.GroupCreationTarget(Organization, "created", "created"));
+            ScopedAccessOperations.GroupCreationTarget(organizationId: Organization, name: "created", slug: "created"));
         using var caller = new CancellationTokenSource();
 
         if (wrapsFatal)
@@ -254,10 +254,10 @@ public sealed class ManagementBudgetTests
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Organization);
-        using var request = ScopedAccessOperations.CreateGroup(Organization, "created", "created");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: Organization, name: "created", slug: "created");
         var receipt = client.CreateReceipt(request);
         var grant = authority.IssueGrant(request.OperationId,
-            ScopedAccessOperations.GroupCreationTarget(Organization, "created", "created"));
+            ScopedAccessOperations.GroupCreationTarget(organizationId: Organization, name: "created", slug: "created"));
 
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
 
@@ -279,15 +279,15 @@ public sealed class ManagementBudgetTests
         });
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Organization);
-        using var request = ScopedAccessOperations.GetGroup(Organization, Group);
+        using var request = ScopedAccessOperations.GetGroup(organizationId: Organization, groupId: Group);
         _ = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Organization, resourceId: Group)));
+            authority.IssueGrant(request.OperationId, new(organizationId: Organization, resourceId: Group)));
 
         long before = GC.GetTotalAllocatedBytes(precise: true);
         for (int i = 0; i < 16; i++)
         {
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Organization, resourceId: Group)));
+                authority.IssueGrant(request.OperationId, new(organizationId: Organization, resourceId: Group)));
             await Assert.That(result.IsSuccess).IsTrue();
         }
         long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
@@ -345,7 +345,7 @@ public sealed class ManagementBudgetTests
             {
                 _adviceSent = true;
                 var response = new HttpResponseMessage((HttpStatusCode)ReplyStatus);
-                if (Advice.Length != 0) response.Headers.TryAddWithoutValidation("Retry-After", Advice);
+                if (Advice.Length != 0) response.Headers.TryAddWithoutValidation(name: "Retry-After", value: Advice);
                 if (ErrorDetail is { } detail) response.Content = new StringContent($$"""{"error":"{{detail}}"}""");
                 return response;
             }

@@ -21,19 +21,19 @@ public sealed class ClientDisposalBoundaryTests
         var client = new InfisicalConnection(new("https://infisical.test"), tokens, options);
         var admin = new InfisicalNativeAuthority(client.Authority, tokens, "project");
         using var secretMaterial = SecretMaterial.FromText("secret-canary");
-        SecretReference secretTarget = new(client.Authority, new InfisicalSecretAddress("project", "dev", "/", "KEY"));
-        SecretReference bulkTarget = new(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        SecretReference secretTarget = new(client.Authority, new InfisicalSecretAddress(projectId: "project", environment: "dev", folder: "/", key: "KEY"));
+        SecretReference bulkTarget = new(client.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         SecretReference importTarget = new(client.Authority,
-            new InfisicalImportAddress("project", "dev", "/", Phase5TestSupport.Id, Phase5TestSupport.Id));
+            new InfisicalImportAddress(projectId: "project", environment: "dev", folder: "/", folderId: Phase5TestSupport.Id, importId: Phase5TestSupport.Id));
         SecretReference environmentTarget = new(client.Authority,
-            new InfisicalEnvironmentAddress("project", Phase5TestSupport.EnvironmentId));
-        SecretReference tagTarget = new(client.Authority, new InfisicalTagAddress("project", Phase5TestSupport.Id));
+            new InfisicalEnvironmentAddress(projectId: "project", selector: Phase5TestSupport.EnvironmentId));
+        SecretReference tagTarget = new(client.Authority, new InfisicalTagAddress(projectId: "project", selector: Phase5TestSupport.Id));
         SecretReference folderTarget = new(client.Authority,
-            new InfisicalFolderAddress("project", "dev", Phase5TestSupport.EnvironmentId, "/", Phase5TestSupport.Id, "child"));
+            new InfisicalFolderAddress(projectId: "project", environment: "dev", Phase5TestSupport.EnvironmentId, parentPath: "/", Phase5TestSupport.Id, name: "child"));
         SecretReference folderScope = new(client.Authority,
-            new InfisicalFolderAddress("project", "dev", Phase5TestSupport.EnvironmentId, "/"));
+            new InfisicalFolderAddress(projectId: "project", environment: "dev", Phase5TestSupport.EnvironmentId, parentPath: "/"));
         SecretReference validationTarget = new(client.Authority,
-            new InfisicalValidationAddress("project", InfisicalValidationKind.StaticSecrets, Phase5TestSupport.Id, "dev", "/"));
+            new InfisicalValidationAddress("project", InfisicalValidationKind.StaticSecrets, ruleId: Phase5TestSupport.Id, environment: "dev", secretPath: "/"));
         SecretReference validationScope = new(client.Authority,
             new InfisicalValidationAddress("project", InfisicalValidationKind.StaticSecrets, environment: "dev", secretPath: "/"));
 
@@ -50,7 +50,7 @@ public sealed class ClientDisposalBoundaryTests
         MutationReceipt folderMoveReceipt = client.CreateReceipt(folderTarget);
         MutationReceipt validationReceipt = client.CreateReceipt(validationTarget);
 
-        await using var dynamicClient = new InfisicalDynamicClient(client, new("project", "dev", "/", Guid.Parse(Phase5TestSupport.EnvironmentId)));
+        await using var dynamicClient = new InfisicalDynamicClient(client, new(projectSlug: "project", environmentSlug: "dev", path: "/", Guid.Parse(Phase5TestSupport.EnvironmentId)));
         InfisicalDynamicTarget definitionTarget = dynamicClient.Definition("db");
         var createDefinitionReceipt = new InfisicalDynamicMutationReceipt(definitionTarget, InfisicalDynamicOperation.CreateDefinition);
 
@@ -58,11 +58,11 @@ public sealed class ClientDisposalBoundaryTests
         await using var rotationClient = new InfisicalRotationClient(client, new(client.Authority, tokens, "project"));
         SecretReference rotationScope = new(rotationAuthority, new InfisicalRotationScope("project"));
         SecretReference rotationTarget = new(rotationAuthority,
-            new InfisicalRotationAddress("project", "dev", "/", InfisicalRotationProfile.Auth0ClientSecret, Phase5TestSupport.Id));
+            new InfisicalRotationAddress(projectId: "project", environment: "dev", path: "/", InfisicalRotationProfile.Auth0ClientSecret, Phase5TestSupport.Id));
         var rotationReceipt = new InfisicalRotationReceipt(rotationTarget, InfisicalRotationAction.RotateSecrets);
         using var dynamicProfile = new NativeSqlDefinitionProfile(
-            NativeSqlEngine.Postgres, "db.test", 5432, "user-canary", "password-canary", "app",
-            "CREATE ROLE x;", "DROP ROLE x;");
+            NativeSqlEngine.Postgres, "db.test", 5432, username: "user-canary", password: "password-canary", database: "app",
+            creationStatement: "CREATE ROLE x;", revocationStatement: "DROP ROLE x;");
 
         var universalAuth = new InfisicalUniversalAuthentication(new("https://auth.test"), wire);
         InfisicalUniversalLoginReceipt universalReceipt = universalAuth.CreateReceipt();
@@ -82,7 +82,7 @@ public sealed class ClientDisposalBoundaryTests
         await Assert.That(async () => await new InfisicalSecretClient(client).ReadAsync(secretTarget)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalSecretClient(client).ReadNativeAsync(secretTarget)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalInventoryClient(client).InspectAsync(
-            new InfisicalInventoryScope(client.Authority, "project", "dev", "/"))).Throws<ObjectDisposedException>();
+            new InfisicalInventoryScope(client.Authority, projectId: "project", environment: "dev", folder: "/"))).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalSecretClient(client).CreateAsync(secretTarget, secretMaterial, staticCreateReceipt)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalSecretClient(client).UpdateValueAsync(secretTarget, secretMaterial, staticUpdateReceipt)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalSecretClient(client).CreateSecretsAsync(bulkTarget, bulkInputs, admin, bulkCreateReceipt)).Throws<ObjectDisposedException>();
@@ -92,7 +92,7 @@ public sealed class ClientDisposalBoundaryTests
         await Assert.That(async () => await new InfisicalImportClient(client).ListImportsAsync(folderScope)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalImportClient(client).ReadImportedSecretsAsync(folderScope)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalImportClient(client).ObserveImportEffectsAsync(importTarget, new InfisicalSecretClient(client), secretTarget)).Throws<ObjectDisposedException>();
-        await Assert.That(async () => await new InfisicalImportClient(client).CreateImportAsync(folderScope, new("dev", "/src"), false, admin, importReceipt)).Throws<ObjectDisposedException>();
+        await Assert.That(async () => await new InfisicalImportClient(client).CreateImportAsync(folderScope, new(environment: "dev", path: "/src"), replication: false, admin, importReceipt)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalInventoryClient(client).GetEnvironmentAsync(environmentTarget)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalPolicyClient(client).RestoreEnvironmentAsync(environmentTarget, admin, environmentReceipt)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalInventoryClient(client).GetTagAsync(tagTarget)).Throws<ObjectDisposedException>();
@@ -102,7 +102,7 @@ public sealed class ClientDisposalBoundaryTests
         await Assert.That(async () => await new InfisicalInventoryClient(client).ListFoldersAsync(folderScope)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalPolicyClient(client).UpdateFoldersAsync(folderScope, [], admin, folderReceipt)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalPolicyClient(client).MoveFolderAsync(folderTarget,
-            new InfisicalFolderAddress("project", "prod", Phase5TestSupport.OtherEnvironmentId, "/"), admin, folderMoveReceipt)).Throws<ObjectDisposedException>();
+            new InfisicalFolderAddress(projectId: "project", environment: "prod", environmentId: Phase5TestSupport.OtherEnvironmentId, parentPath: "/"), admin, folderMoveReceipt)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalPolicyClient(client).GetValidationRuleAsync(validationTarget)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalPolicyClient(client).DeleteValidationRuleAsync(validationTarget, admin, validationReceipt)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await new InfisicalPolicyClient(client).ListValidationRulesAsync(validationScope)).Throws<ObjectDisposedException>();
@@ -110,7 +110,7 @@ public sealed class ClientDisposalBoundaryTests
         await Assert.That(async () => await dynamicClient.ListDefinitionsAsync()).Throws<ObjectDisposedException>();
         await Assert.That(async () => await dynamicClient.InspectDefinitionAsync(definitionTarget)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await dynamicClient.CreateDefinitionAsync(definitionTarget,
-            dynamicProfile, new(TimeSpan.FromMinutes(5)), null, createDefinitionReceipt)).Throws<ObjectDisposedException>();
+            dynamicProfile, defaultTtl: new(TimeSpan.FromMinutes(5)), null, createDefinitionReceipt)).Throws<ObjectDisposedException>();
 
         await Assert.That(async () => await rotationClient.ListAsync(rotationScope)).Throws<ObjectDisposedException>();
         await Assert.That(async () => await rotationClient.GetAsync(rotationTarget)).Throws<ObjectDisposedException>();
@@ -126,7 +126,7 @@ public sealed class ClientDisposalBoundaryTests
 
         // Pre-canceled callers retain cancellation precedence without emitting telemetry.
         await Assert.That(async () => await new InfisicalInventoryClient(client).InspectAsync(
-            new InfisicalInventoryScope(client.Authority, "project", "dev", "/"), canceled.Token)).Throws<OperationCanceledException>();
+            new InfisicalInventoryScope(client.Authority, projectId: "project", environment: "dev", folder: "/"), canceled.Token)).Throws<OperationCanceledException>();
         await Assert.That(async () => await universalAuth.LoginAsync(
             "client-id", secretMaterial, universalReceipt, cancellationToken: canceled.Token)).Throws<OperationCanceledException>();
         await Assert.That(async () => await proofAuth.LoginAsync(

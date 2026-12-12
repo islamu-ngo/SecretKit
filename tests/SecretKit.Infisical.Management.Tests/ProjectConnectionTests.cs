@@ -14,8 +14,8 @@ public sealed class ProjectConnectionTests
     [Test]
     public async Task AuthorizationUsesExactGetAndProtectedProjectAttestedMetadata()
     {
-        using var request = ProjectConnectionOperations.ListAuthorizations("org", "project");
-        var wire = new Wire("authorizations", Response(false));
+        using var request = ProjectConnectionOperations.ListAuthorizations(organizationId: "org", projectId: "project");
+        var wire = new Wire(field: "authorizations", response: Response(integrations: false));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client);
@@ -42,8 +42,8 @@ public sealed class ProjectConnectionTests
     [Test]
     public async Task IntegrationUsesExactGetWithoutInventingScopeOrDeliveryAttestation()
     {
-        using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
-        using var transport = Transport(new Wire("integrations", Response(true)));
+        using var request = ProjectConnectionOperations.ListIntegrations(organizationId: "org", projectId: "project");
+        using var transport = Transport(new Wire(field: "integrations", response: Response(integrations: true)));
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
@@ -84,19 +84,19 @@ public sealed class ProjectConnectionTests
     public async Task EmptyNativeListsAreCompleteAndReadOnly(bool integrations)
     {
         string field = Field(integrations);
-        using var transport = Transport(new Wire(field, "{\"" + field + "\":[]}"));
+        using var transport = Transport(new Wire(field, response: "{\"" + field + "\":[]}"));
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         if (integrations)
         {
-            using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
+            using var request = ProjectConnectionOperations.ListIntegrations(organizationId: "org", projectId: "project");
             var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
             await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(0);
         }
         else
         {
-            using var request = ProjectConnectionOperations.ListAuthorizations("org", "project");
+            using var request = ProjectConnectionOperations.ListAuthorizations(organizationId: "org", projectId: "project");
             var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
             await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(0);
@@ -108,11 +108,11 @@ public sealed class ProjectConnectionTests
     {
         var row = Row(true);
         row["secretPath"] = null;
-        await Assert.That(await Execute(true, Response(true, row))).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(await Execute(integrations: true, Response(integrations: true, row))).IsEqualTo(SecretErrorCategory.Unknown);
         row.Remove("secretPath");
-        await Assert.That(await Execute(true, Response(true, row))).IsNull();
+        await Assert.That(await Execute(integrations: true, Response(integrations: true, row))).IsNull();
         row["secretPath"] = "";
-        await Assert.That(await Execute(true, Response(true, row))).IsNull();
+        await Assert.That(await Execute(integrations: true, Response(integrations: true, row))).IsNull();
     }
 
     [Test]
@@ -125,12 +125,12 @@ public sealed class ProjectConnectionTests
             "targetEnvironment", "targetEnvironmentId", "targetService", "targetServiceId",
             "owner", "path", "region", "scope", "secretPath", "lastUsed", "lastSyncJobId", "isSynced" })
             row.Remove(key);
-        using var transport = Transport(new Wire(Field(integrations), Response(integrations, row)));
+        using var transport = Transport(new Wire(field: Field(integrations), response: Response(integrations, row)));
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         if (integrations)
         {
-            using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
+            using var request = ProjectConnectionOperations.ListIntegrations(organizationId: "org", projectId: "project");
             var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
             await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items[0].SecretPath).IsNull();
@@ -138,7 +138,7 @@ public sealed class ProjectConnectionTests
         }
         else
         {
-            using var request = ProjectConnectionOperations.ListAuthorizations("org", "project");
+            using var request = ProjectConnectionOperations.ListAuthorizations(organizationId: "org", projectId: "project");
             var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
             await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items[0].AccountId).IsNull();
@@ -192,24 +192,24 @@ public sealed class ProjectConnectionTests
     public async Task IndependentlySelectedGrantRejectsBeforeTokenOrWire(bool integrations, string defect)
     {
         var tokens = new Tokens();
-        var wire = new Wire(Field(integrations), Response(integrations));
+        var wire = new Wire(field: Field(integrations), response: Response(integrations));
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var issuer = new ManagementAuthority(client.Authority, tokens, "org", defect == "project" ? "other" : "project");
+        var issuer = new ManagementAuthority(client.Authority, tokens, organizationId: "org", projectId: defect == "project" ? "other" : "project");
         var selected = defect == "identity" ? Authority(client, tokens) : issuer;
         var executing = defect == "client" ? new ManagementClient(transport) : client;
         string operation = "infisical.get.v1.projects.by.projectId." + Field(integrations);
         var grant = issuer.IssueGrant(defect == "operation" ? "different-operation" : operation,
-            new("org", defect == "project" ? "other" : "project"));
+            new(organizationId: "org", projectId: defect == "project" ? "other" : "project"));
         SecretErrorCategory? status;
         if (integrations)
         {
-            using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
+            using var request = ProjectConnectionOperations.ListIntegrations(organizationId: "org", projectId: "project");
             status = (await executing.ExecuteAsync(request, selected, grant)).Error?.Category;
         }
         else
         {
-            using var request = ProjectConnectionOperations.ListAuthorizations("org", "project");
+            using var request = ProjectConnectionOperations.ListAuthorizations(organizationId: "org", projectId: "project");
             status = (await executing.ExecuteAsync(request, selected, grant)).Error?.Category;
         }
         await Assert.That(status).IsEqualTo(SecretErrorCategory.Denied);
@@ -222,7 +222,7 @@ public sealed class ProjectConnectionTests
     [Arguments(true)]
     public async Task CancellationPropagatesAtExactTransportBarrier(bool integrations)
     {
-        var wire = new Wire(Field(integrations), "{}") { Hold = true };
+        var wire = new Wire(field: Field(integrations), response: "{}") { Hold = true };
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
         var authority = Authority(client);
@@ -230,7 +230,7 @@ public sealed class ProjectConnectionTests
         Task pending;
         if (integrations)
         {
-            using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
+            using var request = ProjectConnectionOperations.ListIntegrations(organizationId: "org", projectId: "project");
             pending = client.ExecuteAsync(request, authority, Grant(authority, request.OperationId),
                 cancellationToken: cancel.Token).AsTask();
             await wire.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -239,7 +239,7 @@ public sealed class ProjectConnectionTests
         }
         else
         {
-            using var request = ProjectConnectionOperations.ListAuthorizations("org", "project");
+            using var request = ProjectConnectionOperations.ListAuthorizations(organizationId: "org", projectId: "project");
             pending = client.ExecuteAsync(request, authority, Grant(authority, request.OperationId),
                 cancellationToken: cancel.Token).AsTask();
             await wire.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -297,24 +297,24 @@ public sealed class ProjectConnectionTests
 
     private static async Task<SecretErrorCategory?> Execute(bool integrations, string response, int budget = 1024 * 1024)
     {
-        using var transport = Transport(new Wire(Field(integrations), response), budget);
+        using var transport = Transport(new Wire(field: Field(integrations), response), budget);
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         if (integrations)
         {
-            using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
+            using var request = ProjectConnectionOperations.ListIntegrations(organizationId: "org", projectId: "project");
             return (await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId))).Error?.Category;
         }
-        using var authorizations = ProjectConnectionOperations.ListAuthorizations("org", "project");
+        using var authorizations = ProjectConnectionOperations.ListAuthorizations(organizationId: "org", projectId: "project");
         return (await client.ExecuteAsync(authorizations, authority, Grant(authority, authorizations.OperationId))).Error?.Category;
     }
 
     private static ManagementTransport Transport(HttpMessageHandler wire, int budget = 1024 * 1024) =>
-        new(new Uri("https://management.test"), budget, null, false, wire);
+        new(new Uri("https://management.test"), budget, null, allowLoopbackDevelopmentHttp: false, wire);
     private static ManagementAuthority Authority(ManagementClient client, Tokens? tokens = null) =>
-        new(client.Authority, tokens ?? new Tokens(), "org", "project");
+        new(client.Authority, tokens ?? new Tokens(), organizationId: "org", projectId: "project");
     private static ManagementGrant Grant(ManagementAuthority authority, string operation) =>
-        authority.IssueGrant(operation, new("org", "project"));
+        authority.IssueGrant(operation, new(organizationId: "org", projectId: "project"));
 
     private sealed class Tokens : IInfisicalTokenSource
     {

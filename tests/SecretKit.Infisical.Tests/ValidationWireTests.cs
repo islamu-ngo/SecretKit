@@ -66,11 +66,11 @@ public sealed class ValidationWireTests
     [Arguments("2026-10-09T10:00:00Z", "2026-10-09T10:00:00")]
     public async Task KnownRuleRejectsInvalidWireOrDomainEvidence(string valid, string invalid)
     {
-        string item = Rule(InfisicalValidationKind.StaticSecrets).Replace(valid, invalid, StringComparison.Ordinal);
+        string item = Rule(InfisicalValidationKind.StaticSecrets).Replace(oldValue: valid, newValue: invalid, StringComparison.Ordinal);
         using var wire = new Reply(Single(item));
         await using var client = Phase5TestSupport.Client(wire);
         var target = new SecretReference(client.Authority, new InfisicalValidationAddress(
-            "project", InfisicalValidationKind.StaticSecrets, Phase5TestSupport.Id, secretPath: "/"));
+            "project", InfisicalValidationKind.StaticSecrets, ruleId: Phase5TestSupport.Id, secretPath: "/"));
 
         var outcome = await new InfisicalPolicyClient(client).GetValidationRuleAsync(target);
 
@@ -85,7 +85,7 @@ public sealed class ValidationWireTests
     {
         string valid = Rule(InfisicalValidationKind.StaticSecrets);
         string invalid = (allKinds ? Rule(InfisicalValidationKind.DynamicSecrets) : valid)
-            .Replace("\"projectId\":\"project\"", "\"projectId\":\"foreign\"", StringComparison.Ordinal);
+            .Replace(oldValue: "\"projectId\":\"project\"", newValue: "\"projectId\":\"foreign\"", StringComparison.Ordinal);
         using var wire = new Reply($$"""{"secretValidationRules":[{{valid}},{{invalid}}]}""");
         await using var client = Phase5TestSupport.Client(wire);
         var target = new SecretReference(client.Authority, new InfisicalValidationAddress("project", InfisicalValidationKind.StaticSecrets));
@@ -112,7 +112,7 @@ public sealed class ValidationWireTests
     public async Task FamilyResponseProjectsTypedConstraintsWithoutFabricatingActivation(
         InfisicalValidationKind kind, string operation)
     {
-        string item = Rule(kind).Replace("\"isActive\":false,", "", StringComparison.Ordinal);
+        string item = Rule(kind).Replace(oldValue: "\"isActive\":false,", newValue: "", StringComparison.Ordinal);
         using var wire = new Reply(operation == "list" ? $$"""{"secretValidationRules":[{{item}}]}""" : Single(item));
         await using var client = Phase5TestSupport.Client(wire);
         var target = new SecretReference(client.Authority, new InfisicalValidationAddress(

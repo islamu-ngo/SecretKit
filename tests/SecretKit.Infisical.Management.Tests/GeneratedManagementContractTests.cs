@@ -166,7 +166,7 @@ public sealed class GeneratedManagementContractTests
             ? (await Read<GetProjectByIdResult>(json, scope)).Project.Value.Id
             : (await Read<ListProjectsResult>(json, scope)).Projects.Single().Id;
         await Assert.That(id).IsEqualTo("opaque-project");
-        string invalid = json.Replace(Id, "not-an-organization-uuid", StringComparison.Ordinal);
+        string invalid = json.Replace(oldValue: Id, newValue: "not-an-organization-uuid", StringComparison.Ordinal);
         if (detail)
             await Assert.That(async () => await Read<GetProjectByIdResult>(invalid, scope)).Throws<JsonException>();
         else
@@ -247,8 +247,8 @@ public sealed class GeneratedManagementContractTests
     public async Task RepeatedQueryValuesRetainOrderAndEscaping()
     {
         using HttpRequestMessage request = ManagementWire.ListOrganizationAuditLogs(
-            null, null, null, null, null, ["get-secret", "value&injection=true"],
-            ["management", "data-access"], null, null, null, null, null, null, null);
+            projectId: null, environment: null, actorType: null, secretPath: null, secretKey: null, eventType: ["get-secret", "value&injection=true"],
+            eventClass: ["management", "data-access"], userAgentType: null, eventMetadata: null, startDate: null, endDate: null, offset: null, limit: null, actor: null);
         await Assert.That(request.RequestUri!.OriginalString).IsEqualTo(
             "/api/v1/organization/audit-logs?eventType=get-secret&eventType=value%26injection%3Dtrue" +
             "&eventClass=management&eventClass=data-access");

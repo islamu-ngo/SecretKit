@@ -17,7 +17,7 @@ public sealed class IdentityPrivilegeChangeTests
     private const string Id = "cf96114b-6b85-48f8-b25a-9f456747d74f";
     private const string ForeignUuid = "70bc9c42-31b3-4a13-ac45-dc937db4eb63";
     private const string Slug = "privilege-slug-private";
-    private static readonly DateTimeOffset Start = new(2026, 10, 9, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Start = new(year: 2026, month: 10, day: 9, hour: 12, minute: 0, second: 0, TimeSpan.Zero);
 
     [Test]
     [Arguments(0, 0)]
@@ -137,7 +137,7 @@ public sealed class IdentityPrivilegeChangeTests
     [Arguments(2)]
     public async Task LegacyAlternativeHasPluralActionsAndRequiredEnvironment(int route)
     {
-        var conditions = new LegacyPrivilegeConditions("prod-private", "/exact/**");
+        var conditions = new LegacyPrivilegeConditions(environment: "prod-private", secretPathGlob: "/exact/**");
         var change = new LegacyPrivilegeChange(Slug, privilegePermission:
             new([LegacyPrivilegeAction.Read, LegacyPrivilegeAction.Edit], conditions));
         using var request = LegacyRequest(route, change);
@@ -495,21 +495,21 @@ public sealed class IdentityPrivilegeChangeTests
         await Assert.That(() => new ProjectPrivilegeChange(Enumerable.Repeat(
             new ProjectRolePermission(ProjectRoleSubject.Secrets, ProjectRoleAction.Read), 129).ToArray(), PrivilegeLifetime.Permanent()))
             .Throws<ArgumentException>();
-        var large = new LegacyPrivilegeChange(permissions: Enumerable.Range(0, 128).Select(_ =>
+        var large = new LegacyPrivilegeChange(permissions: Enumerable.Range(start: 0, count: 128).Select(_ =>
             new LegacyPrivilegePermission(ProjectRoleSubject.Secrets, LegacyPrivilegeAction.Read,
                 new(environment: new string('\u4e00', 1024)))).ToArray());
         await Assert.That(() => IdentityPrivilegeChangeOperations.CreatePermanentLegacyPrivilege(Selection(), large)).Throws<ArgumentException>();
     }
 
     private static LegacyPrivilegeSelection Selection(string? defect = null) =>
-        new(defect == "organization" ? "other" : Org, defect == "project" ? "other" : Project,
-            defect == "projectSlug" ? "other" : ProjectSlug, defect == "identity" ? "other" : Identity,
-            defect == "membership" ? "other" : Membership);
+        new(organizationId: defect == "organization" ? "other" : Org, projectId: defect == "project" ? "other" : Project,
+            projectSlug: defect == "projectSlug" ? "other" : ProjectSlug, identityId: defect == "identity" ? "other" : Identity,
+            membershipId: defect == "membership" ? "other" : Membership);
     private static PrivilegeLifetime Lifetime(int route, string? defect = null) =>
         route == 1 ? PrivilegeLifetime.Permanent() : PrivilegeLifetime.Temporary(defect == "validity" ? "2h" : "1h", Start);
     private static LegacyPrivilegeChange LegacyChange(int route, string? defect = null) =>
         new(Slug, [new(ProjectRoleSubject.Secrets, defect == "intent" ? LegacyPrivilegeAction.Delete : LegacyPrivilegeAction.Read,
-            new("dev-private", "/reviewed/**"))], isTemporary: route == 0 ? true : null,
+            new(environment: "dev-private", secretPathGlob: "/reviewed/**"))], isTemporary: route == 0 ? true : null,
             temporaryMode: route == 0 ? PrivilegeTemporaryMode.Relative : null,
             temporaryRange: route == 0 ? defect == "validity" ? "2h" : "1h" : null,
             temporaryAccessStartTime: route == 0 ? Start : null);
@@ -549,10 +549,10 @@ public sealed class IdentityPrivilegeChangeTests
         _ => "infisical.get.v2.identity.project.additional.privilege.slug.by.privilegeSlug"
     };
     private static ManagementAuthority Authority(ManagementClient client, Tokens? tokens = null) =>
-        new(client.Authority, tokens ?? new(), Org, Project);
+        new(client.Authority, tokens ?? new(), organizationId: Org, projectId: Project);
     private static ManagementGrant Grant(ManagementAuthority authority, int route) =>
         authority.IssueGrant(Operation(route), Target(route, Selection()));
-    private static ManagementTransport Transport(Wire wire) => new(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+    private static ManagementTransport Transport(Wire wire) => new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
     private sealed class Tokens : IInfisicalTokenSource
     {
         private int _entered;

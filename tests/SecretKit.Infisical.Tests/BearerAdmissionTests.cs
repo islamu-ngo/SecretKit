@@ -41,7 +41,7 @@ public sealed class BearerAdmissionTests
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
 
         var outcome = await new InfisicalSecretClient(client).ReadAsync(
-            new SecretReference(client.Authority, new InfisicalSecretAddress("p", "e", "/", "k")));
+            new SecretReference(client.Authority, new InfisicalSecretAddress(projectId: "p", environment: "e", folder: "/", key: "k")));
 
         await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.CredentialUnavailable);
@@ -63,7 +63,7 @@ public sealed class BearerAdmissionTests
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
 
         var result = await new InfisicalSecretClient(connection).ReadAsync(
-            new SecretReference(connection.Authority, new InfisicalSecretAddress("p", "e", "/", "k")));
+            new SecretReference(connection.Authority, new InfisicalSecretAddress(projectId: "p", environment: "e", folder: "/", key: "k")));
 
         await Assert.That(result.Error).IsSameReferenceAs(error);
         await Assert.That(wire.Requests).IsEqualTo(0);

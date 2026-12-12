@@ -20,9 +20,9 @@ public sealed class PostgresSecretRotationTests
     {
         using var wire = new Wire(HttpMethod.Post, Path + "/" + Id + "/check-credentials")
         { ResponseStatus = HttpStatusCode.NoContent };
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         using var request = PostgresSecretRotationOperations.CheckCredentials(Org, Address());
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
@@ -36,9 +36,9 @@ public sealed class PostgresSecretRotationTests
     {
         using var wire = new Wire(HttpMethod.Delete, Path + "/" + Id)
         { ResponseStatus = HttpStatusCode.NoContent };
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         using var request = PostgresSecretRotationOperations.Delete(Org, Address());
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
@@ -70,7 +70,7 @@ public sealed class PostgresSecretRotationTests
             var nativeTokens = new Tokens();
             await using var nativeConnection = new InfisicalConnection(new Uri("https://management.test"), nativeTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
             var clientAuthority = nativeConnection.Authority;
-            await using var native = new InfisicalRotationClient(nativeConnection, new(clientAuthority, nativeTokens, Project, "dev", "/"));
+            await using var native = new InfisicalRotationClient(nativeConnection, new(clientAuthority, nativeTokens, projectId: Project, environment: "dev", folder: "/"));
             var target = new SecretReference(clientAuthority, Address());
             var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
             var outcome = await native.RotateSecretsAsync(target, receipt);
@@ -82,14 +82,14 @@ public sealed class PostgresSecretRotationTests
             return;
         }
         var (operation, method, path) = Route(route);
-        using var parameters = new SqlRotationParameters("first-private", "second-private");
+        using var parameters = new SqlRotationParameters(username1: "first-private", username2: "second-private");
         var creation = Creation(parameters);
         var update = new SqlSecretRotationUpdate();
-        var move = new SqlSecretRotationMove("next", "/next");
+        var move = new SqlSecretRotationMove(destinationEnvironment: "next", destinationSecretPath: "/next");
         switch (route)
         {
             case 0:
-                await Execute(PostgresSecretRotationOperations.List(Org, Project), new(Org, Project)); break;
+                await Execute(PostgresSecretRotationOperations.List(organizationId: Org, projectId: Project), new(organizationId: Org, projectId: Project)); break;
             case 1:
                 await Execute(PostgresSecretRotationOperations.Create(Org, creation),
                 PostgresSecretRotationOperations.CreationTarget(Org, Creation(parameters))); break;
@@ -110,16 +110,16 @@ public sealed class PostgresSecretRotationTests
                 PostgresSecretRotationOperations.SelectionTarget(Org, Address())); break;
             case 7:
                 await Execute(PostgresSecretRotationOperations.Move(Org, Address(), move),
-                PostgresSecretRotationOperations.MoveTarget(Org, Address(), new("next", "/next"))); break;
+                PostgresSecretRotationOperations.MoveTarget(Org, Address(), new(destinationEnvironment: "next", destinationSecretPath: "/next"))); break;
             case 9:
-                await Execute(PostgresSecretRotationOperations.GetByName(Org, Project, "dev", "/", "rotation-private"),
-                PostgresSecretRotationOperations.NameTarget(Org, Project, "dev", "/", "rotation-private")); break;
+                await Execute(PostgresSecretRotationOperations.GetByName(organizationId: Org, projectId: Project, environment: "dev", secretPath: "/", rotationName: "rotation-private"),
+                PostgresSecretRotationOperations.NameTarget(organizationId: Org, projectId: Project, environment: "dev", secretPath: "/", rotationName: "rotation-private")); break;
             case 10:
-                await Execute(PostgresSecretRotationOperations.ListPostgresSubset(Org, Project),
-                new(Org, Project, secondaryId: "postgres-credentials-subset")); break;
+                await Execute(PostgresSecretRotationOperations.ListPostgresSubset(organizationId: Org, projectId: Project),
+                new(organizationId: Org, projectId: Project, secondaryId: "postgres-credentials-subset")); break;
             default:
                 await Execute(PostgresSecretRotationOperations.PostgresOptionsSubset(Org),
-                new(Org, secondaryId: "postgres-credentials-subset")); break;
+                new(organizationId: Org, secondaryId: "postgres-credentials-subset")); break;
         }
 
         async Task Execute<T>(ManagementRequest<T> request, ManagementTarget independent) where T : notnull
@@ -127,9 +127,9 @@ public sealed class PostgresSecretRotationTests
             using var owned = request;
             var wire = new Wire(method, path) { RouteNumber = route };
             using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024,
-                null, false, wire);
+                null, allowLoopbackDevelopmentHttp: false, wire);
             var client = new ManagementClient(transport);
-            var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, independent.ProjectId);
+            var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, independent.ProjectId);
             var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(operation, independent), receipt);
             await Assert.That(result.IsSuccess).IsTrue();
@@ -156,18 +156,18 @@ public sealed class PostgresSecretRotationTests
     public async Task ContractCreationAndPatchPreserveEveryEstablishedAlternative(int variant)
     {
         using var statement = SecretMaterial.FromText("statement-private");
-        using var parameters = new SqlRotationParameters("first-private", "second-private",
-            variant == 0 ? null : new(20.5, 0.5, 1.5, 2.5, 3.5, variant == 1 ? null : "!"),
+        using var parameters = new SqlRotationParameters(username1: "first-private", username2: "second-private",
+            variant == 0 ? null : new(length: 20.5, digits: 0.5, lowercase: 1.5, symbols: 2.5, uppercase: 3.5, variant == 1 ? null : "!"),
             variant == 0 ? null : statement);
         statement.Dispose();
         SqlRotationNullableText? description = variant switch
         { 0 => null, 1 => new(null), 2 => new(""), _ => new("description-private") };
-        var time = variant == 0 ? null : new SqlRotationTime(1.5, 2.5);
+        var time = variant == 0 ? null : new SqlRotationTime(hours: 1.5, minutes: 2.5);
         bool? enabled = variant == 0 ? null : variant == 3;
-        var creation = new SqlSecretRotationCreation("rotation-private", Project, "dev", "/", Id, 1.5, parameters,
-            new("USERNAME", "PASSWORD"), time, description, enabled);
+        var creation = new SqlSecretRotationCreation(name: "rotation-private", projectId: Project, environment: "dev", secretPath: "/", connectionId: Id, 1.5, parameters,
+            new(username: "USERNAME", password: "PASSWORD"), time, description, enabled);
         var update = new SqlSecretRotationUpdate("rotation-private", description, enabled, 1.5,
-            parameters, new("USERNAME", "PASSWORD"), time);
+            parameters, new(username: "USERNAME", password: "PASSWORD"), time);
         using var create = PostgresSecretRotationOperations.Create(Org, creation);
         using var patch = PostgresSecretRotationOperations.Update(Org, Address(), update);
         var createTarget = PostgresSecretRotationOperations.CreationTarget(Org, creation);
@@ -232,7 +232,7 @@ public sealed class PostgresSecretRotationTests
         finally { Array.Clear(body); }
         request.Dispose();
         await Assert.That(() => request.CopyBody()).Throws<ObjectDisposedException>();
-        using var parameters = new SqlRotationParameters("one", "two");
+        using var parameters = new SqlRotationParameters(username1: "one", username2: "two");
         parameters.Dispose();
         await Assert.That(() => PostgresSecretRotationOperations.Create(Org, Creation(parameters))).Throws<ObjectDisposedException>();
     }
@@ -244,10 +244,11 @@ public sealed class PostgresSecretRotationTests
     public async Task ContractDeletionAndMovePreserveOmittedFalseTrueIntents(int variant)
     {
         bool? flag = variant == 0 ? null : variant == 2;
-        using var deletion = PostgresSecretRotationOperations.Delete(Org, Address(), flag, flag);
+        using var deletion = PostgresSecretRotationOperations.Delete(Org, Address(),
+            new SqlRotationDeletion { DeleteSecrets = flag, RevokeGeneratedCredentials = flag });
         await Assert.That(deletion.Path).IsEqualTo(Path + "/" + Id + (variant == 0 ? "" :
             "?deleteSecrets=" + (flag == true ? "true" : "false") + "&revokeGeneratedCredentials=" + (flag == true ? "true" : "false")));
-        var move = new SqlSecretRotationMove("next", "/next", flag);
+        var move = new SqlSecretRotationMove(destinationEnvironment: "next", destinationSecretPath: "/next", flag);
         using var request = PostgresSecretRotationOperations.Move(Org, Address(), move);
         byte[] body = request.CopyBody()!;
         try
@@ -259,7 +260,7 @@ public sealed class PostgresSecretRotationTests
             if (variant != 0) await Assert.That(overwrite.GetBoolean()).IsEqualTo(flag == true);
         }
         finally { Array.Clear(body); }
-        await Assert.That(request.Target.SecondaryId).IsEqualTo(PostgresSecretRotationOperations.MoveTarget(Org, Address(), new("next", "/next", flag)).SecondaryId);
+        await Assert.That(request.Target.SecondaryId).IsEqualTo(PostgresSecretRotationOperations.MoveTarget(Org, Address(), new(destinationEnvironment: "next", destinationSecretPath: "/next", flag)).SecondaryId);
     }
 
     [Test]
@@ -368,7 +369,7 @@ public sealed class PostgresSecretRotationTests
     [Test]
     public async Task ContractMixedCatalogsRemainPostgresSubsetsAndProtectTemplateMaterial()
     {
-        using var request = PostgresSecretRotationOperations.ListPostgresSubset(Org, Project);
+        using var request = PostgresSecretRotationOperations.ListPostgresSubset(organizationId: Org, projectId: Project);
         using var document = JsonDocument.Parse(new JsonObject
         {
             ["secretRotations"] =
@@ -446,17 +447,17 @@ public sealed class PostgresSecretRotationTests
     [Arguments(7)]
     public async Task ContractInputBoundsRemainExplicit(int defect)
     {
-        using var parameters = new SqlRotationParameters("one", "two");
+        using var parameters = new SqlRotationParameters(username1: "one", username2: "two");
         Action action = defect switch
         {
-            0 => () => new SqlRotationTime(24, 0),
-            1 => () => new SqlRotationTime(0, 60),
-            2 => () => new SqlRotationPasswordRequirements(251, 0, 0, 0, 0),
-            3 => () => new SqlRotationPasswordRequirements(1, -1, 0, 0, 0),
-            4 => () => new SqlRotationPasswordRequirements(1, 0, 0, 0, 0, ""),
+            0 => () => new SqlRotationTime(hours: 24, minutes: 0),
+            1 => () => new SqlRotationTime(hours: 0, minutes: 60),
+            2 => () => new SqlRotationPasswordRequirements(length: 251, digits: 0, lowercase: 0, symbols: 0, uppercase: 0),
+            3 => () => new SqlRotationPasswordRequirements(length: 1, digits: -1, lowercase: 0, symbols: 0, uppercase: 0),
+            4 => () => new SqlRotationPasswordRequirements(length: 1, digits: 0, lowercase: 0, symbols: 0, uppercase: 0, ""),
             5 => () => new SqlSecretRotationUpdate(rotationInterval: double.NaN),
             6 => () => new SqlSecretRotationUpdate(description: new(new string('x', 257))),
-            _ => () => new SqlSecretRotationCreation("x", Project, "dev", "/", "not-uuid", 1, parameters, new("U", "P"))
+            _ => () => new SqlSecretRotationCreation(name: "x", projectId: Project, environment: "dev", secretPath: "/", connectionId: "not-uuid", 1, parameters, new(username: "U", password: "P"))
         };
         await Assert.That(action).Throws<ArgumentException>();
     }
@@ -470,16 +471,16 @@ public sealed class PostgresSecretRotationTests
     [Arguments("operation")]
     public async Task ContractIndependentIntentMismatchFailsBeforeTokensOrDispatch(string mismatch)
     {
-        using var parameters = new SqlRotationParameters("one", "two");
+        using var parameters = new SqlRotationParameters(username1: "one", username2: "two");
         var update = new SqlSecretRotationUpdate(name: "selected");
         using var request = PostgresSecretRotationOperations.Update(Org, Address(), update);
         var independent = PostgresSecretRotationOperations.UpdateTarget(Org,
             Address(mismatch == "environment" ? "other" : "dev"), new(name: mismatch == "body" ? "other" : "selected"));
-        independent = new(mismatch == "organization" ? "other" : Org,
-            mismatch == "project" ? "other" : Project, mismatch == "resource" ? "other" : Id, independent.SecondaryId);
+        independent = new(organizationId: mismatch == "organization" ? "other" : Org,
+            projectId: mismatch == "project" ? "other" : Project, resourceId: mismatch == "resource" ? "other" : Id, independent.SecondaryId);
         using var wire = new Wire(HttpMethod.Patch, Path + "/" + Id);
         using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024,
-            null, false, wire);
+            null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, independent.OrganizationId, independent.ProjectId);
@@ -494,11 +495,12 @@ public sealed class PostgresSecretRotationTests
     public async Task ContractManagementRoutesBuildExactEscapedQueriesWithoutDispatch()
     {
         using var handler = new BuildOnly();
-        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, handler);
-        using var byNameOperation = PostgresSecretRotationOperations.GetByName(Org, Project, "dev&private", "/private?x", "name?private");
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
+        using var byNameOperation = PostgresSecretRotationOperations.GetByName(organizationId: Org, projectId: Project, environment: "dev&private", secretPath: "/private?x", rotationName: "name?private");
         using var byName = await transport.BuildAsync(byNameOperation, null, CancellationToken.None);
         await Assert.That(byName.RequestUri!.ToString().Contains("environment=dev%26private", StringComparison.Ordinal)).IsTrue();
-        using var deletionOperation = PostgresSecretRotationOperations.Delete(Org, Address(), false, true);
+        using var deletionOperation = PostgresSecretRotationOperations.Delete(Org, Address(),
+            new SqlRotationDeletion { DeleteSecrets = false, RevokeGeneratedCredentials = true });
         using var deletion = await transport.BuildAsync(deletionOperation, null, CancellationToken.None);
         await Assert.That(deletion.RequestUri!.ToString().EndsWith("?deleteSecrets=false&revokeGeneratedCredentials=true", StringComparison.Ordinal)).IsTrue();
     }
@@ -525,9 +527,9 @@ public sealed class PostgresSecretRotationTests
             ResponseStatus = scenario == "pending" ? HttpStatusCode.Accepted :
                 scenario == "denied" ? HttpStatusCode.Forbidden : HttpStatusCode.OK
         };
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
         var grant = authority.IssueGrant(request.OperationId,
             PostgresSecretRotationOperations.UpdateTarget(Org, Address(), new(name: "selected-private")));
         var receipt = client.CreateReceipt(request);
@@ -544,17 +546,17 @@ public sealed class PostgresSecretRotationTests
     [Test]
     public async Task ActualManagementCancellationAfterCommitRetainsUnknownWithoutReplay()
     {
-        using var request = PostgresSecretRotationOperations.Move(Org, Address(), new("next", "/next"));
+        using var request = PostgresSecretRotationOperations.Move(Org, Address(), new(destinationEnvironment: "next", destinationSecretPath: "/next"));
         var wire = new Wire(HttpMethod.Post, Path + "/" + Id + "/move") { HoldAfterCommit = true };
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
-        var grant = authority.IssueGrant(request.OperationId, PostgresSecretRotationOperations.MoveTarget(Org, Address(), new("next", "/next")));
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: Project);
+        var grant = authority.IssueGrant(request.OperationId, PostgresSecretRotationOperations.MoveTarget(Org, Address(), new(destinationEnvironment: "next", destinationSecretPath: "/next")));
         var receipt = client.CreateReceipt(request);
         using var cancellation = new CancellationTokenSource();
         Task committed = wire.Committed.Task;
         var dispatch = client.ExecuteAsync(request, authority, grant, receipt, cancellation.Token).AsTask();
-        Task first = await Task.WhenAny(committed, dispatch).WaitAsync(TimeSpan.FromSeconds(5));
+        Task first = await Task.WhenAny(task1: committed, task2: dispatch).WaitAsync(TimeSpan.FromSeconds(5));
         // Completion before the exact commit barrier means construction/authorization failed.
         await Assert.That(ReferenceEquals(first, committed)).IsTrue();
         cancellation.Cancel();
@@ -569,10 +571,10 @@ public sealed class PostgresSecretRotationTests
     {
         using var request = PostgresSecretRotationOperations.Delete(Org, Address());
         using var wire = new Wire(HttpMethod.Delete, Path + "/" + Id);
-        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, Org, Project);
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: Org, projectId: Project);
         var receipt = client.CreateReceipt(request);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
@@ -717,7 +719,7 @@ public sealed class PostgresSecretRotationTests
                 0 or 10 => new() { ["secretRotations"] = new JsonArray(Metadata()) },
                 6 => Generated(2),
                 11 => Options(),
-                _ => new() { ["secretRotation"] = Metadata(RouteNumber == 7 ? "next" : "dev", RouteNumber == 7 ? "/next" : "/") }
+                _ => new() { ["secretRotation"] = Metadata(environment: RouteNumber == 7 ? "next" : "dev", secretPath: RouteNumber == 7 ? "/next" : "/") }
             };
             return new(HttpStatusCode.OK) { Content = new StringContent(response.ToJsonString()) };
         }
@@ -752,15 +754,15 @@ public sealed class PostgresSecretRotationTests
         }
     }
     private static InfisicalRotationAddress Address(string environment = "dev") =>
-        new(Project, environment, "/", InfisicalRotationProfile.PostgresCredentials, Id);
+        new(projectId: Project, environment, path: "/", InfisicalRotationProfile.PostgresCredentials, Id);
     private static SqlSecretRotationCreation Creation(SqlRotationParameters parameters) =>
-        new("rotation-private", Project, "dev", "/", Id, 1.5, parameters, new("USERNAME", "PASSWORD"));
+        new(name: "rotation-private", projectId: Project, environment: "dev", secretPath: "/", connectionId: Id, 1.5, parameters, new(username: "USERNAME", password: "PASSWORD"));
     private static JsonObject Generated(int count) => new()
     {
         ["type"] = "postgres-credentials",
         ["rotationId"] = Id,
         ["activeIndex"] = 1.5,
-        ["generatedCredentials"] = new JsonArray(Enumerable.Range(0, count).Select(index =>
+        ["generatedCredentials"] = new JsonArray(Enumerable.Range(start: 0, count).Select(index =>
             (JsonNode)new JsonObject
             {
                 ["username"] = index == 0 ? "" : "user-private",

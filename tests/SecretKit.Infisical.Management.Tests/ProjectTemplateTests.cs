@@ -15,8 +15,8 @@ public sealed class ProjectTemplateTests
     [Test]
     public async Task OmittedListTypeDoesNotInventAFilterOrReturnedType()
     {
-        var handler = new Wire("GET", "/api/v1/project-templates",
-            """{"projectTemplates":[]}""");
+        var handler = new Wire(method: "GET", path: "/api/v1/project-templates",
+            response: """{"projectTemplates":[]}""");
         using var transport = Transport(handler);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -34,9 +34,9 @@ public sealed class ProjectTemplateTests
     {
         const string created = "2026-01-01T00:00:00.1200+00:00";
         const string updated = "2026-01-02T08:00:00.0000000-04:00";
-        var row = Template(type: null).Replace("2026-01-01T00:00:00Z", created, StringComparison.Ordinal)
-            .Replace("2026-01-02T00:00:00Z", updated, StringComparison.Ordinal);
-        using var request = ProjectTemplateOperations.GetProjectTemplate(Org, TemplateId);
+        var row = Template(type: null).Replace(oldValue: "2026-01-01T00:00:00Z", newValue: created, StringComparison.Ordinal)
+            .Replace(oldValue: "2026-01-02T00:00:00Z", newValue: updated, StringComparison.Ordinal);
+        using var request = ProjectTemplateOperations.GetProjectTemplate(organizationId: Org, TemplateId);
         var result = await Read(request, "{\"projectTemplate\":" + row + "}");
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.CreatedAt).IsEqualTo(created);
@@ -49,7 +49,7 @@ public sealed class ProjectTemplateTests
     [Arguments(true, SecretErrorCategory.Unknown)]
     public async Task EarlierForeignTemplateWinsOnlyOnACompleteDocument(bool invalidTail, SecretErrorCategory? expected)
     {
-        var foreign = Template(OtherOrg).Replace("\"roles\":[]", "\"roles\":false", StringComparison.Ordinal);
+        var foreign = Template(OtherOrg).Replace(oldValue: "\"roles\":[]", newValue: "\"roles\":false", StringComparison.Ordinal);
         using var request = ProjectTemplateOperations.ListProjectTemplates(Org, ProjectTemplateType.SecretManager);
         var result = await Read(request, "{\"projectTemplates\":[" + foreign + "]}" + (invalidTail ? "!" : ""));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
@@ -58,11 +58,11 @@ public sealed class ProjectTemplateTests
     [Test]
     public async Task IndependentDescriptionIntentRejectsDifferentWholeChange()
     {
-        var approved = ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "private-template",
+        var approved = ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "private-template",
             description: "approved");
-        using var incoming = ProjectTemplateOperations.CreateProjectTemplate(Org, "private-template",
+        using var incoming = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "private-template",
             description: "unapproved");
-        var handler = new Wire("POST", "/api/v1/project-templates", """{"projectTemplate":""" + Template() + "}");
+        var handler = new Wire(method: "POST", path: "/api/v1/project-templates", response: """{"projectTemplate":""" + Template() + "}");
         using var transport = Transport(handler);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
@@ -89,7 +89,7 @@ public sealed class ProjectTemplateTests
             (individual ? ".by.templateId" : "");
         string path = "/api/v1/project-templates" + (individual ? "/" + TemplateId : "");
         if (method == "GET" && !individual) path += "?type=secret-manager";
-        var handler = new Wire(method, path, method == "GET" && !individual
+        var handler = new Wire(method, path, response: method == "GET" && !individual
             ? """{"projectTemplates":[""" + Template() + "]}"
             : """{"projectTemplate":""" + Template() + "}");
         using var transport = Transport(handler);
@@ -100,7 +100,7 @@ public sealed class ProjectTemplateTests
         {
             using var request = ProjectTemplateOperations.ListProjectTemplates(Org, ProjectTemplateType.SecretManager);
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(operation, new(Org, secondaryId: "secret-manager")));
+                authority.IssueGrant(operation, new(organizationId: Org, secondaryId: "secret-manager")));
             await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.IsComplete).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(1);
@@ -148,22 +148,22 @@ public sealed class ProjectTemplateTests
     public async Task NativeTypesBindListIntentAndCreateBody(ProjectTemplateType type, string native)
     {
         using var list = ProjectTemplateOperations.ListProjectTemplates(Org, type);
-        var handler = new Wire("GET", "/api/v1/project-templates?type=" + native, """{"projectTemplates":[]}""");
+        var handler = new Wire(method: "GET", path: "/api/v1/project-templates?type=" + native, response: """{"projectTemplates":[]}""");
         using var transport = Transport(handler);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var result = await client.ExecuteAsync(list, authority,
-            authority.IssueGrant(list.OperationId, new(Org, secondaryId: native)));
+            authority.IssueGrant(list.OperationId, new(organizationId: Org, secondaryId: native)));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Count).IsEqualTo(0);
-        using var create = ProjectTemplateOperations.CreateProjectTemplate(Org, "private-template", type);
+        using var create = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "private-template", type);
         byte[] bytes = create.CopyBody()!;
         try
         {
             using JsonDocument body = JsonDocument.Parse(bytes);
             await Assert.That(body.RootElement.GetProperty("type").GetString()).IsEqualTo(native);
             await Assert.That(create.Target.SecondaryId).IsEqualTo(
-                ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "private-template", type).SecondaryId);
+                ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "private-template", type).SecondaryId);
         }
         finally { Array.Clear(bytes); }
     }
@@ -175,18 +175,18 @@ public sealed class ProjectTemplateTests
     [Arguments("issuer")]
     public async Task TemplateGrantsRejectIndependentMismatchesBeforeTokens(string mismatch)
     {
-        var handler = new Wire("DELETE", "/api/v1/project-templates/" + TemplateId, "{}");
+        var handler = new Wire(method: "DELETE", path: "/api/v1/project-templates/" + TemplateId, response: "{}");
         using var transport = Transport(handler);
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
-        using var request = ProjectTemplateOperations.DeleteProjectTemplate(Org, TemplateId);
+        using var request = ProjectTemplateOperations.DeleteProjectTemplate(organizationId: Org, TemplateId);
         var receipt = client.CreateReceipt(request);
         var issuer = mismatch is "organization" or "issuer"
             ? new ManagementAuthority(client.Authority, tokens, mismatch == "organization" ? OtherOrg : Org)
             : authority;
         var grant = issuer.IssueGrant(mismatch == "operation" ? "infisical.get.v1.project.templates.by.templateId" : request.OperationId,
-            new(mismatch == "organization" ? OtherOrg : Org,
+            new(organizationId: mismatch == "organization" ? OtherOrg : Org,
                 resourceId: mismatch == "template" ? "20000000-0000-0000-0000-000000000002" : TemplateId));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -200,22 +200,22 @@ public sealed class ProjectTemplateTests
     [Arguments(true)]
     public async Task TypeSelectionCannotBeAuthorizedByAnotherType(bool create)
     {
-        using var transport = Transport(new Wire("POST", "/api/v1/project-templates", "{}"));
+        using var transport = Transport(new Wire(method: "POST", path: "/api/v1/project-templates", response: "{}"));
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         if (create)
         {
-            using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "private-template");
+            using var request = ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "private-template");
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-                new(Org, resourceId: "private-template", secondaryId: "kms")), client.CreateReceipt(request));
+                new(organizationId: Org, resourceId: "private-template", secondaryId: "kms")), client.CreateReceipt(request));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         else
         {
             using var request = ProjectTemplateOperations.ListProjectTemplates(Org, ProjectTemplateType.SecretManager);
             var result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Org, secondaryId: "kms")));
+                authority.IssueGrant(request.OperationId, new(organizationId: Org, secondaryId: "kms")));
             await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         await Assert.That(tokens.Acquired).IsFalse();
@@ -229,8 +229,8 @@ public sealed class ProjectTemplateTests
     public async Task ForeignOrganizationCannotBePublishedOrRecordedApplied(string method)
     {
         using var request = Single(method);
-        var handler = new Wire(method, "/api/v1/project-templates" + (method == "POST" ? "" : "/" + TemplateId),
-            """{"projectTemplate":""" + Template(org: OtherOrg) + "}");
+        var handler = new Wire(method, path: "/api/v1/project-templates" + (method == "POST" ? "" : "/" + TemplateId),
+            response: """{"projectTemplate":""" + Template(org: OtherOrg) + "}");
         using var transport = Transport(handler);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
@@ -252,7 +252,7 @@ public sealed class ProjectTemplateTests
         var fields = fixture.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone());
         if (value is null) fields.Remove(field);
         else fields[field] = value;
-        using var request = ProjectTemplateOperations.GetProjectTemplate(Org, TemplateId);
+        using var request = ProjectTemplateOperations.GetProjectTemplate(organizationId: Org, TemplateId);
         var result = await Read(request, """{"projectTemplate":""" + JsonSerializer.Serialize(fields) + "}");
         await Assert.That(result.Error?.Category).IsEqualTo(status);
     }
@@ -279,14 +279,14 @@ public sealed class ProjectTemplateTests
         if (method == "LIST")
         {
             using var request = ProjectTemplateOperations.ListProjectTemplates(Org);
-            await Verify(request, new(Org), "GET", "/api/v1/project-templates", "projectTemplates", true);
+            await Verify(request, new(Org), verb: "GET", path: "/api/v1/project-templates", envelope: "projectTemplates", list: true);
         }
         else
         {
             using var request = Single(method);
-            await Verify(request, HostTarget(method), method,
-                method == "POST" ? "/api/v1/project-templates" : "/api/v1/project-templates/" + TemplateId,
-                "projectTemplate", false);
+            await Verify(request, HostTarget(method), verb: method,
+                path: method == "POST" ? "/api/v1/project-templates" : "/api/v1/project-templates/" + TemplateId,
+                envelope: "projectTemplate", list: false);
         }
         async Task Verify<T>(ManagementRequest<T> request, ManagementTarget target, string verb,
             string path, string envelope, bool list) where T : notnull
@@ -297,7 +297,7 @@ public sealed class ProjectTemplateTests
                 if (shape != "absent") fields["type"] = shape == "null" ? null : "secret-manager";
                 string item = JsonSerializer.Serialize(fields);
                 string response = "{\"" + envelope + "\":" + (list ? "[" + item + "]" : item) + "}";
-                using var transport = Transport(new Wire(verb, path, response));
+                using var transport = Transport(new Wire(method: verb, path, response));
                 var client = new ManagementClient(transport);
                 var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
@@ -322,51 +322,51 @@ public sealed class ProjectTemplateTests
     [Test]
     public async Task PatchDistinguishesOmissionFromEmptyDescriptionOnActualWire()
     {
-        using var request = ProjectTemplateOperations.UpdateProjectTemplate(Org, TemplateId, description: "");
-        var handler = new Wire("PATCH", "/api/v1/project-templates/" + TemplateId,
-            """{"projectTemplate":""" + Template() + "}");
+        using var request = ProjectTemplateOperations.UpdateProjectTemplate(organizationId: Org, TemplateId, description: "");
+        var handler = new Wire(method: "PATCH", path: "/api/v1/project-templates/" + TemplateId,
+            response: """{"projectTemplate":""" + Template() + "}");
         using var transport = Transport(handler);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
-                ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, TemplateId, description: "")), receipt);
+                ProjectTemplateOperations.ProjectTemplateUpdateTarget(organizationId: Org, TemplateId, description: "")), receipt);
         await Assert.That(result.IsSuccess).IsTrue();
         using JsonDocument body = JsonDocument.Parse(handler.Body!);
         await Assert.That(body.RootElement.GetProperty("description").GetString()).IsEqualTo("");
         await Assert.That(body.RootElement.EnumerateObject().Count()).IsEqualTo(1);
         var replay = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
-                ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, TemplateId, description: "")), receipt);
+                ProjectTemplateOperations.ProjectTemplateUpdateTarget(organizationId: Org, TemplateId, description: "")), receipt);
         await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
     public async Task InvalidTypedInputsFailBeforeAnyDispatch()
     {
-        await Assert.That(() => ProjectTemplateOperations.GetProjectTemplate(Org, "../escape")).Throws<ArgumentException>();
-        await Assert.That(() => ProjectTemplateOperations.CreateProjectTemplate(Org, new string('x', 65))).Throws<ArgumentException>();
-        await Assert.That(() => ProjectTemplateOperations.CreateProjectTemplate(Org, "template",
+        await Assert.That(() => ProjectTemplateOperations.GetProjectTemplate(organizationId: Org, templateId: "../escape")).Throws<ArgumentException>();
+        await Assert.That(() => ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: new string('x', 65))).Throws<ArgumentException>();
+        await Assert.That(() => ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "template",
             description: new string('x', 257))).Throws<ArgumentException>();
         await Assert.That(() => ProjectTemplateOperations.ListProjectTemplates(Org, (ProjectTemplateType)99)).Throws<ArgumentOutOfRangeException>();
-        await Assert.That(() => ProjectTemplateOperations.UpdateProjectTemplate(Org, TemplateId)).Throws<ArgumentException>();
+        await Assert.That(() => ProjectTemplateOperations.UpdateProjectTemplate(organizationId: Org, TemplateId)).Throws<ArgumentException>();
     }
 
     private static ManagementRequest<ProjectTemplateSummary> Single(string method) => method switch
     {
-        "GET" => ProjectTemplateOperations.GetProjectTemplate(Org, TemplateId),
-        "POST" => ProjectTemplateOperations.CreateProjectTemplate(Org, "private-template"),
-        "PATCH" => ProjectTemplateOperations.UpdateProjectTemplate(Org, TemplateId, name: "private-template"),
-        "DELETE" => ProjectTemplateOperations.DeleteProjectTemplate(Org, TemplateId),
+        "GET" => ProjectTemplateOperations.GetProjectTemplate(organizationId: Org, TemplateId),
+        "POST" => ProjectTemplateOperations.CreateProjectTemplate(organizationId: Org, name: "private-template"),
+        "PATCH" => ProjectTemplateOperations.UpdateProjectTemplate(organizationId: Org, TemplateId, name: "private-template"),
+        "DELETE" => ProjectTemplateOperations.DeleteProjectTemplate(organizationId: Org, TemplateId),
         _ => throw new ArgumentException("Unsupported test method.")
     };
 
     private static ManagementTarget HostTarget(string method) => method switch
     {
-        "POST" => ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "private-template"),
-        "PATCH" => ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, TemplateId, name: "private-template"),
-        _ => new(Org, resourceId: TemplateId)
+        "POST" => ProjectTemplateOperations.ProjectTemplateCreateTarget(organizationId: Org, name: "private-template"),
+        "PATCH" => ProjectTemplateOperations.ProjectTemplateUpdateTarget(organizationId: Org, TemplateId, name: "private-template"),
+        _ => new(organizationId: Org, resourceId: TemplateId)
     };
 
     private static string Template(string org = Org, string? type = "secret-manager")
@@ -393,16 +393,16 @@ public sealed class ProjectTemplateTests
     private static async Task<SecretOutcome<T>> Read<T>(ManagementRequest<T> request, string response) where T : notnull
     {
         bool list = request.OperationId == "infisical.get.v1.project.templates";
-        using var transport = Transport(new Wire("GET", list ? "/api/v1/project-templates?type=secret-manager" :
+        using var transport = Transport(new Wire(method: "GET", path: list ? "/api/v1/project-templates?type=secret-manager" :
             "/api/v1/project-templates/" + TemplateId, response));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         return await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
-            list ? new(Org, secondaryId: "secret-manager") : new(Org, resourceId: TemplateId)));
+            list ? new(organizationId: Org, secondaryId: "secret-manager") : new(organizationId: Org, resourceId: TemplateId)));
     }
 
     private static ManagementTransport Transport(HttpMessageHandler handler) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, handler);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
 
     private sealed class Wire(string method, string path, string response) : HttpMessageHandler
     {

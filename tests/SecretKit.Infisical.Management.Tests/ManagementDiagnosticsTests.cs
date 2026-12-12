@@ -35,7 +35,7 @@ public sealed class ManagementDiagnosticsTests
     {
         using var parent = new Activity("caller-canary").SetIdFormat(ActivityIdFormat.W3C).Start();
         parent.TraceStateString = "tenant=tracestate-canary";
-        parent.AddBaggage("principal", "baggage-canary");
+        parent.AddBaggage(key: "principal", value: "baggage-canary");
         using var probe = new Probe();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -137,9 +137,9 @@ public sealed class ManagementDiagnosticsTests
         using var probe = new Probe();
         probe.Wire.RejectionDetail = new string('x', 1025);
         var authority = new ManagementAuthority(probe.Client.Authority, probe.Tokens, Organization);
-        using var request = ScopedAccessOperations.CreateGroup(Organization, "group-canary", "group");
+        using var request = ScopedAccessOperations.CreateGroup(organizationId: Organization, name: "group-canary", slug: "group");
         var grant = authority.IssueGrant(request.OperationId,
-            ScopedAccessOperations.GroupCreationTarget(Organization, "group-canary", "group"));
+            ScopedAccessOperations.GroupCreationTarget(organizationId: Organization, name: "group-canary", slug: "group"));
         var receipt = probe.Client.CreateReceipt(request);
 
         var result = await probe.Client.ExecuteAsync(request, authority, grant, receipt);
@@ -180,7 +180,7 @@ public sealed class ManagementDiagnosticsTests
         probe.Tokens.BeforeAcquire = () =>
         {
             var read = new InfisicalSecretClient(native).ReadAsync(new(native.Authority,
-                new InfisicalSecretAddress("project-canary", "test", "/", "key-canary")))
+                new InfisicalSecretAddress(projectId: "project-canary", environment: "test", folder: "/", key: "key-canary")))
                 .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
             using var value = read.Value;
         };
@@ -198,7 +198,7 @@ public sealed class ManagementDiagnosticsTests
     {
         using var probe = new Probe();
         using var caller = new CancellationTokenSource();
-        using var original = ScopedAccessOperations.CreateGroup(Organization, "group-canary", "group");
+        using var original = ScopedAccessOperations.CreateGroup(organizationId: Organization, name: "group-canary", slug: "group");
         byte[] body = original.CopyBody()!;
         using var request = new ManagementRequest<GroupMetadata>(original.OperationId, original.Build,
             original.Method, original.Path, original.Target, writer => writer.WriteRawValue(body),
@@ -211,7 +211,7 @@ public sealed class ManagementDiagnosticsTests
         Array.Clear(body);
         var authority = new ManagementAuthority(probe.Client.Authority, probe.Tokens, Organization);
         var grant = authority.IssueGrant(request.OperationId,
-            ScopedAccessOperations.GroupCreationTarget(Organization, "group-canary", "group"));
+            ScopedAccessOperations.GroupCreationTarget(organizationId: Organization, name: "group-canary", slug: "group"));
         var receipt = probe.Client.CreateReceipt(request);
         probe.Wire.LoseResponse = !canceledAfterParse;
         SecretErrorCategory? replay = null;
@@ -301,9 +301,9 @@ public sealed class ManagementDiagnosticsTests
         internal async ValueTask<SecretOutcome<GroupMetadata>> ExecuteAsync(CancellationToken cancellationToken = default)
         {
             var authority = new ManagementAuthority(Client.Authority, Tokens, Organization);
-            using var request = ScopedAccessOperations.GetGroup(Organization, Group);
+            using var request = ScopedAccessOperations.GetGroup(organizationId: Organization, groupId: Group);
             return await Client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Organization, resourceId: Group)),
+                authority.IssueGrant(request.OperationId, new(organizationId: Organization, resourceId: Group)),
                 cancellationToken: cancellationToken);
         }
 
@@ -369,6 +369,6 @@ public sealed class ManagementDiagnosticsTests
         public override long GetTimestamp() => FailTimestamp
             ? throw new InvalidOperationException("diagnostic-clock-canary") : Interlocked.Read(ref _elapsed);
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        internal void Advance(TimeSpan elapsed) => Interlocked.Add(ref _elapsed, elapsed.Ticks);
+        internal void Advance(TimeSpan elapsed) => Interlocked.Add(location1: ref _elapsed, value: elapsed.Ticks);
     }
 }

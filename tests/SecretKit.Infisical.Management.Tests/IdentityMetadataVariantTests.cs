@@ -48,8 +48,8 @@ public sealed class IdentityMetadataVariantTests
         membership["identity"] = identity;
         string[] fields = row switch
         {
-            "organization-list" => ["createdAt", "updatedAt", "role", "identity.authMethods"],
-            "organization-get" => ["createdAt", "updatedAt", "role", "identity.authMethods", "identity.activeLockoutAuthMethods"],
+            "organization-list" => ["id", "createdAt", "updatedAt", "role", "identity.authMethods"],
+            "organization-get" => ["id", "createdAt", "updatedAt", "role", "identity.authMethods", "identity.activeLockoutAuthMethods"],
             "project-list" => ["createdAt", "updatedAt"],
             "project-memberships" or "search" => ["identity.authMethods", "identity.activeLockoutAuthMethods"],
             _ => ["identity.authMethods"]
@@ -58,24 +58,24 @@ public sealed class IdentityMetadataVariantTests
         {
             case "organization-list":
                 using (var request = IdentityOperations.ListOrganizationIdentities(Org))
-                    await Verify(request, new(Org), "identities", true, membership);
+                    await Verify(request, new(Org), "identities", list: true, membership);
                 break;
             case "organization-get":
-                using (var request = IdentityOperations.GetOrganizationIdentity(Org, Identity))
-                    await Verify(request, new(Org, resourceId: Identity), "identity", false, membership);
+                using (var request = IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: Identity))
+                    await Verify(request, new(organizationId: Org, resourceId: Identity), "identity", list: false, membership);
                 break;
             case "project-list":
                 identity["projectId"] = "project";
                 identity["createdAt"] = Time;
                 identity["updatedAt"] = Time;
-                using (var request = IdentityOperations.ListProjectIdentities(Org, "project"))
-                    await Verify(request, IdentityOperations.ProjectIdentityListTarget(Org, "project"),
-                        "identities", true, identity);
+                using (var request = IdentityOperations.ListProjectIdentities(organizationId: Org, projectId: "project"))
+                    await Verify(request, IdentityOperations.ProjectIdentityListTarget(organizationId: Org, projectId: "project"),
+                        "identities", list: true, identity);
                 break;
             case "organization-memberships":
                 using (var request = OrganizationIdentityMembershipOperations.ListOrganizationIdentityMemberships(Org))
                     await Verify(request, OrganizationIdentityMembershipOperations.OrganizationIdentityMembershipListTarget(Org),
-                        "identityMemberships", true, membership);
+                        "identityMemberships", list: true, membership);
                 break;
             case "search":
                 membership["orgId"] = Org;
@@ -83,16 +83,16 @@ public sealed class IdentityMetadataVariantTests
                 membership["projectId"] = "project";
                 using (var request = IdentitySearchOperations.SearchIdentities(Org, IdentitySearchScope.Projects))
                     await Verify(request, IdentitySearchOperations.IdentitySearchTarget(Org, IdentitySearchScope.Projects),
-                        "identities", true, membership);
+                        "identities", list: true, membership);
                 break;
             case "project-memberships":
-                using (var request = ProjectMembershipOperations.ListProjectIdentityMemberships(Org, "project"))
-                    await Verify(request, ProjectMembershipOperations.ProjectIdentityMembershipListTarget(Org, "project"),
-                        "identityMemberships", true, membership);
+                using (var request = ProjectMembershipOperations.ListProjectIdentityMemberships(organizationId: Org, projectId: "project"))
+                    await Verify(request, ProjectMembershipOperations.ProjectIdentityMembershipListTarget(organizationId: Org, projectId: "project"),
+                        "identityMemberships", list: true, membership);
                 break;
             default:
-                using (var request = MembershipOperations.GetProjectIdentityMembership(Org, "project", Identity))
-                    await Verify(request, new(Org, "project", Identity), "identityMembership", false, membership);
+                using (var request = MembershipOperations.GetProjectIdentityMembership(organizationId: Org, projectId: "project", identityId: Identity))
+                    await Verify(request, new(organizationId: Org, projectId: "project", resourceId: Identity), "identityMembership", list: false, membership);
                 break;
         }
         async Task Verify<T>(ManagementRequest<T> request, ManagementTarget target, string envelope,
@@ -114,7 +114,7 @@ public sealed class IdentityMetadataVariantTests
                     string[] path = field.Split('.');
                     var owner = path.Length == 1 ? invalid : invalid[path[0]]!.AsObject();
                     if (shape == "absent") owner.Remove(path[^1]);
-                    else owner[path[^1]] = shape == "null" ? null : JsonValue.Create(false);
+                    else owner[path[^1]] = shape == "null" ? null : JsonValue.Create(value: false);
                     await Assert.That((await Execute(request, Response(invalid), target)).Error?.Category)
                         .IsEqualTo(SecretErrorCategory.Unknown);
                 }
@@ -155,7 +155,7 @@ public sealed class IdentityMetadataVariantTests
             {
                 var invalid = row.DeepClone().AsObject();
                 if (shape == "absent") invalid.Remove(field);
-                else invalid[field] = shape == "null" ? null : JsonValue.Create(false);
+                else invalid[field] = shape == "null" ? null : JsonValue.Create(value: false);
                 var result = await Execute(request,
                     new JsonObject { ["identity"] = invalid }.ToJsonString(), target);
                 await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
@@ -182,10 +182,10 @@ public sealed class IdentityMetadataVariantTests
     [Arguments("\"createdAt\":123")]
     public async Task MalformedEstablishedProjectMetadataFailsClosed(string field)
     {
-        using var request = IdentityOperations.GetProjectIdentity(Org, "project", Identity);
+        using var request = IdentityOperations.GetProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity);
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","projectId":"project",""" + field + "}}",
-            new(Org, "project", Identity));
+            new(organizationId: Org, projectId: "project", resourceId: Identity));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -196,10 +196,10 @@ public sealed class IdentityMetadataVariantTests
     [Arguments("\"lastLoginTime\":false")]
     public async Task MalformedOrganizationMembershipMetadataFailsClosed(string field)
     {
-        using var request = IdentityOperations.GetOrganizationIdentity(Org, Identity);
+        using var request = IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: Identity);
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Membership}}}}}","orgId":"{{{{{Org}}}}}","identityId":"{{{{{Identity}}}}}","role":"member","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","authMethods":[],"activeLockoutAuthMethods":[]},""" + field + "}}",
-            new(Org, resourceId: Identity));
+            new(organizationId: Org, resourceId: Identity));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -275,7 +275,7 @@ public sealed class IdentityMetadataVariantTests
     [Arguments("empty")]
     public async Task OrganizationGetRetainsOuterMembershipAndNullablePresence(string variant)
     {
-        using var request = IdentityOperations.GetOrganizationIdentity(Org, Identity);
+        using var request = IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: Identity);
         string login = variant switch
         {
             "null" => ""","roleId":null,"lastLoginAuthMethod":null,"lastLoginTime":null""",
@@ -284,7 +284,7 @@ public sealed class IdentityMetadataVariantTests
         };
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{OtherMembership}}}}}","orgId":"{{{{{Org}}}}}","identityId":"{{{{{Identity}}}}}","role":"member","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","metadata":[{"id":"entry","key":"key","value":"metadata-canary"}],"customRole":{"id":"{{{{{CustomRoleId}}}}}","name":"","slug":"custom-canary","description":null,"permissions":{"unestablished":["never-export"]}},"identity":{"id":"{{{{{Identity}}}}}","name":"service-canary","orgId":"{{{{{Org}}}}}","authMethods":[],"activeLockoutAuthMethods":["token-auth"]}"""
-            + login + "}}", new(Org, resourceId: Identity));
+            + login + "}}", new(organizationId: Org, resourceId: Identity));
         await Assert.That(result.IsSuccess).IsTrue();
         IdentityMembershipMetadata membership = result.Value.Membership.Value;
         await Assert.That(membership.Id).IsEqualTo(OtherMembership);
@@ -357,9 +357,9 @@ public sealed class IdentityMetadataVariantTests
             }
         };
         using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024,
-            null, false, new Wire(body.ToJsonString()));
+            null, allowLoopbackDevelopmentHttp: false, new Wire(body.ToJsonString()));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, ProjectTarget("create")), receipt);
@@ -370,10 +370,10 @@ public sealed class IdentityMetadataVariantTests
     [Test]
     public async Task SchemaMinimalProjectListDoesNotInventOptionalFields()
     {
-        using var request = IdentityOperations.ListProjectIdentities(Org, "project", limit: 1);
+        using var request = IdentityOperations.ListProjectIdentities(organizationId: Org, projectId: "project", limit: 1);
         var result = await Execute(request,
             $$$$$"""{"identities":[{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","projectId":"project","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"}],"totalCount":2}""",
-            IdentityOperations.ProjectIdentityListTarget(Org, "project", limit: 1));
+            IdentityOperations.ProjectIdentityListTarget(organizationId: Org, projectId: "project", limit: 1));
         await Assert.That(result.IsSuccess).IsTrue();
         IdentitySummary identity = result.Value.Items.Single();
         await Assert.That(identity.AuthMethods.IsPresent).IsFalse();
@@ -432,7 +432,7 @@ public sealed class IdentityMetadataVariantTests
     [Arguments("metadata", SecretErrorCategory.Unknown)]
     public async Task OrganizationCorrespondenceAndNonemptyMetadataFailClosed(string defect, SecretErrorCategory? expected)
     {
-        using var request = IdentityOperations.GetOrganizationIdentity(Org, Identity);
+        using var request = IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: Identity);
         string response = JsonSerializer.Serialize(new
         {
             identity = new
@@ -454,7 +454,7 @@ public sealed class IdentityMetadataVariantTests
                 metadata = new[] { new { id = "entry", key = "key", value = defect == "metadata" ? "" : "value" } }
             }
         });
-        await Assert.That((await Execute(request, response, new(Org, resourceId: Identity))).Error?.Category).IsEqualTo(expected);
+        await Assert.That((await Execute(request, response, new(organizationId: Org, resourceId: Identity))).Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -462,10 +462,10 @@ public sealed class IdentityMetadataVariantTests
     [Arguments(true)]
     public async Task ProjectMembershipNestedMetadataUsesItsOwnNonemptySchema(bool empty)
     {
-        using var request = MembershipOperations.GetProjectIdentityMembership(Org, "project", Identity);
+        using var request = MembershipOperations.GetProjectIdentityMembership(organizationId: Org, projectId: "project", identityId: Identity);
         var result = await Execute(request,
             $$$$$"""{"identityMembership":{"id":"{{{{{Membership}}}}}","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","roles":[],"identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","projectId":null,"authMethods":["token-auth"],"metadata":[{"id":"entry","key":"key","value":"""
-            + (empty ? "\"\"" : "\"metadata-canary\"") + "}]}}}", new(Org, "project", Identity));
+            + (empty ? "\"\"" : "\"metadata-canary\"") + "}]}}}", new(organizationId: Org, projectId: "project", resourceId: Identity));
         await Assert.That(result.Error?.Category).IsEqualTo(empty ? SecretErrorCategory.Unknown : null);
         if (!empty)
         {
@@ -489,10 +489,10 @@ public sealed class IdentityMetadataVariantTests
     [Arguments("\"updatedAt\":null")]
     public async Task PresentInvalidProjectVariantsDoNotBecomeAbsence(string field)
     {
-        using var request = IdentityOperations.GetProjectIdentity(Org, "project", Identity);
+        using var request = IdentityOperations.GetProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity);
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","projectId":"project",""" + field + "}}",
-            new(Org, "project", Identity));
+            new(organizationId: Org, projectId: "project", resourceId: Identity));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
@@ -502,7 +502,7 @@ public sealed class IdentityMetadataVariantTests
     [Arguments("identity")]
     public async Task ProjectReturnedCoordinatesStillFailClosed(string defect)
     {
-        using var request = IdentityOperations.GetProjectIdentity(Org, "project", Identity);
+        using var request = IdentityOperations.GetProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity);
         string response = JsonSerializer.Serialize(new
         {
             identity = new
@@ -515,24 +515,24 @@ public sealed class IdentityMetadataVariantTests
                 updatedAt = Time
             }
         });
-        await Assert.That((await Execute(request, response, new(Org, "project", Identity))).Error?.Category)
+        await Assert.That((await Execute(request, response, new(organizationId: Org, projectId: "project", resourceId: Identity))).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
     public async Task EagerArraysRemainUsableAfterResponseAndTransportDisposal()
     {
-        using var request = IdentityOperations.GetProjectIdentity(Org, "project", Identity);
+        using var request = IdentityOperations.GetProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity);
         var wire = new Wire(
             $$$$$"""{"identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","projectId":"project","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","authMethods":["token-auth"],"metadata":[{"id":"entry","key":"key","value":"metadata-canary"}]}}""");
-        var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, wire);
+        var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, wire);
         SecretOutcome<IdentitySummary> result;
         using (transport)
         {
             var client = new ManagementClient(transport);
-            var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
+            var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, projectId: "project");
             result = await client.ExecuteAsync(request, authority,
-                authority.IssueGrant(request.OperationId, new(Org, "project", Identity)));
+                authority.IssueGrant(request.OperationId, new(organizationId: Org, projectId: "project", resourceId: Identity)));
             await Assert.That(wire.Content!.Disposed).IsTrue();
         }
         await Assert.That(result.IsSuccess).IsTrue();
@@ -572,10 +572,10 @@ public sealed class IdentityMetadataVariantTests
     [Arguments(true)]
     public async Task OrganizationGetDistinguishesAbsentAndEmptyOuterMetadata(bool present)
     {
-        using var request = IdentityOperations.GetOrganizationIdentity(Org, Identity);
+        using var request = IdentityOperations.GetOrganizationIdentity(organizationId: Org, identityId: Identity);
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Membership}}}}}","orgId":"{{{{{Org}}}}}","identityId":"{{{{{Identity}}}}}","role":"member","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","authMethods":[],"activeLockoutAuthMethods":[]}"""
-            + (present ? ",\"metadata\":[]" : "") + "}}", new(Org, resourceId: Identity));
+            + (present ? ",\"metadata\":[]" : "") + "}}", new(organizationId: Org, resourceId: Identity));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Metadata.IsPresent).IsEqualTo(present);
         if (present) await Assert.That(result.Value.Metadata.Value.Count).IsEqualTo(0);
@@ -591,44 +591,44 @@ public sealed class IdentityMetadataVariantTests
 
     private static ManagementRequest<IdentitySummary> ProjectRequest(string operation) => operation switch
     {
-        "create" => IdentityOperations.CreateProjectIdentity(Org, "project", "requested",
-            deleteProtection: true, metadata: [new("request-key", "request-value")]),
-        "update" => IdentityOperations.UpdateProjectIdentity(Org, "project", Identity, name: "requested",
-            deleteProtection: true, metadata: [new("request-key", "request-value")]),
-        "delete" => IdentityOperations.DeleteProjectIdentity(Org, "project", Identity),
-        _ => IdentityOperations.GetProjectIdentity(Org, "project", Identity)
+        "create" => IdentityOperations.CreateProjectIdentity(organizationId: Org, projectId: "project", name: "requested",
+            deleteProtection: true, metadata: [new(key: "request-key", value: "request-value")]),
+        "update" => IdentityOperations.UpdateProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity, name: "requested",
+            deleteProtection: true, metadata: [new(key: "request-key", value: "request-value")]),
+        "delete" => IdentityOperations.DeleteProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity),
+        _ => IdentityOperations.GetProjectIdentity(organizationId: Org, projectId: "project", identityId: Identity)
     };
 
     private static ManagementTarget ProjectTarget(string operation) => operation switch
     {
-        "create" => IdentityOperations.ProjectIdentityCreateTarget(Org, "project", "requested",
-            deleteProtection: true, metadata: [new("request-key", "request-value")]),
-        "update" => IdentityOperations.ProjectIdentityUpdateTarget(Org, "project", Identity, name: "requested",
-            deleteProtection: true, metadata: [new("request-key", "request-value")]),
-        _ => new(Org, "project", Identity)
+        "create" => IdentityOperations.ProjectIdentityCreateTarget(organizationId: Org, projectId: "project", name: "requested",
+            deleteProtection: true, metadata: [new(key: "request-key", value: "request-value")]),
+        "update" => IdentityOperations.ProjectIdentityUpdateTarget(organizationId: Org, projectId: "project", identityId: Identity, name: "requested",
+            deleteProtection: true, metadata: [new(key: "request-key", value: "request-value")]),
+        _ => new(organizationId: Org, projectId: "project", resourceId: Identity)
     };
 
     private static ManagementTarget OrganizationTarget(string operation) => operation switch
     {
-        "create" => IdentityOperations.OrganizationIdentityCreateTarget(Org, "requested", "member"),
-        "update" => IdentityOperations.OrganizationIdentityUpdateTarget(Org, Identity, name: "requested"),
-        _ => new(Org, resourceId: Identity)
+        "create" => IdentityOperations.OrganizationIdentityCreateTarget(organizationId: Org, name: "requested", role: "member"),
+        "update" => IdentityOperations.OrganizationIdentityUpdateTarget(organizationId: Org, identityId: Identity, name: "requested"),
+        _ => new(organizationId: Org, resourceId: Identity)
     };
 
     private static ManagementRequest<IdentitySummary> OrganizationRequest(string operation) => operation switch
     {
-        "create" => IdentityOperations.CreateOrganizationIdentity(Org, "requested", "member"),
-        "update" => IdentityOperations.UpdateOrganizationIdentity(Org, Identity, name: "requested"),
-        _ => IdentityOperations.DeleteOrganizationIdentity(Org, Identity)
+        "create" => IdentityOperations.CreateOrganizationIdentity(organizationId: Org, name: "requested", role: "member"),
+        "update" => IdentityOperations.UpdateOrganizationIdentity(organizationId: Org, identityId: Identity, name: "requested"),
+        _ => IdentityOperations.DeleteOrganizationIdentity(organizationId: Org, identityId: Identity)
     };
 
     private static async Task<SecretOutcome<T>> Execute<T>(ManagementRequest<T> request, string body,
         ManagementTarget independentTarget) where T : notnull
     {
         using var transport = new ManagementTransport(new Uri("https://management.test"),
-            1024 * 1024, null, false, new Wire(body));
+            1024 * 1024, null, allowLoopbackDevelopmentHttp: false, new Wire(body));
         var client = new ManagementClient(transport);
-        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, independentTarget.ProjectId);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), organizationId: Org, independentTarget.ProjectId);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         return await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, independentTarget), receipt);

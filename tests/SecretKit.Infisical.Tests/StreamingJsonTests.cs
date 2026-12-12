@@ -20,7 +20,7 @@ public sealed class StreamingJsonTests
     public async Task MaterialConversionHappensBeforeTailAndRemainsCallerOwned(string tail, bool invalid)
     {
         using var capture = new Capture();
-        using var body = new Body(Prefix, tail + "}", gated: true);
+        using var body = new Body(Prefix, tail: tail + "}", gated: true);
         using var response = new HttpResponseMessage { Content = new StreamContent(body) };
         Task<StreamingFixture?> pending = Read(response, capture).AsTask();
         try
@@ -57,7 +57,7 @@ public sealed class StreamingJsonTests
     public async Task InvalidReadAheadDoesNotReachTheConverter(string json)
     {
         using var capture = new Capture();
-        using var body = new Body(json, "");
+        using var body = new Body(prefix: json, tail: "");
         using var response = new HttpResponseMessage { Content = new StreamContent(body) };
 
         await Assert.That(async () => await Read(response, capture)).Throws<StructuralJsonException>();
@@ -71,7 +71,7 @@ public sealed class StreamingJsonTests
     {
         const string json = """{"Material":"fixture","skip":[{"\ud83d\udd12":1},{"🔒":2}]}""";
         using var capture = new Capture();
-        using var body = new Body(json, "", chunkSize: 1);
+        using var body = new Body(prefix: json, tail: "", chunkSize: 1);
         using var response = new HttpResponseMessage { Content = new StreamContent(body) };
 
         StreamingFixture? result = await Read(response, capture, Encoding.UTF8.GetByteCount(json));
@@ -86,7 +86,7 @@ public sealed class StreamingJsonTests
     {
         string json = """{"Material":"fixture","skip":""" + new string('[', 32) + "0" + new string(']', 32) + "}";
         using var capture = new Capture();
-        using var body = new Body(json, "", chunkSize: 7);
+        using var body = new Body(prefix: json, tail: "", chunkSize: 7);
         using var response = new HttpResponseMessage { Content = new StreamContent(body) };
 
         await Assert.That(async () => await Read(response, capture)).Throws<StructuralJsonException>();
@@ -103,7 +103,7 @@ public sealed class StreamingJsonTests
     public async Task EarlyTypedFailureSettlesTailBeforeClassifying(string tail, string expected, bool oversized)
     {
         using var capture = new Capture();
-        using var body = new Body(WrongType, tail + "}" + (oversized ? new string(' ', 1024) : ""),
+        using var body = new Body(prefix: WrongType, tail: tail + "}" + (oversized ? new string(' ', 1024) : ""),
             gated: true, chunkSize: 8);
         using var response = new HttpResponseMessage { Content = new StreamContent(body) };
         response.Content.Headers.ContentLength = 4;
@@ -143,7 +143,7 @@ public sealed class StreamingJsonTests
     {
         using var token = new CancellationTokenSource();
         using var capture = new Capture();
-        using var body = new Body(WrongType, "", gated: true, failTail: true);
+        using var body = new Body(prefix: WrongType, tail: "", gated: true, failTail: true);
         using var response = new HttpResponseMessage { Content = new StreamContent(body) };
         Task<StreamingFixture?> pending = Read(response, capture, token: token.Token).AsTask();
         try
@@ -229,8 +229,8 @@ public sealed class StreamingJsonTests
             bool readingPrefix = BytesRead < _prefix.Length;
             byte[] source = readingPrefix ? _prefix : _tail;
             int offset = readingPrefix ? BytesRead : BytesRead - _prefix.Length;
-            int count = Math.Min(chunkSize, Math.Min(destination.Length, source.Length - offset));
-            source.AsMemory(offset, count).CopyTo(destination);
+            int count = Math.Min(val1: chunkSize, val2: Math.Min(val1: destination.Length, val2: source.Length - offset));
+            source.AsMemory(start: offset, length: count).CopyTo(destination);
             BytesRead += count;
             SawEof |= count == 0;
             return count;

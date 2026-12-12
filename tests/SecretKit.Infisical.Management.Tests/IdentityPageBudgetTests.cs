@@ -21,7 +21,7 @@ public sealed class IdentityPageBudgetTests
         var counter = new CountingRow();
         using var scope = new WireMaterialScope(32);
         scope.Options.Converters.Add(counter);
-        scope.Options.Converters.Add(new ListProjectMachineIdentitiesEvidence.Reader(0, 1));
+        scope.Options.Converters.Add(new ListProjectMachineIdentitiesEvidence.Reader(offset: 0, limit: 1));
         var context = InfisicalManagementJsonContext.WithCustody(scope);
         using var response = new HttpResponseMessage(HttpStatusCode.OK)
         {
@@ -31,7 +31,8 @@ public sealed class IdentityPageBudgetTests
         await Assert.That(counter.Count).IsEqualTo(expectedReads);
         if (expectedReads == 0)
         {
-            var rejection = await Assert.That(() => wire!.Body.Page(new(org, "opaque"), static value => value.Name, 0, 1))
+            var rejection = await Assert.That(() => wire!.Body.Page(
+                new() { Org = new(org), Project = new("opaque") }, static value => value.Name, 0, 1))
                 .Throws<ManagementContractException>();
             await Assert.That(rejection!.Error.Code).IsEqualTo(SecretErrorCode.Unknown);
         }

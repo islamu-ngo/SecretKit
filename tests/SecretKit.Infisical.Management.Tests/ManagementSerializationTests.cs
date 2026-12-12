@@ -17,7 +17,7 @@ public sealed class ManagementSerializationTests
         static void Write(System.Text.Json.Utf8JsonWriter writer)
         {
             writer.WriteStartObject();
-            writer.WriteString("name", "r\u00f4le");
+            writer.WriteString(propertyName: "name", value: "r\u00f4le");
             writer.WriteNumber("position", 2);
             writer.WriteEndObject();
         }
@@ -73,10 +73,10 @@ public sealed class ManagementSerializationTests
         });
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new FixedTokens(token), Organization);
-        using var request = ScopedAccessOperations.GetGroup(Organization, Group);
+        using var request = ScopedAccessOperations.GetGroup(organizationId: Organization, groupId: Group);
 
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Organization, resourceId: Group)));
+            authority.IssueGrant(request.OperationId, new(organizationId: Organization, resourceId: Group)));
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(0);

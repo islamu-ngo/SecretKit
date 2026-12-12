@@ -122,7 +122,7 @@ public sealed class ResponseDisposalTests
             () => new IOException("Synthetic response cleanup fault."));
         using var wire = new FailureEvidenceTests.Wire(_ => new(HttpStatusCode.OK) { Content = content });
         await using var connection = Connect(wire);
-        var target = new SecretReference(connection.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        var target = new SecretReference(connection.Authority, new InfisicalBulkAddress(projectId: "project", environment: "dev", folder: "/"));
         using var material = SecretMaterial.FromText("fixture");
         InfisicalBulkSecret[] inputs = [new("first", material), new("second", material)];
         var receipt = new InfisicalBulkReceipt(connection, target, inputs, InfisicalBulkOperation.Create);
@@ -152,7 +152,7 @@ public sealed class ResponseDisposalTests
         using var wire = new FailureEvidenceTests.Wire(_ => new(HttpStatusCode.OK) { Content = content });
         await using var connection = Connect(wire);
         var target = new SecretReference(connection.Authority,
-            new InfisicalEnvironmentAddress("project", "dev", InfisicalOrganizationSelector.Slug));
+            new InfisicalEnvironmentAddress(projectId: "project", selector: "dev", InfisicalOrganizationSelector.Slug));
         var receipt = connection.CreateReceipt(target);
 
         var result = await new InfisicalPolicyClient(connection).CreateEnvironmentAsync(

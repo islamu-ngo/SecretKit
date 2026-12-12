@@ -20,7 +20,7 @@ public sealed class ManagementNumberTests
     [Arguments("0.1234567890123456789012345678")]
     public async Task ReturnedAuthenticationNumberPreservesExactlyRepresentableDecimal(string token)
     {
-        using var request = IdentityAuthenticationOperations.GetTokenAuth("org", IdentityId);
+        using var request = IdentityAuthenticationOperations.GetTokenAuth(organizationId: "org", IdentityId);
         var result = await Execute(request, "{\"identityTokenAuth\":{" + Common +
             ",\"accessTokenNumUsesLimit\":" + token + "}}");
 
@@ -32,7 +32,7 @@ public sealed class ManagementNumberTests
     [Test]
     public async Task ReturnedAuthenticationNumberBeyondDoubleRangeRemainsAdmitted()
     {
-        using var request = IdentityAuthenticationOperations.GetTokenAuth("org", IdentityId);
+        using var request = IdentityAuthenticationOperations.GetTokenAuth(organizationId: "org", IdentityId);
         var result = await Execute(request, "{\"identityTokenAuth\":{" + Common +
             ",\"accessTokenNumUsesLimit\":1e999}}");
 
@@ -152,7 +152,7 @@ public sealed class ManagementNumberTests
     [Test]
     public async Task DetachedTokenSurvivesDocumentDisposalAndOnlyExplicitExportDisclosesIt()
     {
-        using var request = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts("org", IdentityId);
+        using var request = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts(organizationId: "org", IdentityId);
         ManagementNumber number;
         using (var document = JsonDocument.Parse("""{"deleted":1234567890.123400e+002}"""))
             number = (await request.ReadFixtureAsync(document.RootElement)).Deleted;
@@ -169,7 +169,7 @@ public sealed class ManagementNumberTests
     [Test]
     public async Task ResponseBudgetStillRejectsOversizedNumericTokens()
     {
-        using var request = IdentityAuthenticationOperations.GetTokenAuth("org", IdentityId);
+        using var request = IdentityAuthenticationOperations.GetTokenAuth(organizationId: "org", IdentityId);
         var result = await Execute(request, "{\"identityTokenAuth\":{" + Common +
             ",\"accessTokenTTL\":1e" + new string('9', 2048) + "}}", responseLimit: 1024);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
@@ -178,7 +178,7 @@ public sealed class ManagementNumberTests
     [Test]
     public async Task CredentialMetadataRetainsEveryOptionalNumberWithoutNullOrNegativeAdmission()
     {
-        using var secret = IdentityAuthenticationOperations.GetUniversalClientSecret("org", IdentityId, "secret");
+        using var secret = IdentityAuthenticationOperations.GetUniversalClientSecret(organizationId: "org", IdentityId, clientSecretId: "secret");
         const string secretFields = """
             "id":"secret","identityUAId":"22222222-2222-4222-8222-222222222222",
             "description":"","clientSecretPrefix":"","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"
@@ -188,7 +188,7 @@ public sealed class ManagementNumberTests
             ("clientSecretNumUses", value => value.ClientSecretNumUses),
             ("clientSecretNumUsesLimit", value => value.ClientSecretNumUsesLimit),
             ("clientSecretTTL", value => value.ClientSecretTTL));
-        using var token = IdentityAuthenticationOperations.GetToken("org", "22222222-2222-4222-8222-222222222222");
+        using var token = IdentityAuthenticationOperations.GetToken(organizationId: "org", tokenId: "22222222-2222-4222-8222-222222222222");
         await CheckFields(token, (field, node) => "{\"token\":{" + Common + ",\"authMethod\":\"token-auth\"" +
             Member(field, node) + "}}", required: false, signed: false,
             ("accessTokenTTL", value => value.AccessTokenTTL),
@@ -201,17 +201,17 @@ public sealed class ManagementNumberTests
     [Test]
     public async Task IssuanceAndLockoutCountsRetainRequirednessAndTheirOwnSignPolicy()
     {
-        using var issuance = IdentityAuthenticationOperations.CreateToken("org", IdentityId);
+        using var issuance = IdentityAuthenticationOperations.CreateToken(organizationId: "org", IdentityId);
         await CheckFields(issuance, (field, node) => "{\"tokenData\":{" + Common +
             ",\"authMethod\":\"token-auth\"},\"accessToken\":\"issued-fixture\",\"tokenType\":\"Bearer\"" +
-            Member(field == "expiresIn" ? "accessTokenMaxTTL" : "expiresIn", "0") + Member(field, node) + "}",
+            Member(field: field == "expiresIn" ? "accessTokenMaxTTL" : "expiresIn", node: "0") + Member(field, node) + "}",
             required: true, signed: false,
             ("expiresIn", value => value.ExpiresIn),
             ("accessTokenMaxTTL", value => value.AccessTokenMaxTTL));
-        using var universal = IdentityAuthenticationOperations.ClearUniversalAuthLockouts("org", IdentityId);
+        using var universal = IdentityAuthenticationOperations.ClearUniversalAuthLockouts(organizationId: "org", IdentityId);
         await CheckFields(universal, (field, node) => "{" + Member(field, node).TrimStart(',') + "}",
             required: true, signed: false, ("deleted", value => value.Deleted));
-        using var ldap = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts("org", IdentityId);
+        using var ldap = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts(organizationId: "org", IdentityId);
         await CheckFields(ldap, (field, node) => "{" + Member(field, node).TrimStart(',') + "}",
             required: true, signed: true, ("deleted", value => value.Deleted));
     }
@@ -219,7 +219,7 @@ public sealed class ManagementNumberTests
     [Test]
     public async Task SpiffeRefreshHintIsRequiredOnlyForHttpsBundleAndRemainsSigned()
     {
-        using var request = ExternalIdentityAuthenticationOperations.GetSpiffeAuth("org", IdentityId);
+        using var request = ExternalIdentityAuthenticationOperations.GetSpiffeAuth(organizationId: "org", IdentityId);
         string prefix = "{\"identitySpiffeAuth\":{" + Common +
             ",\"trustDomain\":\"\",\"allowedSpiffeIds\":\"\",\"allowedAudiences\":\"\",\"trustBundleDistribution\":";
         await CheckFields(request, (field, node) => prefix +
@@ -239,7 +239,7 @@ public sealed class ManagementNumberTests
             foreach (string? node in new string?[] { null, "null", "false", "\"1\"", "[]", "{}", "0", "-0",
                 "9007199254740993", "1.2300e+4", "1e99999", "-1.5", "-1e99999", "-1e-99999" })
             {
-                var result = await Execute(request, response(field.Name, node));
+                var result = await Execute(request, response(arg1: field.Name, arg2: node));
                 bool rejected = node is null && required || node is "null" or "false" or "\"1\"" or "[]" or "{}" ||
                     !signed && node is not null && node.StartsWith('-') && node != "-0";
                 await Assert.That(result.Error?.Category).IsEqualTo(rejected ? SecretErrorCategory.Unknown : null);
@@ -257,7 +257,7 @@ public sealed class ManagementNumberTests
 
     private static async Task<ManagementNumber> Number(string token)
     {
-        using var request = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts("org", IdentityId);
+        using var request = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts(organizationId: "org", IdentityId);
         var result = await Execute(request, "{\"deleted\":" + token + "}");
         await Assert.That(result.IsSuccess).IsTrue();
         return result.Value.Deleted;
@@ -267,7 +267,7 @@ public sealed class ManagementNumberTests
         int responseLimit = 1024 * 1024) where T : notnull
     {
         using var transport = new ManagementTransport(new("https://management.test"), responseLimit,
-            null, false, new Wire(response));
+            null, allowLoopbackDevelopmentHttp: false, new Wire(response));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         return await client.ExecuteAsync(request, authority,

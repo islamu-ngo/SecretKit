@@ -71,7 +71,7 @@ public sealed class LeaseAliasLifecycleTests
         using var first = (await client.AcquireDatabaseAsync(firstDefinition, new(firstDefinition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var second = (await client.AcquireDatabaseAsync(secondDefinition, new(secondDefinition.Target, InfisicalDynamicOperation.Acquire))).Value;
         string secondResponse = wire.AcquisitionResponse(second.Reference.Id).Replace(
-            second.Reference.Id.ToString(), first.Reference.Id.ToString(), StringComparison.Ordinal);
+            oldValue: second.Reference.Id.ToString(), newValue: first.Reference.Id.ToString(), StringComparison.Ordinal);
         wire.RawNextResponse = secondResponse;
         using var sameUuid = (await client.AcquireDatabaseAsync(secondDefinition,
             new(secondDefinition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -169,7 +169,7 @@ public sealed class LeaseAliasLifecycleTests
                 stale.CreatedAt.AddSeconds(1).ToString("O"), StringComparison.Ordinal);
         }
         else if (fault == "identity")
-            versionTwo = versionTwo.Replace(lease.Reference.Id.ToString(), Guid.NewGuid().ToString(), StringComparison.Ordinal);
+            versionTwo = versionTwo.Replace(oldValue: lease.Reference.Id.ToString(), newValue: Guid.NewGuid().ToString(), StringComparison.Ordinal);
         wire.RawNextResponse = versionTwo;
         var receipt = new InfisicalDynamicMutationReceipt(stale.Reference, InfisicalDynamicOperation.Renew);
 

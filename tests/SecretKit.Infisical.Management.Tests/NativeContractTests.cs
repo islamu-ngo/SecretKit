@@ -36,11 +36,11 @@ public sealed class NativeContractTests
     public async Task CountedProjectPageRejectsContradictionsWithinOneResponse(
         int offset, int limit, int total, int returned, SecretErrorCategory? expected, bool complete)
     {
-        using var request = ScopedAccessOperations.ListGroupProjects(OrgId, GroupId,
-            GroupProjectSelection.Assigned, offset: offset, limit: limit);
+        using var request = ScopedAccessOperations.ListGroupProjects(organizationId: OrgId, GroupId,
+            GroupProjectSelection.Assigned, offset, limit);
         string body = JsonSerializer.Serialize(new
         {
-            projects = Enumerable.Range(0, returned).Select(i => new
+            projects = Enumerable.Range(start: 0, count: returned).Select(i => new
             {
                 id = "project-" + i,
                 name = "private",
@@ -51,8 +51,8 @@ public sealed class NativeContractTests
             totalCount = total
         });
         var result = await Execute(request, body,
-            ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId,
-                GroupProjectSelection.Assigned, offset: offset, limit: limit));
+            ScopedAccessOperations.GroupProjectListTarget(organizationId: OrgId, GroupId,
+                GroupProjectSelection.Assigned, offset, limit));
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
         if (expected is null)
         {
@@ -113,8 +113,8 @@ public sealed class NativeContractTests
     [Test]
     public async Task ReturnedGroupRoleDoesNotInventAnAbsentTemporaryFlag()
     {
-        using var request = MembershipOperations.UpdateProjectGroupRoles(OrgId, "project", GroupId,
-            MembershipId, [new MembershipRole("member")]);
+        using var request = MembershipOperations.UpdateProjectGroupRoles(organizationId: OrgId, projectId: "project", GroupId,
+            expectedMembershipId: MembershipId, [new MembershipRole("member")]);
         var result = await Execute(request, $$$$"""{"roles":[{"id":"{{{{AssignmentId}}}}","role":"member","projectMembershipId":"{{{{MembershipId}}}}","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"}]}""");
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(JsonSerializer.Serialize(result.Value.Items.Single())).IsEqualTo("""{"IsTemporary":null}""");
@@ -136,7 +136,7 @@ public sealed class NativeContractTests
             "foreign" => ",\"orgId\":\"" + ForeignId + "\"",
             _ => ",\"orgId\":123"
         };
-        using var request = SharingOperations.GetShare(OrgId, "share");
+        using var request = SharingOperations.GetShare(organizationId: OrgId, shareId: "share");
         var result = await Execute(request, """{"id":"share","expiresAt":"2026-10-10T00:00:00Z","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","isPasswordProtected":false,"isAuthorizedUser":true """ + scope + "}");
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
@@ -144,19 +144,19 @@ public sealed class NativeContractTests
     [Test]
     public async Task GroupProjectsRespectExplicitSelectionAndCountedPages()
     {
-        using var request = ScopedAccessOperations.ListGroupProjects(OrgId, GroupId,
+        using var request = ScopedAccessOperations.ListGroupProjects(organizationId: OrgId, GroupId,
             GroupProjectSelection.Assigned, limit: 1, search: "private canary",
             order: ManagementListOrder.Descending);
         var result = await Execute(request,
             """{"projects":[{"id":"project","name":"private-canary","slug":"project","type":"secret-manager","joinedGroupAt":null}],"totalCount":2}""",
-            ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId, GroupProjectSelection.Assigned,
+            ScopedAccessOperations.GroupProjectListTarget(organizationId: OrgId, GroupId, GroupProjectSelection.Assigned,
                 limit: 1, search: "private canary", order: ManagementListOrder.Descending));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsFalse();
         await Assert.That(result.Value.NextOffset).IsEqualTo(1);
         await Assert.That(result.Value.Items[0].Id).IsEqualTo("project");
         await Assert.That(JsonSerializer.Serialize(result.Value.Items[0])).IsEqualTo("{}");
-        await Assert.That(request.Target.SameTarget(ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId,
+        await Assert.That(request.Target.SameTarget(ScopedAccessOperations.GroupProjectListTarget(organizationId: OrgId, GroupId,
             GroupProjectSelection.Assigned, limit: 1, search: "private canary",
             order: ManagementListOrder.Descending))).IsTrue();
     }
@@ -168,10 +168,10 @@ public sealed class NativeContractTests
         var client = new ManagementClient(transport);
         var tokens = new NoTokens();
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
-        using var request = ScopedAccessOperations.ListGroupProjects(OrgId, GroupId,
+        using var request = ScopedAccessOperations.ListGroupProjects(organizationId: OrgId, GroupId,
             GroupProjectSelection.OrganizationAll);
         var grant = authority.IssueGrant(request.OperationId,
-            new(OrgId, resourceId: GroupId, secondaryId: "assignedProjects"));
+            new(organizationId: OrgId, resourceId: GroupId, secondaryId: "assignedProjects"));
         var result = await client.ExecuteAsync(request, authority, grant);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
@@ -180,7 +180,7 @@ public sealed class NativeContractTests
     [Test]
     public async Task MixedGroupMemberSearchUsesNativeQueryNames()
     {
-        using var request = ScopedAccessOperations.ListGroupMembers(OrgId, GroupId, search: "a+b",
+        using var request = ScopedAccessOperations.ListGroupMembers(organizationId: OrgId, GroupId, search: "a+b",
             order: ManagementListOrder.Descending, members: GroupMemberFilter.MachineIdentities);
         var result = await Execute(request, """{"members":[],"totalCount":0}""");
         await Assert.That(result.IsSuccess).IsTrue();
@@ -190,7 +190,7 @@ public sealed class NativeContractTests
     [Test]
     public async Task MixedGroupMembershipKeepsNativeKindsAndPaging()
     {
-        using var request = ScopedAccessOperations.ListGroupMembers(OrgId, GroupId, 0, 2);
+        using var request = ScopedAccessOperations.ListGroupMembers(organizationId: OrgId, GroupId, offset: 0, limit: 2);
         var result = await Execute(request,
             $$$$"""{"members":[{"id":"membership-a","joinedGroupAt":null,"type":"user","user":{"id":"{{{{UserId}}}}","username":"private-canary","email":null}},{"id":"membership-b","joinedGroupAt":null,"type":"machineIdentity","machineIdentity":{"id":"{{{{OtherIdentityId}}}}","name":"private-service-canary"}}],"totalCount":3}""");
         await Assert.That(result.IsSuccess).IsTrue();
@@ -206,8 +206,8 @@ public sealed class NativeContractTests
     [Test]
     public async Task GroupRoleUpdateUsesNativeRolesResponseAndExpectedMembership()
     {
-        using var request = MembershipOperations.UpdateProjectGroupRoles(OrgId, "project", GroupId,
-            MembershipId, [new MembershipRole("member")]);
+        using var request = MembershipOperations.UpdateProjectGroupRoles(organizationId: OrgId, projectId: "project", GroupId,
+            expectedMembershipId: MembershipId, [new MembershipRole("member")]);
         var result = await Execute(request,
             $$$$"""{"roles":[{"id":"{{{{AssignmentId}}}}","role":"member","projectMembershipId":"{{{{MembershipId}}}}","isTemporary":false}]}""");
         await Assert.That(result.IsSuccess).IsTrue();
@@ -218,8 +218,8 @@ public sealed class NativeContractTests
     [Test]
     public async Task GroupRoleUpdateCannotPublishForeignMembershipRoles()
     {
-        using var request = MembershipOperations.UpdateProjectGroupRoles(OrgId, "project", GroupId,
-            MembershipId, [new MembershipRole("member")]);
+        using var request = MembershipOperations.UpdateProjectGroupRoles(organizationId: OrgId, projectId: "project", GroupId,
+            expectedMembershipId: MembershipId, [new MembershipRole("member")]);
         var result = await Execute(request,
             $$$$"""{"roles":[{"id":"{{{{AssignmentId}}}}","role":"member","projectMembershipId":"{{{{ForeignId}}}}","isTemporary":false}]}""");
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
@@ -231,10 +231,10 @@ public sealed class NativeContractTests
         using var transport = Transport(new Response("{}"));
         var client = new ManagementClient(transport);
         var tokens = new NoTokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, OrgId, "project");
-        using var request = MembershipOperations.UpdateProjectGroupRoles(OrgId, "project", GroupId,
-            MembershipId, [new MembershipRole("member")]);
-        var grant = authority.IssueGrant(request.OperationId, new(OrgId, "project", GroupId, ForeignId));
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: OrgId, projectId: "project");
+        using var request = MembershipOperations.UpdateProjectGroupRoles(organizationId: OrgId, projectId: "project", GroupId,
+            expectedMembershipId: MembershipId, [new MembershipRole("member")]);
+        var grant = authority.IssueGrant(request.OperationId, new(organizationId: OrgId, projectId: "project", resourceId: GroupId, secondaryId: ForeignId));
         var result = await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request));
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
@@ -243,7 +243,7 @@ public sealed class NativeContractTests
     [Test]
     public async Task ProjectSlugUsesUnwrappedNativeResponse()
     {
-        using var request = ProjectOperations.GetProjectBySlug(OrgId, "project-slug");
+        using var request = ProjectOperations.GetProjectBySlug(organizationId: OrgId, projectSlug: "project-slug");
         var result = await Execute(request, $$$$"""{"id":"project","orgId":"{{{{OrgId}}}}","name":"project","slug":"project-slug","type":"secret-manager","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"}""");
         await Assert.That(result.Value.Id).IsEqualTo("project");
         await Assert.That(request.Path).IsEqualTo("/api/v1/projects/slug/project-slug");
@@ -254,7 +254,7 @@ public sealed class NativeContractTests
     [Arguments("foreign", SecretErrorCategory.Invalid)]
     public async Task EnvironmentValidatesBothResponseScopeLocations(string returnedProject, SecretErrorCategory? expected)
     {
-        using var request = ProjectOperations.CreateEnvironment(OrgId, "project", "Production", "prod");
+        using var request = ProjectOperations.CreateEnvironment(organizationId: OrgId, projectId: "project", name: "Production", slug: "prod");
         string response = JsonSerializer.Serialize(new
         {
             projectId = returnedProject,
@@ -279,9 +279,9 @@ public sealed class NativeContractTests
         using var transport = Transport(new Response("""{}"""));
         var client = new ManagementClient(transport);
         var tokens = new NoTokens();
-        var authority = new ManagementAuthority(client.Authority, tokens, OrgId, "project");
-        using var hard = ProjectOperations.DeleteEnvironment(OrgId, "project", "environment", true);
-        var grant = authority.IssueGrant(hard.OperationId, new(OrgId, "project", "environment", "soft-delete"));
+        var authority = new ManagementAuthority(client.Authority, tokens, organizationId: OrgId, projectId: "project");
+        using var hard = ProjectOperations.DeleteEnvironment(organizationId: OrgId, projectId: "project", environmentId: "environment", permanently: true);
+        var grant = authority.IssueGrant(hard.OperationId, new(organizationId: OrgId, projectId: "project", resourceId: "environment", secondaryId: "soft-delete"));
         var receipt = client.CreateReceipt(hard);
         var result = await client.ExecuteAsync(hard, authority, grant, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
@@ -291,7 +291,7 @@ public sealed class NativeContractTests
     [Test]
     public async Task ProjectIdentityRejectsAnOrganizationOwnedIdentityResponse()
     {
-        using var request = IdentityOperations.GetProjectIdentity(OrgId, "project", IdentityId);
+        using var request = IdentityOperations.GetProjectIdentity(organizationId: OrgId, projectId: "project", IdentityId);
         var result = await Execute(request, $$$$"""{"identity":{"id":"{{{{IdentityId}}}}","name":"service","orgId":"{{{{OrgId}}}}","projectId":null}}""");
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
@@ -299,7 +299,7 @@ public sealed class NativeContractTests
     [Test]
     public async Task OrganizationIdentityRequiresBothMembershipAndIdentityScope()
     {
-        using var request = IdentityOperations.GetOrganizationIdentity(OrgId, IdentityId);
+        using var request = IdentityOperations.GetOrganizationIdentity(organizationId: OrgId, IdentityId);
         var result = await Execute(request, $$$$"""{"identity":{"identityId":"{{{{IdentityId}}}}","orgId":"{{{{OrgId}}}}","identity":{"id":"{{{{IdentityId}}}}","name":"service","orgId":"{{{{ForeignId}}}}"}}}""");
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
@@ -307,7 +307,7 @@ public sealed class NativeContractTests
     [Test]
     public async Task RoleSummariesRejectWrongProjectWithoutInventingEffectivePermissions()
     {
-        using var request = ProjectOperations.GetProjectRole(OrgId, "project", RoleId);
+        using var request = ProjectOperations.GetProjectRole(organizationId: OrgId, projectId: "project", RoleId);
         var good = await Execute(request, $$$$"""{"role":{"id":"{{{{RoleId}}}}","name":"Role","slug":"role-slug","projectId":"project","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","permissions":[{"action":"read","conditions":{"opaque":"not exported"}}]}}""");
         var malformed = await Execute(request, $$$$"""{"role":{"id":"{{{{RoleId}}}}","name":"Role","slug":"role-slug","projectId":"project","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","permissions":[{"opaque":"not exported"}]}}""");
         var bad = await Execute(request, $$$$"""{"role":{"id":"{{{{RoleId}}}}","name":"Role","slug":"role-slug","projectId":"other"}}""");
@@ -323,7 +323,7 @@ public sealed class NativeContractTests
     public async Task MembershipWritesCopyRoleInputsAndValidateReturnedIdentity()
     {
         var roles = new[] { new MembershipRole("member", DateTimeOffset.UnixEpoch, "1h") };
-        using var request = MembershipOperations.AddProjectIdentity(OrgId, "project", IdentityId, roles);
+        using var request = MembershipOperations.AddProjectIdentity(organizationId: OrgId, projectId: "project", IdentityId, roles);
         roles[0] = new MembershipRole("admin");
         byte[] bytes = request.CopyBody()!;
         try
@@ -342,7 +342,7 @@ public sealed class NativeContractTests
     [Test]
     public async Task PrivilegeDeletionChecksReturnedPrivilegeAndPreservesHostTarget()
     {
-        using var request = IdentityPrivilegeOperations.DeleteProjectPrivilege(OrgId, "project", IdentityId, PrivilegeId);
+        using var request = IdentityPrivilegeOperations.DeleteProjectPrivilege(organizationId: OrgId, projectId: "project", IdentityId, PrivilegeId);
         var good = await Execute(request, $$$$"""{"privilege":{"id":"{{{{PrivilegeId}}}}","slug":"limited","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","permissions":[]}}""");
         var bad = await Execute(request, $$$$"""{"privilege":{"id":"{{{{ForeignId}}}}","slug":"limited"}}""");
         await Assert.That(good.IsSuccess).IsTrue();
@@ -356,10 +356,10 @@ public sealed class NativeContractTests
     [Test]
     public async Task AuditSettingsUseNativeDiscriminatorsAndCopyInputs()
     {
-        var settings = new[] { new AuditClassSetting(AuditEventClass.Authentication, true),
-            new AuditClassSetting(AuditEventClass.Authorization, false) };
-        using var request = GovernanceOperations.SetProjectAuditSettings(OrgId, ProjectId, settings);
-        settings[0] = new AuditClassSetting(AuditEventClass.Authorization, true);
+        var settings = new[] { new AuditClassSetting(AuditEventClass.Authentication, isEnabled: true),
+            new AuditClassSetting(AuditEventClass.Authorization, isEnabled: false) };
+        using var request = GovernanceOperations.SetProjectAuditSettings(organizationId: OrgId, ProjectId, settings);
+        settings[0] = new AuditClassSetting(AuditEventClass.Authorization, isEnabled: true);
         byte[] bytes = request.CopyBody()!;
         try
         {
@@ -388,9 +388,9 @@ public sealed class NativeContractTests
             new() { AllowLoopbackDevelopmentHttp = true });
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new TokenSource(), OrgId);
-        using var request = ScopedAccessOperations.GetGroup(OrgId, GroupId);
+        using var request = ScopedAccessOperations.GetGroup(organizationId: OrgId, GroupId);
         Task<SecretOutcome<GroupMetadata>> operation = client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(OrgId, resourceId: GroupId)),
+            authority.IssueGrant(request.OperationId, new(organizationId: OrgId, resourceId: GroupId)),
             cancellationToken: timeout.Token).AsTask();
         using TcpClient socket = await accepted;
         using NetworkStream stream = socket.GetStream();
@@ -427,7 +427,7 @@ public sealed class NativeContractTests
     }
 
     private static ManagementTransport Transport(HttpMessageHandler handler) =>
-        new(new Uri("https://management.test"), 1024 * 1024, null, false, handler);
+        new(new Uri("https://management.test"), 1024 * 1024, null, allowLoopbackDevelopmentHttp: false, handler);
 
     private sealed class Response(string body) : HttpMessageHandler
     {
