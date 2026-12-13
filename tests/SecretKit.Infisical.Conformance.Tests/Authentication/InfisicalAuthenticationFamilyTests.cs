@@ -227,6 +227,40 @@ public sealed class InfisicalAuthenticationFamilyTests
     }
 
     [Test]
+    [Arguments("selected-contract", "none", "observed")]
+    [Arguments("independent-effect", "none", "observed")]
+    [Arguments("denied-authority", "none", "observed")]
+    [Arguments("lost-response-no-replay", "none", "observed")]
+    [Arguments("selected-contract", "global-denial", "effect-mismatch")]
+    [Arguments("independent-effect", "global-denial", "effect-mismatch")]
+    [Arguments("denied-authority", "global-denial", "effect-mismatch")]
+    [Arguments("lost-response-no-replay", "global-denial", "effect-mismatch")]
+    [Arguments("independent-effect", "changed-material", "effect-mismatch")]
+    [Arguments("independent-effect", "unavailable", "observer-unavailable")]
+    public async Task RevocationRequiresUnaffectedRuntimeAccess(string caseName, string fault, string reason)
+    {
+        await using var backend = new Backend(caseName == "lost-response-no-replay" ? "lost" : "good")
+        {
+            RevocationControlFault = fault
+        };
+        var definition = Definition(family: "revoke", variant: "input.token", @case: caseName);
+        using var environment = Environment(backend.Origin,
+            Family("revoke", definition, new { fixture = Fixture() }));
+
+        NativeCaseResult result = (await RunAsync(environment, [definition])).Single();
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(reason == "observed");
+        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
+        await Assert.That(backend.RevocationCalls).IsEqualTo(1);
+        await Assert.That(backend.IssuedAllowedReads).IsEqualTo(caseName == "denied-authority" ? 3 : 2);
+        await Assert.That(backend.RevocationControlReads).IsEqualTo(1);
+        await Assert.That(backend.IdentityExists).IsFalse();
+        await Assert.That(IdentityCleanupConfirmed(environment, definition)).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+    }
+
+    [Test]
     public async Task CanceledRevocationCannotPassFromAnUnfencedSnapshot()
     {
         await using var backend = new Backend("cancel");
@@ -1420,6 +1454,8 @@ public sealed class InfisicalAuthenticationFamilyTests
         private int loginRequests;
         internal int LoginRequests => Volatile.Read(ref loginRequests);
         internal int RevocationCalls { get; private set; }
+        internal string? RevocationControlFault { get; init; }
+        internal int RevocationControlReads { get; private set; }
         internal int IssuedAllowedReads { get; private set; }
         internal int IssuedDeniedReads { get; private set; }
         internal int ExpiredAllowedReads { get; private set; }
@@ -1638,6 +1674,8 @@ public sealed class InfisicalAuthenticationFamilyTests
             if (path.StartsWith("/api/v4/secrets/", StringComparison.Ordinal))
             {
                 bool deniedKey = path.EndsWith("/DENIED", StringComparison.Ordinal);
+                bool control = RevocationCalls > 0 && role == "runtime" && path.EndsWith("/ALLOWED", StringComparison.Ordinal);
+                if (control) RevocationControlReads++;
                 if (role == "issued")
                 {
                     if (deniedKey) IssuedDeniedReads++; else IssuedAllowedReads++;
@@ -1646,6 +1684,8 @@ public sealed class InfisicalAuthenticationFamilyTests
                         if (deniedKey) ExpiredDeniedReads++; else ExpiredAllowedReads++;
                     }
                 }
+                if (RevocationCalls > 0 && RevocationControlFault == "global-denial") return (403, new { });
+                if (control && RevocationControlFault == "unavailable") return (503, new { });
                 if (Capture is not null && ExpiryFault == "resource-gone" &&
                     SourceClock >= IssuedExpiresAt) return (404, new { });
                 bool alternativeDenial = Capture is not null && SourceClock >= IssuedExpiresAt &&
@@ -1673,7 +1713,8 @@ public sealed class InfisicalAuthenticationFamilyTests
                         secretKey = deniedKey ? "DENIED" : "ALLOWED",
                         version = 1,
                         secretValueHidden = false,
-                        secretValue = role == "issued" && mode == "bad-value" ? "wrong" : "owned-material"
+                        secretValue = role == "issued" && mode == "bad-value" ||
+                            control && RevocationControlFault == "changed-material" ? "wrong" : "owned-material"
                     }
                 });
             }

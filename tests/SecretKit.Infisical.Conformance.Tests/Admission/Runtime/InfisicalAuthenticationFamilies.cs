@@ -293,7 +293,11 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
             NativeFailure.EffectMismatch);
         await ReadWithTokenAsync(issued.AccessToken, row.IsAccessTokenRevoked == true ?
             SecretErrorCategory.Denied : null, token);
-        if (recordEffect) probe.Effect(NativeObservation.Matched);
+        if (!recordEffect) return;
+        // A service-wide denial would also reject the issued token. Repeat the
+        // baseline read under the unaffected runtime identity before admitting revocation.
+        await ReadSecretAsync(clients[(int)NativeIdentityRole.Runtime], input.AllowedKey, null, token);
+        probe.Effect(NativeObservation.Matched);
     }
 
     private async ValueTask<bool> ReadSecretAsync(InfisicalConnection client, string key, SecretErrorCategory? expected,
