@@ -128,6 +128,8 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
     private readonly NativeCaseProbe probe;
     private readonly string scope;
     private readonly List<(string Parent, string Name, string? Id)> folders = [];
+    private readonly List<MutationReceipt> setupWrites = [];
+    private InfisicalBulkReceipt? recreationDelete;
     private bool retainForRecovery;
     private string? importSource;
     internal StaticFixtureInput Input { get; }
@@ -209,15 +211,24 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
         return (path, created.Value.Id);
     }
 
-    internal async ValueTask SeedAsync(string key, string value, string folder, CancellationToken token,
-        bool observerOnly = false)
+    internal async ValueTask WriteSetupSecretAsync(string key, string value, string folder, bool create,
+        CancellationToken token)
     {
         SecretReference target = Secret(Setup, key, folder);
         var receipt = Setup.CreateReceipt(target);
+        setupWrites.Add(receipt);
         using SecretMaterial material = SecretMaterial.FromText(value);
-        SecretOutcome<InfisicalStaticChange> seeded = await new InfisicalSecretClient(Setup).CreateAsync(target, material, receipt, token);
-        probe.Contract(seeded.IsSuccess && seeded.Value.Disposition == InfisicalChangeDisposition.Applied &&
+        var client = new InfisicalSecretClient(Setup);
+        var result = create ? await client.CreateAsync(target, material, receipt, token) :
+            await client.UpdateValueAsync(target, material, receipt, token);
+        probe.Contract(result.IsSuccess && result.Value.Disposition == InfisicalChangeDisposition.Applied &&
             receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
+    }
+
+    internal async ValueTask SeedAsync(string key, string value, string folder, CancellationToken token,
+        bool observerOnly = false)
+    {
+        await WriteSetupSecretAsync(key, value, folder, create: true, token);
         if (observerOnly)
         {
             var observed = await new InfisicalSecretClient(Observer).ReadAsync(Secret(Observer, key, folder), token);
@@ -288,6 +299,12 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
 
     internal void RetainForRecovery() => retainForRecovery = true;
 
+    internal InfisicalBulkReceipt BeginRecreationDelete(SecretReference bulk, InfisicalBulkSecret[] items)
+    {
+        if (recreationDelete is not null) throw new NativeCaseFailureException("contract-mismatch");
+        return recreationDelete = new(Setup, bulk, items, InfisicalBulkOperation.Delete);
+    }
+
     // Imported reads create the destination first and the source as its sibling.
     // Record the edge before sending the import, even if its acknowledgement is lost.
     internal void RequireDestinationRemovalBeforeSource(string sourceFolder) => importSource = sourceFolder;
@@ -296,11 +313,16 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
 
     internal async ValueTask<bool> DisposeAndConfirmAsync()
     {
-        bool clean = !retainForRecovery;
+        // A confirmed folder ID cannot settle a child write that may still apply.
+        static bool Settled(DispatchEvidence evidence) => evidence is DispatchEvidence.NotDispatched
+            or DispatchEvidence.Applied or DispatchEvidence.Rejected or DispatchEvidence.Conflict;
+        bool clean = !retainForRecovery && setupWrites.All(r => Settled(r.Evidence)) &&
+            (recreationDelete is null || Settled(recreationDelete.Evidence) &&
+                recreationDelete.Items.All(item => Settled(item.Evidence)));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
         {
-            if (retainForRecovery) return false;
+            if (!clean) return false;
             var retained = new List<string>();
             bool destinationRemoved = false;
             foreach (var folder in folders.OrderByDescending(f => f.Parent.Count(c => c == '/')))

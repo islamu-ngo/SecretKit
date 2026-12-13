@@ -38,24 +38,26 @@ internal static class InfisicalStaticChangesEffects
         StaticChangeInput input = InfisicalStaticFamilies.Input<StaticChangeInput>(
             env, "C08-IR-InfisicalStaticChanges", definition);
         bool denied = definition.Key.Case == "denied-authority";
-        bool interrupted = definition.Key.Case is "cancellation-boundary" or "lost-response-no-replay";
+        bool cancelled = definition.Key.Case == "cancellation-boundary";
+        bool lost = definition.Key.Case == "lost-response-no-replay";
         bool approval = definition.Key.Variant.EndsWith(".SubmittedForApproval", StringComparison.Ordinal);
-        bool appliedUpdate = update && !denied && !interrupted && !approval;
+        bool appliedUpdate = update && !denied && !cancelled && !approval;
         probe.Contract(!string.IsNullOrWhiteSpace(input.Key) && input.ExpectedState is { Length: > 0 } &&
             input.ExpectedState.Count(s => s.Key == input.Key) == 1 &&
             (update ? input.Fixture.Seeds.Any(s => s.Key == input.Key) :
                 !input.Fixture.Seeds.Any(s => s.Key == input.Key)) &&
             input.ExpectedStatus == (denied ? SecretErrorCategory.Denied : null) &&
-            input.ExpectedReceipt == (denied ? DispatchEvidence.Rejected : interrupted ?
+            input.ExpectedReceipt == (denied ? DispatchEvidence.Rejected : cancelled || lost ?
                 DispatchEvidence.PossiblyDispatched : approval ? DispatchEvidence.Pending : DispatchEvidence.Applied) &&
             input.ExpectedDisposition == (approval ? InfisicalChangeDisposition.SubmittedForApproval :
                 InfisicalChangeDisposition.Applied), NativeFailure.MissingInput);
-        if (denied || approval)
+        if (denied || approval || cancelled)
             probe.Contract(InfisicalStaticFamilies.Unchanged(input.ExpectedState, input.Fixture.Seeds),
                 NativeFailure.MissingInput);
-        else if (!interrupted)
+        else
             probe.Contract(input.ExpectedState.Single(s => s.Key == input.Key) is
-            { Status: null } state && state.Value == input.Value, NativeFailure.MissingInput);
+            { Status: null } state && state.Value == input.Value && (!lost || state.Version == (update ? 2 : 1)),
+                NativeFailure.MissingInput);
         StaticSeed? baseline = null;
         if (appliedUpdate)
         {
@@ -92,34 +94,46 @@ internal static class InfisicalStaticChangesEffects
                 token, denied: denied, recordEffect: false);
         }
 
-        StaticDispatch<InfisicalStaticChange> dispatch = await InfisicalStaticFamilies.DispatchAsync(env,
-            definition, probe, ct => operation is not null ? operation.ExecuteAsync(ct) :
-                update ? secrets.UpdateValueAsync(target, material, receipt, ct) :
-                    secrets.CreateAsync(target, material, receipt, ct), token);
-        probe.Contract(receipt.Evidence == input.ExpectedReceipt, NativeFailure.ContractMismatch);
-        if (!dispatch.Cancelled)
+        bool witnessedApplication = false;
+        try
         {
-            SecretOutcome<InfisicalStaticChange> result = dispatch.Outcome!;
-            probe.Contract(result.Error?.Category == input.ExpectedStatus &&
-                (!result.IsSuccess || result.Value.Disposition == input.ExpectedDisposition),
-                NativeFailure.ContractMismatch);
+            var dispatch = await InfisicalStaticFamilies.DispatchAsync(env, definition, probe,
+                ct => operation is not null ? operation.ExecuteAsync(ct) :
+                    update ? secrets.UpdateValueAsync(target, material, receipt, ct) :
+                        secrets.CreateAsync(target, material, receipt, ct), token);
+            probe.Contract(receipt.Evidence == input.ExpectedReceipt, NativeFailure.ContractMismatch);
+            if (!dispatch.Cancelled)
+            {
+                SecretOutcome<InfisicalStaticChange> result = dispatch.Outcome!;
+                probe.Contract(result.Error?.Category == input.ExpectedStatus &&
+                    (!result.IsSuccess || result.Value.Disposition == input.ExpectedDisposition),
+                    NativeFailure.ContractMismatch);
+            }
+            if (operation is not null)
+            {
+                probe.Contract(operation.Receipt.LocalId == originalReceipt &&
+                    receipt.Evidence != DispatchEvidence.NotDispatched, NativeFailure.ContractMismatch);
+                bool replayRefused = false;
+                // Exercise the replay guard without allowing a second send if the guard fails.
+                try { await operation.ExecuteAsync(new CancellationToken(canceled: true)); }
+                catch (InvalidOperationException) { replayRefused = true; }
+                catch (OperationCanceledException) { }
+                probe.Contract(replayRefused && operation.Receipt.LocalId == originalReceipt &&
+                    receipt.Evidence == input.ExpectedReceipt, NativeFailure.ContractMismatch);
+            }
+            await fixture.ObserveAsync(input.ExpectedState, token, denied: denied);
+            // Read absence/old material does not independently establish a pending approval.
+            // The SDK intentionally has no established approval administration/status contract.
+            if (approval && !denied) probe.Effect(NativeObservation.Unavailable);
+            witnessedApplication = lost && !approval;
         }
-        if (operation is not null)
+        finally
         {
-            probe.Contract(operation.Receipt.LocalId == originalReceipt &&
-                receipt.Evidence != DispatchEvidence.NotDispatched, NativeFailure.ContractMismatch);
-            bool replayRefused = false;
-            // Exercise the replay guard without allowing a second send if the guard fails.
-            try { await operation.ExecuteAsync(new CancellationToken(canceled: true)); }
-            catch (InvalidOperationException) { replayRefused = true; }
-            catch (OperationCanceledException) { }
-            probe.Contract(replayRefused && operation.Receipt.LocalId == originalReceipt &&
-                receipt.Evidence == input.ExpectedReceipt, NativeFailure.ContractMismatch);
+            // Cancellation at request headers cannot establish that the provider never received the write.
+            if (receipt.Evidence == DispatchEvidence.Pending ||
+                receipt.Evidence == DispatchEvidence.PossiblyDispatched && !witnessedApplication)
+                fixture.RetainForRecovery();
         }
-        await fixture.ObserveAsync(input.ExpectedState, token, denied: denied);
-        // Read absence/old material does not independently establish a pending approval.
-        // The SDK intentionally has no established approval administration/status contract.
-        if (approval && !denied) probe.Effect(NativeObservation.Unavailable);
     }
 
     internal sealed record StaticChangeInput(StaticFixtureInput Fixture, string Key, string Value,

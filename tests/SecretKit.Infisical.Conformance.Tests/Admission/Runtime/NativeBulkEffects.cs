@@ -47,7 +47,8 @@ internal static class NativeBulkEffects
         probe.Contract(
             seeds.All(seed => seed is not null && !string.IsNullOrWhiteSpace(seed.Key)) &&
             seeds.Select(seed => seed.Key).Distinct(StringComparer.Ordinal).Count() == seeds.Length &&
-            input.Items is { Length: > 0 and <= 128 } && input.ExpectedState is { Length: > 0 } &&
+            input.Items is { Length: > 0 and <= 128 } && input.ExpectedState is { Length: > 0 and <= 128 } &&
+            input.ExpectedState.Select(s => s.Key).Distinct(StringComparer.Ordinal).Count() == input.ExpectedState.Length &&
             Enum.IsDefined(input.Mode) && (input.ExpectedStatus is not { } expectedCategory || Enum.IsDefined(expectedCategory)) &&
             input.Items.Select(i => (i.NewName ?? i.Key, i.Type)).Distinct().Count() == input.Items.Length &&
             input.Items.All(i => input.ExpectedState.Any(s => s.Key == (i.NewName ?? i.Key))) &&
@@ -64,6 +65,18 @@ internal static class NativeBulkEffects
         else if (!interrupted && !input.ExpectedApprovalPending)
             probe.Contract(StateMatchesIntent(definition.Key.Operation, input), NativeFailure.MissingInput);
         bool fields = NeedsFieldObserver(definition.Key.Variant, input.Items);
+        bool unobserved = definition.Key.Variant == "result.unobserved-items";
+        bool applied = !denied && !interrupted && !rejectedPersonal && input.ExpectedAllApplied;
+        if (applied)
+            probe.Contract(input.ExpectedStatus is null && input.ExpectedReceipt == DispatchEvidence.Applied &&
+                !input.ExpectedApprovalPending && input.ExpectedItems.Length == input.Items.Length &&
+                input.ExpectedItems.All(e => e == DispatchEvidence.Applied), NativeFailure.MissingInput);
+        bool simple = !unobserved && !input.ExpectedApprovalPending && !fields &&
+            input.Items.All(i => i.Type == InfisicalSecretType.Shared && i.NewName is null);
+        bool witnessLoss = simple && definition.Key.Case == "lost-response-no-replay";
+        bool requireTransition = witnessLoss || simple && applied;
+        if (requireTransition)
+            probe.Contract(HasExactTransition(definition.Key.Operation, input), NativeFailure.MissingInput);
         probe.Contract(!fields || input.ExpectedDetails.Length == input.Items.Length &&
             input.Items.All(i => input.ExpectedDetails.Any(d => d.Key == (i.NewName ?? i.Key))),
             NativeFailure.MissingInput);
@@ -92,11 +105,20 @@ internal static class NativeBulkEffects
         }
         await using var fixture = new StaticOwnedFixture(env, input.Fixture, probe, definition.Key.Scope);
         await fixture.InitializeAsync(token);
+        if (requireTransition)
+        {
+            var baseline = input.Items.Select(i => seeds.SingleOrDefault(seed => seed.Key == i.Key) is { } seed
+                ? new StaticExpectedSecret(i.Key, null, seed.Value, 1)
+                : new StaticExpectedSecret(i.Key, SecretErrorCategory.Absent, Value: null, Version: null));
+            await fixture.ObserveAsync(baseline.ToArray(), token, recordEffect: false);
+        }
         InfisicalConnection client = denied ? fixture.Denied : fixture.Runtime;
         NativeIdentityRole role = denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime;
         var target = new SecretReference(client.Authority, new InfisicalBulkAddress(input.Fixture.ProjectId,
             input.Fixture.Environment, fixture.Folder, fixture.FolderId));
         var materials = new List<SecretMaterial>();
+        InfisicalBulkReceipt? receipt = null;
+        bool witnessedApplication = false;
         try
         {
             InfisicalBulkSecret[] items = input.Items.Select(i =>
@@ -105,7 +127,7 @@ internal static class NativeBulkEffects
                 if (material is not null) materials.Add(material);
                 return CreateItem(i, material, fixture.Folder);
             }).ToArray();
-            var receipt = new InfisicalBulkReceipt(client, target, items, definition.Key.Operation switch
+            receipt = new InfisicalBulkReceipt(client, target, items, definition.Key.Operation switch
             {
                 Create => InfisicalBulkOperation.Create,
                 Update => InfisicalBulkOperation.Update,
@@ -141,14 +163,39 @@ internal static class NativeBulkEffects
             // personal rows, approval records, or persisted bulk auxiliary fields.
             // No guessed JSON projection or echoed request is admitted as that witness.
             if (!rejectedPersonal && (input.Items.Any(i => i.Type == InfisicalSecretType.Personal) ||
-                input.ExpectedApprovalPending || fields))
+                input.ExpectedApprovalPending || unobserved || fields ||
+                !dispatch.Cancelled && receipt.Evidence == DispatchEvidence.PossiblyDispatched))
                 probe.Effect(NativeObservation.Unavailable);
+            witnessedApplication = witnessLoss && dispatch.Cancelled;
         }
         finally
         {
+            // A partial reply can leave later items unresolved even after an earlier row applied.
+            if (receipt is not null && !witnessedApplication && !Settled(receipt))
+                fixture.RetainForRecovery();
             foreach (SecretMaterial material in materials) material.Dispose();
         }
     }
+
+    private static bool Settled(InfisicalBulkReceipt receipt) => receipt.Evidence switch
+    {
+        DispatchEvidence.NotDispatched or DispatchEvidence.Rejected or DispatchEvidence.Conflict => true,
+        DispatchEvidence.Applied => receipt.Items.All(item => item.Evidence == DispatchEvidence.Applied),
+        _ => false
+    };
+
+    private static bool HasExactTransition(string operation, BulkInput input) =>
+        input.ExpectedStatus is null && input.Items.All(item =>
+        {
+            var before = input.Fixture.Seeds.SingleOrDefault(seed => seed.Key == item.Key);
+            var after = input.ExpectedState.Single(state => state.Key == item.Key);
+            if (operation == Delete)
+                return before is not null && after is { Status: SecretErrorCategory.Absent, Value: null, Version: null };
+            if (operation == Create ? before is not null : before is null && input.Mode != InfisicalBulkUpdateMode.Upsert)
+                return false;
+            return item.Value is not null && item.Value != before?.Value &&
+                after.Status is null && after.Value == item.Value && after.Version == (before is null ? 1 : 2);
+        });
 
     private static InfisicalBulkSecret CreateItem(BulkSecretInput item, SecretMaterial? material, string? folder) =>
         new(item.Key, material, item.NewName, item.Comment,

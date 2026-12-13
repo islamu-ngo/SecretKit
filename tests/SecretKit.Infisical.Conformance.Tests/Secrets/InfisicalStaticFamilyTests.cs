@@ -111,7 +111,7 @@ public sealed class InfisicalStaticFamilyTests
     [Arguments("observer", "observer-unavailable")]
     [Arguments("rights", "missing-prerequisite")]
     [Arguments("lost", "observed")]
-    [Arguments("cancel", "observed")]
+    [Arguments("cancel", "cleanup-incomplete")]
     public async Task StaticMutationRequiresIndependentStateAndOwnedCleanup(string mode, string reason)
     {
         await using var backend = new OfflineBackend(mode);
@@ -139,49 +139,125 @@ public sealed class InfisicalStaticFamilyTests
         NativeCaseResult row = await RunAsync(env, definition);
         await Assert.That(row.ReasonCode).IsEqualTo(reason);
         await Assert.That(row.Passed).IsEqualTo(reason == "observed");
-        if (mode != "cleanup") await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
+        if (mode != "cleanup") await Assert.That(backend.OwnedFolderCount).IsEqualTo(mode == "cancel" ? 1 : 0);
         if (mode == "lost") await Assert.That(backend.RuntimeMutationRequests).IsEqualTo(1);
-        if (mode == "cancel") await Assert.That(backend.RuntimeMutationCount).IsEqualTo(0);
+        if (mode == "cancel")
+        {
+            await Assert.That(backend.RuntimeMutationCount).IsEqualTo(0);
+            await Assert.That(row.EffectObserved).IsTrue();
+            await Assert.That(row.CleanupIncomplete).IsTrue();
+        }
+    }
+
+    public static IEnumerable<(bool Update, string Variant, string Case, bool UnexpectedApproval)> StaticChangeCases()
+    {
+        foreach (string boundary in new[] { "selected-contract", "denied-authority", "cancellation-boundary",
+            "independent-effect", "lost-response-no-replay" })
+        {
+            foreach (bool update in new[] { false, true })
+            {
+                yield return (update, "shared.raw.unversioned.Applied", boundary, false);
+                yield return (update, "shared.raw.unversioned.SubmittedForApproval", boundary, false);
+                yield return (update, update ? "update.shared.raw.unversioned" : "create.shared.raw.unversioned", boundary, false);
+            }
+            yield return (false, "pre-dispatch-recovery", boundary, false);
+            yield return (false, "dispatched-no-replay", boundary, false);
+        }
+        yield return (false, "shared.raw.unversioned.Applied", "independent-effect", true);
+        yield return (true, "shared.raw.unversioned.Applied", "independent-effect", true);
+        yield return (false, "shared.raw.unversioned.Applied", "lost-response-no-replay", true);
+        yield return (true, "shared.raw.unversioned.Applied", "lost-response-no-replay", true);
+        yield return (false, "create.shared.raw.unversioned", "lost-response-no-replay", true);
+        yield return (true, "update.shared.raw.unversioned", "lost-response-no-replay", true);
     }
 
     [Test]
-    [Arguments("create.shared.raw.unversioned", "selected-contract", "good", false)]
-    [Arguments("update.shared.raw.unversioned", "independent-effect", "good", true)]
-    [Arguments("pre-dispatch-recovery", "selected-contract", "good", false)]
-    [Arguments("pre-dispatch-recovery", "denied-authority", "good", false)]
-    [Arguments("dispatched-no-replay", "cancellation-boundary", "cancel", false)]
-    [Arguments("dispatched-no-replay", "lost-response-no-replay", "lost", false)]
-    public async Task PreparedMutationRetainsOriginalReceiptAndWitnessesOwnedState(
-        string variant, string caseName, string mode, bool update)
+    [MethodDataSource(nameof(StaticChangeCases))]
+    public async Task StaticChangeRequiresOriginalReceiptAndSettledApproval(
+        bool update, string variant, string caseName, bool unexpectedApproval)
     {
-        await using var backend = new OfflineBackend(mode);
         bool denied = caseName == "denied-authority";
-        bool absent = denied || mode == "cancel";
+        bool lost = caseName == "lost-response-no-replay";
+        bool cancel = caseName == "cancellation-boundary";
+        bool approval = variant == "shared.raw.unversioned.SubmittedForApproval";
+        bool prepared = !variant.StartsWith("shared.", StringComparison.Ordinal);
+        bool pending = approval && !denied || unexpectedApproval;
+        bool retain = pending || cancel;
+        bool unchanged = approval || denied || cancel;
+        string mode = (pending, lost) switch
+        {
+            (true, true) => "approval-lost",
+            (true, false) => "approval",
+            (false, true) => "lost",
+            _ => "good"
+        };
+        await using var backend = new OfflineBackend(mode);
         var definition = new NativeCaseDefinition(new()
         {
             Provider = "Infisical",
-            Operation = "i.runtime.InfisicalMutationOperation.ExecuteAsync",
+            Operation = prepared ? "i.runtime.InfisicalMutationOperation.ExecuteAsync" :
+                update ? "i.runtime.InfisicalClient.UpdateValueAsync" : "i.runtime.InfisicalClient.CreateAsync",
             Variant = variant,
             Scope = "local",
             Case = caseName
-        },
-            "SecretKit.Infisical.InfisicalMutationOperation.ExecuteAsync(System.Threading.CancellationToken)");
+        }, prepared ? "SecretKit.Infisical.InfisicalMutationOperation.ExecuteAsync(System.Threading.CancellationToken)" :
+            update ? "SecretKit.Infisical.InfisicalSecretClient.UpdateValueAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)" :
+            CreateMember);
+        var baseline = update ? new StaticExpectedSecret("TARGET", null, "old", 1) :
+            new StaticExpectedSecret("TARGET", SecretErrorCategory.Absent, Value: null, Version: null);
         var input = new InfisicalStaticChangesEffects.StaticChangeInput(
             update ? Fixture(new StaticSeed(Key: "TARGET", Value: "old")) : Fixture(), Key: "TARGET", Value: "new",
             denied ? SecretErrorCategory.Denied : null,
-            denied ? DispatchEvidence.Rejected : mode is "cancel" or "lost" ?
-                DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied,
-            InfisicalChangeDisposition.Applied,
-            [new("TARGET", absent ? SecretErrorCategory.Absent : null, absent ? null : "new",
-                absent ? null : update ? 2 : 1)]);
+            denied ? DispatchEvidence.Rejected : cancel || lost ? DispatchEvidence.PossiblyDispatched :
+                approval ? DispatchEvidence.Pending : DispatchEvidence.Applied,
+            approval ? InfisicalChangeDisposition.SubmittedForApproval : InfisicalChangeDisposition.Applied,
+            [unchanged ? baseline : new("TARGET", null, "new", update ? 2 : 1)]);
         using var env = Environment(backend.Origin, Family("C08-IR-InfisicalStaticChanges", definition, input));
 
         NativeCaseResult row = await RunAsync(env, definition);
 
-        await Assert.That(row.ReasonCode).IsEqualTo("observed");
-        await Assert.That(backend.RuntimeMutationCount).IsEqualTo(absent ? 0 : 1);
-        if (mode == "lost") await Assert.That(backend.RuntimeMutationRequests).IsEqualTo(1);
-        await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
+        string reason = (unexpectedApproval, lost, update) switch
+        {
+            (true, false, _) => "contract-mismatch",
+            (true, true, true) => "effect-mismatch",
+            _ => pending ? "observer-unavailable" : cancel ? "cleanup-incomplete" : "observed"
+        };
+        await Assert.That(row.ReasonCode).IsEqualTo(reason);
+        await Assert.That(row.EffectObserved).IsEqualTo(!pending);
+        await Assert.That(backend.RuntimeMutationRequests).IsEqualTo(denied || cancel ? 0 : 1);
+        await Assert.That(backend.RuntimeMutationCount).IsEqualTo(unchanged || unexpectedApproval ? 0 : 1);
+        await Assert.That(backend.FolderDeletes.Count).IsEqualTo(retain ? 0 : 1);
+        await Assert.That(backend.OwnedFolderCount).IsEqualTo(retain ? 1 : 0);
+        await Assert.That(backend.RetainedVersions).IsEqualTo(retain && update ? 1 : 0);
+        await Assert.That(row.CleanupIncomplete).IsEqualTo(retain);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task LostWriteCannotSelectUnchangedMaterialAsProof(bool update)
+    {
+        await using var backend = new OfflineBackend("approval-lost");
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = "i.runtime.InfisicalMutationOperation.ExecuteAsync",
+            Variant = update ? "update.shared.raw.unversioned" : "create.shared.raw.unversioned",
+            Scope = "local",
+            Case = "lost-response-no-replay"
+        }, "SecretKit.Infisical.InfisicalMutationOperation.ExecuteAsync(System.Threading.CancellationToken)");
+        var input = new InfisicalStaticChangesEffects.StaticChangeInput(
+            update ? Fixture(new StaticSeed(Key: "TARGET", Value: "old")) : Fixture(), Key: "TARGET", Value: "new",
+            null, DispatchEvidence.PossiblyDispatched, InfisicalChangeDisposition.Applied,
+            [update ? new("TARGET", null, "old", 1) : new("TARGET", SecretErrorCategory.Absent, Value: null, Version: null)]);
+        using var env = Environment(backend.Origin, Family("C08-IR-InfisicalStaticChanges", definition, input));
+
+        NativeCaseResult row = await RunAsync(env, definition);
+
+        await Assert.That(row.ReasonCode).IsEqualTo("missing-input");
+        await Assert.That(row.EffectObserved).IsFalse();
+        await Assert.That(backend.SetupFolderCreates).IsEqualTo(0);
+        await Assert.That(backend.RuntimeMutationRequests).IsEqualTo(0);
     }
 
     [Test]
@@ -221,7 +297,84 @@ public sealed class InfisicalStaticFamilyTests
     }
 
     [Test]
-    [Arguments("direct", "cancellation-boundary")]
+    [Arguments("setup-create-lost", false, 1)]
+    [Arguments("setup-update-lost", false, 2)]
+    [Arguments("setup-update-lost", true, 2)]
+    [Arguments("setup-update-pending", false, 1)]
+    [Arguments("setup-update-pending", true, 1)]
+    [Arguments("setup-update-denied", false, 0)]
+    [Arguments("setup-update-denied", true, 0)]
+    public async Task PinnedReadRetainsUnsettledSetupWithoutReplay(string mode, bool native, int retainedVersions)
+    {
+        await using var backend = new OfflineBackend(mode);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = native ? "i.runtime.InfisicalClient.ReadNativeAsync" : "i.runtime.InfisicalClient.ReadAsync",
+            Variant = "version.Raw.direct",
+            Scope = "local",
+            Case = "independent-effect"
+        }, native
+            ? "SecretKit.Infisical.InfisicalSecretClient.ReadNativeAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)"
+            : ReadMember);
+        var fixture = Fixture(new StaticSeed(Key: "TARGET", Value: "first"));
+        object input = native ? new { fixture, key = "TARGET", latestValue = "second" }
+            : new InfisicalClientEffects.StaticReadInput(fixture, "TARGET", 1, "second", [], null,
+                [new("TARGET", null, "first", 1)]);
+        using var env = Environment(backend.Origin, Family("C08-IR-InfisicalClient", definition, input));
+
+        var result = await RunAsync(env, definition);
+
+        await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(backend.SetupSecretWrites).IsEqualTo(mode == "setup-create-lost" ? 1 : 2);
+        await Assert.That(backend.RetainedVersions).IsEqualTo(retainedVersions);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retainedVersions != 0);
+        await Assert.That(backend.OwnedFolderCount).IsEqualTo(retainedVersions == 0 ? 0 : 1);
+        await Assert.That(env.PrerequisiteResults([new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")])
+            .Single().Confirmed).IsEqualTo(retainedVersions == 0);
+    }
+
+    public static IEnumerable<(string Variant, string Case)> PortableReadCases()
+    {
+        foreach (string version in new[] { "latest", "version" })
+            foreach (string resolution in new[] { "Raw", "ExpandedReferences" })
+                foreach (string source in new[] { "direct", "imports" })
+                    foreach (string boundary in new[] { "selected-contract", "denied-authority", "cancellation-boundary", "independent-effect" })
+                        yield return ($"{version}.{resolution}.{source}", boundary);
+    }
+
+    [Test]
+    [MethodDataSource(nameof(PortableReadCases))]
+    public async Task PortableReadSelectsExactVersionResolutionAndSource(string variant, string caseName)
+    {
+        bool pinned = variant.StartsWith("version.", StringComparison.Ordinal);
+        bool expanded = variant.Contains(".ExpandedReferences.", StringComparison.Ordinal);
+        bool imported = variant.EndsWith(".imports", StringComparison.Ordinal);
+        await using var backend = new OfflineBackend(imported ? "import-cleanup-confirmed" : "good");
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = "i.runtime.InfisicalClient.ReadAsync",
+            Variant = variant,
+            Scope = "local",
+            Case = caseName
+        }, ReadMember);
+        StaticSeed[] seeds = [new(Key: "OTHER", Value: "resolved"), new(Key: "TARGET", Value: "${OTHER}")];
+        var input = new InfisicalClientEffects.StaticReadInput(imported ? Fixture() : Fixture(seeds),
+            "TARGET", pinned ? 1 : null, pinned ? "replacement" : null, imported ? seeds : [],
+            caseName == "denied-authority" ? SecretErrorCategory.Denied : null,
+            [new("TARGET", null, expanded ? "resolved" : "${OTHER}", 1)]);
+        using var env = Environment(backend.Origin, Family("C08-IR-InfisicalClient", definition, input));
+
+        var result = await RunAsync(env, definition);
+
+        await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+        await Assert.That(backend.SetupSecretWrites).IsEqualTo(pinned ? 3 : 2);
+        await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
+    }
+
+    [Test]
     [Arguments("ReadAsync", "cancellation-boundary")]
     [Arguments("ReadAsync", "selected-contract")]
     [Arguments("ReadAsync", "denied-authority")]
@@ -246,7 +399,6 @@ public sealed class InfisicalStaticFamilyTests
         string method = route is "optional" or "absent" ? "ReadAsync" : route;
         string variant = route switch
         {
-            "direct" => "latest.Raw.direct",
             "ReadAsync" => "latest.Raw.direct.scoped-key",
             "GetSecretAsync" => "latest.Raw.direct.required-secret",
             "optional" => "latest.Raw.direct.optional-secret",
@@ -256,13 +408,12 @@ public sealed class InfisicalStaticFamilyTests
         var definition = new NativeCaseDefinition(new()
         {
             Provider = "Infisical",
-            Operation = route == "direct" ? "i.runtime.InfisicalClient.ReadAsync" : "i.runtime.InfisicalSecretScope." + method,
+            Operation = "i.runtime.InfisicalSecretScope." + method,
             Variant = variant,
             Scope = "local",
             Case = caseName
         },
-            route == "direct" ? ReadMember :
-                $"SecretKit.Infisical.InfisicalSecretScope.{method}(System.String,System.Threading.CancellationToken)");
+            $"SecretKit.Infisical.InfisicalSecretScope.{method}(System.String,System.Threading.CancellationToken)");
         var input = new InfisicalClientEffects.StaticReadInput(
             absent ? Fixture() : Fixture(new StaticSeed(Key: "TARGET", Value: "seed")),
             "TARGET", Version: null, LatestValue: null, [], denied ? SecretErrorCategory.Denied : absent ? SecretErrorCategory.Unknown : null,
@@ -311,25 +462,34 @@ public sealed class InfisicalStaticFamilyTests
     }
 
     [Test]
-    [Arguments("import-cleanup-denied")]
-    [Arguments("import-cleanup-listed")]
-    [Arguments("import-cleanup-confirmed")]
-    [Arguments("import-cleanup-lost-create")]
-    [Arguments("import-cleanup-invalid-delete-ack")]
-    public async Task ImportedReadRetainsSourceUntilDestinationRemovalIsConfirmed(string mode)
+    [Arguments("import-cleanup-denied", false)]
+    [Arguments("import-cleanup-listed", false)]
+    [Arguments("import-cleanup-confirmed", false)]
+    [Arguments("import-cleanup-lost-create", false)]
+    [Arguments("import-cleanup-invalid-delete-ack", false)]
+    [Arguments("import-cleanup-denied", true)]
+    [Arguments("import-cleanup-listed", true)]
+    [Arguments("import-cleanup-confirmed", true)]
+    [Arguments("import-cleanup-lost-create", true)]
+    [Arguments("import-cleanup-invalid-delete-ack", true)]
+    public async Task ImportedReadRetainsSourceUntilDestinationRemovalIsConfirmed(string mode, bool inventory)
     {
         await using var backend = new OfflineBackend(mode);
         var definition = new NativeCaseDefinition(new()
         {
             Provider = "Infisical",
-            Operation = "i.runtime.InfisicalClient.ReadAsync",
-            Variant = "latest.Raw.imports",
+            Operation = inventory ? "i.runtime.InfisicalClient.InspectNativeAsync" : "i.runtime.InfisicalClient.ReadAsync",
+            Variant = inventory ? "imports.unresolved-provenance" : "latest.Raw.imports",
             Scope = "local",
             Case = "independent-effect"
-        }, ReadMember);
-        var input = new InfisicalClientEffects.StaticReadInput(Fixture(), "TARGET", Version: null, LatestValue: null,
-            [new(Key: "TARGET", Value: "source-only")], null,
-            [new("TARGET", null, "source-only", 1)]);
+        }, inventory
+            ? "SecretKit.Infisical.InfisicalInventoryClient.InspectNativeAsync(SecretKit.Infisical.InfisicalInventorySelection,System.Threading.CancellationToken)"
+            : ReadMember);
+        var source = new StaticSeed(Key: "TARGET", Value: "source-only");
+        object input = inventory
+            ? new { fixture = Fixture(new StaticSeed(Key: "LOCAL", Value: "direct")), additionalSeed = source }
+            : new InfisicalClientEffects.StaticReadInput(Fixture(), "TARGET", Version: null, LatestValue: null,
+                [source], null, [new("TARGET", null, "source-only", 1)]);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalClient", definition, input));
 
         NativeCaseResult result = await RunAsync(env, definition);
@@ -338,11 +498,12 @@ public sealed class InfisicalStaticFamilyTests
         bool lost = mode == "import-cleanup-lost-create";
         bool invalidDeleteAck = mode == "import-cleanup-invalid-delete-ack";
         await Assert.That(backend.ImportedExactReadRoles.ToArray()).IsEquivalentTo(
-            lost ? Array.Empty<string>() : new[] { "runtime", "observer", "runtime" });
+            lost || inventory ? Array.Empty<string>() : new[] { "runtime", "observer", "runtime" });
         await Assert.That(result.ReasonCode).IsEqualTo(confirmed ? "observed" : lost ? "missing-prerequisite" : "cleanup-incomplete");
         await Assert.That(result.Passed).IsEqualTo(confirmed);
         await Assert.That(result.EffectObserved).IsEqualTo(!lost);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(!confirmed);
+        await Assert.That(backend.HasImportedSourceMaterial).IsEqualTo(!confirmed);
         await Assert.That(backend.ImportCleanupEvents.ToArray()).IsEquivalentTo(confirmed
             ? new[] { "destination-delete", "destination-exact-absent", "destination-list-absent", "source-delete" }
             : invalidDeleteAck ? new[] { "destination-delete", "destination-exact-absent", "destination-list-absent" }
@@ -351,7 +512,6 @@ public sealed class InfisicalStaticFamilyTests
         if (confirmed)
             await Assert.That(string.Join(",", backend.ImportCleanupEvents)).IsEqualTo(
                 "destination-delete,destination-exact-absent,destination-list-absent,source-delete");
-        await Assert.That(backend.HasImportedSourceMaterial).IsEqualTo(!confirmed);
         await Assert.That(backend.OwnedFolderCount).IsEqualTo(confirmed ? 0 : invalidDeleteAck ? 1 : 2);
         await Assert.That(backend.ImportCount).IsEqualTo(confirmed || invalidDeleteAck ? 0 : 1);
         await Assert.That(env.PrerequisiteResults([new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")])
@@ -411,7 +571,7 @@ public sealed class InfisicalStaticFamilyTests
     [Arguments("type.Personal", "lost-response-no-replay", true, "", "missing-input")]
     [Arguments("type.Personal", "independent-effect", true, "TARGET", "observed")]
     [Arguments("type.Personal", "lost-response-no-replay", false, "TARGET", "contract-mismatch")]
-    [Arguments("type.Shared", "cancellation-boundary", false, "TARGET", "observed")]
+    [Arguments("type.Shared", "cancellation-boundary", false, "TARGET", "cleanup-incomplete")]
     [Arguments("type.Shared", "lost-response-no-replay", false, "TARGET", "observed")]
     public async Task BulkCreatePersonalInterruptionRequiresAReachableSendBoundary(
         string variant, string boundary, bool personalItem, string key, string reason)
@@ -449,14 +609,163 @@ public sealed class InfisicalStaticFamilyTests
         NativeCaseResult result = await RunAsync(env, definition);
 
         await Assert.That(backend.RuntimeMutationRequests).IsEqualTo(applied ? 1 : 0);
-        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
-        await Assert.That(result.CleanupIncomplete).IsFalse();
-        await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
-        await Assert.That(backend.SetupFolderCreates).IsEqualTo(reason == "observed" ? 1 : 0);
+        bool uncertain = reason == "cleanup-incomplete";
+        await Assert.That(result.EffectObserved).IsEqualTo(uncertain || reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(uncertain);
+        await Assert.That(backend.OwnedFolderCount).IsEqualTo(uncertain ? 1 : 0);
+        await Assert.That(backend.SetupFolderCreates).IsEqualTo(uncertain || reason == "observed" ? 1 : 0);
         await Assert.That(env.PrerequisiteResults([new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")])
             .Single().Confirmed).IsEqualTo(reason == "observed");
         await Assert.That(result.Passed).IsEqualTo(reason == "observed");
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
+    }
+
+    public static IEnumerable<(string Method, string Mode)> BulkSettlementCases()
+    {
+        foreach (string method in new[] { "CreateSecretsAsync", "UpdateSecretsAsync", "DeleteSecretsAsync" })
+        {
+            foreach (string mode in new[] { "good", "denied", "approval", "bulk-partial", "cancel", "lost",
+                "approval-lost", "unobserved-lost", "unchanged", "duplicate" })
+                yield return (method, mode);
+            yield return (method, method == "DeleteSecretsAsync" ? "unseeded" : "wrong-version");
+            if (method == "UpdateSecretsAsync")
+            {
+                yield return (method, "upsert-lost");
+                yield return (method, "all-new-lost");
+            }
+        }
+    }
+
+    [Test]
+    [MethodDataSource(nameof(BulkSettlementCases))]
+    public async Task BulkCleanupRequiresEveryOriginalItemToSettle(string method, string mode)
+    {
+        bool invalid = mode is "unchanged" or "duplicate" or "unseeded" or "wrong-version";
+        await using var backend = new OfflineBackend(invalid ? "approval-lost" :
+            mode is "unobserved-lost" or "upsert-lost" or "all-new-lost" ? "lost" : mode);
+        string boundary = mode switch
+        {
+            "denied" => "denied-authority",
+            "cancel" => "cancellation-boundary",
+            "lost" or "approval-lost" or "unobserved-lost" or "upsert-lost" or "all-new-lost" => "lost-response-no-replay",
+            _ when invalid => "lost-response-no-replay",
+            _ => "independent-effect"
+        };
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = "i.runtime.InfisicalClient." + method,
+            Variant = mode == "approval" ? "result.approval-pending" :
+                mode is "bulk-partial" or "unobserved-lost" ? "result.unobserved-items" :
+                mode == "upsert-lost" ? "mode.Upsert" : "type.Shared",
+            Scope = "local",
+            Case = boundary
+        }, BulkAuxiliaryContract.Member(method));
+        var input = BulkSettlementInput(method, mode);
+        using var env = Environment(backend.Origin, Family("C08-IR-NativeBulk", definition, input));
+
+        NativeCaseResult row = await RunAsync(env, definition);
+
+        string reason = mode switch
+        {
+            _ when invalid => "missing-input",
+            "approval" or "bulk-partial" or "unobserved-lost" => "observer-unavailable",
+            "approval-lost" => method == "CreateSecretsAsync" ? "observer-unavailable" : "effect-mismatch",
+            "cancel" => "cleanup-incomplete",
+            _ => "observed"
+        };
+        bool retain = mode is "approval" or "bulk-partial" or "cancel" or "approval-lost" or "unobserved-lost";
+        await Assert.That(row.ReasonCode).IsEqualTo(reason);
+        await Assert.That(row.Passed).IsEqualTo(reason == "observed");
+        await Assert.That(row.CleanupIncomplete).IsEqualTo(retain);
+        if (invalid) await Assert.That(backend.SetupFolderCreates).IsEqualTo(0);
+        await Assert.That(backend.RuntimeMutationRequests).IsEqualTo(invalid || mode is "cancel" or "denied" ? 0 : 1);
+        await Assert.That(backend.FolderDeletes.Count).IsEqualTo(retain || invalid ? 0 : 1);
+        await Assert.That(backend.OwnedFolderCount).IsEqualTo(retain ? 1 : 0);
+        int retainedVersions = mode is "bulk-partial" or "unobserved-lost"
+            ? method == "DeleteSecretsAsync" ? 0 : method == "CreateSecretsAsync" ? 2 : 4
+            : retain && method != "CreateSecretsAsync" ? 2 : 0;
+        await Assert.That(backend.RetainedVersions).IsEqualTo(retainedVersions);
+        await Assert.That(env.PrerequisiteResults([new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")])
+            .Single().Confirmed).IsEqualTo(reason == "observed");
+    }
+
+    private static NativeBulkEffects.BulkInput BulkSettlementInput(string method, string mode)
+    {
+        bool create = method == "CreateSecretsAsync";
+        bool delete = method == "DeleteSecretsAsync";
+        bool baseline = mode is "denied" or "cancel" or "approval" or "unchanged";
+        string[] keys = ["FIRST", "SECOND"];
+        var fixture = create || mode is "unseeded" or "all-new-lost" ? Fixture() :
+            Fixture(keys.Select(key => new StaticSeed(key, Value: "old")).ToArray());
+        var items = keys.Select(key => new NativeBulkEffects.BulkSecretInput(key, Value: delete ? null : "new",
+            NewName: null, Comment: null, Metadata: null, TagIds: null, SelectedFolder: false,
+            SkipMultilineEncoding: null, ReminderNote: null, ReminderRepeatDays: null, ClearReminderNote: false,
+            ClearReminderRepeatDays: false, null, InfisicalSecretType.Shared)).ToArray();
+        bool absent = baseline ? create : delete;
+        var states = keys.Select(key => new StaticExpectedSecret(key, absent ? SecretErrorCategory.Absent : null,
+            absent ? null : baseline ? "old" : "new", absent ? null : baseline || create || mode == "all-new-lost" ? 1 : 2)).ToArray();
+        if (mode == "duplicate") states = [.. states, states[1]];
+        if (mode == "wrong-version") states[1] = states[1] with { Version = 3 };
+        if (mode == "upsert-lost")
+        {
+            fixture = Fixture(new StaticSeed(Key: "FIRST", Value: "old"));
+            states[1] = states[1] with { Version = 1 };
+        }
+        DispatchEvidence envelope = mode switch
+        {
+            "approval" => DispatchEvidence.Pending,
+            "denied" => DispatchEvidence.Rejected,
+            "good" => DispatchEvidence.Applied,
+            _ => DispatchEvidence.PossiblyDispatched
+        };
+        var updateMode = mode is "upsert-lost" or "all-new-lost" ? InfisicalBulkUpdateMode.Upsert : InfisicalBulkUpdateMode.FailOnNotFound;
+        return new(fixture, items, updateMode,
+            mode == "denied" ? SecretErrorCategory.Denied : null, envelope, ExpectedAllApplied: mode == "good",
+            ExpectedApprovalPending: mode == "approval",
+            mode == "bulk-partial" ? [DispatchEvidence.Applied, DispatchEvidence.PossiblyDispatched] : [envelope, envelope],
+            states, []);
+    }
+
+    [Test]
+    [Arguments("CreateSecretsAsync")]
+    [Arguments("UpdateSecretsAsync")]
+    [Arguments("DeleteSecretsAsync")]
+    public async Task AppliedBulkResultRequiresARealTransition(string method)
+    {
+        await using var backend = new OfflineBackend("good");
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "Infisical",
+            Operation = "i.runtime.InfisicalClient." + method,
+            Variant = "result.applied-items",
+            Scope = "local",
+            Case = "independent-effect"
+        }, BulkAuxiliaryContract.Member(method));
+        var input = BulkSettlementInput(method, mode: "good");
+        if (method == "CreateSecretsAsync")
+        {
+            input.Items[1] = input.Items[1] with { Key = "first" };
+            input = input with
+            {
+                ExpectedStatus = SecretErrorCategory.Invalid,
+                ExpectedReceipt = DispatchEvidence.NotDispatched,
+                ExpectedState = input.Items.Select(i => new StaticExpectedSecret(i.Key, SecretErrorCategory.Absent, Value: null, Version: null)).ToArray()
+            };
+        }
+        else if (method == "UpdateSecretsAsync")
+        {
+            input.Items[1] = input.Items[1] with { Value = "old" };
+            input.ExpectedState[1] = input.ExpectedState[1] with { Value = "old" };
+        }
+        else input = input with { Fixture = Fixture() };
+        using var env = Environment(backend.Origin, Family("C08-IR-NativeBulk", definition, input));
+
+        NativeCaseResult row = await RunAsync(env, definition);
+
+        await Assert.That(row.ReasonCode).IsEqualTo("missing-input");
+        await Assert.That(backend.SetupFolderCreates).IsEqualTo(0);
+        await Assert.That(backend.RuntimeMutationRequests).IsEqualTo(0);
     }
 
     [Test]
@@ -572,30 +881,15 @@ public sealed class InfisicalStaticFamilyTests
     }
 
     [Test]
-    public async Task PendingApprovalCannotPassFromDispositionAndAbsentMaterial()
-    {
-        await using var backend = new OfflineBackend("approval");
-        var definition = new NativeCaseDefinition(new()
-        {
-            Provider = "Infisical",
-            Operation = "i.runtime.InfisicalClient.CreateAsync",
-            Variant = "shared.raw.unversioned.SubmittedForApproval",
-            Scope = "local",
-            Case = "independent-effect"
-        }, CreateMember);
-        var input = new InfisicalStaticChangesEffects.StaticChangeInput(
-            Fixture(), Key: "TARGET", Value: "new",
-            null, DispatchEvidence.Pending, InfisicalChangeDisposition.SubmittedForApproval,
-            [new("TARGET", SecretErrorCategory.Absent, Value: null, Version: null)]);
-        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalStaticChanges", definition, input));
-        await Assert.That((await RunAsync(env, definition)).ReasonCode).IsEqualTo("observer-unavailable");
-        await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
-    }
-
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task InventoryRequiresFullIndependentStateAndDownstreamAccess(bool budget)
+    [Arguments(false, "independent-effect")]
+    [Arguments(true, "independent-effect")]
+    [Arguments(false, "selected-contract")]
+    [Arguments(true, "selected-contract")]
+    [Arguments(false, "denied-authority")]
+    [Arguments(true, "denied-authority")]
+    [Arguments(false, "cancellation-boundary")]
+    [Arguments(true, "cancellation-boundary")]
+    public async Task InventoryRequiresFullIndependentStateAndDownstreamAccess(bool budget, string caseName)
     {
         await using var backend = new OfflineBackend("good");
         var definition = new NativeCaseDefinition(new()
@@ -604,12 +898,13 @@ public sealed class InfisicalStaticFamilyTests
             Operation = "i.runtime.InfisicalClient.InspectAsync",
             Variant = budget ? "direct-folder.metadata.item-budget" : "direct-folder.metadata.complete",
             Scope = "local",
-            Case = "independent-effect"
+            Case = caseName
         },
             "SecretKit.Infisical.InfisicalInventoryClient.InspectAsync(SecretKit.Core.SecretInventoryScope,System.Threading.CancellationToken)");
         var input = new InfisicalClientEffects.StaticInventoryInput(
             Fixture(new(Key: "FIRST", Value: "one"), new(Key: "SECOND", Value: "two")),
-            budget ? 1 : 2, null, !budget, budget ? ["FIRST"] : ["FIRST", "SECOND"],
+            budget ? 1 : 2, caseName == "denied-authority" ? SecretErrorCategory.Denied : null,
+            !budget, budget ? ["FIRST"] : ["FIRST", "SECOND"],
             [new("FIRST", null, "one", 1), new("SECOND", null, "two", 1)]);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalClient", definition, input));
         await Assert.That((await RunAsync(env, definition)).ReasonCode).IsEqualTo("observed");
@@ -657,6 +952,8 @@ public sealed class InfisicalStaticFamilyTests
     [Arguments(false, "independent-effect", "native-revision-split", "effect-mismatch")]
     [Arguments(false, "resource-recreation", "good", "observed")]
     [Arguments(true, "resource-recreation", "good", "observed")]
+    [Arguments(false, "resource-recreation", "setup-delete-lost", "missing-prerequisite")]
+    [Arguments(true, "resource-recreation", "setup-delete-lost", "missing-prerequisite")]
     [Arguments(false, "resource-recreation", "native-reused-id", "effect-mismatch")]
     [Arguments(false, "missing-provenance", "good", "missing-prerequisite")]
     [Arguments(false, "missing-provenance", "native-no-id", "observed")]
@@ -686,7 +983,15 @@ public sealed class InfisicalStaticFamilyTests
 
         await Assert.That(row.ReasonCode).IsEqualTo(reason);
         await Assert.That(row.Passed).IsEqualTo(reason == "observed");
-        await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
+        bool uncertain = mode == "setup-delete-lost";
+        if (uncertain)
+        {
+            await Assert.That(backend.SetupSecretWrites).IsEqualTo(pinned ? 3 : 2);
+            await Assert.That(backend.RetainedVersions).IsEqualTo(0);
+            await Assert.That(backend.FolderDeletes.Count).IsEqualTo(0);
+        }
+        await Assert.That(row.CleanupIncomplete).IsEqualTo(uncertain);
+        await Assert.That(backend.OwnedFolderCount).IsEqualTo(uncertain ? 1 : 0);
     }
 
     [Test]
@@ -814,6 +1119,8 @@ public sealed class InfisicalStaticFamilyTests
         internal int RuntimeMutationCount => mutationCount;
         internal int RuntimeMutationRequests { get; private set; }
         internal int SetupFolderCreates { get; private set; }
+        internal int SetupSecretWrites { get; private set; }
+        internal int RetainedVersions { get { lock (folders) return secrets.Values.Sum(s => s.Values.Count); } }
         internal int OwnedFolderCount { get { lock (folders) return folders.Count; } }
         internal Uri Origin { get; }
 
@@ -866,6 +1173,10 @@ public sealed class InfisicalStaticFamilyTests
                     var uri = new Uri(Origin, request[1]);
                     (int status, object payload) result;
                     lock (folders) result = Handle(request[0], uri, role, document.RootElement);
+                    if (role == "setup" && uri.AbsolutePath.StartsWith("/api/v4/secrets/", StringComparison.Ordinal) &&
+                        (mode, request[0]) is ("setup-create-lost", "POST") or ("setup-update-lost", "PATCH")
+                            or ("setup-delete-lost", "DELETE"))
+                        return;
                     if (mode == "folder-lost" && request[0] == "POST" && uri.AbsolutePath == "/api/v2/folders")
                         return;
                     if (mode == "import-cleanup-lost-create" && request[0] == "POST" && uri.AbsolutePath == "/api/v2/secret-imports")
@@ -873,7 +1184,7 @@ public sealed class InfisicalStaticFamilyTests
                     byte[] response = JsonSerializer.SerializeToUtf8Bytes(result.payload);
                     byte[] responseHeaders = Encoding.ASCII.GetBytes($"HTTP/1.1 {result.status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n");
                     await stream.WriteAsync(responseHeaders, shutdown.Token);
-                    if (mode == "lost" && role == "runtime" && request[0] == "POST" &&
+                    if (mode is "lost" or "approval-lost" && role == "runtime" && request[0] is "POST" or "PATCH" or "DELETE" &&
                         uri.AbsolutePath.StartsWith("/api/v4/secrets/", StringComparison.Ordinal))
                     {
                         // Headers are observable, but the body is withheld until fixture shutdown.
@@ -948,7 +1259,7 @@ public sealed class InfisicalStaticFamilyTests
                     if (method == "DELETE" && folders.TryGetValue(selector, out var selected) && selected.Path == edge.Source)
                         ImportCleanupEvents.Add("source-delete");
                 }
-                if (method == "DELETE" && mode.StartsWith("folder-", StringComparison.Ordinal))
+                if (method == "DELETE")
                     FolderDeletes.Add($"{body.GetProperty("path").GetString()}:{selector}");
                 string? found = folders.Keys.FirstOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
@@ -1020,6 +1331,8 @@ public sealed class InfisicalStaticFamilyTests
                     int version = QueryOrNull(uri, "version") is { } pinned ? int.Parse(pinned) : history.Values.Count;
                     if (version <= 0 || version > history.Values.Count) return (404, new { });
                     var secret = Secret(key, value: history.Values[version - 1], version, folder, operation: "GET", history.Id);
+                    if (QueryOrNull(uri, "expandSecretReferences") == "true" && history.Values[version - 1] == "${OTHER}")
+                        secret["secretValue"] = secrets[(folder, "OTHER")].Values[^1];
                     if (role == "runtime" && mode == "stale-runtime-version" && version > 1)
                         secret["version"] = version - 1;
                     if (role == "runtime" && mode == "native-no-id") secret["id"] = "";
@@ -1031,9 +1344,12 @@ public sealed class InfisicalStaticFamilyTests
                 if (method is not ("POST" or "PATCH" or "DELETE") ||
                     !batch && (method == "DELETE" || path == "/api/v4/secrets" || path.Split('/').Length != 5))
                     return (405, new { });
+                if (role == "setup") SetupSecretWrites++;
                 if (!batch && ((method == "POST") == secrets.ContainsKey((selectedFolder, key))))
                     return (method == "POST" ? 409 : 404, new { });
-                if (mode == "approval" && role == "runtime")
+                if (role == "setup" && method == "PATCH" && mode == "setup-update-denied") return (403, new { });
+                if (mode is "approval" or "approval-lost" && role == "runtime" ||
+                    mode == "setup-update-pending" && role == "setup" && method == "PATCH")
                     return (200, new
                     {
                         approval = new
@@ -1049,6 +1365,10 @@ public sealed class InfisicalStaticFamilyTests
                     });
                 JsonElement[] inputs = batch ?
                     body.GetProperty("secrets").EnumerateArray().ToArray() : [body];
+                if (batch && method == "PATCH" &&
+                    (!body.TryGetProperty("mode", out var updateMode) || updateMode.GetString() != "upsert") &&
+                    inputs.Any(i => !secrets.ContainsKey((selectedFolder, i.GetProperty("secretKey").GetString()!))))
+                    return (404, new { });
                 var observed = new List<object>();
                 foreach (JsonElement input in inputs)
                 {
@@ -1081,6 +1401,7 @@ public sealed class InfisicalStaticFamilyTests
                         value: method == "DELETE" ? previous ?? "" : secrets[coordinate].Values[^1],
                         version, folder: selectedFolder, operation: method, id));
                 }
+                if (batch && mode == "bulk-partial") observed.RemoveAt(1);
                 return batch ?
                     (200, new { secrets = observed }) : (200, new { secret = observed.Single() });
             }

@@ -126,6 +126,7 @@ internal static class InfisicalNativeInventoryEffects
         var target = new SecretReference(fixture.Setup.Authority, new InfisicalImportAddress(
             fixture.Input.ProjectId, fixture.Input.Environment, fixture.Folder, fixture.FolderId));
         var receipt = fixture.Setup.CreateReceipt(target);
+        fixture.RequireDestinationRemovalBeforeSource(sourceFolder);
         var created = await new InfisicalImportClient(fixture.Setup).CreateImportAsync(target,
             new(fixture.Input.Environment, sourceFolder), false,
             fixture.Authority(fixture.Setup, NativeIdentityRole.Setup), receipt, token);

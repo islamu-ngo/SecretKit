@@ -96,13 +96,7 @@ internal static class InfisicalClientEffects
         }
         if (pinned)
         {
-            SecretReference updateTarget = fixture.Secret(fixture.Setup, input.Key, sourceFolder);
-            var receipt = fixture.Setup.CreateReceipt(updateTarget);
-            using SecretMaterial material = SecretMaterial.FromText(input.LatestValue!);
-            SecretOutcome<InfisicalStaticChange> updated = await new InfisicalSecretClient(fixture.Setup).UpdateValueAsync(
-                updateTarget, material, receipt, token);
-            probe.Contract(updated.IsSuccess && updated.Value.Disposition == InfisicalChangeDisposition.Applied,
-                NativeFailure.MissingPrerequisite);
+            await fixture.WriteSetupSecretAsync(input.Key, input.LatestValue!, sourceFolder, create: false, token);
             await fixture.ObserveAsync([new(input.Key, null, input.LatestValue, 2)], token,
                 sourceFolder, recordEffect: false);
         }

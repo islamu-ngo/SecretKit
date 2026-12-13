@@ -102,12 +102,7 @@ internal static class InfisicalNativeReadEffects
     private static async ValueTask AdvanceVersionAsync(StaticOwnedFixture fixture, NativeReadInput input,
         NativeCaseProbe probe, CancellationToken token)
     {
-        var target = fixture.Secret(fixture.Setup, input.Key);
-        var receipt = fixture.Setup.CreateReceipt(target);
-        using var material = SecretMaterial.FromText(input.LatestValue!);
-        var updated = await new InfisicalSecretClient(fixture.Setup).UpdateValueAsync(target, material, receipt, token);
-        probe.Contract(updated.IsSuccess && updated.Value.Disposition == InfisicalChangeDisposition.Applied &&
-            receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
+        await fixture.WriteSetupSecretAsync(input.Key, input.LatestValue!, fixture.Folder, create: false, token);
         await ObserveRevisionAsync(fixture, input.Key, null, input.LatestValue!, probe, token, expectedVersion: 2);
     }
 
@@ -118,7 +113,7 @@ internal static class InfisicalNativeReadEffects
         var bulk = new SecretReference(setup.Authority, new InfisicalBulkAddress(
             fixture.Input.ProjectId, fixture.Input.Environment, fixture.Folder, fixture.FolderId));
         InfisicalBulkSecret[] items = [new(key)];
-        var receipt = new InfisicalBulkReceipt(setup, bulk, items, InfisicalBulkOperation.Delete);
+        var receipt = fixture.BeginRecreationDelete(bulk, items);
         var deleted = await new InfisicalSecretClient(setup).DeleteSecretsAsync(bulk, items,
             fixture.Authority(setup, NativeIdentityRole.Setup), receipt, token);
         probe.Contract(deleted.IsSuccess && deleted.Value.AllApplied && receipt.Evidence == DispatchEvidence.Applied,
