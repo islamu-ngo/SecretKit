@@ -11,7 +11,7 @@ namespace SecretKit.Benchmarks;
 
 [InProcess, WarmupCount(2), IterationCount(3), IterationTime(400)]
 [MemoryDiagnoser, OperationsPerSecond]
-public class RemediationBenchmarks
+public class SdkBenchmarks
 {
     private const int WireLimit = 2 * 1024 * 1024;
     private Wire _wire = null!;
@@ -140,7 +140,7 @@ public class RemediationBenchmarks
         // Force collection only in the separate probe, outside the timed benchmark.
         foreach (int bytes in Sizes)
         {
-            var suite = new RemediationBenchmarks { Bytes = bytes };
+            var suite = new SdkBenchmarks { Bytes = bytes };
             foreach (Func<Task> operation in new Func<Task>[] { suite.Read, suite.Inventory, suite.Snapshot, suite.Mutation })
             {
                 suite.Setup();
@@ -156,7 +156,7 @@ public class RemediationBenchmarks
                 finally { await suite.Cleanup(); }
             }
         }
-        var summary = BenchmarkRunner.Run<RemediationBenchmarks>(
+        var summary = BenchmarkRunner.Run<SdkBenchmarks>(
             DefaultConfig.Instance.WithArtifactsPath(Path.GetFullPath("artifacts/benchmarks")));
         return summary.Reports.Length == 12 && summary.Reports.All(report => report.Success) ? 0 : 1;
     }

@@ -25,6 +25,7 @@ jobs:
 
       - id: format
         run: |-
+          bash eng/check-projects.sh
           dotnet restore SecretKit.slnx --locked-mode
           dotnet build eng/analyzers/SecretKit.CodeStyle.Analyzers --no-restore
           dotnet format SecretKit.slnx --verify-no-changes --no-restore --verbosity quiet
@@ -67,6 +68,7 @@ jobs:
 
       - id: restore
         run: |-
+          bash eng/check-projects.sh
           dotnet restore SecretKit.slnx --locked-mode
 
       - id: build
@@ -124,6 +126,7 @@ jobs:
 
       - id: restore
         run: |-
+          bash eng/check-projects.sh
           dotnet restore SecretKit.slnx --locked-mode
 
       - id: verify_generated
@@ -136,6 +139,7 @@ jobs:
 
       - id: offline_conformance_guards
         run: |-
+          bash eng/check-projects.sh
           dotnet restore SecretKit.Conformance.slnx --locked-mode
           dotnet build SecretKit.Conformance.slnx --configuration Release --no-restore -p:Version="$SECRETKIT_CANDIDATE_VERSION"
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification offline-conformance
@@ -277,6 +281,7 @@ jobs:
 
       - id: restore
         run: |-
+          bash eng/check-projects.sh
           dotnet restore SecretKit.slnx --locked-mode
 
       - id: build
@@ -336,6 +341,7 @@ jobs:
 
       - id: build
         run: |-
+          bash eng/check-projects.sh
           dotnet restore SecretKit.slnx --locked-mode
           dotnet build SecretKit.slnx --configuration Release --no-restore
 

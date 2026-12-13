@@ -562,7 +562,7 @@ public static class WorkflowPolicy
     private static readonly IReadOnlyDictionary<string, string> Commands = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["operator/platform"] = "dotnet --info",
-        ["operator/restore"] = "dotnet restore SecretKit.slnx --locked-mode",
+        ["operator/restore"] = "bash eng/check-projects.sh\ndotnet restore SecretKit.slnx --locked-mode",
         ["operator/build"] = """
             dotnet build tests/SecretKit.Consumer.Tests/SecretKit.Consumer.Tests.csproj -c Release --no-restore
             dotnet build tests/SecretKit.Infisical.Tests/SecretKit.Infisical.Tests.csproj -c Release --no-restore
@@ -573,6 +573,7 @@ public static class WorkflowPolicy
             """,
         ["operator/sample"] = "dotnet run --project samples/Infisical.OperatorWorkflow/Infisical.OperatorWorkflow.csproj -c Release --no-build",
         ["format/format"] = """
+            bash eng/check-projects.sh
             dotnet restore SecretKit.slnx --locked-mode
             dotnet build eng/analyzers/SecretKit.CodeStyle.Analyzers --no-restore
             dotnet format SecretKit.slnx --verify-no-changes --no-restore --verbosity quiet
@@ -590,6 +591,7 @@ public static class WorkflowPolicy
             printf 'SECRETKIT_CANDIDATE_VERSION=%s\n' "$SECRETKIT_CANDIDATE_VERSION" >> "$GITHUB_ENV"
             """,
         ["offline/restore"] = """
+            bash eng/check-projects.sh
             dotnet restore SecretKit.slnx --locked-mode
             """,
         ["offline/verify_generated"] = "bash eng/verify-generated.sh",
@@ -597,6 +599,7 @@ public static class WorkflowPolicy
             dotnet build SecretKit.slnx --configuration Release --no-restore -p:Version="$SECRETKIT_CANDIDATE_VERSION"
             """,
         ["offline/offline_conformance_guards"] = """
+            bash eng/check-projects.sh
             dotnet restore SecretKit.Conformance.slnx --locked-mode
             dotnet build SecretKit.Conformance.slnx --configuration Release --no-restore -p:Version="$SECRETKIT_CANDIDATE_VERSION"
             dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification offline-conformance
@@ -644,6 +647,7 @@ public static class WorkflowPolicy
             bash .github/scripts/write-offline-report.sh
             """,
         ["install/restore"] = """
+            bash eng/check-projects.sh
             dotnet restore SecretKit.slnx --locked-mode
             """,
         ["install/build"] = """
@@ -653,6 +657,7 @@ public static class WorkflowPolicy
             dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack"
             """,
         ["demos/build"] = """
+            bash eng/check-projects.sh
             dotnet restore SecretKit.slnx --locked-mode
             dotnet build SecretKit.slnx --configuration Release --no-restore
             """,

@@ -16,13 +16,16 @@ Help improve the SDK with focused changes, reproducible evidence, and clear supp
 Install the SDK pinned in [global.json](global.json). Run commands from the SecretKit checkout:
 
 ```bash
+bash eng/check-projects.sh
 dotnet restore SecretKit.slnx --locked-mode
 dotnet build SecretKit.slnx --configuration Release --no-restore
 dotnet run --project samples/RuntimeConfiguration --configuration Release --no-build
 dotnet run --project samples/ProviderAssessment --configuration Release --no-build
 ```
 
-The samples are offline demonstrations. They do not require provider accounts or prove live provider compatibility.
+Both commands above run offline. AspNetCore and Worker use configured Infisical
+identities and can contact the provider. Build them without credentials for local
+checks. See [sample prerequisites](PROJECTS.md#samples-and-tools).
 
 For authorized live Infisical work, follow the
 [provisioning guide](docs/internal/LIVE_INFISICAL_PROVISIONING.md).

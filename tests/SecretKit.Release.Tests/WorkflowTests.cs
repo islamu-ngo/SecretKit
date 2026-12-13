@@ -149,6 +149,8 @@ public sealed class WorkflowTests
     [Test]
     [Arguments("format", "", "append")]
     [Arguments("offline", "restore", "append")]
+    [Arguments("offline", "restore", "remove-preflight")]
+    [Arguments("operator", "restore", "late-preflight")]
     [Arguments("offline", "offline_conformance_guards", "append")]
     [Arguments("offline", "installed_aot", "ignore")]
     [Arguments("offline", "tests", "append")]
@@ -167,6 +169,8 @@ public sealed class WorkflowTests
         step["run"] = fault switch
         {
             "comment" => "# " + command,
+            "remove-preflight" => command.Replace(oldValue: "bash eng/check-projects.sh\n", newValue: "", StringComparison.Ordinal),
+            "late-preflight" => string.Join("\n", command.Split('\n').Reverse()),
             "ignore" => command + " || exit 0",
             _ => command + "\nprintf extra-executable-command"
         };

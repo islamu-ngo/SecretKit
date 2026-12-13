@@ -3,8 +3,8 @@
 Run from the SecretKit checkout with the pinned SDK.
 
 ```sh
-dotnet restore tests/Benchmarks/SecretKit.Benchmarks/Remediation --locked-mode
-dotnet run --project tests/Benchmarks/SecretKit.Benchmarks/Remediation -c Release --no-restore
+dotnet restore tests/Benchmarks/SecretKit.Sdk.Benchmarks --locked-mode
+dotnet run --project tests/Benchmarks/SecretKit.Sdk.Benchmarks -c Release --no-restore
 ```
 
 Reports are written under `artifacts/benchmarks/`.
@@ -25,7 +25,7 @@ performance threshold. Compare only under controlled, comparable host load.
 ## Tool provenance
 
 This standalone nonpackable project keeps BenchmarkDotNet 0.15.8 private.
-The ordinary runner and the installed-package consumer retain their existing
+The ordinary runner and the installed-package consumer have separate
 dependency graphs. [NuGet metadata](https://www.nuget.org/packages/BenchmarkDotNet/0.15.8)
 identifies the .NET Foundation and contributors, MIT, revision
 `1e8238ef6c08e18821edae83ac8d6b0a2bb1bb98`. The [generated lock](packages.lock.json)
@@ -34,5 +34,5 @@ Of 25 restored NuGet packages, 23 declare MIT by expression. CommandLineParser
 2.9.1 and Microsoft.DotNet.PlatformAbstractions 3.1.6 supply MIT text in
 `License.md` and `LICENSE.TXT` respectively. This review covers local tool use.
 Do not distribute benchmark outputs or tool binaries with the SDK.
-Run `dotnet package list --project tests/Benchmarks/SecretKit.Benchmarks/Remediation --include-transitive --vulnerable`
+Run `dotnet package list --project tests/Benchmarks/SecretKit.Sdk.Benchmarks --include-transitive --vulnerable`
 when reviewing updates.

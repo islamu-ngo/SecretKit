@@ -1799,7 +1799,7 @@ https://github.com/SixLabors/ImageSharp/blob/f4f689ce67ecbcc35cebddba5aacb603e6d
 ### Standalone benchmarks
 
 The optional nonpackable benchmark project uses BenchmarkDotNet 0.15.8 (MIT).
-Its source directory contains the [tool provenance and license review](tests/Benchmarks/SecretKit.Benchmarks/Remediation/README.md#tool-provenance)
+Its source directory contains the [tool provenance and license review](tests/Benchmarks/SecretKit.Sdk.Benchmarks/README.md#tool-provenance)
 and a separate generated lock. The SDK packages do not depend on this runner.
 
 ### Remaining distribution checks
