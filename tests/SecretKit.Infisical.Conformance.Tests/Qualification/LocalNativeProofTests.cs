@@ -930,6 +930,37 @@ public sealed class LocalNativeProofTests
     }
 
     [Test]
+    public async Task ForeignThenLateChildCannotChangeClosedRecovery()
+    {
+        var clock = new ProofTime();
+        await using var server = new ProofServer(new CausalBackend(clock).Handle);
+        using var sandbox = Sandbox(server.Origin);
+        string path = Path.Combine(Path.GetTempPath(), $"secretkit-causal-late-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            await using var proof = new LocalNativeProof(sandbox, Selection(server.Origin),
+                LocalProfileAdmissionTests.Binding, path, clock);
+            var input = proof.AdmitProduced(await proof.ProduceAsync(CancellationToken.None));
+            proof.BeginChild();
+            var report = NativeWorkflow.EmptyReport(input);
+            report.CreateEffect = DispatchEvidence.Applied;
+            var foreign = report with { ProofRun = Guid.NewGuid().ToString("N") };
+            LocalNativeReport? adopted = null;
+            await Assert.That(() => proof.ObserveChildReport(foreign, value => adopted = value))
+                .Throws<InvalidOperationException>();
+            var cleanup = await proof.CleanupAsync(CancellationToken.None);
+            await Assert.That(cleanup.Status).IsEqualTo("incomplete");
+            await Assert.That(cleanup.Uncertain).IsEqualTo(2);
+            string closed = await File.ReadAllTextAsync(path);
+            await Assert.That(() => proof.ObserveChildReport(report, value => adopted = value))
+                .Throws<InvalidOperationException>();
+            await Assert.That(adopted).IsNull();
+            await Assert.That(await File.ReadAllTextAsync(path) == closed).IsTrue();
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Test]
     public async Task CausalJournalFaultRetainsOnlyTheValidatedChildReport()
     {
         var clock = new ProofTime();

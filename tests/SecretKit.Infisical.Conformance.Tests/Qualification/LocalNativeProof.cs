@@ -506,7 +506,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
 
     internal void ObserveChildReport(LocalNativeReport report, Action<LocalNativeReport>? adopt = null)
     {
-        NativeWorkflow.Require(produced is not null && childCreate >= 0 && !childObserved);
+        NativeWorkflow.Require(produced is not null && childCreate >= 0 && !childObserved && !Ledger.CleanupStarted);
         LocalProfileConformance.ValidateChildReport(report, binding, produced, approvalSelected: childApproval >= 0, proof: this);
         childObserved = true;
         // Keep the validated observation even if journaling fails. Cleanup still needs its own durable attempt.
@@ -584,14 +584,14 @@ internal sealed class LocalProducerLedger : IDisposable
     private readonly List<Operation> operations = [];
     private readonly FileStream? stream;
     private readonly string owner;
-    private readonly string run;
+    internal string Run { get; }
     private Task<LocalProducerCleanup>? cleanup;
     private bool closing;
     internal bool CleanupStarted => closing;
     internal LocalProducerLedger(string owner, string run, string? path = null)
     {
         this.owner = owner;
-        this.run = run;
+        Run = run;
         if (path is not null)
         {
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read };
@@ -680,7 +680,7 @@ internal sealed class LocalProducerLedger : IDisposable
         byte[] row = JsonSerializer.SerializeToUtf8Bytes(new
         {
             owner,
-            run,
+            Run,
             resources = resources.Select(r => new { r.Handle, r.Order, r.Parents, r.Removed, r.External, r.Coordinates }),
             operations = operations.Select(o => new { o.Kind, o.Parents, o.Effect, o.Acknowledged, o.Coordinates })
         }, NativeWorkflow.JsonOptions);

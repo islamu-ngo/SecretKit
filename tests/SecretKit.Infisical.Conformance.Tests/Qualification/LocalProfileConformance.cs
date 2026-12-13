@@ -210,7 +210,7 @@ internal static partial class LocalProfileConformance
             {
                 await LaunchAsync(root, binary: Path.Combine(installation.Binary, "Release/net10.0/SecretKit.InfisicalConsumer.dll"),
                     report: Path.Combine(output, "native-report.json"), bytes, settings.Recreate ? () => Recreate(ledger) : null,
-                    observe, null, token);
+                    observe, null, token, ledger.Run);
                 NativeWorkflow.Require(SameBinding(left: input.Binding, right: Freeze(root, originals, recordDirectory: records)));
             },
             async () =>
@@ -291,13 +291,15 @@ internal static partial class LocalProfileConformance
         }
 
         var report = initial;
+        bool accepting = true;
         List<Exception> failures = [];
         try
         {
             await launch(ledger, observed =>
             {
-                NativeWorkflow.Require(ReferenceEquals(report, initial));
+                NativeWorkflow.Require(accepting && observed.SuppliedRun == ledger.Run);
                 ValidateChildReport(observed, input.Binding, settings, approvalSelected: approval >= 0);
+                accepting = false;
                 // Validated ownership survives a local journal write failure.
                 report = observed;
                 if (observed.CreateEffect == DispatchEvidence.Applied)
@@ -314,6 +316,7 @@ internal static partial class LocalProfileConformance
         catch (Exception error) { failures.Add(error); }
         finally
         {
+            accepting = false;
             await ReconcileCleanupAsync(report, remove, async () =>
             {
                 try
@@ -336,12 +339,23 @@ internal static partial class LocalProfileConformance
         if (report.CreateEffect == DispatchEvidence.Applied)
         {
             int cleanup = Array.IndexOf(NativeWorkflow.CaseIds, "cleanup");
-            try
+            // A partial create checkpoint can predate dispatch of the same-key update.
+            bool settled = report.UpdateEffect switch
             {
-                bool removed = await remove();
-                report.Cases[cleanup] = new(Id: "cleanup", Status: removed ? "passed" : "failed", Reason: "owned-resource-cleanup");
+                DispatchEvidence.NotDispatched => report.ExecutionCompleted,
+                DispatchEvidence.Applied or DispatchEvidence.Rejected or DispatchEvidence.Conflict => true,
+                _ => false
+            };
+            report.Cases[cleanup] = new(Id: "cleanup", Status: "unavailable", Reason: "cleanup-unconfirmed");
+            if (settled)
+            {
+                try
+                {
+                    bool removed = await remove();
+                    report.Cases[cleanup] = new(Id: "cleanup", Status: removed ? "passed" : "failed", Reason: "owned-resource-cleanup");
+                }
+                catch { /* Retain the unconfirmed cleanup outcome. */ }
             }
-            catch { report.Cases[cleanup] = new(Id: "cleanup", Status: "unavailable", Reason: "cleanup-unconfirmed"); }
         }
         await persist();
     }
@@ -437,25 +451,34 @@ internal static partial class LocalProfileConformance
                 report.ProducerCleanup.OutstandingKnown == 0 && report.ProducerCleanup.Uncertain == 0));
         // Distinct strings and a policy digest are not principal proof for supplied tokens.
         if (proof is null)
-            NativeWorkflow.Require(report.ProofRun is null && report.Cases.Where(c => c.Id is
+            NativeWorkflow.Require(report.ProofRun is null &&
+                (report.SuppliedRun is null || NativeWorkflow.IsSuppliedRun(report.SuppliedRun)) &&
+                report.Cases.Where(c => c.Id is
                 "deployment-binding" or "actor-binding" or "policy-binding").All(c => c is
                 { Status: "unavailable", Reason: "authoritative-proof-unavailable" }) &&
                 report.SupplementalCases.All(c => c.Status == "unavailable") &&
                 report.ProducerCleanup.Status == "unavailable");
-        else proof.ValidateReport(report);
+        else
+        {
+            NativeWorkflow.Require(report.SuppliedRun is null);
+            proof.ValidateReport(report);
+        }
     }
 
     private static Task LaunchAsync(string root, string binary, string report,
-        byte[] input, Func<Task>? recreate, Action<LocalNativeReport> observe, LocalNativeProof? proof, CancellationToken token)
+        byte[] input, Func<Task>? recreate, Action<LocalNativeReport> observe, LocalNativeProof? proof, CancellationToken token,
+        string? suppliedRun = null)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = root };
         foreach (string argument in new[] { binary, "native", report }) start.ArgumentList.Add(argument);
-        return LaunchAsync(start, report, input, recreate, observe, proof, token);
+        return LaunchAsync(start, report, input, recreate, observe, proof, token, suppliedRun);
     }
 
     internal static async Task LaunchAsync(ProcessStartInfo start, string report,
-        byte[] input, Func<Task>? recreate, Action<LocalNativeReport> observe, LocalNativeProof? proof, CancellationToken token)
+        byte[] input, Func<Task>? recreate, Action<LocalNativeReport> observe, LocalNativeProof? proof, CancellationToken token,
+        string? suppliedRun)
     {
+        NativeWorkflow.Require(proof is null ? NativeWorkflow.IsSuppliedRun(suppliedRun) : suppliedRun is null);
         start.UseShellExecute = false;
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
@@ -475,6 +498,8 @@ internal static partial class LocalProfileConformance
             Stream childInput = process.StandardInput.BaseStream;
             using (JsonDocument envelope = JsonDocument.Parse(input))
                 await NativeWorkflow.WritePrivateFrameAsync(childInput, envelope.RootElement, token);
+            if (suppliedRun is not null)
+                await NativeWorkflow.WritePrivateFrameAsync(childInput, suppliedRun, token);
             bool handled = false;
             while (await NativeWorkflow.ReadControlFrameAsync(process.StandardOutput, token) is { } frame)
             {

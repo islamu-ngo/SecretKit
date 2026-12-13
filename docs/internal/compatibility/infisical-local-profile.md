@@ -50,10 +50,10 @@ outputs with other sessions:
 ```sh
 dotnet restore tests/SecretKit.Infisical.Conformance.Tests/SecretKit.Infisical.Conformance.Tests.csproj --locked-mode
 dotnet build tests/SecretKit.Infisical.Conformance.Tests/SecretKit.Infisical.Conformance.Tests.csproj --configuration Release --no-restore
-dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalNativeProofTests/*' --minimum-expected-tests 88 --zero-tests-policy strict
-dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileAdmissionTests/*' --minimum-expected-tests 90 --zero-tests-policy strict
+dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalNativeProofTests/*' --minimum-expected-tests 105 --zero-tests-policy strict
+dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileAdmissionTests/*' --minimum-expected-tests 131 --zero-tests-policy strict
 dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileFunctionalAdmissionTests/*' --minimum-expected-tests 96 --zero-tests-policy strict
-dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileUpdateWitnessTests/*' --minimum-expected-tests 2 --zero-tests-policy strict
+dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileUpdateWitnessTests/*' --minimum-expected-tests 3 --zero-tests-policy strict
 ```
 
 The matrix covers explicit authority/profile selection, distinct selected actor
@@ -154,6 +154,12 @@ not promoted or used as causal actors; only the selected setup authority is
 reused. The setup credential is not handed to the installed child.
 
 ### Separately scoped development-functional pilot
+
+**Blocked before launch.** The supplied-token host requires `Absent` for the
+selected write key. An Infisical resource 404 maps to
+[`NotFoundOrInaccessible`](../../../src/Shared/SecretKit.Http.Internal/HttpStatusClassifier.cs).
+It cannot establish scoped absence. The offline recovery tests enter at
+the journal boundary and do not resolve this provider prerequisite.
 
 After actual authorization and protected input admission, select this class
 instead of the full-qualification class:
@@ -274,8 +280,12 @@ dotnet <installed-consumer.dll> native <absolute-unused-child-report-path>
 `Program` passes only the arguments **after** `native` to
 `NativeWorkflow.RunAsync(string[] args)`, returning `Task<int>`. That array must
 contain exactly one report path. Protected input travels only through redirected
-stdin: one compact JSON envelope followed by a newline. The host keeps stdin
-open for the optional recreation control exchange.
+stdin. The host writes one compact JSON envelope followed by a newline.
+In supplied-token mode it then writes the fresh ledger run ID as a second
+newline-terminated JSON string (32 hexadecimal digits, nonzero GUID).
+The child requires this frame before publishing a checkpoint or dispatching.
+Causal mode already binds the run through the issuance envelope and has no
+second frame. The host keeps stdin open for the optional recreation exchange.
 
 If selected, recreation requires an initial qualified native revision at version
 1. The child writes the fixed material-free line `LOCAL_RECREATE`. The host
@@ -357,9 +367,14 @@ omission is not evidence of non-dispatch. It retains the bounded receipt state i
 the create scenario's observer outcome: `NotDispatched`, `PossiblyDispatched`,
 `Applied`, `Pending`, `Rejected` or `Conflict`. The child persists this witness
 before the independent read. The host recovers a validated bound child report
-even after control-channel failure and attempts cleanup only for `Applied`,
-with a separate bounded deadline. Cleanup uncertainty and failed observations
-remain visible; neither is converted into mutation replay authority.
+even after control-channel failure. Both hosts require an `Applied` create
+and a settled update on that key before attempting cleanup under a separate
+deadline. An explicit `Applied`, `Rejected` or `Conflict` update settles the
+attempt. `NotDispatched` counts only when `executionCompleted` is true.
+A partial checkpoint can predate the update. `Pending` and
+`PossiblyDispatched` block deletion even after execution completes.
+When the update remains unresolved, the host records `cleanup-unconfirmed`
+and retains the resource for operator reconciliation. Never replay the write.
 The host and child write a complete replacement beside each report before
 publishing it. A serialization failure leaves the prior checkpoint intact.
 A failed child receipt write stops further observations. The child exits
@@ -377,23 +392,31 @@ bounded fixed-vocabulary `reason`. Reports contain no actor IDs, tokens,
 credentials, material, actual secret coordinates, response bodies or exception
 text.
 
-The current private report also requires `proofRun`, `supplementalCases`,
+The current private report also requires `proofRun`, `suppliedRun`, `supplementalCases`,
 `producerCleanup`, `updateEffect`, `approvalEffect` and `executionCompleted`.
 The six-member supplemental array is exactly Q01-Q06 in that order; missing,
 duplicate, reordered or substituted members fail admission. Mutation effects
 are persisted before independent observation. An incomplete child report with
 NotDispatched cannot erase a later possibly dispatched mutation.
-Supplied-token reports keep proofRun null, all three binding gates unavailable,
-supplements unavailable and producer cleanup unavailable. Only the originating
+The host's initial prelaunch report has no run IDs. Supplied-token child
+reports echo the ledger run ID in `suppliedRun` and keep `proofRun` null.
+All three binding gates, supplements and producer cleanup remain unavailable.
+Only the originating
 fresh producer can admit its own causal report; its actual issuance and renewal/
-exchange accounting must support any passed supplement.
+exchange accounting must support any passed supplement. Causal reports keep
+`suppliedRun` null. Once producer cleanup starts, late child reports cannot
+change the adopted report or settle outstanding attempts.
 
 The supplied-token host writes an owner-only `supplied-write-ledger.jsonl` in
 the run's private artifact directory before launching the installed child. It
 records the exact write-key create and update coordinates and, when selected,
 the approval attempt as possibly dispatched, with no tokens or secret values.
-A missing or rejected report leaves all armed attempts unresolved and grants
-no delete or replay authority.
+The host checks the exact run ID before adopting any effect. A missing,
+rejected or previous launch's report leaves all armed attempts unresolved and
+grants no delete or replay authority, even for the same package and key.
+Retain the original ledger for operator reconciliation after interruption.
+The run ID correlates a trusted child with a launch. It cannot authenticate
+a principal, a compromised child or the current owner of a remote resource.
 Only an admitted applied create can trigger the existing exact-key cleanup;
 the ledger records the removal outcome before writing the final report.
 When the host is explicitly asked to recreate the read key, the ledger

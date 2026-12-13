@@ -148,7 +148,8 @@ public sealed class LocalProfileAdmissionTests
     {
         bool terminated = terminator != "none";
         var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
-        var child = NativeWorkflow.EmptyReport(input);
+        string run = Guid.NewGuid().ToString("N");
+        var child = NativeWorkflow.EmptyReport(input) with { SuppliedRun = run };
         var directory = Directory.CreateTempSubdirectory("secretkit-local-child-frame-");
         string pending = Path.Combine(directory.FullName, "pending.json");
         string report = Path.Combine(directory.FullName, "report.json");
@@ -158,10 +159,11 @@ public sealed class LocalProfileAdmissionTests
             await File.WriteAllBytesAsync(pending, JsonSerializer.SerializeToUtf8Bytes(child, NativeWorkflow.JsonOptions));
             var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
             foreach (string argument in new[] { "-c",
-                "IFS= read -r frame && mv -- \"$1\" \"$2\" || exit 2; printf LOCAL_RECREATE; " +
+                "IFS= read -r frame && IFS= read -r run && [ \"$run\" = \"$4\" ] && " +
+                "mv -- \"$1\" \"$2\" || exit 2; printf LOCAL_RECREATE; " +
                 "case \"$3\" in lf) printf '\\n';; crlf) printf '\\r\\n';; esac; " +
                 "exec 1>&-; IFS= read -r reply && [ \"$reply\" = continue ] || exit 2; exit 1",
-                "fixture", pending, report, terminator })
+                "fixture", pending, report, terminator, JsonSerializer.Serialize(run) })
                 start.ArgumentList.Add(argument);
 
             int recreations = 0;
@@ -173,7 +175,7 @@ public sealed class LocalProfileAdmissionTests
                 {
                     recreations++;
                     return Task.CompletedTask;
-                }, _ => observed = true, proof: null, deadline.Token);
+                }, _ => observed = true, proof: null, deadline.Token, run);
             }
             catch (InvalidOperationException failure) { refused = failure.Message; }
 
@@ -207,7 +209,8 @@ public sealed class LocalProfileAdmissionTests
     public async Task ZeroExitRequiresCompletedChildCheckpoint(int exit, string checkpoint, string? expectedError)
     {
         var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
-        var child = NativeWorkflow.EmptyReport(input);
+        string run = Guid.NewGuid().ToString("N");
+        var child = NativeWorkflow.EmptyReport(input) with { SuppliedRun = run };
         child.ExecutionCompleted = checkpoint == "complete";
         var directory = Directory.CreateTempSubdirectory("secretkit-local-child-");
         string pending = Path.Combine(directory.FullName, "pending.json");
@@ -219,8 +222,9 @@ public sealed class LocalProfileAdmissionTests
                 await File.WriteAllBytesAsync(pending, JsonSerializer.SerializeToUtf8Bytes(child, NativeWorkflow.JsonOptions));
             var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
             foreach (string argument in new[] { "-c",
-                "IFS= read -r frame || exit 2; if [ -f \"$1\" ]; then mv -- \"$1\" \"$2\" || exit 2; fi; exit \"$3\"",
-                "fixture", pending, report, exit.ToString(CultureInfo.InvariantCulture) })
+                "IFS= read -r frame && IFS= read -r run && [ \"$run\" = \"$4\" ] || exit 2; " +
+                "if [ -f \"$1\" ]; then mv -- \"$1\" \"$2\" || exit 2; fi; exit \"$3\"",
+                "fixture", pending, report, exit.ToString(CultureInfo.InvariantCulture), JsonSerializer.Serialize(run) })
                 start.ArgumentList.Add(argument);
 
             bool? observedCompletion = null;
@@ -228,7 +232,7 @@ public sealed class LocalProfileAdmissionTests
             try
             {
                 await LocalProfileConformance.LaunchAsync(start, report, "{}"u8.ToArray(), recreate: null,
-                    observed => observedCompletion = observed.ExecutionCompleted, proof: null, deadline.Token);
+                    observed => observedCompletion = observed.ExecutionCompleted, proof: null, deadline.Token, run);
             }
             catch (InvalidOperationException error) { reportedError = error.Message; }
 
@@ -244,7 +248,8 @@ public sealed class LocalProfileAdmissionTests
     public async Task LocalChildCancellationSurvivesReportObservation(bool rejectReport)
     {
         var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
-        var child = NativeWorkflow.EmptyReport(input);
+        string run = Guid.NewGuid().ToString("N");
+        var child = NativeWorkflow.EmptyReport(input) with { SuppliedRun = run };
         var directory = Directory.CreateTempSubdirectory("secretkit-local-child-");
         string pending = Path.Combine(directory.FullName, "pending.json");
         string report = Path.Combine(directory.FullName, "report.json");
@@ -259,9 +264,10 @@ public sealed class LocalProfileAdmissionTests
             await File.WriteAllBytesAsync(pending, JsonSerializer.SerializeToUtf8Bytes(child, NativeWorkflow.JsonOptions));
             var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
             foreach (string argument in new[] { "-c",
-                "IFS= read -r frame && mv -- \"$1\" \"$2\" && printf '%s\\n' \"$$\" > \"$3\" && " +
+                "IFS= read -r frame && IFS= read -r run && [ \"$run\" = \"$4\" ] && " +
+                "mv -- \"$1\" \"$2\" && printf '%s\\n' \"$$\" > \"$3\" && " +
                 "printf 'synthetic child diagnostic\\n' >&2 && printf 'LOCAL_RECREATE\\n' && IFS= read -r reply",
-                "fixture", pending, report, childPid })
+                "fixture", pending, report, childPid, JsonSerializer.Serialize(run) })
                 start.ArgumentList.Add(argument);
 
             Exception? reported = null;
@@ -277,7 +283,7 @@ public sealed class LocalProfileAdmissionTests
                     observed = true;
                     exitedBeforeObservation = childProcess?.HasExited is true;
                     if (rejectReport) throw refusal;
-                }, proof: null, deadline.Token);
+                }, proof: null, deadline.Token, run);
             }
             catch (Exception error) when (error is AggregateException or OperationCanceledException) { reported = error; }
 
@@ -371,6 +377,7 @@ public sealed class LocalProfileAdmissionTests
     [Test]
     [Arguments("missing")]
     [Arguments("forged-cleanup")]
+    [Arguments("missing-run")]
     [Arguments("update-without-create")]
     [Arguments("create-pass-without-applied-receipt")]
     [Arguments("update-pass-without-applied-receipt")]
@@ -387,6 +394,7 @@ public sealed class LocalProfileAdmissionTests
         var initial = NativeWorkflow.EmptyReport(input);
         string ledgerPath = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
         var child = NativeWorkflow.EmptyReport(input);
+        if (fault == "missing-run") child.CreateEffect = DispatchEvidence.Applied;
         if (fault == "forged-cleanup")
         {
             child.CreateEffect = DispatchEvidence.Applied;
@@ -432,13 +440,13 @@ public sealed class LocalProfileAdmissionTests
         {
             await Assert.That(async () => await LocalProfileConformance.ObserveSuppliedWriteAsync(
                 input, initial, ledgerPath,
-                async (_, observe) =>
+                async (ledger, observe) =>
                 {
                     using var prelaunch = JsonDocument.Parse((await File.ReadAllLinesAsync(ledgerPath))[^1]);
                     armedAtLaunch = prelaunch.RootElement.GetProperty("operations").EnumerateArray()
                         .Count(o => o.GetProperty("effect").GetInt32() == (int)DispatchEvidence.PossiblyDispatched) == 2;
                     if (fault == "missing") throw new InvalidOperationException("missing-child-report");
-                    observe(child);
+                    observe(fault == "missing-run" ? child : child with { SuppliedRun = ledger.Run });
                 },
                 () => { removals++; return Task.FromResult(true); }, _ => Task.CompletedTask))
                 .Throws<InvalidOperationException>();
@@ -467,6 +475,66 @@ public sealed class LocalProfileAdmissionTests
     }
 
     [Test]
+    public async Task CancelledSuppliedCreateCannotAuthorizeCleanupAfterRestart()
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var late = NativeWorkflow.EmptyReport(input);
+        var directory = Directory.CreateTempSubdirectory("secretkit-restart-");
+        string original = Path.Combine(directory.FullName, "original.jsonl");
+        string restarted = Path.Combine(directory.FullName, "restarted.jsonl");
+        var cancellation = new OperationCanceledException("offline-reply-lost");
+        Action<LocalNativeReport>? originalObserver = null;
+        bool resourcePresent = false;
+        Task<bool> Remove()
+        {
+            resourcePresent = false;
+            return Task.FromResult(true);
+        }
+
+        try
+        {
+            await Assert.That(async () => await LocalProfileConformance.ObserveSuppliedWriteAsync(
+                input, NativeWorkflow.EmptyReport(input), original, (ledger, observe) =>
+                {
+                    originalObserver = observe;
+                    resourcePresent = true;
+                    late = late with { SuppliedRun = ledger.Run, CreateEffect = DispatchEvidence.Applied };
+                    throw cancellation;
+                }, Remove, _ => Task.CompletedTask)).Throws<OperationCanceledException>().WithMessage(cancellation.Message);
+            string prior = await File.ReadAllTextAsync(original);
+            await AssertUnsettledWritesAsync(original);
+            var other = Request();
+            other["settings"]!["writer"]!["token"] = "other-writer-canary";
+            var next = LocalProfileConformance.Admit(Bytes(other), Binding);
+            var initial = NativeWorkflow.EmptyReport(next);
+            LocalNativeReport? persisted = null;
+            await Assert.That(async () => await LocalProfileConformance.ObserveSuppliedWriteAsync(
+                next, initial, restarted, (_, observe) =>
+                {
+                    observe(Manifest.Parse<LocalNativeReport>(JsonSerializer.SerializeToUtf8Bytes(late, NativeWorkflow.JsonOptions)));
+                    return Task.CompletedTask;
+                }, Remove, report => { persisted = report; return Task.CompletedTask; })).Throws<InvalidOperationException>();
+            await Assert.That(() => originalObserver!(late)).Throws<InvalidOperationException>();
+            await Assert.That(resourcePresent).IsTrue();
+            await Assert.That(ReferenceEquals(persisted, initial)).IsTrue();
+            await Assert.That(await File.ReadAllTextAsync(original) == prior).IsTrue();
+            await AssertUnsettledWritesAsync(restarted);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static async Task AssertUnsettledWritesAsync(string path)
+    {
+        using var last = JsonDocument.Parse((await File.ReadAllLinesAsync(path))[^1]);
+        var operations = last.RootElement.GetProperty("operations").EnumerateArray().ToArray();
+        await Assert.That(operations.Select(o => o.GetProperty("kind").GetString())
+            .SequenceEqual(["child-create", "child-update"])).IsTrue();
+        await Assert.That(operations.All(o => !o.GetProperty("acknowledged").GetBoolean() &&
+            o.GetProperty("effect").GetInt32() == (int)DispatchEvidence.PossiblyDispatched)).IsTrue();
+        await Assert.That(last.RootElement.GetProperty("resources").GetArrayLength()).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task OmittedCreateReceiptCannotClearPrearmedWriteUncertainty()
     {
         var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
@@ -490,13 +558,7 @@ public sealed class LocalProfileAdmissionTests
                 report => { persisted = report; return Task.CompletedTask; }))
                 .Throws<ReleaseException>().WithMessage("json-contract");
 
-            using var last = JsonDocument.Parse((await File.ReadAllLinesAsync(ledgerPath))[^1]);
-            var operations = last.RootElement.GetProperty("operations").EnumerateArray().ToArray();
-            await Assert.That(operations.Select(o => o.GetProperty("kind").GetString())
-                .SequenceEqual(["child-create", "child-update"])).IsTrue();
-            await Assert.That(operations.All(o => !o.GetProperty("acknowledged").GetBoolean() &&
-                o.GetProperty("effect").GetInt32() == (int)DispatchEvidence.PossiblyDispatched)).IsTrue();
-            await Assert.That(last.RootElement.GetProperty("resources").GetArrayLength()).IsEqualTo(0);
+            await AssertUnsettledWritesAsync(ledgerPath);
             await Assert.That(removals).IsEqualTo(0);
             await Assert.That(ReferenceEquals(persisted, initial)).IsTrue();
         }
@@ -519,13 +581,13 @@ public sealed class LocalProfileAdmissionTests
         try
         {
             var report = await LocalProfileConformance.ObserveSuppliedWriteAsync(input, initial, ledgerPath,
-                (_, observe) =>
+                (ledger, observe) =>
                 {
                     prearmed = ApprovalAttempt() == (DispatchEvidence.PossiblyDispatched, false);
                     var child = NativeWorkflow.EmptyReport(input);
                     if (interrupted) NativeWorkflow.MarkExecutionIncomplete(child);
                     else child.ApprovalEffect = DispatchEvidence.Pending;
-                    observe(child);
+                    observe(child with { SuppliedRun = ledger.Run });
                     return Task.CompletedTask;
                 },
                 () => { removals++; return Task.FromResult(true); }, _ => Task.CompletedTask);
@@ -553,6 +615,65 @@ public sealed class LocalProfileAdmissionTests
     }
 
     [Test]
+    [Arguments(DispatchEvidence.NotDispatched, false, false)]
+    [Arguments(DispatchEvidence.PossiblyDispatched, false, false)]
+    [Arguments(DispatchEvidence.PossiblyDispatched, true, false)]
+    [Arguments(DispatchEvidence.Pending, true, false)]
+    [Arguments(DispatchEvidence.NotDispatched, true, true)]
+    [Arguments(DispatchEvidence.Applied, false, true)]
+    [Arguments(DispatchEvidence.Rejected, false, true)]
+    [Arguments(DispatchEvidence.Conflict, false, true)]
+    public async Task SuppliedCleanupRequiresSettledUpdateAfterAppliedCreate(
+        DispatchEvidence update, bool completed, bool canRemove)
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        string path = Path.Combine(Path.GetTempPath(), $"secretkit-update-{Guid.NewGuid():N}.jsonl");
+        var cancellation = new OperationCanceledException("offline-update-interrupted");
+        LocalNativeReport? persisted = null;
+        bool resourcePresent = true;
+        try
+        {
+            OperationCanceledException? failure = null;
+            try
+            {
+                await LocalProfileConformance.ObserveSuppliedWriteAsync(input, NativeWorkflow.EmptyReport(input),
+                    path, (ledger, observe) =>
+                    {
+                        observe(NativeWorkflow.EmptyReport(input) with
+                        {
+                            SuppliedRun = ledger.Run,
+                            CreateEffect = DispatchEvidence.Applied,
+                            UpdateEffect = update,
+                            ExecutionCompleted = completed
+                        });
+                        throw cancellation;
+                    },
+                    () => { resourcePresent = false; return Task.FromResult(true); },
+                    report => { persisted = report; return Task.CompletedTask; });
+            }
+            catch (OperationCanceledException error) { failure = error; }
+
+            await Assert.That(ReferenceEquals(failure, cancellation)).IsTrue();
+            await Assert.That(persisted?.UpdateEffect).IsEqualTo(update);
+            using var last = JsonDocument.Parse((await File.ReadAllLinesAsync(path))[^1]);
+            var operations = last.RootElement.GetProperty("operations").EnumerateArray().ToArray();
+            await Assert.That(operations.Select(o => o.GetProperty("kind").GetString())
+                .SequenceEqual(["child-create", "child-update"])).IsTrue();
+            await Assert.That(operations[0].GetProperty("effect").GetInt32()).IsEqualTo((int)DispatchEvidence.Applied);
+            bool missing = !completed && update == DispatchEvidence.NotDispatched;
+            await Assert.That(operations[1].GetProperty("acknowledged").GetBoolean()).IsEqualTo(!missing);
+            await Assert.That(operations[1].GetProperty("effect").GetInt32())
+                .IsEqualTo((int)(missing ? DispatchEvidence.PossiblyDispatched : update));
+            var resource = last.RootElement.GetProperty("resources").EnumerateArray().Single();
+            await Assert.That(resourcePresent).IsEqualTo(!canRemove);
+            await Assert.That(resource.GetProperty("removed").GetBoolean()).IsEqualTo(canRemove);
+            await Assert.That(persisted?.Cases.Single(c => c.Id == "cleanup").Status)
+                .IsEqualTo(canRemove ? "passed" : "unavailable");
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Test]
     [Arguments(false, false)]
     [Arguments(true, false)]
     [Arguments(true, true)]
@@ -561,13 +682,14 @@ public sealed class LocalProfileAdmissionTests
         var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
         var child = NativeWorkflow.EmptyReport(input);
         child.CreateEffect = DispatchEvidence.Applied;
+        child.ExecutionCompleted = true;
         string ledgerPath = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
         try
         {
             Task<LocalNativeReport> Run() => LocalProfileConformance.ObserveSuppliedWriteAsync(
-                input, NativeWorkflow.EmptyReport(input), ledgerPath, (_, observe) =>
+                input, NativeWorkflow.EmptyReport(input), ledgerPath, (ledger, observe) =>
                 {
-                    observe(child);
+                    observe(child with { SuppliedRun = ledger.Run });
                     return Task.CompletedTask;
                 },
                 () => Task.FromResult(removed),
@@ -597,6 +719,7 @@ public sealed class LocalProfileAdmissionTests
         var initial = NativeWorkflow.EmptyReport(input);
         var child = NativeWorkflow.EmptyReport(input);
         child.CreateEffect = DispatchEvidence.Applied;
+        child.UpdateEffect = DispatchEvidence.Applied;
         string journal = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
         LocalNativeReport? written = null;
         bool resourcePresent = false;
@@ -607,7 +730,7 @@ public sealed class LocalProfileAdmissionTests
                 {
                     resourcePresent = true;
                     if (failDuringAdoption) ledger.Dispose();
-                    observe(child);
+                    observe(child with { SuppliedRun = ledger.Run });
                     ledger.Dispose();
                     return Task.CompletedTask;
                 },
@@ -730,6 +853,7 @@ public sealed class LocalProfileAdmissionTests
         var initial = NativeWorkflow.EmptyReport(input);
         var child = NativeWorkflow.EmptyReport(input);
         child.CreateEffect = DispatchEvidence.Applied;
+        child.UpdateEffect = DispatchEvidence.Rejected;
         var launchFailure = new InvalidOperationException("offline-launch");
         var reportFailure = new IOException("offline-report-write");
         string journal = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
@@ -741,7 +865,7 @@ public sealed class LocalProfileAdmissionTests
             {
                 await LocalProfileConformance.ObserveSuppliedWriteAsync(input, initial, journal, (ledger, observe) =>
                 {
-                    observe(child);
+                    observe(child with { SuppliedRun = ledger.Run });
                     ledger.Dispose();
                     throw launchFailure;
                 },
@@ -865,6 +989,7 @@ public sealed class LocalProfileAdmissionTests
             report.Cases[create] = new(Id: "create", Status: interrupted ? "unavailable" : "failed",
                 Reason: interrupted ? "deadline-or-cancellation" : "observed");
             if (interrupted) throw new OperationCanceledException();
+            report.ExecutionCompleted = true;
         }
         catch (OperationCanceledException) when (interrupted) { }
         finally
@@ -878,11 +1003,11 @@ public sealed class LocalProfileAdmissionTests
                 return Task.FromResult(true);
             }, Persist);
         }
-        await Assert.That(removals).IsEqualTo(1);
+        await Assert.That(removals).IsEqualTo(interrupted ? 0 : 1);
         await Assert.That(report.CreateEffect).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(report.Cases.Single(c => c.Id == "create").Status)
             .IsEqualTo(interrupted ? "unavailable" : "failed");
-        await Assert.That(report.Cases.Single(c => c.Id == "cleanup").Status).IsEqualTo("passed");
+        await Assert.That(report.Cases.Single(c => c.Id == "cleanup").Status).IsEqualTo(interrupted ? "unavailable" : "passed");
         LocalProfileConformance.ValidateReport(report, Binding);
     }
 
@@ -964,7 +1089,8 @@ public sealed class LocalProfileAdmissionTests
                 removals++;
                 return Task.FromResult(true);
             }, () => Task.CompletedTask);
-            await Assert.That(removals).IsEqualTo(effect == DispatchEvidence.Applied ? 1 : 0);
+            await Assert.That(removals).IsEqualTo(0);
+            await Assert.That(checkpoint.Cases.Single(c => c.Id == "cleanup").Status).IsEqualTo("unavailable");
             await Assert.That(checkpoint.ExecutionCompleted).IsFalse();
             await Assert.That(directory.GetFiles().Select(file => file.Name).ToArray()).IsEquivalentTo(["report.json"]);
         }
@@ -999,6 +1125,7 @@ public sealed class LocalProfileAdmissionTests
     {
         LocalNativeReport report = NativeWorkflow.EmptyReport(LocalProfileConformance.Admit(Bytes(Request()), Binding));
         report.CreateEffect = DispatchEvidence.Applied;
+        report.UpdateEffect = DispatchEvidence.Applied;
         bool persisted = false;
         await LocalProfileConformance.ReconcileCleanupAsync(report,
             () => throw new OperationCanceledException(),
@@ -1191,6 +1318,7 @@ public sealed class LocalProfileAdmissionTests
     [Arguments("raw-diagnostic")]
     [Arguments("stale-binding")]
     [Arguments("protected-metadata")]
+    [Arguments("protected-run")]
     [Arguments("unproven-actor-binding")]
     public async Task ReportsCannotHideUnavailableCasesOrIntroduceDiagnostics(string fault)
     {
@@ -1203,6 +1331,7 @@ public sealed class LocalProfileAdmissionTests
             "raw-diagnostic" => report with { Cases = report.Cases.Select(c => c with { Reason = "credential-canary" }).ToArray() },
             "stale-binding" => report with { Binding = Binding with { SourceSha256 = new string('e', 64) } },
             "protected-metadata" => report with { DeclaredServerVersion = "credential-canary" },
+            "protected-run" => report with { SuppliedRun = "credential-canary" },
             "unproven-actor-binding" => report with
             {
                 Cases = report.Cases.Select(c => c.Id == "actor-binding" ? c with { Status = "passed" } : c).ToArray()

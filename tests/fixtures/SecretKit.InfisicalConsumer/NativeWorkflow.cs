@@ -130,6 +130,9 @@ internal static class NativeWorkflow
                     "authoritative-proof-unavailable" : "not-observed")).ToArray())
         { ProofRun = input.Settings.Issuance?.RunId };
 
+    internal static bool IsSuppliedRun(string? run) =>
+        run is { Length: 32 } && Guid.TryParseExact(run, "N", out var id) && id != Guid.Empty;
+
     internal static async Task<int> RunAsync(string[] args)
     {
         if (args.Length != 1 || !Path.IsPathFullyQualified(args[0]) || File.Exists(args[0]))
@@ -144,6 +147,17 @@ internal static class NativeWorkflow
             try { input = Parse(bytes); }
             finally { Array.Clear(bytes); }
             report = EmptyReport(input);
+            if (input.Settings.Issuance is null)
+            {
+                byte[] frame = await ReadEnvelopeAsync(Console.In, deadline.Token);
+                try
+                {
+                    string? run = JsonSerializer.Deserialize<string>(frame, JsonOptions);
+                    Require(IsSuppliedRun(run));
+                    report = report with { SuppliedRun = run };
+                }
+                finally { Array.Clear(frame); }
+            }
             // Persist the complete denominator before credentials can leave the process.
             await WriteReportAsync(args[0], report, create: true);
             published = true;
@@ -711,6 +725,7 @@ internal sealed record LocalNativeReport(int SchemaVersion, string Kind, LocalNa
     string DeclaredServerVersion, string ApiVersion, string DeclaredEdition, string Platform, LocalNativeCase[] Cases)
 {
     [JsonRequired] public string? ProofRun { get; init; }
+    [JsonRequired] public string? SuppliedRun { get; init; }
     [JsonRequired]
     public LocalNativeCase[] SupplementalCases { get; init; } = NativeLifetimeTrials.Ids
         .Select(id => new LocalNativeCase(id, "unavailable", "not-observed")).ToArray();

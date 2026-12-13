@@ -8,7 +8,7 @@ internal static class LocalProfileFunctionalAcceptance
     {
         NativeWorkflow.ValidateBinding(expected);
         LocalProfileConformance.ValidateReport(report, expected);
-        return report.ExecutionCompleted &&
+        return report.SuppliedRun is not null && report.ExecutionCompleted &&
             report.CreateEffect == DispatchEvidence.Applied && report.UpdateEffect == DispatchEvidence.Applied &&
             report.Cases.All(c => c.Id switch
         {

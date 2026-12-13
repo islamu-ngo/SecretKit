@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Release;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -35,9 +36,10 @@ public sealed class LocalProfileFunctionalTests
 public sealed class LocalProfileUpdateWitnessTests
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task RevisionAdvanceRequiresObservedReplacementValue(bool retainCreatedValue)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task RevisionAdvanceRequiresObservedReplacementValue(bool retainCreatedValue, bool loseReply)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -55,8 +57,27 @@ public sealed class LocalProfileUpdateWitnessTests
         Task serving = ServeAsync();
         try
         {
-            await NativeWorkflow.ExecuteAsync(input, report, deadline.Token, () => Task.CompletedTask);
+            byte[]? checkpoint = null;
+            await NativeWorkflow.ExecuteAsync(input, report, deadline.Token, () =>
+            {
+                checkpoint = JsonSerializer.SerializeToUtf8Bytes(report, NativeWorkflow.JsonOptions);
+                return Task.CompletedTask;
+            });
             await Assert.That(report.Cases.Single(c => c.Id == "create").Status).IsEqualTo("passed");
+            if (loseReply)
+            {
+                await Assert.That(writtenVersion).IsEqualTo(2);
+                await Assert.That(currentValue != createdValue).IsTrue();
+                var recovered = Manifest.Parse<LocalNativeReport>(checkpoint!);
+                LocalProfileConformance.ValidateChildReport(recovered, input.Binding, settings, approvalSelected: false);
+                await Assert.That(recovered.CreateEffect).IsEqualTo(DispatchEvidence.Applied);
+                await Assert.That(recovered.UpdateEffect).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+                await LocalProfileConformance.ReconcileCleanupAsync(recovered,
+                    () => { currentValue = ""; return Task.FromResult(true); }, () => Task.CompletedTask);
+                await Assert.That(currentValue.Length > 0).IsTrue();
+                await Assert.That(recovered.Cases.Single(c => c.Id == "cleanup").Status).IsEqualTo("unavailable");
+                return;
+            }
             await Assert.That(report.Cases.Single(c => c.Id == "update-value").Status)
                 .IsEqualTo(retainCreatedValue ? "failed" : "passed");
         }
@@ -101,6 +122,7 @@ public sealed class LocalProfileUpdateWitnessTests
                     {
                         writtenVersion++;
                         currentValue = retainCreatedValue ? createdValue : replacement;
+                        if (loseReply) continue;
                     }
                 }
                 object Secret(string key, string value, int version) => new
@@ -176,6 +198,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
             new(Id: "policy-binding", Status: "unavailable", Reason: "authoritative-proof-unavailable")
         ])
         {
+            SuppliedRun = "0123456789abcdef0123456789abcdef",
             CreateEffect = DispatchEvidence.Applied,
             UpdateEffect = DispatchEvidence.Applied,
             ExecutionCompleted = true
@@ -187,6 +210,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
         LocalNativeReport report = SuccessfulReport();
         string before = JsonSerializer.Serialize(report, NativeWorkflow.JsonOptions);
         await Assert.That(LocalProfileFunctionalAcceptance.Accepts(report, Expected)).IsTrue();
+        await Assert.That(LocalProfileFunctionalAcceptance.Accepts(report with { SuppliedRun = null }, Expected)).IsFalse();
         await Assert.That(report.Cases.Length).IsEqualTo(21);
         await Assert.That(report.Cases.Count(c => c.Status == "passed")).IsEqualTo(17);
         await Assert.That(report.Cases.All(c => c.Status == "passed")).IsFalse();

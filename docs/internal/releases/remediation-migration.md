@@ -144,6 +144,17 @@ tests, installed-package checks and offline native execution. Rebuild and
 requalify each new archive. Historical package observations do not transfer
 to changed bytes.
 
+## Local Infisical verification
+
+Rebuild the conformance host and installed consumer together. The
+[private launch protocol](../compatibility/infisical-local-profile.md) now
+requires a second stdin frame in supplied-token mode and a `suppliedRun`
+field in every child report. Keep older checkpoints for manual reconciliation.
+Never reuse them to authorize cleanup or repeat a write.
+After a confirmed create, an unresolved same-key update now leaves the fixture
+in place. Reconcile the original update and ownership before manual cleanup.
+Child exit alone cannot establish the outcome.
+
 ## What stays the same
 
 - **Public namespace ownership.** Keep imports for retained APIs, including

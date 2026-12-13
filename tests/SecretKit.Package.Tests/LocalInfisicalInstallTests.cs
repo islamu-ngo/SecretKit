@@ -461,9 +461,12 @@ public sealed class LocalInfisicalInstallTests
                 authentication = (object?)null
             }
         });
+        string run = Guid.NewGuid().ToString("N");
+        string Frames(string selected) => Envelope(selected) + "\n" + JsonSerializer.Serialize(run);
         string currentReport = Path.Combine(output, "native-version-control.json");
-        await Run(root, [consumer, "native", currentReport], expectedExit: 1, input: Envelope(version));
+        await Run(root, [consumer, "native", currentReport], expectedExit: 1, input: Frames(version));
         using var current = JsonDocument.Parse(await File.ReadAllBytesAsync(currentReport));
+        await Assert.That(current.RootElement.GetProperty("suppliedRun").GetString()).IsEqualTo(run);
         await Assert.That(current.RootElement.GetProperty("binding").GetProperty("version").GetString())
             .IsEqualTo(version);
         await Assert.That(current.RootElement.GetProperty("kind").GetString())
@@ -471,8 +474,12 @@ public sealed class LocalInfisicalInstallTests
 
         string staleReport = Path.Combine(output, "native-version-mismatch.json");
         string differentVersion = version == Version ? "0.2.0-integration.3" : Version;
-        await Run(root, [consumer, "native", staleReport], expectedExit: 1, input: Envelope(differentVersion));
+        await Run(root, [consumer, "native", staleReport], expectedExit: 1, input: Frames(differentVersion));
         await Assert.That(File.Exists(staleReport)).IsFalse();
+
+        string missingRun = Path.Combine(output, "native-run-missing.json");
+        await Run(root, [consumer, "native", missingRun], expectedExit: 1, input: Envelope(version));
+        await Assert.That(File.Exists(missingRun)).IsFalse();
     }
 
     internal static async Task<string> Run(string root, string[] arguments, int expectedExit = 0, string? input = null)

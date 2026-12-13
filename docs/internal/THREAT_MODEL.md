@@ -90,6 +90,21 @@ observation is available. See [dispatch tests](../../tests/SecretKit.AzureKeyVau
 | Azure Key Vault versions | [SetSecretAsync, GetSecretVersionAsync, GetSecretVersionsAsync and UpdatePropertiesAsync](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs) and [client tests](../../tests/SecretKit.AzureKeyVault.Tests/AzureKeyVaultTests.cs). | `ReadAsync` enforces validity. [Exact native retrieval](../../tests/SecretKit.AzureKeyVault.Tests/NativeLifecycleTests.cs) can return material with disabled or expired status if the provider permits it. Never activate such a value. Listing metadata cannot prove value access. |
 | Azure Key Vault deletion | [StartDeleteSecretAsync, StartRecoverDeletedSecretAsync and CheckLifecycleStatusAsync](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs) and [observation tests](../../tests/SecretKit.AzureKeyVault.Tests/LifecycleObservationTests.cs). | Distinguish acceptance from completion. Purge is a separate destructive operation. Retention and recovery depend on provider policy. |
 
+### Local Infisical recovery
+
+A stale installed-child checkpoint could grant cleanup for a different launch
+using the same key. The [supplied host](../../tests/SecretKit.Infisical.Conformance.Tests/Qualification/LocalProfileConformance.cs)
+checks the private ledger run before adopting any effect. The causal producer
+rejects observations once cleanup starts. [Restart tests](../../tests/SecretKit.Infisical.Conformance.Tests/Qualification/LocalProfileConformanceTests.cs)
+and [late-report tests](../../tests/SecretKit.Infisical.Conformance.Tests/Qualification/LocalNativeProofTests.cs)
+check that uncertain receipts survive. A later update can reach the provider
+after the last durable create checkpoint. Both hosts withhold deletion until
+the update settles. The [loopback test](../../tests/SecretKit.Infisical.Conformance.Tests/Qualification/LocalProfileFunctionalTests.cs)
+applies the update and drops the reply to check for replay and premature
+cleanup. This assumes a trusted local process
+and protected files. Independent provider ownership, absence and exclusion of
+late remote writes still require deployment evidence.
+
 ## Defensive verification map
 
 These [OWASP ASVS 5.0.0 requirements](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/docs_en/OWASP_Application_Security_Verification_Standard_5.0.0_en.csv)
