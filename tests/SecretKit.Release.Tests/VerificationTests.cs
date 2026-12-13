@@ -243,6 +243,7 @@ public sealed class VerificationTests
     [Arguments("/*/*/InfisicalIdentityTemplateEffectTests/OriginalSelectedTemplateDeleteRequiresPresentUnusedTarget")]
     [Arguments("/*/*/AzurePropertyCleanupTests/RecoveryWitnessRequiresBothExactVersionsOrNeither")]
     [Arguments("/*/*/AzurePropertyCleanupTests/TagClearReportsEffectOnlyWithBothExactValues")]
+    [Arguments("/*/*/AzurePropertyCleanupTests/PropertyCleanupRequiresSettledOwnedVersions")]
     [Arguments("/*/*/AzurePropertyCleanupTests/LifecycleStatusCleanupRequiresCompleteActiveAbsence")]
     [Arguments("/*/*/AzurePropertyCleanupTests/DeleteStatusRequiresExactDeletedSecretEvidence")]
     [Arguments("/*/*/AzureRecoveryPreflightTests/SelectedRecoveryRequiresAnExactDeletedSeed")]
@@ -278,7 +279,22 @@ public sealed class VerificationTests
     [Arguments("/*/*/AzureVaultAdministrationCollectorTests/DeferredTimerCannotExtendTheArmedMetadataWindow")]
     [Arguments("/*/*/AzureManagementOperationStatusCollectorTests/CredentialAcquisitionCannotExtendTheArmedStatusWindow")]
     [Arguments("/*/*/InfisicalStaticFamilyTests/AppliedUpdateRequiresChangedValueAndIndependentVersionAdvance")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/(StaticChangeRequiresOriginalReceiptAndSettledApproval|LostWriteCannotSelectUnchangedMaterialAsProof|StaticMutationRequiresIndependentStateAndOwnedCleanup)")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/FolderDeletionRequiresOriginalIdAndNameToBeAbsent")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/FolderCleanupRequiresOwnedDescendants")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/ProjectProjectionsRequireBoundRolesAndIds")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ValidationCleanupNeverReplaysAnUnsettledRuleDeletion")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/UncertainRemovalCannotReplayDuringCleanup")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OriginalOrganizationGroupSetupRequiresAcknowledgedOwnership")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/PermanentMembershipRequiresOnlyTheSelectedRole")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OriginalProjectTemplateRequiresAcknowledgedOwnership")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/(OrganizationGroupOwnershipRequiresParentTopology|OrganizationGroupOwnershipNativeShapeUsesBearerContextAndScopedCleanup)")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/SelectedValidationInventoryRequiresCompleteAndDistinctRules")]
+    [Arguments("/*/*/InfisicalAuthenticationFamilyTests/RevocationRequiresUnaffectedRuntimeAccess")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/GenericAuditSetterRequiresIndependentEvent")]
+    [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/KubernetesAttachInterruptionRequiresConstructibleRequest")]
+    [Arguments("/*/*/InfisicalPermissionFamilyTests/TemporalPrivilegeCleanupRequiresSettledOwnedAttempt")]
+    [Arguments("/*/*/AzureRecoveryPreflightTests/LifecycleCleanupRequiresSettledOwnedVersions")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/TagCleanupRequiresAcknowledgedAndIndependentlyVerifiedIdentity")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/EveryOrganizationVariantAndCaseUsesItsTypedBranch")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/EnvironmentCleanupRequiresAcknowledgedAndCorroboratedIdentity")]
@@ -293,6 +309,8 @@ public sealed class VerificationTests
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/SelectedImportObservationRejectsContradictoryConfiguration")]
     [Arguments("/*/*/InfisicalStaticFamilyTests/BulkDeletionPreservesUnselectedSeed")]
     [Arguments("/*/*/InfisicalStaticFamilyTests/BulkCreatePersonalInterruptionRequiresAReachableSendBoundary")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/BulkCleanupRequiresEveryOriginalItemToSettle")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/AppliedBulkResultRequiresARealTransition")]
     [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/IneligibleBulkRecoveryCannotAuthorizeStorageRemovalOrDropRegistration")]
     [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/RejectedBulkRecoveryRetainsPrimaryDiagnosisAndOwnedStorage")]
     [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/NativeBulkAuxiliaryChecksScopeBeforeProtectedBaselineOpen")]
@@ -304,6 +322,7 @@ public sealed class VerificationTests
     [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/HostRejectsUnboundDirectInjectedSourceEvidence")]
     [Arguments("/*/*/InfisicalStaticFamilyTests/StaticFolderCleanupRequiresVerifiedIdentityAndConfirmedDescendantAbsence")]
     [Arguments("/*/*/InfisicalStaticFamilyTests/ImportedReadRetainsSourceUntilDestinationRemovalIsConfirmed")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/(PinnedReadRetainsUnsettledSetupWithoutReplay|PortableReadSelectsExactVersionResolutionAndSource|ReadStillRequiresIndependentStateAcrossDispatchBoundaries|ScopedInspectionDistinguishesSelectedMetadataFromIncompleteListing|InventoryRequiresFullIndependentStateAndDownstreamAccess|NativeReadRequiresQualifiedRevisionAndIndependentExactScope|NativeInventoryRequiresIndependentRevisionsAndExpectedCoverage)")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ValidationDeletionRejectsASameNameReplacement")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ValidationCleanupRequiresUnambiguousExactOwnedIdentity")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ExactEventBarriersRetainReceiptsAndNeverReplay")]
@@ -512,7 +531,23 @@ public sealed class VerificationTests
             "/*/*/AzureNotificationFixtureReleaseTests/OriginalPreparationFailureReleasesOnlyOriginalSelector" => 10,
             "/*/*/AzureNotificationFixtureReleaseTests/OriginalHandlerRequiresClosedDrainedExactOwnedAbsence" => 16,
             "/*/*/InfisicalImportPolicyFamilyTests/ImportedGroupOrderDistinguishesEnvironmentsSharingAPath" => 2,
+            "/*/*/InfisicalImportPolicyFamilyTests/FolderCleanupRequiresOwnedDescendants" => 24,
+            "/*/*/InfisicalProjectFamilyTests/ProjectProjectionsRequireBoundRolesAndIds" => 13,
+            "/*/*/InfisicalImportPolicyFamilyTests/ValidationCleanupNeverReplaysAnUnsettledRuleDeletion" => 5,
+            "/*/*/InfisicalProjectFamilyTests/UncertainRemovalCannotReplayDuringCleanup" => 2,
+            "/*/*/InfisicalProjectFamilyTests/OriginalOrganizationGroupSetupRequiresAcknowledgedOwnership" => 8,
+            "/*/*/InfisicalProjectFamilyTests/PermanentMembershipRequiresOnlyTheSelectedRole" => 10,
+            "/*/*/InfisicalProjectFamilyTests/OriginalProjectTemplateRequiresAcknowledgedOwnership" => 8,
+            "/*/*/InfisicalProjectFamilyTests/(OrganizationGroupOwnershipRequiresParentTopology|OrganizationGroupOwnershipNativeShapeUsesBearerContextAndScopedCleanup)" => 14,
+            "/*/*/InfisicalImportPolicyFamilyTests/SelectedValidationInventoryRequiresCompleteAndDistinctRules" => 8,
+            "/*/*/InfisicalAuthenticationFamilyTests/RevocationRequiresUnaffectedRuntimeAccess" => 10,
+            "/*/*/InfisicalGovernanceFamilyTests/GenericAuditSetterRequiresIndependentEvent" => 12,
+            "/*/*/InfisicalIdentityAuthenticationFamilyTests/KubernetesAttachInterruptionRequiresConstructibleRequest" => 11,
+            "/*/*/InfisicalPermissionFamilyTests/TemporalPrivilegeCleanupRequiresSettledOwnedAttempt" => 39,
+            "/*/*/AzureRecoveryPreflightTests/LifecycleCleanupRequiresSettledOwnedVersions" => 25,
             "/*/*/InfisicalStaticFamilyTests/BulkCreatePersonalInterruptionRequiresAReachableSendBoundary" => 8,
+            "/*/*/InfisicalStaticFamilyTests/BulkCleanupRequiresEveryOriginalItemToSettle" => 35,
+            "/*/*/InfisicalStaticFamilyTests/AppliedBulkResultRequiresARealTransition" => 3,
             "/*/*/InfisicalBulkAuxiliaryEffectTests/IneligibleBulkRecoveryCannotAuthorizeStorageRemovalOrDropRegistration" => 3,
             "/*/*/InfisicalBulkAuxiliaryEffectTests/RejectedBulkRecoveryRetainsPrimaryDiagnosisAndOwnedStorage" => 3,
             "/*/*/InfisicalBulkAuxiliaryEffectTests/NativeBulkAuxiliaryChecksScopeBeforeProtectedBaselineOpen" => 5,
@@ -522,7 +557,13 @@ public sealed class VerificationTests
             "/*/*/InfisicalBulkAuxiliaryEffectTests/DirectBulkRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
             "/*/*/InfisicalBulkAuxiliaryEffectTests/IndependentStoragePermissionAndTerminalFaultsCannotPass" => 18,
             "/*/*/InfisicalBulkAuxiliaryEffectTests/HostRejectsUnboundDirectInjectedSourceEvidence" => 10,
-            "/*/*/InfisicalStaticFamilyTests/ImportedReadRetainsSourceUntilDestinationRemovalIsConfirmed" => 5,
+            "/*/*/InfisicalStaticFamilyTests/ImportedReadRetainsSourceUntilDestinationRemovalIsConfirmed" => 10,
+            "/*/*/InfisicalStaticFamilyTests/(StaticChangeRequiresOriginalReceiptAndSettledApproval|LostWriteCannotSelectUnchangedMaterialAsProof|StaticMutationRequiresIndependentStateAndOwnedCleanup)" => 56,
+            "/*/*/InfisicalGovernanceFamilyTests/FiniteShareDeliveryRespectsCapWithInjectedObserver" => 10,
+            "/*/*/InfisicalShareObserverTests/FiniteShareRejectsMissingOrFalseExhaustion" => 34,
+            "/*/*/InfisicalImportPolicyFamilyTests/DestinationContractGapStaysUnavailableAfterActualSdkObservation" => 8,
+            "/*/*/InfisicalStaticFamilyTests/(PinnedReadRetainsUnsettledSetupWithoutReplay|PortableReadSelectsExactVersionResolutionAndSource|ReadStillRequiresIndependentStateAcrossDispatchBoundaries|ScopedInspectionDistinguishesSelectedMetadataFromIncompleteListing|InventoryRequiresFullIndependentStateAndDownstreamAccess|NativeReadRequiresQualifiedRevisionAndIndependentExactScope|NativeInventoryRequiresIndependentRevisionsAndExpectedCoverage)" => 108,
+            "/*/*/AzurePropertyCleanupTests/PropertyCleanupRequiresSettledOwnedVersions" => 16,
             "/*/*/InfisicalLifecycleFamilyTests/DynamicCleanupRequiresAcknowledgedDefinitionIdentity" => 4,
             "/*/*/InfisicalLifecycleFamilyTests/LifecycleFolderCleanupPreservesPendingDiagnosis" => 4,
             "/*/*/InfisicalLifecycleFamilyTests/LifecycleFolderCleanupRequiresVerifiedIdentityAndExactAbsence" => 6,
@@ -615,10 +656,10 @@ public sealed class VerificationTests
     }
 
     [Test]
-    [Arguments("LocalProfileAdmissionTests", 120)]
-    [Arguments("LocalNativeProofTests", 104)]
+    [Arguments("LocalProfileAdmissionTests", 131)]
+    [Arguments("LocalNativeProofTests", 105)]
     [Arguments("LocalProfileFunctionalAdmissionTests", 96)]
-    [Arguments("LocalProfileUpdateWitnessTests", 2)]
+    [Arguments("LocalProfileUpdateWitnessTests", 3)]
     [Arguments("RuntimeHardeningAdmissionTests", 110)]
     [Arguments("EnterpriseHardeningAdmissionTests", 10)]
     public async Task OfflineInfisicalProofRejectsOneTestDiscoveryFloor(string suite, int minimum)
