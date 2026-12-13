@@ -40,13 +40,14 @@ public sealed class ResiliencePolicyTests
     [Arguments("CONNECT", 0, false, false)]
     [Arguments("GET", 503, true, false)]
     [Arguments("HEAD", 0, true, false)]
-    public async Task OnlyEligibleReadsReachSecondResponse(string method, int initial, bool marked, bool retry)
+    public async Task OnlyEligibleReadsReachSecondResponse(string method, int initial, bool mutation, bool retry)
     {
         var wire = new TransientWire(initial);
         using var pipeline = new SecretKitHttpPipeline("selected", () => wire, retryReads: true);
         using var client = pipeline.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), "https://selected.invalid/");
-        if (marked) SecretKit.Internal.HttpOperationMetadata.MarkMutation(request); // Infisical's compiled transport marker.
+        if (mutation) SecretKit.Internal.HttpOperationMetadata.MarkMutation(request);
+        else request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey, SecretOperationSemantics.ReadOnly);
         if (initial <= 0 && !retry)
             await Assert.That(async () => await client.SendAsync(request)).Throws<HttpRequestException>();
         else
@@ -77,12 +78,103 @@ public sealed class ResiliencePolicyTests
     }
 
     [Test]
+    [Arguments("GET")]
+    [Arguments("HEAD")]
+    public async Task UnmarkedRequestsKeepTheFirstResponse(string method)
+    {
+        var wire = new TransientWire(503);
+        using var pipeline = new SecretKitHttpPipeline("selected", () => wire, retryReads: true);
+        using var client = pipeline.CreateClient();
+        using var request = new HttpRequestMessage(new HttpMethod(method), "https://selected.invalid/");
+        using var response = await client.SendAsync(request);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+        await Assert.That(wire.Discarded).IsFalse();
+    }
+
+    [Test]
+    [Arguments("intent", null, 503)]
+    [Arguments("intent", 1, 503)]
+    [Arguments("accounting", null, 503)]
+    [Arguments("accounting", "false", 503)]
+    [Arguments("accounting", true, 503)]
+    [Arguments("accounting", false, 200)]
+    public async Task RetryRequiresUnambiguousMetadata(string option, object? value, int expected)
+    {
+        var wire = new TransientWire(503);
+        using var pipeline = new SecretKitHttpPipeline("selected", () => wire, retryReads: true);
+        using var client = pipeline.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://selected.invalid/");
+        request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey, SecretOperationSemantics.ReadOnly);
+        string key = option == "intent" ? SecretKitHttpPipeline.OperationSemanticsKey.Key :
+            SecretKit.Internal.HttpAttemptLimit.CountedByCaller.Key;
+        request.Options.Set(new HttpRequestOptionsKey<object?>(key), value);
+        using var response = await client.SendAsync(request);
+        await Assert.That((int)response.StatusCode).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments("GET", false)]
+    [Arguments("GET", true)]
+    [Arguments("HEAD", false)]
+    [Arguments("HEAD", true)]
+    public async Task ReadIntentCannotReplayContent(string method, bool streamed)
+    {
+        var wire = new TransientWire(503);
+        using var pipeline = new SecretKitHttpPipeline("selected", () => wire, retryReads: true);
+        using var client = pipeline.CreateClient();
+        using var stream = new OneShotStream();
+        using var request = new HttpRequestMessage(new HttpMethod(method), "https://selected.invalid/")
+        {
+            Content = streamed ? new StreamContent(stream) : new ByteArrayContent([])
+        };
+        request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey, SecretOperationSemantics.ReadOnly);
+        using var response = await client.SendAsync(request);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+        await Assert.That(stream.Position).IsEqualTo(0L);
+    }
+
+    private sealed class OneShotStream() : MemoryStream([1])
+    {
+        public override bool CanSeek => false;
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DuplicatePoliciesAreRefusedPerCollectionAndName(bool sameBuilder)
+    {
+        var services = new ServiceCollection();
+        var original = services.AddHttpClient("one").AddSecretKitReadRetry();
+        var duplicate = sameBuilder ? original : services.AddHttpClient("one");
+        await Assert.That(() => duplicate.AddSecretKitReadRetry()).Throws<InvalidOperationException>();
+        services.AddHttpClient("two").AddSecretKitReadRetry();
+        new ServiceCollection().AddHttpClient("one").AddSecretKitReadRetry();
+    }
+
+    [Test]
+    public async Task MisdeclaredHostEffectsAreOutsideTheSdkGuarantee()
+    {
+        int effects = 0;
+        using var pipeline = new SecretKitHttpPipeline("selected", () => new TokenMaintenanceTests.Wire((_, _) =>
+            Task.FromResult(new HttpResponseMessage(++effects == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK))),
+            retryReads: true);
+        using var client = pipeline.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://selected.invalid/");
+        request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey, SecretOperationSemantics.ReadOnly);
+        using var response = await client.SendAsync(request);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(effects).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task FactoryWithoutRetryPreservesTransientResponseAndSharedPrimary()
     {
         var wire = new TransientWire(503);
         using var pipeline = new SecretKitHttpPipeline("selected", () => wire);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://selected.invalid/");
+        request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey, SecretOperationSemantics.ReadOnly);
         using (var first = pipeline.CreateClient())
-        using (var transient = await first.GetAsync("https://selected.invalid/"))
+        using (var transient = await first.SendAsync(request))
             await Assert.That(transient.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
         using var next = pipeline.CreateClient();
         using var recovered = await next.GetAsync("https://selected.invalid/");
@@ -107,7 +199,7 @@ public sealed class ResiliencePolicyTests
         }
     }
 
-    private sealed class DisposalProbe(Action disposed) : ByteArrayContent([])
+    private sealed class DisposalProbe(Action disposed, string body = "") : ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(body))
     {
         protected override void Dispose(bool disposing)
         {
@@ -136,8 +228,60 @@ public sealed class ResiliencePolicyTests
         services.AddHttpClient("selected").ConfigurePrimaryHttpMessageHandler(() => wire).AddSecretKitReadRetry();
         using var provider = services.BuildServiceProvider();
         using var http = provider.GetRequiredService<IHttpClientFactory>().CreateClient("selected");
+        await using var runtime = CreateRuntime(http, clock);
+        var read = ReadAsync(runtime);
+        await retired.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        await Assert.That((await read.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
+        await Assert.That(attempts).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RepeatedObservationReturnsOnlyTheSecondResult(bool exhausted)
+    {
+        int attempts = 0;
+        int firstRetired = 0;
+        int lastRetired = 0;
+        bool sameAuthority = true;
+        using var pipeline = new SecretKitHttpPipeline("selected", () => new TokenMaintenanceTests.Wire((request, _) =>
+        {
+            sameAuthority &= request.RequestUri?.GetLeftPart(UriPartial.Authority) == "https://selected.invalid" &&
+                request.Headers.Authorization?.Parameter == "fixture";
+            int revision = ++attempts;
+            var status = revision == 1 || exhausted ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK;
+            return Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new DisposalProbe(revision == 1 ? () => firstRetired++ : () => lastRetired++, $$"""
+                    {"secret":{"id":"resource","_id":"resource","workspace":"project","environment":"test","secretPath":"/",
+                     "type":"shared","secretComment":"","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
+                     "secretKey":"key","secretValue":"value-{{revision}}","secretValueHidden":false,"version":{{revision}} } }
+                    """)
+            });
+        }), retryReads: true);
+        using var http = pipeline.CreateClient();
+        await using var runtime = CreateRuntime(http, TimeProvider.System);
+        var result = await ReadAsync(runtime);
+        await Assert.That(attempts).IsEqualTo(2);
+        await Assert.That(firstRetired).IsEqualTo(1);
+        await Assert.That(lastRetired).IsEqualTo(1);
+        await Assert.That(sameAuthority).IsTrue();
+        if (exhausted)
+        {
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Unavailable);
+            await Assert.That(() => result.Value).Throws<InvalidOperationException>();
+            return;
+        }
+        using var read = result.Value;
+        await Assert.That(read.Observation.Version).IsEqualTo("2");
+        await Assert.That(read.Material.Reveal() == "value-2").IsTrue();
+    }
+
+    private static InfisicalRuntimeSession CreateRuntime(HttpClient http, TimeProvider clock)
+    {
         using var material = SecretMaterial.FromText("fixture");
-        await using var runtime = InfisicalRuntimeSession.CreateFromToken(new()
+        return InfisicalRuntimeSession.CreateFromToken(new()
         {
             Origin = new Uri("https://selected.invalid"),
             ProjectId = "project",
@@ -150,13 +294,13 @@ public sealed class ResiliencePolicyTests
             Lifetime = InfisicalTokenLifetime.Finite,
             ReportedMaximumTtl = TimeSpan.FromHours(2)
         }).Value;
+    }
+
+    private static Task<SecretOutcome<SecretRead>> ReadAsync(InfisicalRuntimeSession runtime)
+    {
         var reader = new InfisicalSecretClient(runtime.Connection);
         var target = new SecretReference(runtime.Connection.Authority, new InfisicalSecretAddress(projectId: "project", environment: "test", folder: "/", key: "key"));
-        var read = reader.ReadAsync(target).AsTask();
-        await retired.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        clock.Advance(TimeSpan.FromSeconds(2));
-        await Assert.That((await read.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
-        await Assert.That(attempts).IsEqualTo(1);
+        return reader.ReadAsync(target).AsTask();
     }
 
     [Test]

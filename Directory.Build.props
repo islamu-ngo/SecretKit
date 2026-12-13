@@ -21,7 +21,7 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>In development. Not ready for production. APIs may change without backward compatibility. Replace TryGetSecretAsync with ReadAsync and check Error.Code. Create Infisical scopes through connection.CreateScope. Bind inventory and reads to the same authority. Use ProjectCreation, ProjectUpdate and SqlRotationDeletion for management requests and their approval targets. Use AuditActorType and AuditUserAgentType for audit selectors. Rebuild consumers against the preview 2 API baselines.</PackageReleaseNotes>
+    <PackageReleaseNotes>In development. Not ready for production. APIs may change without backward compatibility. Replace TryGetSecretAsync with ReadAsync and check Error.Code. Create Infisical scopes through connection.CreateScope. Bind inventory and reads to the same authority. Use ProjectCreation, ProjectUpdate and SqlRotationDeletion for management requests and their approval targets. Use AuditActorType and AuditUserAgentType for audit selectors. Use the five VaultAdministration properties for ARM operations. Only explicitly read-only body-free GET and HEAD requests qualify for optional retry. Rebuild consumers against the preview 2 API baselines.</PackageReleaseNotes>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <IsPackable Condition="'$(IsPackable)' == ''">false</IsPackable>

@@ -99,6 +99,7 @@ public sealed partial class InfisicalSecretClient : ISecretReader
                 address.Environment, secretPath: address.Folder, version: address.Version?.ToString(CultureInfo.InvariantCulture), type: "shared", viewSecretValue: "true",
                 expandSecretReferences: NativeWireBindings.Boolean(address.Resolution == InfisicalResolution.ExpandedReferences),
                 includeImports: NativeWireBindings.Boolean(address.IncludeImports));
+            request.Options.Set(HttpOperationMetadata.Key, SecretOperationSemantics.ReadOnly);
             using var custody = new RuntimeWireMaterialScope(32);
             SecretOutcome<GetSecretByNameV4Result> outcome = await _dispatch.ReadResponseAsync(request, budget,
                 (response, limit, token) => WireMaterialScope.ReadAsync(response, limit,

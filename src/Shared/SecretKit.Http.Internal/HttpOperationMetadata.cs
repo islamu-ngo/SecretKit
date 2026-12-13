@@ -10,5 +10,6 @@ internal static class HttpOperationMetadata
         request.Options.Set(Key, SecretOperationSemantics.MayMutate);
 
     internal static bool AllowsReadRetry(IReadOnlyDictionary<string, object?> options) =>
-        !options.TryGetValue(Key.Key, out object? value) || value is SecretOperationSemantics.ReadOnly;
+        options.TryGetValue(Key.Key, out object? value) && value is SecretOperationSemantics.ReadOnly &&
+        (!options.TryGetValue(HttpAttemptLimit.CountedByCaller.Key, out object? counted) || counted is false);
 }

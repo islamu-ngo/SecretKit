@@ -4,7 +4,7 @@
 > **Status:** Implemented Infisical authentication and optional hosting; in development, not ready for production
 > **Owner:** SecretKit maintainers
 > **Last verified:** 2026-10-25 against source and tests; no checks rerun
-> **Source anchors:** [Token contract](../../src/SecretKit.Infisical/Authentication/InfisicalAuthentication.cs), [Universal Auth](../../src/SecretKit.Infisical/Authentication/InfisicalUniversalAuthentication.cs), [proof exchanges](../../src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs), [session](../../src/SecretKit.Infisical/Authentication/InfisicalPeriodicTokenSession.cs), [maintenance](../../src/SecretKit.Extensions.Hosting.Infisical/Lifecycle/InfisicalAuthenticationMaintenance.cs)
+> **Source anchors:** [Token contract](../../src/SecretKit.Infisical/Authentication/InfisicalAuthentication.cs), [Universal Auth](../../src/SecretKit.Infisical/Authentication/InfisicalUniversalAuthentication.cs), [proof exchanges](../../src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs), [session](../../src/SecretKit.Infisical/Authentication/Renewal/InfisicalPeriodicTokenSession.cs), [maintenance](../../src/SecretKit.Extensions.Hosting.Infisical/Lifecycle/InfisicalAuthenticationMaintenance.cs)
 
 Choose one host-authorized identity and supply its token source to the Infisical
 client. Login, token handoff, renewal scheduling and recovery are explicit,
@@ -295,6 +295,40 @@ acquisition. `ValidateForTokenHandoff` checks supplied-token context separately
 without requiring a bootstrap client identity. Lifetime evidence and the
 provider's effective authorization remain separate requirements.
 
+## Opt-in read retry
+
+`InfisicalHostingOptions.RetryReads` defaults to false. Enabling it selects
+an isolated SDK pipeline. The validated single-secret read marks its body-free
+GET explicitly for both portable and native reads. Inventory retains its own
+request allowance. Authentication, renewal, mutation and credential issuance
+remain excluded. The runtime owns the primary and drains accepted work before
+retiring it. Host-supplied clients and handlers stay with their owner.
+
+For a host-owned named client, register `AddSecretKitReadRetry()` once.
+A second registration for that name in the same service collection throws.
+Unmarked GET and HEAD requests now return the first outcome. If repeating a
+specific observation is safe, set its intent before sending.
+
+```csharp
+using SecretKit.Core;
+using SecretKit.Extensions.Hosting;
+
+request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey, SecretOperationSemantics.ReadOnly);
+```
+
+Only a GET or HEAD without content qualifies. Even an empty body, malformed
+operation or attempt metadata, or a caller-counted request prevents replay.
+The policy permits one sequential retry on HTTP 408, 429, 500, 502, 503 or
+504 and selected connection or prematurely ended response failures. It
+disposes the intermediate response. Retry-After consumes the original
+operation deadline. Cancellation, decoding failures and exhausted deadlines
+stop recovery. The second observation can see a newer revision. Only the final
+validated read reaches the caller, who owns its disposal.
+
+The host controls the declaration. An incorrectly marked effectful GET can
+repeat its effect. Avoid stacking policies. Other handlers and providers may
+make additional attempts independently of this policy.
+
 ## Establish lifetime before renewal
 
 `InfisicalTokenLifetimeEvidence` is a host assertion for the selected token and
@@ -502,13 +536,13 @@ liveness/readiness and request-pinned application clients.
 The source anchors above and these tests define inspectable implementation
 contracts; they are not new test-run results:
 
-- [UniversalAuthenticationTests](../../tests/SecretKit.Infisical.Tests/UniversalAuthenticationTests.cs):
+- [UniversalAuthenticationTests](../../tests/SecretKit.Infisical.Tests/Authentication/UniversalAuthenticationTests.cs):
   handoff retains timing/expiry after login disposal, rejects cross-wired
   evidence and cannot infer periodic policy from maximum TTL.
-- [ProofAuthenticationTests](../../tests/SecretKit.Infisical.Tests/ProofAuthenticationTests.cs):
+- [ProofAuthenticationTests](../../tests/SecretKit.Infisical.Tests/Authentication/ProofAuthenticationTests.cs):
   named routes/fields, reported expiry, bounded errors, uncertain malformed
   success, cancellation and no replay.
-- [TokenMaintenanceTests](../../tests/SecretKit.Hosting.Tests/TokenMaintenanceTests.cs):
+- [TokenMaintenanceTests](../../tests/SecretKit.Hosting.Tests/Infisical/Maintenance/TokenMaintenanceTests.cs):
   independent waiter cancellation, finite ceilings, explicit idle scheduling,
   response-loss recovery, stop cancellation, caller-copy/transport ownership
   and restart without a token.

@@ -10,6 +10,17 @@ This proposal defines observable ownership and failure behavior without claiming
 
 ## Implemented enterprise hardening
 
+The optional HTTP retry handler requires explicit `ReadOnly` intent, a body-free
+GET or HEAD and no caller-owned attempt count. Only the reviewed Infisical secret
+read producer sets affirmative intent on SDK requests. A direct host declaration
+is trusted. One handler can make one additional sequential attempt within the
+original budget. This limit excludes host-installed handlers and transports.
+
+Azure ARM operations share one [administrative context](../../src/SecretKit.AzureKeyVault.Management/Internal/AdministrationContext.cs)
+per root. Claim consumes a receipt before transport admission. A spent receipt
+can still say `NotDispatched`. Possible dispatch requires independent observation.
+Neither local consumption nor a timeout establishes the remote effect.
+
 [ADR-005](adr/ADR-005-enterprise-hardening-contracts.md) records current
 operation-specific response acceptance, deliberate identity replacement, budget
 evidence and support expansion gates. The prospective wording below remains

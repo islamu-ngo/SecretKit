@@ -42,9 +42,11 @@ public sealed class PipelineRetirementTests
                 Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))), retryReads: true);
         using var client = owner.CreateClient();
         HttpRequestException? observed = null;
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://selected.invalid/");
+        request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey, SecretOperationSemantics.ReadOnly);
         try
         {
-            using var response = await client.GetAsync("https://selected.invalid/");
+            using var response = await client.SendAsync(request);
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         }
         catch (HttpRequestException error) { observed = error; }

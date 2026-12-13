@@ -14,6 +14,7 @@ using SecretKit.Extensions.Configuration;
 #endif
 #if HOSTING
 using Microsoft.Extensions.DependencyInjection;
+using SecretKit.Extensions.Hosting;
 using SecretKit.Extensions.Hosting.Infisical;
 #endif
 
@@ -159,6 +160,8 @@ internal static class IntegrationQualityWorkflow
             await ConfigurationAsync(scenarios, bound.Token);
 #endif
 #if HOSTING
+            await VerifyReadRetryAsync(false, bound.Token);
+            await VerifyReadRetryAsync(true, bound.Token);
             pipeline.Reply = (_, _) => Task.FromResult(Response(200, SecretBody()));
             await using InfisicalRuntimeSession hosted = CreateRuntime(network, clock);
             var services = new ServiceCollection();
@@ -207,6 +210,34 @@ internal static class IntegrationQualityWorkflow
             return 1;
         }
     }
+
+#if HOSTING
+    private static async Task VerifyReadRetryAsync(bool enabled, CancellationToken token)
+    {
+        var wire = new Pipeline { Reply = (_, _) => Task.FromResult(Response(503, "")) };
+        using var owner = new SecretKitHttpPipeline("controlled", () => wire, retryReads: enabled);
+        using var http = owner.CreateClient();
+        using var unmarked = await http.GetAsync("https://controlled.invalid/", token);
+        Require(unmarked.StatusCode == HttpStatusCode.ServiceUnavailable && wire.Requests == 1);
+        await using var runtime = CreateRuntime(new() { Transport = InfisicalTransportOptions.HostControlled(http) }, new Clock());
+        var reader = new InfisicalSecretClient(runtime.Connection);
+        var reference = Reference(runtime.Connection);
+        var exhausted = await reader.ReadAsync(reference, token);
+        Require(exhausted.Error?.Code == SecretErrorCode.Unavailable && wire.Requests == (enabled ? 3 : 2));
+        int before = wire.Requests;
+        wire.Reply = (_, _) => Task.FromResult(wire.Requests == before + 1
+            ? Response(503, SecretBody())
+            : Response(200, SecretBody(version: 2, value: "replacement-canary")));
+        var next = await reader.ReadAsync(reference, token);
+        if (enabled)
+        {
+            using var read = next.Value;
+            Require(read.Observation.Version == "2" && read.Material.Reveal() == "replacement-canary" &&
+                wire.Requests == before + 2);
+        }
+        else Require(next.Error?.Code == SecretErrorCode.Unavailable && wire.Requests == before + 1);
+    }
+#endif
 
     private static InfisicalNetworkOptions Network(Pipeline pipeline) => new()
     {

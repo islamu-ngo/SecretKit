@@ -286,7 +286,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpOperationMetadata.cs",
-      "sha256": "b23a6b675485abae3ec624111d94e926454f6fc7d47f6e28334dea623b61fb0a"
+      "sha256": "65801bcb14b928e59c7cd71b50337fa3ff4a45ab76d2a0a608417da1194474f7"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpStatusClassifier.cs",

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using SecretKit.Core;
 using SecretKit.Extensions.Hosting.Infisical;
 using SecretKit.Infisical;
@@ -9,6 +10,54 @@ namespace SecretKit.Hosting.Tests;
 
 public sealed class HostingRegistrationTests
 {
+    [Test]
+    [Arguments(InfisicalTokenLifetime.Unknown, 0, null, null, false)]
+    [Arguments(InfisicalTokenLifetime.Finite, null, null, null, false)]
+    [Arguments(InfisicalTokenLifetime.Finite, 1, null, null, false)]
+    [Arguments(InfisicalTokenLifetime.Finite, 0, 61, null, false)]
+    [Arguments(InfisicalTokenLifetime.Finite, 0, null, 1, false)]
+    [Arguments(InfisicalTokenLifetime.Periodic, 0, null, null, false)]
+    [Arguments(InfisicalTokenLifetime.Periodic, 0, 60, null, false)]
+    [Arguments(InfisicalTokenLifetime.Periodic, 0, 61, 0, false)]
+    [Arguments(InfisicalTokenLifetime.Periodic, 0, 61, 1, true)]
+    [Arguments(InfisicalTokenLifetime.Periodic, 0, 61, null, true)]
+    public async Task StartupChecksLifetimeEvidenceBeforeAcquiringCredentials(InfisicalTokenLifetime lifetime,
+        int? issuedOffset, int? periodSeconds, int? ceilingOffset, bool admitted)
+    {
+        var clock = new TokenMaintenanceTests.ManualTime(DateTimeOffset.UnixEpoch);
+        using var wire = new HostingOptionsTests.Wire(System.Net.HttpStatusCode.OK);
+        var builder = Host.CreateApplicationBuilder();
+        int acquisitions = 0;
+        builder.Services.AddSecretKitInfisical(options =>
+        {
+            options.Runtime = new()
+            {
+                Origin = new Uri("https://lifetime.invalid"),
+                ClientId = "selected-client",
+                ProjectId = "selected-project",
+                Network = new() { Transport = InfisicalTransportOptions.HostControlled(wire) },
+                TimeProvider = clock,
+                Lifetime = lifetime,
+                OriginalIssuedAt = issuedOffset is { } issued ? clock.GetUtcNow().AddSeconds(issued) : null,
+                RenewBefore = TimeSpan.FromMinutes(1),
+                Period = periodSeconds is { } period ? TimeSpan.FromSeconds(period) : null,
+                AbsoluteLifetimeLimit = ceilingOffset is { } limit ? clock.GetUtcNow().AddSeconds(limit) : null
+            };
+            options.ClientSecret = _ =>
+            {
+                acquisitions++;
+                throw new InvalidOperationException();
+            };
+        });
+
+        using var host = builder.Build();
+        if (admitted) await host.StartAsync();
+        else await Assert.That(async () => await host.StartAsync()).Throws<OptionsValidationException>();
+        await Assert.That(acquisitions).IsEqualTo(0);
+        await Assert.That(wire.Requests).IsEqualTo(0);
+        await host.StopAsync();
+    }
+
     [Test]
     [Arguments(false)]
     [Arguments(true)]

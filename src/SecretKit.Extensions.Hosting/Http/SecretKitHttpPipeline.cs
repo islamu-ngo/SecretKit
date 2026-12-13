@@ -15,7 +15,9 @@ public sealed class SecretKitHttpPipeline : IDisposable
     private readonly string _name;
     private int _disposed;
 
-    /// <summary>Request-local operation semantics for host HTTP producers and handlers. MayMutate forbids replay even for GET or HEAD.</summary>
+    /// <summary>Set to <see cref="SecretOperationSemantics.ReadOnly"/> only when the host can safely repeat the observation.
+    /// SecretKit trusts this declaration on a GET or HEAD without content and never retries unmarked requests.</summary>
+    /// <remarks>The host owns the effect of mislabelled requests and retries in other handlers.</remarks>
     public static HttpRequestOptionsKey<SecretOperationSemantics> OperationSemanticsKey => HttpOperationMetadata.Key;
 
     /// <summary>Selects a diagnostic label, a newly owned primary and optional read retry.</summary>
