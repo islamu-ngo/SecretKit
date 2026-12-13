@@ -20,4 +20,5 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet restore tests/SecretKit.Core.Tests/SecretKit.Core.Tests.csproj --locked-mode
-      - run: dotnet dnx dotnet-stryker@5.2.0 --configfile NuGet.Config -- --config-file stryker-config.json --output artifacts/stryker --skip-version-check
+      - working-directory: tests/SecretKit.Core.Tests
+        run: dotnet dnx dotnet-stryker@5.2.0 --configfile ../../NuGet.Config -- --config-file ../../stryker-config.json --output ../../artifacts/stryker --skip-version-check

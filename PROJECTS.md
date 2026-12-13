@@ -170,8 +170,15 @@ Each run writes five Cobertura reports under `artifacts/verification/coverage/`
 in the offline verification artifact. A missing or ambiguous report fails the run.
 
 [Core mutation tests](.github/workflows/mutation.yml) run in a separate checkout.
-Run `dotnet dnx dotnet-stryker@5.2.0 --configfile NuGet.Config -- --config-file stryker-config.json --output artifacts/stryker --skip-version-check`
-from the root after locked restore. Avoid concurrent builds in that checkout.
+Start at the repository root and run Stryker from the Core test project so
+it discovers a single test host even when the root contains multiple solutions.
+Avoid concurrent builds in that checkout.
+
+```bash
+dotnet restore tests/SecretKit.Core.Tests/SecretKit.Core.Tests.csproj --locked-mode
+(cd tests/SecretKit.Core.Tests && dotnet dnx dotnet-stryker@5.2.0 --configfile ../../NuGet.Config -- --config-file ../../stryker-config.json --output ../../artifacts/stryker --skip-version-check)
+```
+
 Stryker uses the MTP host and fails below 70%. Keep the JSON reports in
 `artifacts/stryker/` local because they include source.
 
