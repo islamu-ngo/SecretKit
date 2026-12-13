@@ -163,8 +163,8 @@ public sealed class InfisicalDynamicValidationWitnessTests
         var input = Input(method, applied, transition);
         // When the registered family executes actual native CRUD and typed SQL acquisition.
         var result = await RunAsync(wire, method, variant, boundary, input);
-        bool retain = method == "CreateValidationRuleAsync" && boundary is ("cancellation-boundary" or "lost-response-no-replay");
-        int remaining = retain ? applied ? 2 : 1 : 0; // Parent and, after a committed create, the rule.
+        int remaining = RetainedRuleRecords(method, boundary);
+        bool retain = remaining != 0;
         // Then both issued pairs, wrong-password controls and cleanup are independently witnessed.
         bool mutation = method is "CreateValidationRuleAsync" or "UpdateValidationRuleAsync" or "DeleteValidationRuleAsync";
         await Assert.That(wire.RuntimeMutations).IsEqualTo(mutation && applied ? 1 : 0);
@@ -198,9 +198,18 @@ public sealed class InfisicalDynamicValidationWitnessTests
             wire.WrongPasswordRejected.Contains(i.Id) && wire.AcceptedAgain.Contains(i.Id) &&
             wire.RejectedAfterCleanup.Contains(i.Id))).IsTrue();
         await Assert.That(wire.FinalInventoryCoversEveryIssuedName).IsTrue();
+        if (retain) await Assert.That(wire.RuleDeleteRequests).IsEqualTo(0);
         await Assert.That(wire.RecordCount).IsEqualTo(remaining);
         await Assert.That(wire.RoleCount).IsEqualTo(0);
     }
+
+    private static int RetainedRuleRecords(string method, string boundary) => (method, boundary) switch
+    {
+        ("CreateValidationRuleAsync", "cancellation-boundary") => 1, // Folder only.
+        ("CreateValidationRuleAsync", "lost-response-no-replay") or
+        ("DeleteValidationRuleAsync", "cancellation-boundary") => 2, // Folder and rule.
+        _ => 0
+    };
 
     [Test]
     [Arguments("ignored-rule", "effect-mismatch")]
@@ -355,7 +364,8 @@ public sealed class InfisicalDynamicValidationWitnessTests
         bool applied = boundary is not "denied-authority" and not "cancellation-boundary";
         var input = ShapeInput(method, shape, applied, transition);
         var result = await RunAsync(wire, method, input: input, boundary: boundary);
-        bool retain = method == "CreateValidationRuleAsync" && boundary is ("cancellation-boundary" or "lost-response-no-replay");
+        int remaining = RetainedRuleRecords(method, boundary);
+        bool retain = remaining != 0;
         await Assert.That(result.ReasonCode).IsEqualTo(retain ? "cleanup-incomplete" : "observed");
         await Assert.That(result.Passed).IsEqualTo(!retain);
         await Assert.That(result.EffectObserved).IsTrue();
@@ -402,7 +412,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
             wire.AdminAcquisitionsOnly && wire.NonforceRevocationsOnly &&
             wire.FinalInventoryCoversEveryIssuedName).IsTrue();
         if (retain) await Assert.That(wire.RuleDeleteRequests).IsEqualTo(0);
-        await Assert.That(wire.RecordCount).IsEqualTo(retain ? applied ? 2 : 1 : 0);
+        await Assert.That(wire.RecordCount).IsEqualTo(remaining);
         await Assert.That(wire.RoleCount).IsEqualTo(0);
     }
 

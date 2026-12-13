@@ -363,7 +363,8 @@ public sealed class InfisicalRotationValidationWitnessTests
         var input = Input(method, applied, transition, profile);
         // When the public rule operation is bracketed by exactly one manual rotation on each side.
         var result = await RunAsync(wire, method, variant, boundary, input);
-        bool retain = method == "CreateValidationRuleAsync" && boundary is ("cancellation-boundary" or "lost-response-no-replay");
+        int remaining = RetainedRuleRecords(method, boundary);
+        bool retain = remaining != 0;
         var captured = wire.Issued.ToArray();
         // Then rule metadata alone cannot certify the resulting database passwords.
         await Assert.That(result.ReasonCode).IsEqualTo(retain ? "cleanup-incomplete" : "observed");
@@ -407,9 +408,18 @@ public sealed class InfisicalRotationValidationWitnessTests
         await Assert.That(wire.CredentialsRejectedBeforeOwnerDisposal).IsTrue();
         await Assert.That(wire.FinalInventoryExactCompleteAndBound).IsTrue();
         await Assert.That(wire.BorrowedConnectionRetained && wire.UnownedRoleRetained).IsTrue();
-        await Assert.That(wire.RecordCount).IsEqualTo(retain ? applied ? 2 : 1 : 0);
+        if (retain) await Assert.That(wire.RuleDeleteRequests).IsEqualTo(0);
+        await Assert.That(wire.RecordCount).IsEqualTo(remaining);
         await Assert.That(wire.OwnedRoleCount).IsEqualTo(0);
     }
+
+    private static int RetainedRuleRecords(string method, string boundary) => (method, boundary) switch
+    {
+        ("CreateValidationRuleAsync", "cancellation-boundary") => 1, // Folder only.
+        ("CreateValidationRuleAsync", "lost-response-no-replay") or
+        ("DeleteValidationRuleAsync", "cancellation-boundary") => 2, // Folder and rule.
+        _ => 0
+    };
 
     [Test]
     [Arguments("CreateValidationRuleAsync", "kind.SecretRotations", "combined", "active", "independent-effect")]
@@ -445,7 +455,8 @@ public sealed class InfisicalRotationValidationWitnessTests
         await using var wire = new RotationValidationWire(profile: profile);
         bool applied = boundary is not "denied-authority" and not "cancellation-boundary";
         var result = await RunAsync(wire, method, variant, boundary, ShapedInput(method, shape, applied, transition, profile));
-        bool retain = method == "CreateValidationRuleAsync" && boundary is ("cancellation-boundary" or "lost-response-no-replay");
+        int remaining = RetainedRuleRecords(method, boundary);
+        bool retain = remaining != 0;
         var captured = wire.Issued.ToArray();
         await Assert.That(result.ReasonCode).IsEqualTo(retain ? "cleanup-incomplete" : "observed");
         await Assert.That(result.EffectObserved).IsTrue();
@@ -484,7 +495,8 @@ public sealed class InfisicalRotationValidationWitnessTests
         await Assert.That(wire.FinalInventoryExactCompleteAndBound).IsTrue();
         await Assert.That(wire.ProjectInventoryBeforeOwnership && wire.ProjectInventoriesOnly).IsTrue();
         await Assert.That(wire.BorrowedConnectionRetained && wire.UnownedRoleRetained).IsTrue();
-        await Assert.That(wire.RecordCount).IsEqualTo(retain ? applied ? 2 : 1 : 0);
+        if (retain) await Assert.That(wire.RuleDeleteRequests).IsEqualTo(0);
+        await Assert.That(wire.RecordCount).IsEqualTo(remaining);
         await Assert.That(wire.OwnedRoleCount).IsEqualTo(0);
     }
 
@@ -1149,6 +1161,7 @@ public sealed class InfisicalRotationValidationWitnessTests
         internal HashSet<Pair> RejectedAfterCleanup { get; } = [];
         internal int ProviderMutations { get; private set; }
         internal int RuntimeMutations { get; private set; }
+        internal int RuleDeleteRequests { get; private set; }
         internal int OwnerCreates { get; private set; }
         internal int OwnerDisposals { get; private set; }
         internal int RotationCreates { get; private set; }
@@ -1372,6 +1385,7 @@ public sealed class InfisicalRotationValidationWitnessTests
                 rules.Add(id, rule);
                 return (201, Response("secretValidationRule", rule));
             }
+            if (method == "DELETE") RuleDeleteRequests++;
             string selector = uri.AbsolutePath.Split('/').Last();
             if (!rules.TryGetValue(selector, out var found)) return (404, new { });
             if (selector == ExternalId && method != "GET") throw new InvalidOperationException("fixture-external-rule-mutation");

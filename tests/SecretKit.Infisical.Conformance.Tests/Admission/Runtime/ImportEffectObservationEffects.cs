@@ -69,13 +69,16 @@ internal static class ImportEffectObservationEffects
         {
             p.Contract(dispatch.Outcome!.IsSuccess, NativeFailure.ContractMismatch);
             var observed = dispatch.Outcome.Value;
-            // A removed import and its undelivered value are 404s, which the SDK reports as Unknown;
-            // their absence is proven separately by the observer witnesses around this dispatch.
+            // Only the observer can prove absence. Unrelated uncertainty cannot stand in for a concealed 404.
+            static bool MatchesSelection(SecretError? error, SecretErrorCategory? expected) =>
+                expected == SecretErrorCategory.Unknown
+                    ? error?.Code == SecretErrorCode.NotFoundOrInaccessible
+                    : error?.Category == expected;
             SecretErrorCategory? visibility = InfisicalImportPolicyFamilies.Denied(d) ? SecretErrorCategory.Denied :
                 i.RemoveImport ? SecretErrorCategory.Unknown : null;
             SecretErrorCategory? delivery = i.DeliveryDenied ? SecretErrorCategory.Denied :
                 i.RemoveImport ? SecretErrorCategory.Unknown : null;
-            p.Contract(observed.VisibilityError?.Category == visibility && observed.DeliveryError?.Category == delivery &&
+            p.Contract(MatchesSelection(observed.VisibilityError, visibility) && MatchesSelection(observed.DeliveryError, delivery) &&
                 observed.ImportCreated == (visibility == null ?
                     InfisicalEffectEvidence.Observed : InfisicalEffectEvidence.Unknown) &&
                 observed.FreshIntendedReadSucceeded == (delivery == null) &&

@@ -416,7 +416,22 @@ internal static class OrganizationEffects
     {
         OrganizationInput i = Input(env, d, p);
         await using var f = new StaticOwnedFixture(env, i.Fixture, p, d.Key.Scope);
-        await f.InitializeAsync(token);
+        try
+        {
+            await f.InitializeAsync(token);
+            await ExerciseFolderAsync(env, d, p, f, i, token);
+        }
+        catch
+        {
+            // Parent teardown is recursive. A failed child check cannot authorize it.
+            f.RetainForRecovery();
+            throw;
+        }
+    }
+
+    private static async ValueTask ExerciseFolderAsync(NativeEnvironment env, NativeCaseDefinition d,
+        NativeCaseProbe p, StaticOwnedFixture f, OrganizationInput i, CancellationToken token)
+    {
         bool create = d.Key.Operation.EndsWith(".CreateFolderAsync", StringComparison.Ordinal);
         bool get = d.Key.Operation.EndsWith(".GetFolderAsync", StringComparison.Ordinal);
         bool list = d.Key.Operation.EndsWith(".ListFoldersAsync", StringComparison.Ordinal);
@@ -426,9 +441,35 @@ internal static class OrganizationEffects
         string name = "sk-" + Guid.NewGuid().ToString("N"), renamed = "sk-" + Guid.NewGuid().ToString("N");
         string? id = null;
         string destination = f.Folder;
+        string destinationId = f.FolderId;
         SecretReference Target(InfisicalConnection c, string? selectedId, string? selectedName, string? parent = null) =>
             new(c.Authority, new InfisicalFolderAddress(i.Fixture.ProjectId, i.Fixture.Environment,
                 i.Fixture.EnvironmentId, parent ?? f.Folder, selectedId, selectedName));
+        var observer = new InfisicalInventoryClient(f.Observer);
+        async ValueTask RequireChildrenAsync(string parent, InfisicalNativeList<InfisicalFolder>? direct,
+            params (string Id, string Name)[] expected)
+        {
+            // Listing uses a path, while teardown addresses the original parent ID.
+            string parentId = parent == f.Folder ? f.FolderId : destinationId;
+            string parentName = parent[(parent.LastIndexOf('/') + 1)..];
+            var root = await observer.GetFolderAsync(Target(f.Observer, parentId, parentName, i.Fixture.OwnedNamespace), token);
+            p.Contract(root.IsSuccess && root.Value.Path == parent, NativeFailure.ObserverUnavailable);
+            var scope = Target(f.Observer, null, null, parent);
+            if (direct is null)
+            {
+                var listing = await observer.ListFoldersAsync(scope, cancellationToken: token);
+                p.Contract(listing.IsSuccess, NativeFailure.ObserverUnavailable);
+                direct = listing.Value;
+            }
+            var tree = await observer.ListFoldersAsync(scope, recursive: true, cancellationToken: token);
+            p.Contract(tree.IsSuccess && Matches(direct) && Matches(tree.Value), NativeFailure.ObserverUnavailable);
+
+            bool Matches(InfisicalNativeList<InfisicalFolder> listing) =>
+                listing.IsComplete && listing.Items.Count == expected.Length &&
+                expected.All(child => listing.Items.Count(row => row.Id == child.Id && row.Name == child.Name &&
+                    (row.ParentId is null || row.ParentId == parentId) && row.Path == parent + "/" + child.Name) == 1);
+        }
+
         if (!create)
         {
             var seed = Target(f.Setup, null, name);
@@ -436,7 +477,7 @@ internal static class OrganizationEffects
             var result = await new InfisicalPolicyClient(f.Setup).CreateFolderAsync(seed, f.Authority(f.Setup, NativeIdentityRole.Setup), r, "seed", token);
             p.Contract(result.IsSuccess && r.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
             id = result.Value.Id;
-            var initial = await new InfisicalInventoryClient(f.Observer).GetFolderAsync(Target(f.Observer, id, name), token);
+            var initial = await observer.GetFolderAsync(Target(f.Observer, id, name), token);
             p.Contract(initial.IsSuccess && initial.Value.Description == "seed", NativeFailure.ObserverUnavailable);
             if (list && i.LastSecretModified is not null)
             {
@@ -444,7 +485,7 @@ internal static class OrganizationEffects
                 await f.SeedAsync("MODIFIED", Guid.NewGuid().ToString("N"), f.Folder + "/" + name, token);
             }
         }
-        if (move) (destination, _) = await f.AddFolderAsync(token);
+        if (move) (destination, destinationId) = await f.AddFolderAsync(token);
         bool denied = InfisicalImportPolicyFamilies.Denied(d);
         InfisicalConnection c = denied ? f.Denied : f.Runtime;
         NativeIdentityRole role = denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime;
@@ -455,14 +496,19 @@ internal static class OrganizationEffects
         var receipt = c.CreateReceipt(target);
         string path = "/api/v2/folders" + (list || create ? "" : batch ? "/batch" : move ? "/move" :
             "/" + (d.Key.Variant == "selector.name" ? name : id));
+        (string Id, string Name)? other = null;
+        if (delete) await RequireChildrenAsync(f.Folder, null, (id!, name));
         if (batch)
         {
             // Two independently owned children make partial versus complete observable.
             string secondName = "sk-" + Guid.NewGuid().ToString("N");
             var secondTarget = Target(f.Setup, null, secondName);
+            var secondReceipt = f.Setup.CreateReceipt(secondTarget);
             var second = await new InfisicalPolicyClient(f.Setup).CreateFolderAsync(secondTarget,
-                f.Authority(f.Setup, NativeIdentityRole.Setup), f.Setup.CreateReceipt(secondTarget), "seed", token);
-            p.Contract(second.IsSuccess, NativeFailure.MissingPrerequisite);
+                f.Authority(f.Setup, NativeIdentityRole.Setup), secondReceipt, "seed", token);
+            p.Contract(second.IsSuccess && secondReceipt.Evidence == DispatchEvidence.Applied &&
+                second.Value.Id != id, NativeFailure.MissingPrerequisite);
+            await RequireChildrenAsync(f.Folder, null, (id!, name), (second.Value.Id, secondName));
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "PATCH",
                 ct => new InfisicalPolicyClient(c).UpdateFoldersAsync(target,
                     [new(id!, renamed, i.Description, i.ClearDescription),
@@ -474,10 +520,11 @@ internal static class OrganizationEffects
                 p.Contract(result.Value.IsComplete == !i.PartialBatch, NativeFailure.ContractMismatch);
             // The response cannot decide unreturned effects. Independently read
             // every selected child against the selected, explicit expected state.
-            var secondObserved = await new InfisicalInventoryClient(f.Observer).GetFolderAsync(Target(f.Observer, second.Value.Id, null), token);
+            var secondObserved = await observer.GetFolderAsync(Target(f.Observer, second.Value.Id, null), token);
             p.Contract(secondObserved.IsSuccess, NativeFailure.ObserverUnavailable);
             bool secondApplied = i.PartialBatch ? i.BatchApplied![1] : i.ExpectedApplied;
-            p.Effect(secondObserved.Value.Name == (secondApplied ? secondName + "-new" : secondName) &&
+            other = (second.Value.Id, secondApplied ? secondName + "-new" : secondName);
+            p.Effect(secondObserved.Value.Name == other.Value.Name &&
                 secondObserved.Value.Description == (secondApplied ? i.ClearDescription ? null : i.Description ?? "seed" : "seed") ?
                     NativeObservation.Matched : NativeObservation.Mismatched);
         }
@@ -513,19 +560,26 @@ internal static class OrganizationEffects
                 InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
             if (create && dispatch.Outcome is { IsSuccess: true } result) id = result.Value.Id;
+            if (delete && dispatch.Outcome is { IsSuccess: true } removed)
+                p.Contract(removed.Value.Id == id, NativeFailure.ContractMismatch);
             if (get && dispatch.Outcome is { IsSuccess: true } read)
                 p.Contract(read.Value.Id == id && read.Value.Name == name && read.Value.Description == "seed",
                     NativeFailure.ContractMismatch);
         }
+        // A lost create has no acknowledged ID. Cancellation and partial batches can still apply later.
+        if (receipt.Evidence == DispatchEvidence.PossiblyDispatched &&
+            (create || !i.ExpectedApplied || d.Key.Case == "cancellation-boundary" || batch && i.PartialBatch))
+            f.RetainForRecovery();
         string parent = move && i.ExpectedApplied ? destination : f.Folder;
-        var collection = await new InfisicalInventoryClient(f.Observer).ListFoldersAsync(Target(f.Observer, null, null, parent), cancellationToken: token);
+        var collection = await observer.ListFoldersAsync(Target(f.Observer, null, null, parent), cancellationToken: token);
         p.Contract(collection.IsSuccess && collection.Value.IsComplete, NativeFailure.ObserverUnavailable);
         if (delete && i.ExpectedApplied)
         {
-            var exact = await new InfisicalInventoryClient(f.Observer).GetFolderAsync(Target(f.Observer, id, null), token);
+            var exact = await observer.GetFolderAsync(Target(f.Observer, id, null), token);
             p.Effect(AbsenceWitness.Holds(exact, collection, new AbsenceTarget<InfisicalFolder>(
                 id, name, folder => folder.Id, folder => folder.Name))
                 ? NativeObservation.Matched : NativeObservation.Mismatched);
+            await RequireChildrenAsync(parent, collection.Value);
             return;
         }
         InfisicalFolder? observed = collection.Value.Items.SingleOrDefault(folder => id is null ? folder.Name == name : folder.Id == id);
@@ -537,11 +591,9 @@ internal static class OrganizationEffects
         p.Effect(absent ? observed is null ? NativeObservation.Matched : NativeObservation.Mismatched :
             observed is not null && observed.Name == expectedName && observed.Description == expectedDescription ?
                 NativeObservation.Matched : NativeObservation.Mismatched);
-        if (move && i.ExpectedApplied)
-        {
-            var old = await new InfisicalInventoryClient(f.Observer).ListFoldersAsync(Target(f.Observer, null, null), cancellationToken: token);
-            p.Effect(old.IsSuccess && old.Value.IsComplete && old.Value.Items.All(folder => folder.Id != id) ?
-                NativeObservation.Matched : NativeObservation.Mismatched);
-        }
+        if (move) await RequireChildrenAsync(i.ExpectedApplied ? f.Folder : destination, null);
+        if (absent) await RequireChildrenAsync(parent, collection.Value);
+        else if (other is { } sibling) await RequireChildrenAsync(parent, collection.Value, (id!, expectedName), sibling);
+        else if (id is not null) await RequireChildrenAsync(parent, collection.Value, (id, expectedName));
     }
 }

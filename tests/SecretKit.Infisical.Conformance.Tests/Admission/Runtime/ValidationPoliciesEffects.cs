@@ -194,6 +194,7 @@ internal static class ValidationPoliciesEffects
         string? id = null;
         MutationReceipt? creationReceipt = null;
         MutationReceipt? authorizedUpdateReceipt = null;
+        MutationReceipt? deletionReceipt = null;
         var originalScope = ScopeOf(create ? i.Change : i.Seed, name, f, null);
         bool appliedDeletion = delete && i.ExpectedApplied;
         var observer = new InfisicalPolicyClient(f.Observer);
@@ -266,6 +267,7 @@ internal static class ValidationPoliciesEffects
             var receipt = c.CreateReceipt(target);
             if (create) creationReceipt = receipt;
             if (update && !denied) authorizedUpdateReceipt = receipt;
+            if (delete) deletionReceipt = receipt;
             var authority = Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime);
             string path = "/api/v1/secret-validation-rules" + (list && i.AllKinds ? "" : "/" + kindPath) +
                 (list || create ? "" : "/" + id);
@@ -275,7 +277,10 @@ internal static class ValidationPoliciesEffects
                     ct => new InfisicalPolicyClient(c).ListValidationRulesAsync(target, i.MaximumItems, i.AllKinds, ct), token);
                 InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretErrorCategory.Denied : null, default, p);
                 if (dispatch.Outcome is { IsSuccess: true } result)
-                    p.Contract(result.Value.Items.Any(rule => rule.Id == id && Matches(rule, i.Seed, name, f, null)),
+                    p.Contract(result.Value.IsComplete &&
+                        result.Value.Items.Select(rule => rule.Id).Distinct().Count() == result.Value.Items.Count &&
+                        result.Value.Items.Count(rule => rule.Id == id && rule.Kind == i.Kind &&
+                            Matches(rule, i.Seed, name, f, null)) == 1,
                         NativeFailure.ObserverUnavailable);
             }
             else
@@ -396,6 +401,9 @@ internal static class ValidationPoliciesEffects
             var exact = await observer.GetValidationRuleAsync(new(f.Observer.Authority, exactAddress), ct);
             var rows = found.Value.Items.Where(rule => rule.Id == id).Take(2).ToArray();
             if (rows.Length == 0) return ConfirmsAbsence(exact);
+            // A still-visible rule cannot authorize an administrative replay of the selected deletion.
+            if (deletionReceipt?.Evidence is not (null or DispatchEvidence.NotDispatched or DispatchEvidence.Rejected))
+                return false;
             if (rows.Length != 1 || !exact.IsSuccess) return false;
             var verified = new RuleScope(exact.Value.Name, exact.Value.Environment);
             if (!allowed.Contains(verified) || !IsOwned(exact.Value, verified) || !IsOwned(rows[0], verified))
