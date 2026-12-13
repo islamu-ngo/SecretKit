@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
 
@@ -15,6 +16,11 @@ internal sealed class InfisicalLifecycleObservers :
     IInfisicalSessionLifetimeObserver, IInfisicalRotationBackendObserver, IInfisicalRotationCredentialObserver,
     IInfisicalRotationIdentityCatalogObserver
 {
+    private static readonly JsonSerializerOptions ShareDeliveryOptions = new(InfisicalLifecycleFamilies.Options)
+    {
+        Converters = { new ZonedInstantConverter() }
+    };
+
     private readonly Settings settings;
     private readonly HttpMessageHandler? transport;
     private readonly Func<int, byte[]> allocate;
@@ -243,7 +249,8 @@ internal sealed class InfisicalLifecycleObservers :
                     checked((int)received.Length)), new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 32 });
                 try { NativeRunProtocol.RejectDuplicates(document.RootElement); }
                 catch (InvalidOperationException) { throw new NativeCaseFailureException("observer-unavailable"); }
-                Envelope<T>? envelope = document.RootElement.Deserialize<Envelope<T>>(InfisicalLifecycleFamilies.Options);
+                var options = path == "share/deliver" ? ShareDeliveryOptions : InfisicalLifecycleFamilies.Options;
+                Envelope<T>? envelope = document.RootElement.Deserialize<Envelope<T>>(options);
                 if (envelope is null || envelope.Facts is null || envelope.SchemaVersion != 1 || envelope.Nonce != nonce ||
                     envelope.ObserverIdentity != settings.Identity || envelope.ObservedAt < started.AddSeconds(-30) ||
                     envelope.ObservedAt > DateTimeOffset.UtcNow.AddSeconds(30))
@@ -260,6 +267,36 @@ internal sealed class InfisicalLifecycleObservers :
         catch (HttpRequestException) { throw new NativeCaseFailureException("observer-unavailable"); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
         { throw new NativeCaseFailureException("deadline-exceeded"); }
+    }
+
+    // The JSON ISO parser alone assigns the host's local offset to unzoned timestamps.
+    internal static bool HasExplicitZone(ReadOnlySpan<char> timestamp) =>
+        timestamp.Length >= 20 && (timestamp[^1] == 'Z' ||
+            (timestamp.Length >= 25 && timestamp[^6] is '+' or '-' && timestamp[^3] == ':'));
+
+    private sealed class ZonedInstantConverter : JsonConverter<DateTimeOffset>
+    {
+        public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType != JsonTokenType.String ||
+                (reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length) > 256)
+                throw new JsonException();
+            Span<char> text = stackalloc char[256];
+            try
+            {
+                int length = reader.CopyString(text);
+                return HasExplicitZone(text[..length]) && reader.TryGetDateTimeOffset(out var instant)
+                    ? instant : throw new JsonException();
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+            {
+                throw new JsonException();
+            }
+            finally { text.Clear(); }
+        }
+
+        public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value);
     }
 
     internal sealed class OwnedJsonBuffer(Func<int, byte[]> allocate) : IBufferWriter<byte>, IDisposable

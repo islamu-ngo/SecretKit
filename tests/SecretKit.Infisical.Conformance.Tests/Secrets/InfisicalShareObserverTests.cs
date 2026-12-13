@@ -208,6 +208,10 @@ public sealed class InfisicalShareObserverTests
     [Arguments("default-time")]
     [Arguments("expiry-time")]
     [Arguments("after-expiry-time")]
+    [Arguments("unzoned-exhaustion")]
+    [Arguments("unzoned-expiry")]
+    [Arguments("unzoned-expired-observation")]
+    [Arguments("unzoned-envelope")]
     [Arguments("missing-maximumViews")]
     [Arguments("missing-viewsBeforeExhaustedAccess")]
     [Arguments("missing-viewsAfterExhaustedAccess")]
@@ -261,8 +265,11 @@ public sealed class InfisicalShareObserverTests
                     case "default-time": exhausted["exhaustedObservationTime"] = default(DateTimeOffset); break;
                     case "expiry-time": exhausted["exhaustedObservationTime"] = Expiry; break;
                     case "after-expiry-time": exhausted["exhaustedObservationTime"] = Expiry.AddSeconds(1); break;
+                    case "unzoned-exhaustion": exhausted["exhaustedObservationTime"] = WithoutZone(Expiry.AddSeconds(-1)); break;
+                    case "unzoned-expiry": facts["expiresAt"] = WithoutZone(Expiry); break;
+                    case "unzoned-expired-observation": facts["expiredObservationTime"] = WithoutZone(Expiry); break;
                 }
-            return Reply(body, facts);
+            return Reply(body, facts, omitZone: mode == "unzoned-envelope");
         });
         var observer = new InfisicalShareObserver(new(Settings, handler), new(transport));
         var runtime = new Source("runtime");
@@ -295,6 +302,8 @@ public sealed class InfisicalShareObserverTests
             facts["maximumViews"] = maximumViews;
             facts["viewsBefore"] = 0;
             facts["viewsAfter"] = 1;
+            facts["expiresAt"] = Expiry.ToOffset(TimeSpan.FromHours(-5));
+            facts["expiredObservationTime"] = Expiry.UtcDateTime;
             if (maximumViews is null)
             {
                 if (nullViewLimit) facts["viewLimit"] = null;
@@ -307,6 +316,7 @@ public sealed class InfisicalShareObserverTests
                 exhausted["viewsBeforeExhaustedAccess"] = maximumViews;
                 exhausted["viewsAfterExhaustedAccess"] = maximumViews;
                 exhausted["exhaustedStatus"] = (int?)status;
+                exhausted["exhaustedObservationTime"] = Expiry.AddSeconds(-1).ToOffset(TimeSpan.FromHours(1));
             }
             return Reply(body, facts);
         });
@@ -314,6 +324,8 @@ public sealed class InfisicalShareObserverTests
         using var delivered = await observer.DeliverAsync(organizationId: Organization, shareId: "share", null,
             runtime: new Source("runtime"), denied: new Source("denied"), CancellationToken.None);
         await Assert.That(delivered.MaximumViews).IsEqualTo(maximumViews);
+        await Assert.That(delivered.ExpiresAt).IsEqualTo(Expiry);
+        await Assert.That(delivered.ExpiredObservationTime).IsEqualTo(Expiry);
         if (maximumViews is { } limit)
         {
             await Assert.That(delivered.ViewLimit).IsNotNull();
@@ -354,14 +366,18 @@ public sealed class InfisicalShareObserverTests
             exhaustedObservationTime = Expiry.AddSeconds(-1)
         }
     };
-    private static HttpResponseMessage Reply(JsonObject request, object facts) => new(HttpStatusCode.OK)
+    // Keep the instant unchanged if a permissive reader silently assumes the host's local zone.
+    private static DateTime WithoutZone(DateTimeOffset instant) =>
+        DateTime.SpecifyKind(instant.LocalDateTime, DateTimeKind.Unspecified);
+
+    private static HttpResponseMessage Reply(JsonObject request, object facts, bool omitZone = false) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(JsonSerializer.Serialize(new
         {
             schemaVersion = 1,
             nonce = request["nonce"]!.GetValue<string>(),
             observerIdentity = Settings.Identity,
-            observedAt = DateTimeOffset.UtcNow,
+            observedAt = omitZone ? (object)WithoutZone(DateTimeOffset.UtcNow) : DateTimeOffset.UtcNow,
             facts
         }, Json))
     };

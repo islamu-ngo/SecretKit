@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
@@ -332,11 +331,14 @@ internal static class GovernanceEffects
     }
 
     internal static bool AuditTimeMatches(string? timestamp, DateTimeOffset from, DateTimeOffset until) =>
-        // Mirror the wire converter's zone gate; the JSON ISO parser alone accepts local time.
-        timestamp is { Length: >= 20 } && (timestamp[^1] == 'Z' ||
-            (timestamp.Length >= 25 && timestamp[^6] is '+' or '-' && timestamp[^3] == ':')) &&
-        JsonSerializer.SerializeToElement(timestamp).TryGetDateTimeOffset(out var createdAt) &&
-        createdAt >= from && createdAt <= until;
+        TryReadInstant(timestamp, out var createdAt) && createdAt >= from && createdAt <= until;
+
+    private static bool TryReadInstant(string? timestamp, out DateTimeOffset instant)
+    {
+        instant = default;
+        return InfisicalLifecycleObservers.HasExplicitZone(timestamp) &&
+            JsonSerializer.SerializeToElement(timestamp).TryGetDateTimeOffset(out instant);
+    }
 
     private static bool TriggerMatches(OwnedAuditScope scope, TriggeredAuditEvent triggered, AuditEventClass eventClass) =>
         triggered.OrganizationId == scope.OrganizationId && triggered.ProjectId == scope.ProjectId &&
@@ -492,7 +494,8 @@ internal static class GovernanceEffects
                 c.Environment.Tokens(NativeIdentityRole.Observer), ct);
             bool absent = c.Operation == "CreateShare" && !applied || c.Operation == "DeleteShare" && applied;
             if (absent) return found.Error?.Category == SecretErrorCategory.Absent && await ShareAbsent(id, ct);
-            if (!found.IsSuccess || !Match(found.Value)) return false;
+            if (!found.IsSuccess || !Match(found.Value) || !TryReadInstant(found.Value.ExpiresAt, out var expiresAt))
+                return false;
             int? immediateViews = null;
             if (c.Operation == "AccessShare")
             {
@@ -511,12 +514,16 @@ internal static class GovernanceEffects
                 delivered.ViewsBefore >= 0 && (long)delivered.ViewsAfter == (long)delivered.ViewsBefore + 1 &&
                 (immediateViews is null || delivered.ViewsBefore == immediateViews) &&
                 delivered.Audience == audience &&
+                delivered.ExpiresAt == expiresAt &&
                 ShareViewLimitFacts.MatchesDelivery(delivered.MaximumViews, delivered.ViewsAfter,
-                    delivered.ExpiresAt, delivered.ViewLimit) &&
-                (views is null || delivered.MaximumViews == views) &&
+                    expiresAt, delivered.ViewLimit) &&
+                (found.Value.ExpiresAfterViews is not { IsPresent: true, IsNull: false } cap ||
+                    delivered.MaximumViews == cap.Value) &&
+                (delivered.ViewLimit is not { } limit ||
+                    TryReadInstant(found.Value.CreatedAt.Value, out var createdAt) && createdAt != default &&
+                    limit.ExhaustedObservationTime >= createdAt) &&
                 (external is null || delivered.AllowExternalEmails == external) &&
                 (emails is null || delivered.AuthorizedEmails is not null && delivered.AuthorizedEmails.SequenceEqual(emails)) &&
-                delivered.ExpiresAt == DateTimeOffset.Parse(found.Value.ExpiresAt, CultureInfo.InvariantCulture) &&
                 (views is not null || delivered.ExpiredObservationTime >= delivered.ExpiresAt &&
                     delivered.ExpiredStatus is SecretErrorCategory.Denied or SecretErrorCategory.Absent);
         }

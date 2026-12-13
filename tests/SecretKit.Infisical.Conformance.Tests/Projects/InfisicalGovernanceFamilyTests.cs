@@ -815,6 +815,10 @@ public sealed class InfisicalGovernanceFamilyTests
     [Test]
     [Arguments("maximumViews.value", "share-at-cap", true)]
     [Arguments("maximumViews.value", "share-above-cap", false)]
+    [Arguments("maximumViews.value", "share-before-creation", false)]
+    [Arguments("maximumViews.omitted", "share-default-cap", true)]
+    [Arguments("maximumViews.omitted", "share-default-cap-hidden", false)]
+    [Arguments("maximumViews.omitted", "share-default-cap-changed", false)]
     [Arguments("password.value", "share-reported-cap", true)]
     [Arguments("password.value", "share-reported-above-cap", false)]
     [Arguments("password.value", "share-reported-orphan-exhaustion", false)]
@@ -828,6 +832,7 @@ public sealed class InfisicalGovernanceFamilyTests
         await Assert.That(result.Passed).IsEqualTo(passed);
         if (!passed)
             await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
         await Assert.That(backend.ShareCount).IsEqualTo(0);
     }
 
@@ -1344,7 +1349,8 @@ public sealed class InfisicalGovernanceFamilyTests
                     ["isAuthorizedUser"] = true,
                     ["isPasswordProtected"] = body["password"] is not null,
                     ["allowExternalEmails"] = body["allowExternalEmails"]?.DeepClone() ?? JsonValue.Create(value: false),
-                    ["expiresAfterViews"] = body["maxViews"]?.DeepClone(),
+                    ["expiresAfterViews"] = mode.StartsWith("share-default-cap", StringComparison.Ordinal)
+                        ? JsonValue.Create(2) : body["maxViews"]?.DeepClone(),
                     ["sharedSecretLink"] = "https://share.example.test/" + id,
                     ["authorizedEmails"] = body["authorizedEmails"]?.DeepClone(),
                     ["identityId"] = Identity,
@@ -1824,6 +1830,8 @@ public sealed class InfisicalGovernanceFamilyTests
                     lock (gate) remaining = views[shareId];
                     limit = new(MaximumViews: maximum, ViewsBeforeExhaustedAccess: atLimit, ViewsAfterExhaustedAccess: remaining, DateTimeOffset.Parse(Date, CultureInfo.InvariantCulture),
                         exhausted.Error?.Category, returned);
+                    if (mode == "share-before-creation")
+                        limit = limit with { ExhaustedObservationTime = limit.ExhaustedObservationTime.AddTicks(-1) };
                 }
                 // Expiry is isolated by the unlimited variants. An exhausted share's
                 // later denial cannot independently establish expiry enforcement.
@@ -1838,7 +1846,12 @@ public sealed class InfisicalGovernanceFamilyTests
                     after = maximumViews!.Value + (mode == "share-above-cap" ? 1 : 0);
                     before = after - 1;
                 }
-                if (mode.StartsWith("share-reported-", StringComparison.Ordinal))
+                if (mode == "share-default-cap-hidden")
+                {
+                    maximumViews = null;
+                    limit = null;
+                }
+                if (mode == "share-default-cap-changed" || mode.StartsWith("share-reported-", StringComparison.Ordinal))
                 {
                     maximumViews = mode == "share-reported-orphan-exhaustion" ? null : 1;
                     after = mode == "share-reported-above-cap" ? 2 : 1;
