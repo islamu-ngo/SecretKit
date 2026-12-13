@@ -11,7 +11,8 @@ internal static class WorkloadIdentityAuthenticationEffects
         string v = d.Key.Variant;
         if (v.StartsWith("boundClaims.", StringComparison.Ordinal) || v.StartsWith("claimMetadataMapping.", StringComparison.Ordinal))
             return "primary-auth-response-shapes";
-        if (v.EndsWith(".rejected", StringComparison.Ordinal)) return null;
+        if (v.EndsWith(".rejected", StringComparison.Ordinal))
+            return d.Key.Case is "cancellation-boundary" or "lost-response-no-replay" ? "local-rejection-no-dispatch" : null;
         if (v == "publicKeys.empty") return "empty-static-key-authentication-witness-unavailable";
         if (v.Contains("templateId", StringComparison.Ordinal) || v.Contains("reviewerJwt", StringComparison.Ordinal) ||
             v.Contains("tokenReviewerJwt", StringComparison.Ordinal) || v.Contains("clearTokenReviewerJwt", StringComparison.Ordinal))

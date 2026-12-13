@@ -215,8 +215,8 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await Assert.That(expected.Select(d => d.Key.Operation).Distinct().Count()).IsEqualTo(68);
         await Assert.That(expected.Select(d => (d.Key.Operation, d.Key.Variant)).Distinct().Count()).IsEqualTo(849);
         await Assert.That(expected.All(InfisicalIdentityAuthenticationFamilies.Valid)).IsTrue();
-        await Assert.That(expected.Count(d => InfisicalIdentityAuthenticationFamilies.UnavailableReason(d) is null)).IsEqualTo(3343);
-        await Assert.That(expected.Count(d => InfisicalIdentityAuthenticationFamilies.UnavailableReason(d) is not null)).IsEqualTo(841);
+        await Assert.That(expected.Count(d => InfisicalIdentityAuthenticationFamilies.UnavailableReason(d) is null)).IsEqualTo(3337);
+        await Assert.That(expected.Count(d => InfisicalIdentityAuthenticationFamilies.UnavailableReason(d) is not null)).IsEqualTo(847);
         await Assert.That(expected.Where(d => InfisicalIdentityAuthenticationFamilies.UnavailableReason(d) is null)
             .Select(d => d.Key.Operation).Distinct().Count()).IsEqualTo(65);
         await Assert.That(expected.Where(d => InfisicalIdentityAuthenticationFamilies.UnavailableReason(d) is null)
@@ -481,11 +481,36 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     public async Task SpiffeAttachInterruptionRequiresConstructibleRequest(
         string variant, string caseName, bool observed, int attaches)
     {
-        await using var backend = new Backend("good");
         string registeredVariant = variant.EndsWith(".rejected", StringComparison.Ordinal) ?
             "SpiffeAuthConfigurationInput." + variant : variant;
-        NativeCaseDefinition definition = Definition(operation: "ExternalIdentityAuthenticationOperations.AttachSpiffeAuth",
-            variant: registeredVariant, caseName);
+        await AssertAttachInterruptionAsync(operation: "ExternalIdentityAuthenticationOperations.AttachSpiffeAuth",
+            variant: registeredVariant, caseName, observed, attaches);
+    }
+
+    [Test]
+    [Arguments("KubernetesAuthConfigurationInput.allowedNames.omitted.rejected", "cancellation-boundary", false, 0)]
+    [Arguments("KubernetesAuthConfigurationInput.allowedNames.omitted.rejected", "lost-response-no-replay", false, 0)]
+    [Arguments("KubernetesAuthConfigurationInput.allowedNamespaces.omitted.rejected", "cancellation-boundary", false, 0)]
+    [Arguments("KubernetesAuthConfigurationInput.allowedNamespaces.omitted.rejected", "lost-response-no-replay", false, 0)]
+    [Arguments("KubernetesAuthConfigurationInput.clearTokenReviewerJwt.true.rejected", "cancellation-boundary", false, 0)]
+    [Arguments("KubernetesAuthConfigurationInput.clearTokenReviewerJwt.true.rejected", "lost-response-no-replay", false, 0)]
+    [Arguments("KubernetesAuthConfigurationInput.allowedNames.omitted.rejected", "independent-effect", true, 0)]
+    [Arguments("KubernetesAuthConfigurationInput.allowedNamespaces.omitted.rejected", "independent-effect", true, 0)]
+    [Arguments("KubernetesAuthConfigurationInput.clearTokenReviewerJwt.true.rejected", "independent-effect", true, 0)]
+    [Arguments("response.known-fields", "cancellation-boundary", true, 0)]
+    [Arguments("response.known-fields", "lost-response-no-replay", true, 1)]
+    public async Task KubernetesAttachInterruptionRequiresConstructibleRequest(
+        string variant, string caseName, bool observed, int attaches)
+    {
+        await AssertAttachInterruptionAsync(operation: "WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth",
+            variant, caseName, observed, attaches);
+    }
+
+    private static async Task AssertAttachInterruptionAsync(
+        string operation, string variant, string caseName, bool observed, int attaches)
+    {
+        await using var backend = new Backend("good");
+        NativeCaseDefinition definition = Definition(operation, variant, caseName);
         using NativeEnvironment environment = Environment(backend.Origin, Scope(issuers: true));
 
         NativeCaseResult result = await RunAsync(environment, definition);
@@ -524,10 +549,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                             Scope = "local",
                             Case = caseName
                         }, binding.Member));
-                    bool requiresHttpInterruption = caseName is ("cancellation-boundary" or "lost-response-no-replay") &&
-                        operation is ("i.management.CloudIdentityAuthenticationOperations.AttachAzureAuth" or
-                            "i.management.CloudIdentityAuthenticationOperations.AttachGcpAuth" or
-                            "i.management.ExternalIdentityAuthenticationOperations.AttachSpiffeAuth");
+                    bool requiresHttpInterruption = caseName is "cancellation-boundary" or "lost-response-no-replay";
                     await Assert.That(result.Passed).IsEqualTo(!requiresHttpInterruption);
                     await Assert.That(result.EffectObserved).IsEqualTo(!requiresHttpInterruption);
                     await Assert.That(result.ReasonCode).IsEqualTo(requiresHttpInterruption ?
@@ -542,7 +564,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                     verified++;
                 }
         await Assert.That(verified).IsEqualTo(50);
-        await Assert.That(unavailable).IsEqualTo(14);
+        await Assert.That(unavailable).IsEqualTo(20);
     }
 
     internal static NativeCaseDefinition Definition(string operation, string variant, string caseName) =>
