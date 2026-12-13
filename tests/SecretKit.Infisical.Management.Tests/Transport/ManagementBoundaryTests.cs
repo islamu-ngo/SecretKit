@@ -132,6 +132,7 @@ public sealed class ManagementBoundaryTests
     [Arguments("operation")]
     [Arguments("organization")]
     [Arguments("target")]
+    [Arguments("wrong-slot")]
     [Arguments("principal")]
     [Arguments("client")]
     public async Task IndependentGrantsRejectMismatchesBeforeTokenAcquisition(string mismatch)
@@ -150,6 +151,7 @@ public sealed class ManagementBoundaryTests
             "organization" => new ManagementAuthority(client.Authority, tokens, ForeignId)
                 .IssueGrant(request.OperationId, new(organizationId: ForeignId, resourceId: GroupId)),
             "target" => authority.IssueGrant(request.OperationId, new(organizationId: OrgId, resourceId: ForeignId)),
+            "wrong-slot" => authority.IssueGrant(request.OperationId, new(organizationId: OrgId, secondaryId: GroupId)),
             "principal" => new ManagementAuthority(client.Authority, tokens, OrgId)
                 .IssueGrant(request.OperationId, new(organizationId: OrgId, resourceId: GroupId)),
             "client" => new ManagementAuthority(new SecretAuthority(), tokens, OrgId)

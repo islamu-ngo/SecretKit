@@ -55,7 +55,9 @@ public sealed class TypedDispatchGuardTests
     }
 
     [Test]
-    public async Task GrantMismatchPreventsTypedConstruction()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task GrantMismatchPreventsTypedConstruction(bool foreignClient)
     {
         using var wire = new Wire();
         using var transport = new ManagementTransport(new Uri("https://management.test"),
@@ -63,6 +65,7 @@ public sealed class TypedDispatchGuardTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, "organization-fixture");
+        if (foreignClient) authority = new ManagementAuthority(new SecretAuthority(), tokens, "organization-fixture");
         bool constructed = false;
         using var established = ProjectOperations.ListProjects("organization-fixture", type: null, includeRoles: null);
         using var request = new ManagementRequest<string>("infisical.get.v1.projects",
@@ -74,7 +77,7 @@ public sealed class TypedDispatchGuardTests
             successStatus: 200, mutation: false, repeatedQueryKeys: null);
 
         SecretOutcome<string> result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant("infisical.delete.v1.projects.by.projectId", new("organization-fixture")));
+            authority.IssueGrant(foreignClient ? request.OperationId : "infisical.delete.v1.projects.by.projectId", new("organization-fixture")));
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(constructed).IsFalse();
