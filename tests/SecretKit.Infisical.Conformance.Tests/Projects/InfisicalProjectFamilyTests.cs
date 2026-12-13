@@ -240,6 +240,55 @@ public sealed partial class InfisicalProjectFamilyTests
     }
 
     [Test]
+    [Arguments("role", false)]
+    [Arguments("role", true)]
+    [Arguments("group", false)]
+    [Arguments("group", true)]
+    [Arguments("link", false)]
+    [Arguments("link", true)]
+    [Arguments("target", false)]
+    [Arguments("target", true)]
+    public async Task OriginalOrganizationGroupSetupRequiresAcknowledgedOwnership(string stage, bool temporal)
+    {
+        var clock = new AuthorizationClock();
+        await using var backend = new Backend("ownership-unacknowledged-" + stage, clock);
+        using var environment = Environment(backend.Origin, temporal: temporal,
+            organizationTemporalPolicy: temporal ? "RetainedInactive" : null);
+        var result = await RunAsync(environment, Definition(operation: "MembershipOperations.UpdateOrganizationGroupRoles",
+            variant: temporal ? "roles.relative-time" : "roles.permanent"),
+            organizationExpiryObserver: temporal ? new ControlledOrganizationExpiryObserver(backend, clock, "good") : null);
+
+        await Assert.That(backend.FaultApplied).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(backend.TargetGroupMutations).IsEqualTo(0);
+        await Assert.That(backend.OrganizationDispatches.Any(d => d.Method == "DELETE")).IsFalse();
+        await Assert.That(backend.OrganizationRoleCount).IsEqualTo(1);
+        await Assert.That(backend.GroupCount).IsEqualTo(stage == "role" ? 0 : 1);
+        await Assert.That(backend.OwnerRuntimeLinkCount).IsEqualTo(stage is "link" or "target" ? 1 : 0);
+        await Assert.That(backend.TargetLinkCount).IsEqualTo(stage == "target" ? 1 : 0);
+        await Assert.That(environment.PrerequisiteResults([
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+    }
+
+    [Test]
+    [Arguments("MembershipOperations.RemoveOrganizationGroup", "input.organizationId-groupId")]
+    [Arguments("ProjectTemplateOperations.DeleteProjectTemplate", "response.conditions-unprojected")]
+    public async Task UncertainRemovalCannotReplayDuringCleanup(string operation, string variant)
+    {
+        await using var backend = new Backend("ownership-uncertain-removal");
+        using var environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, Definition(operation, variant));
+        await Assert.That(backend.FaultApplied).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("contract-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(backend.TargetUnlinks + backend.TemplateDeletes).IsEqualTo(1);
+        await Assert.That(backend.TargetLinkCount + backend.TemplateCount).IsEqualTo(1);
+        await Assert.That(backend.GroupCount).IsEqualTo(backend.TargetLinkCount);
+        await Assert.That(backend.OrganizationRoleCount).IsEqualTo(backend.TargetLinkCount);
+    }
+
+    [Test]
     [Arguments("AddOrganizationGroup", "selected-contract")]
     [Arguments("AddOrganizationGroup", "independent-effect")]
     [Arguments("AddOrganizationGroup", "denied-authority")]
@@ -265,6 +314,16 @@ public sealed partial class InfisicalProjectFamilyTests
             _ => "roles.permanent"
         };
         NativeCaseResult result = await RunAsync(environment, Definition(operation: "MembershipOperations." + method, variant, caseName));
+        if (method == "AddOrganizationGroup" && caseName == "lost-response-no-replay")
+        {
+            await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(result.EffectObserved).IsTrue();
+            await Assert.That(backend.TargetGroupMutations).IsEqualTo(1);
+            await Assert.That(backend.OrganizationDispatches.Any(d => d.Method == "DELETE")).IsFalse();
+            await Assert.That(backend.GroupCount + backend.TargetLinkCount + backend.OrganizationRoleCount).IsEqualTo(3);
+            return;
+        }
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(backend.OwnerGroupCreates).IsGreaterThan(0);
@@ -415,8 +474,8 @@ public sealed partial class InfisicalProjectFamilyTests
             credential: "administrative", organization: Org)).Value;
         await Assert.That(updated.Id).IsEqualTo(added.Id);
         await Assert.That(updated.Roles.Value.Single().Role).IsEqualTo("custom");
-        await Assert.That(updated.Roles.Value.Single().CustomRoleId).IsEqualTo(custom.Id);
-        await Assert.That(updated.Roles.Value.Single().CustomRoleSlug).IsEqualTo(custom.Slug);
+        await Assert.That(updated.Roles.Value.Single().CustomRoleId.Value).IsEqualTo(custom.Id);
+        await Assert.That(updated.Roles.Value.Single().CustomRoleSlug.Value).IsEqualTo(custom.Slug);
         await Assert.That((await Call(ScopedAccessOperations.GetGroup(organizationId: OwnerOrg, groupId: group.Id),
             credential: "runtime", organization: OwnerOrg)).Value.Id).IsEqualTo(group.Id);
         var target = (await Call(MembershipOperations.GetOrganizationGroup(organizationId: Org, groupId: group.Id), credential: "observer", organization: Org)).Value;
@@ -726,6 +785,75 @@ public sealed partial class InfisicalProjectFamilyTests
         NativeCaseResult result = await RunAsync(environment, Definition(operation: "ProjectOperations." + method, variant));
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("ListOrganizationGroups", "ownership-list-primary")]
+    [Arguments("ListOrganizationGroups", "ownership-list-secondary")]
+    [Arguments("ListOrganizationGroups", "ownership-list-id")]
+    [Arguments("ListOrganizationGroups", "ownership-list-observer")]
+    [Arguments("GetOrganizationGroup", "ownership-role-kind")]
+    [Arguments("GetOrganizationGroup", "ownership-role-time")]
+    [Arguments("AddProjectGroup.Selection", "wrong-membership-id")]
+    [Arguments("AddProjectIdentity.Selection", "wrong-membership-id")]
+    [Arguments("ListProjectGroups", "duplicate-project")]
+    [Arguments("ListProjectMemberships", "duplicate-user")]
+    [Arguments("ListProjectIdentityMemberships", "list-seed-duplicate")]
+    [Arguments("ListProjectIdentityMemberships", "list-seed-conflict")]
+    [Arguments("ListProjectTemplates", "duplicate-template")]
+    public async Task ProjectProjectionsRequireBoundRolesAndIds(string operation, string fault)
+    {
+        await using var backend = new Backend(fault);
+        using var environment = Environment(backend.Origin);
+        string prefix = operation switch
+        {
+            "ListProjectMemberships" or "ListProjectIdentityMemberships" => "ProjectMembershipOperations.",
+            "ListProjectTemplates" => "ProjectTemplateOperations.",
+            _ => "MembershipOperations."
+        };
+        string variant = operation switch
+        {
+            "ListOrganizationGroups" => "orderBy.Name",
+            "GetOrganizationGroup" => "selector.exact",
+            "ListProjectGroups" or "ListProjectMemberships" => "collection.bounded",
+            "ListProjectIdentityMemberships" => "identityName.value",
+            "ListProjectTemplates" => "type.omitted",
+            _ => "roles.permanent"
+        };
+        var result = await RunAsync(environment, Definition(operation: prefix + operation, variant));
+        await Assert.That(backend.FaultApplied).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(fault is "wrong-membership-id" or "ownership-list-observer"
+            ? "effect-mismatch" : "contract-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.ProjectCount + backend.GroupCount + backend.OrganizationRoleCount + backend.TemplateCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("MembershipOperations.UpdateProjectIdentityRoles", "persisted")]
+    [Arguments("MembershipOperations.UpdateProjectGroupRoles", "persisted")]
+    [Arguments("MembershipOperations.UpdateProjectGroupRoles", "reply")]
+    [Arguments("ProjectMembershipOperations.UpdateProjectMembershipRoles", "persisted")]
+    [Arguments("ProjectMembershipOperations.UpdateProjectMembershipRoles", "reply")]
+    [Arguments("ProjectMembershipOperations.InspectProjectMembershipByUsername", "selected")]
+    [Arguments("ProjectMembershipOperations.ListProjectMemberships", "selected")]
+    [Arguments("MembershipOperations.GetProjectGroup", "selected")]
+    [Arguments("MembershipOperations.ListProjectGroups", "selected")]
+    [Arguments("MembershipOperations.AddProjectGroup.Selection", "selected")]
+    public async Task PermanentMembershipRequiresOnlyTheSelectedRole(string operation, string fault)
+    {
+        await using var backend = new Backend("extra-role-" + fault);
+        using var environment = Environment(backend.Origin);
+        string variant = operation switch
+        {
+            "ProjectMembershipOperations.InspectProjectMembershipByUsername" or "MembershipOperations.GetProjectGroup" => "selector.exact",
+            "ProjectMembershipOperations.ListProjectMemberships" or "MembershipOperations.ListProjectGroups" => "collection.bounded",
+            _ => "roles.permanent"
+        };
+        var result = await RunAsync(environment, Definition(operation, variant));
+        await Assert.That(backend.FaultApplied).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(fault == "persisted" ? "effect-mismatch" : "contract-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.ProjectCount + backend.GroupCount).IsEqualTo(0);
     }
 
     [Test]
@@ -1095,6 +1223,39 @@ public sealed partial class InfisicalProjectFamilyTests
             variant == "permissions.metadata.elemMatch" ? "observer-unavailable" : "observed");
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
         await Assert.That(backend.TemplateCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("create", "good", "observed", 0)]
+    [Arguments("create", "lost", "observer-unavailable", 1)]
+    [Arguments("create", "replaced", "effect-mismatch", 1)]
+    [Arguments("create", "missing", "effect-mismatch", 1)]
+    [Arguments("seed", "unacknowledged", "missing-prerequisite", 1)]
+    [Arguments("seed", "replaced", "missing-prerequisite", 1)]
+    [Arguments("rename", "replaced", "effect-mismatch", 1)]
+    [Arguments("rename", "good", "observed", 0)]
+    public async Task OriginalProjectTemplateRequiresAcknowledgedOwnership(
+        string operation, string fault, string reason, int retained)
+    {
+        await using var backend = new Backend("owned-template-" + fault);
+        using var environment = Environment(backend.Origin);
+        var definition = operation switch
+        {
+            "seed" => Definition(operation: "ProjectOperations.CreateProject", variant: "template.value"),
+            "rename" => Definition(operation: "ProjectTemplateOperations.UpdateProjectTemplate", variant: "name.value"),
+            _ => Definition(operation: "ProjectTemplateOperations.CreateProjectTemplate", variant: "permissions.literal",
+                caseName: fault == "lost" ? "lost-response-no-replay" : "independent-effect")
+        };
+        backend.ReplaceOnRename = operation == "rename";
+        var result = await RunAsync(environment, definition);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retained != 0);
+        await Assert.That(backend.TemplateCreates).IsEqualTo(1);
+        await Assert.That(backend.TemplateDeletes).IsEqualTo(retained == 0 ? 1 : 0);
+        await Assert.That(backend.TemplateCount).IsEqualTo(retained);
+        await Assert.That(backend.ProjectCreateDispatches).IsEqualTo(retained == 0 ? 1 : 0);
+        await Assert.That(environment.PrerequisiteResults([
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(retained == 0);
     }
 
     [Test]
@@ -2868,6 +3029,9 @@ public sealed partial class InfisicalProjectFamilyTests
         private readonly HashSet<(string Project, string Environment, string Key)> canaryKeys = [];
         internal int ProjectCount { get { lock (projects) return projects.Count; } }
         internal int TemplateCount { get { lock (projects) return templates.Count; } }
+        internal int TemplateCreates { get; private set; }
+        internal int TemplateDeletes { get; private set; }
+        internal bool ReplaceOnRename { get; set; }
         internal List<(string Project, string Credential, DateTimeOffset Time, int Status)> Accesses { get; } = [];
         internal JsonObject? MembershipSnapshot(string project, string principal)
         {
@@ -2995,6 +3159,63 @@ public sealed partial class InfisicalProjectFamilyTests
                             if (request[0] == "DELETE") ProjectDeleteDispatches++;
                         }
                         response = Handle(request[0], uri, role, body);
+                        if (mode == "duplicate-template" && role == "administrative" &&
+                            response.Payload["projectTemplates"] is JsonArray { Count: 1 } listed)
+                        {
+                            var copy = listed[0]!.DeepClone();
+                            copy["id"] = Guid.NewGuid().ToString();
+                            listed.Add(copy);
+                            FaultApplied = true;
+                        }
+                        if (response.Status == 200 && role == "administrative" && mode == "wrong-membership-id" &&
+                            request[0] == "POST" && path is [_, _, "projects", _, "memberships", ..])
+                        {
+                            var row = response.Payload["identityMembership"] ?? response.Payload["groupMembership"]!;
+                            row["id"] = Guid.NewGuid().ToString();
+                            FaultApplied = true;
+                        }
+                        if (response.Status == 200 && role == "administrative" &&
+                            mode is "list-seed-duplicate" or "list-seed-conflict" or "duplicate-user" or "duplicate-project" &&
+                            path is [_, _, "projects", _, "memberships", ..] && request[0] == "GET")
+                        {
+                            var rows = (response.Payload["identityMemberships"] ?? response.Payload["memberships"] ??
+                                response.Payload["groupMemberships"])?.AsArray();
+                            if (rows is { Count: > 0 })
+                            {
+                                var copy = rows[0]!.DeepClone();
+                                if (mode != "list-seed-duplicate") copy["id"] = Guid.NewGuid().ToString();
+                                copy["roles"]!.AsArray().Add(ExtraRole());
+                                rows.Add(copy);
+                                if (response.Payload["totalCount"] is not null) response.Payload["totalCount"] = rows.Count;
+                                FaultApplied = true;
+                            }
+                        }
+                        if (response.Status == 200 && mode.StartsWith("ownership-list-", StringComparison.Ordinal) &&
+                            role == (mode == "ownership-list-observer" ? "observer" : "administrative") &&
+                            response.Payload["groupMemberships"] is JsonArray { Count: 2 } groupsPage)
+                        {
+                            var row = groupsPage[mode == "ownership-list-primary" ? 0 : 1]!;
+                            if (mode == "ownership-list-id") row["id"] = Guid.NewGuid().ToString();
+                            else row["roles"]!.AsArray().Add(ExtraRole());
+                            FaultApplied = true;
+                        }
+                        if (response.Status == 200 && role == "administrative" &&
+                            mode is "ownership-role-kind" or "ownership-role-time" &&
+                            response.Payload["groupMembership"] is { } assignment)
+                        {
+                            var custom = assignment["roles"]![0]!;
+                            if (mode == "ownership-role-kind") custom["role"] = "admin";
+                            else custom["temporaryRange"] = "1h";
+                            FaultApplied = true;
+                        }
+                        if (mode == "extra-role-selected" && role == "administrative" &&
+                            path is [_, _, "projects", _, "memberships", ..] && response.Status == 200)
+                        {
+                            var row = response.Payload["membership"] ?? response.Payload["groupMembership"] ??
+                                response.Payload["memberships"]?[0] ?? response.Payload["groupMemberships"]![0]!;
+                            row["roles"]!.AsArray().Add(ExtraRole());
+                            FaultApplied = true;
+                        }
                         ExpiryObserver?.Capture(request[0], uri, role, body, response.Status);
                         OrganizationExpiryObserver?.Capture(request[0], uri, role, body, response.Status);
                     }
@@ -3461,6 +3682,13 @@ public sealed partial class InfisicalProjectFamilyTests
         }
         private (int, JsonNode) TemplateResponse(string method, string[] path, JsonObject body)
         {
+            if (method == "POST") TemplateCreates++;
+            if (method == "DELETE") TemplateDeletes++;
+            if (mode == "ownership-uncertain-removal" && method == "DELETE" && TemplateDeletes == 1)
+            {
+                FaultApplied = true;
+                return (503, new JsonObject());
+            }
             string? id = path.Length == 3 ? null : path[3];
             if (method == "POST")
             {
@@ -3480,9 +3708,13 @@ public sealed partial class InfisicalProjectFamilyTests
                 };
                 foreach ((string field, JsonNode? value) in body) template[field] = value?.DeepClone();
                 templates.Add(id, template);
+                if (mode == "owned-template-unacknowledged") return (200, new JsonObject());
             }
             if (path.Length == 3 && method == "GET")
+            {
+                if (mode == "owned-template-missing") return (200, new JsonObject { ["projectTemplates"] = new JsonArray() });
                 return (200, new JsonObject { ["projectTemplates"] = new JsonArray(templates.Values.Select(t => t.DeepClone()).ToArray()) });
+            }
             if (id is null || !templates.TryGetValue(id, out JsonObject? found)) return (404, new JsonObject());
             if (method == "PATCH")
                 foreach ((string field, JsonNode? value) in body)
@@ -3490,9 +3722,23 @@ public sealed partial class InfisicalProjectFamilyTests
                         found[field] = value?.DeepClone();
             foreach (JsonNode? identity in found["identities"]?.AsArray() ?? [])
                 identity!["identityName"] = "fixture";
+            if (mode == "owned-template-replaced" && method == (ReplaceOnRename ? "PATCH" : "POST"))
+            {
+                var replacement = found.DeepClone().AsObject();
+                string substituted = Guid.NewGuid().ToString();
+                replacement["id"] = substituted;
+                templates.Remove(id);
+                templates.Add(substituted, replacement);
+            }
             if (method == "DELETE") templates.Remove(id);
             return (200, Wrap("projectTemplate", found));
         }
+        private static JsonObject ExtraRole() => new()
+        {
+            ["id"] = Guid.NewGuid().ToString(),
+            ["role"] = "admin",
+            ["isTemporary"] = false
+        };
         private (int, JsonNode) Membership(string method, string[] path, string project, JsonObject body, string credential, Uri uri)
         {
             bool identity = path.Length > 5 && path[5] == "identities";
@@ -3672,6 +3918,13 @@ public sealed partial class InfisicalProjectFamilyTests
                             .AddMinutes(1).ToString("O");
                 }
             }
+            JsonArray? originalRoles = null;
+            if (method == "PATCH" && mode == "extra-role-persisted")
+            {
+                originalRoles = member["roles"]!.DeepClone().AsArray();
+                member["roles"]!.AsArray().Add(ExtraRole());
+                FaultApplied = true;
+            }
             string id = Text(member, "id");
             if (method == "DELETE") members.Remove((project, principal));
             if (group && method != "PATCH")
@@ -3724,7 +3977,12 @@ public sealed partial class InfisicalProjectFamilyTests
                 });
             if (method == "PATCH")
             {
-                JsonArray roles = (JsonArray)member["roles"]!.DeepClone();
+                JsonArray roles = originalRoles ?? (JsonArray)member["roles"]!.DeepClone();
+                if (mode == "extra-role-reply")
+                {
+                    roles.Add(ExtraRole());
+                    FaultApplied = true;
+                }
                 foreach (JsonNode? role in roles)
                 {
                     role!["projectMembershipId"] = id;
@@ -3920,6 +4178,11 @@ public sealed partial class InfisicalProjectFamilyTests
                 JsonObject role = (JsonObject)body.DeepClone();
                 role["id"] = id; role["orgId"] = Org; role["createdAt"] = Date; role["updatedAt"] = Date;
                 organizationRoles.Add(id, role);
+                if (mode == "ownership-unacknowledged-role")
+                {
+                    FaultApplied = true;
+                    return (200, new JsonObject());
+                }
             }
             if (id is null || !organizationRoles.TryGetValue(id, out JsonObject? found)) return (404, new JsonObject());
             if (method == "DELETE") organizationRoles.Remove(id);
@@ -3970,6 +4233,11 @@ public sealed partial class InfisicalProjectFamilyTests
                     groups.Add(id, created);
                     ownerAssignments.Add(id, NewMembership(new JsonArray(new JsonObject { ["role"] = "no-access" })));
                     OwnerGroupCreates++;
+                    if (mode == "ownership-unacknowledged-group")
+                    {
+                        FaultApplied = true;
+                        return (200, new JsonObject());
+                    }
                     JsonObject returned = created.DeepClone().AsObject();
                     if (mode == "ownership-wrong-owner")
                     {
@@ -4013,6 +4281,11 @@ public sealed partial class InfisicalProjectFamilyTests
                         linkId = Guid.NewGuid().ToString();
                         ownerIdentityLinks.Add(key: group, value: linkId);
                         groupPrincipals[group] = Runtime;
+                        if (mode == "ownership-unacknowledged-link")
+                        {
+                            FaultApplied = true;
+                            return (200, new JsonObject());
+                        }
                     }
                     else
                     {
@@ -4093,6 +4366,11 @@ public sealed partial class InfisicalProjectFamilyTests
             {
                 if (organizationGroups.ContainsKey(selectedGroup)) return (409, new JsonObject());
                 organizationGroups.Add(selectedGroup, NewMembership(body["roles"]!.DeepClone().AsArray()));
+                if (mode == "ownership-unacknowledged-target")
+                {
+                    FaultApplied = true;
+                    return (200, new JsonObject());
+                }
             }
             if (!organizationGroups.TryGetValue(selectedGroup, out JsonObject? membership)) return (404, new JsonObject());
             if (method == "PATCH") membership["roles"] = NewMembership(body["roles"]!.DeepClone().AsArray())["roles"]!.DeepClone();
@@ -4111,6 +4389,11 @@ public sealed partial class InfisicalProjectFamilyTests
             if (method == "DELETE")
             {
                 TargetUnlinks++;
+                if (mode == "ownership-uncertain-removal" && credential == "administrative")
+                {
+                    FaultApplied = true;
+                    return (503, new JsonObject());
+                }
                 if (mode == "ownership-unlink-cleanup")
                 {
                     FaultApplied = true;

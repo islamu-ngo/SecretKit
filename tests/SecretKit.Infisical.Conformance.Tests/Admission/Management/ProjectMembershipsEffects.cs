@@ -27,11 +27,13 @@ internal static class ProjectMembershipsEffects
             ProjectMembershipOperations.InspectProjectMembershipByUsername(c.OrganizationId, c.ProjectId, username),
             NativeIdentityRole.Observer, token);
         c.Probe.Contract(before.UserId == userId && before.User.Username == username &&
-            before.Roles.Any(r => r.Role == initialRole), NativeFailure.MissingPrerequisite);
+            MembershipsEffects.ExactPermanentRole(before.Roles, initialRole), NativeFailure.MissingPrerequisite);
         var canary = await ProjectCanary.CreateAsync(c, c.ProjectId, "witness", token);
         c.Probe.Contract(await canary.ReadAsync(NativeIdentityRole.Runtime, !update, token) &&
             await canary.ReadAsync(NativeIdentityRole.Denied, false, token), NativeFailure.MissingPrerequisite);
         bool Match(ProjectMembershipSummary m) => m.Id == before.Id && m.UserId == userId && m.User.Username == username;
+        bool Selected(ProjectMembershipSummary m) => Match(m) &&
+            MembershipsEffects.ExactPermanentRole(m.Roles, initialRole);
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
         {
             SecretOutcome<ProjectMembershipSummary> observed = await c.ExecuteAsync(
@@ -39,7 +41,7 @@ internal static class ProjectMembershipsEffects
                 NativeIdentityRole.Observer, ct);
             string expectedRole = applied && update ? "viewer" : initialRole;
             bool matched = observed.IsSuccess && Match(observed.Value) &&
-                observed.Value.Roles.Any(r => r.Role == expectedRole && r.IsTemporary != true) &&
+                MembershipsEffects.ExactPermanentRole(observed.Value.Roles, expectedRole) &&
                 await canary.ReadAsync(NativeIdentityRole.Runtime, applied || !update, ct) &&
                 await canary.ReadAsync(NativeIdentityRole.Denied, false, ct);
             if (matched) c.Environment.ConfirmPrerequisite(c.Definition.Key.Scope, "membership-principal-observer", NativeObservation.Matched);
@@ -51,17 +53,17 @@ internal static class ProjectMembershipsEffects
                 await c.CaseAsync(() => ProjectMembershipOperations.ListProjectMemberships(c.OrganizationId, c.ProjectId),
                     page => page.IsComplete &&
                         page.Items.Select(m => m.Id).Distinct().Count() == page.Items.Count &&
-                        page.Items.Count(Match) == 1, Observe, token);
+                        page.Items.Count(m => m.UserId == userId) == 1 && page.Items.Any(Selected), Observe, token);
                 break;
             case "InspectProjectMembershipByUsername":
                 await c.CaseAsync(() => ProjectMembershipOperations.InspectProjectMembershipByUsername(
-                    c.OrganizationId, c.ProjectId, username), Match, Observe, token);
+                    c.OrganizationId, c.ProjectId, username), Selected, Observe, token);
                 break;
             case "UpdateProjectMembershipRoles":
                 MembershipRole[] roles = [new("viewer", omitPermanentDiscriminator: c.Variant == "roles.permanent-discriminator-omitted")];
                 await c.CaseAsync(() => ProjectMembershipOperations.UpdateProjectMembershipRoles(c.OrganizationId,
                     c.ProjectId, before.Id, roles),
-                    page => page.IsComplete && page.Items.Any(r => r.Role == "viewer" && r.IsTemporary != true),
+                    page => page.IsComplete && MembershipsEffects.ExactPermanentRole(page.Items, "viewer"),
                     Observe, token);
                 break;
             default: throw new NativeCaseFailureException("contract-mismatch");
@@ -104,15 +106,17 @@ internal static class ProjectMembershipsEffects
                 ProjectMembershipOperations.ListProjectIdentityMemberships(c.OrganizationId, c.ProjectId,
                     limit: 100, identityName: filter);
             bool Match(ManagementPage<ProjectIdentityMembershipSummary> p) => p.IsComplete &&
+                p.Items.Select(i => i.Id).Distinct().Count() == p.Items.Count &&
+                p.Items.Count(i => i.IdentityId == id) == 1 &&
                 p.Items.Any(i => i.IdentityId == id && i.Id == membership.Id && i.Identity.Name == name &&
-                    i.Roles.Any(r => r.Role == "viewer"));
+                    MembershipsEffects.ExactPermanentRole(i.Roles, "viewer"));
             await c.CaseAsync(request, Match, async (_, ct) =>
             {
                 SecretOutcome<ProjectIdentityMembershipSummary> observed = await c.ExecuteAsync(
                     () => MembershipOperations.GetProjectIdentityMembership(c.OrganizationId, c.ProjectId, id),
                     NativeIdentityRole.Observer, ct);
                 return observed.IsSuccess && observed.Value.Id == membership.Id && observed.Value.IdentityId == id &&
-                    observed.Value.Identity.Name == name && observed.Value.Roles.Any(r => r.Role == "viewer");
+                    observed.Value.Identity.Name == name && MembershipsEffects.ExactPermanentRole(observed.Value.Roles, "viewer");
             }, token);
         }
     }

@@ -35,34 +35,83 @@ internal static class ProjectTemplatesEffects
         return null;
     }
 
-    internal static async ValueTask<ProjectTemplateSummary> SeedAsync(ProjectFamilyContext c,
-        ProjectTemplateConfiguration configuration, CancellationToken token)
-    {
-        string name = ProjectFamilyContext.FreshName();
-        OwnTemplate(c, name);
-        return await c.NeedAsync(() => ProjectTemplateOperations.CreateProjectTemplate(c.OrganizationId,
-            name, configuration: configuration), NativeIdentityRole.Setup, token);
-    }
+    internal static ValueTask<ProjectTemplateSummary> SeedAsync(ProjectFamilyContext c,
+        ProjectTemplateConfiguration configuration, CancellationToken token) =>
+        new TemplateOwnership(c, ProjectFamilyContext.FreshName()).SeedAsync(configuration, token);
 
-    private static void OwnTemplate(ProjectFamilyContext c, string name)
+    private sealed class TemplateOwnership
     {
-        c.Cleanup(async token =>
+        private enum State { Unverified, Absent, Owned }
+
+        private readonly ProjectFamilyContext context;
+        private readonly string name;
+        private readonly string? renamed;
+        private ManagementReceipt? receipt;
+        private ManagementReceipt? selectedDeletion;
+        internal string? Id { get; private set; }
+
+        internal TemplateOwnership(ProjectFamilyContext context, string name, string? renamed = null)
         {
-            SecretOutcome<ManagementPage<ProjectTemplateSummary>> found = await c.ExecuteAsync(
-                () => ProjectTemplateOperations.ListProjectTemplates(c.OrganizationId), NativeIdentityRole.Observer, token);
-            if (!found.IsSuccess || !found.Value.IsComplete) return false;
-            ProjectTemplateSummary[] matching = found.Value.Items.Where(t => t.Name == name).ToArray();
-            if (matching.Length == 0) return true;
-            if (matching.Length != 1) return false;
-            string id = matching[0].Id;
-            SecretOutcome<ProjectTemplateSummary> deleted = await c.ExecuteAsync(
-                () => ProjectTemplateOperations.DeleteProjectTemplate(c.OrganizationId, id), NativeIdentityRole.Setup, token);
-            SecretOutcome<ProjectTemplateSummary> observed = await c.ExecuteAsync(
-                () => ProjectTemplateOperations.GetProjectTemplate(c.OrganizationId, id), NativeIdentityRole.Observer, token);
-            return deleted.IsSuccess && await c.AbsentAsync(observed,
-                () => ProjectTemplateOperations.ListProjectTemplates(c.OrganizationId),
-                new AbsenceTarget<ProjectTemplateSummary>(id, name, t => t.Id, t => t.Name), token);
-        });
+            (this.context, this.name, this.renamed) = (context, name, renamed);
+            context.Cleanup(CleanAsync);
+        }
+
+        internal void Capture(ManagementReceipt value) => receipt = value;
+        internal void CaptureDeletion(ManagementReceipt value) => selectedDeletion = value;
+
+        internal bool Acknowledge(ProjectTemplateSummary template)
+        {
+            if (receipt?.Evidence != DispatchEvidence.Applied || template.Name != name ||
+                string.IsNullOrWhiteSpace(template.Id)) return false;
+            Id = template.Id;
+            return true;
+        }
+
+        internal async ValueTask<ProjectTemplateSummary> SeedAsync(ProjectTemplateConfiguration configuration,
+            CancellationToken token)
+        {
+            var seed = await context.NeedAsync(() => ProjectTemplateOperations.CreateProjectTemplate(
+                context.OrganizationId, name, configuration: configuration), NativeIdentityRole.Setup, token, Capture);
+            context.Probe.Contract(Acknowledge(seed) &&
+                await VerifyAsync(absent: false, row => row.Name == name, token), NativeFailure.MissingPrerequisite);
+            return seed;
+        }
+
+        // One original create owns both aliases. A name match cannot supply a missing acknowledgement.
+        internal async ValueTask<bool> VerifyAsync(bool absent, Func<ProjectTemplateSummary, bool>? match,
+            CancellationToken token) =>
+            await InspectAsync(match, token) == (absent ? State.Absent : State.Owned);
+
+        private async ValueTask<State> InspectAsync(Func<ProjectTemplateSummary, bool>? match, CancellationToken token)
+        {
+            var inventory = await context.ExecuteAsync(() => ProjectTemplateOperations.ListProjectTemplates(
+                context.OrganizationId), NativeIdentityRole.Observer, token);
+            if (!inventory.IsSuccess || !inventory.Value.IsComplete ||
+                inventory.Value.Items.Select(t => t.Id).Distinct().Count() != inventory.Value.Items.Count)
+                return State.Unverified;
+            var rows = inventory.Value.Items.Where(t => t.Id == Id || t.Name == name || t.Name == renamed).ToArray();
+            if (Id is not { } id)
+                return receipt?.Evidence is DispatchEvidence.Rejected or DispatchEvidence.NotDispatched &&
+                    rows.Length == 0 ? State.Absent : State.Unverified;
+            var exact = await context.ExecuteAsync(() => ProjectTemplateOperations.GetProjectTemplate(
+                context.OrganizationId, id), NativeIdentityRole.Observer, token);
+            if (rows.Length == 0 && AbsenceWitness.Concealed(exact)) return State.Absent;
+            return rows.Length == 1 && rows[0].Id == id && (rows[0].Name == name || rows[0].Name == renamed) &&
+                exact.IsSuccess && exact.Value.Id == id && exact.Value.Name == rows[0].Name &&
+                (match is null || match(rows[0]) && match(exact.Value)) ? State.Owned : State.Unverified;
+        }
+
+        private async ValueTask<bool> CleanAsync(CancellationToken token)
+        {
+            State state = await InspectAsync(null, token);
+            if (state == State.Absent) return true;
+            if (state != State.Owned || Id is not { } id ||
+                selectedDeletion is { Evidence: not (DispatchEvidence.Rejected or DispatchEvidence.NotDispatched) })
+                return false;
+            var deleted = await context.ExecuteAsync(() => ProjectTemplateOperations.DeleteProjectTemplate(
+                context.OrganizationId, id), NativeIdentityRole.Setup, token);
+            return deleted.IsSuccess && deleted.Value.Id == id && await VerifyAsync(absent: true, null, token);
+        }
     }
 
     internal static async ValueTask ExecuteAsync(ProjectFamilyContext c, CancellationToken token)
@@ -140,11 +189,10 @@ internal static class ProjectTemplatesEffects
                     baselineIdentitiesEmpty ? [] : [new(runtime, [role])]),
                 projectManagedIdentities: ProjectTemplateCollection<ProjectTemplateManagedIdentity>.FromValues([])) :
             configuration;
-        ProjectTemplateSummary? before = create ? null : await SeedAsync(c, seedConfiguration, token);
-        string id = before?.Id ?? "";
-        if (create) OwnTemplate(c, name);
         string? nextName = update && v != "name.omitted" ? name : null;
-        if (nextName is not null) OwnTemplate(c, nextName);
+        var owned = new TemplateOwnership(c, create ? name : ProjectFamilyContext.FreshName(), nextName);
+        ProjectTemplateSummary? before = create ? null : await owned.SeedAsync(seedConfiguration, token);
+        string id = before?.Id ?? "";
         string? description = v == "description.value" ? ProjectFamilyContext.FreshName() :
             update && v == "name.omitted" ? "witness" : null;
         ProjectTemplateConfiguration? change = update && v is "name.omitted" or "name.value" or
@@ -189,15 +237,11 @@ internal static class ProjectTemplatesEffects
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
         {
             bool baseline = configurationUpdate && !applied;
-            SecretOutcome<ManagementPage<ProjectTemplateSummary>> list = await c.ExecuteAsync(
-                () => ProjectTemplateOperations.ListProjectTemplates(c.OrganizationId), NativeIdentityRole.Observer, ct);
-            if (!list.IsSuccess || !list.Value.IsComplete) return false;
-            ProjectTemplateSummary? current = create ? list.Value.Items.SingleOrDefault(t => t.Name == name) :
-                list.Value.Items.SingleOrDefault(t => t.Id == id);
-            if (create && !applied) return current is null;
+            if (create && applied && owned.Id is null) throw new NativeCaseFailureException("observer-unavailable");
+            if (create && !applied) return await owned.VerifyAsync(absent: true, null, ct);
             if (remove && applied)
             {
-                if (current is not null) return false;
+                if (!await owned.VerifyAsync(absent: true, null, ct)) return false;
                 // The template is absent; a fresh creation naming it must not apply
                 // the removed policy. No existing project is claimed to lose access.
                 string rejectedSlug = ProjectFamilyContext.FreshName();
@@ -222,17 +266,14 @@ internal static class ProjectTemplatesEffects
                     await retained.ReadAsync(NativeIdentityRole.Runtime, true, ct) &&
                     await retainedOutside.ReadAsync(NativeIdentityRole.Runtime, false, ct);
             }
-            if (current is null || !Match(current, applied)) return false;
-            SecretOutcome<ProjectTemplateSummary> observed = await c.ExecuteAsync(
-                () => ProjectTemplateOperations.GetProjectTemplate(c.OrganizationId, current.Id), NativeIdentityRole.Observer, ct);
-            if (!observed.IsSuccess || !Match(observed.Value, applied)) return false;
+            if (!await owned.VerifyAsync(absent: false, t => Match(t, applied), ct)) return false;
             string projectName = ProjectFamilyContext.FreshName();
             var witnessOwnership = c.OwnProjectCreate(projectName, NativeIdentityRole.Setup);
             ProjectSummary project = await c.NeedAsync(() => ProjectOperations.CreateProject(c.OrganizationId,
                 new ProjectCreation(name: projectName, slug: projectName)
                 {
                     CreateDefaultEnvironments = false,
-                    Template = current.Id
+                    Template = owned.Id
                 }),
                 NativeIdentityRole.Setup, ct, witnessOwnership.Capture);
             c.Probe.Contract(await CorroborateAsync(projectName, project, witnessOwnership, ct),
@@ -300,7 +341,9 @@ internal static class ProjectTemplatesEffects
         if (c.Operation == "ListProjectTemplates")
             await c.CaseAsync(() => ProjectTemplateOperations.ListProjectTemplates(c.OrganizationId,
                 v == "type.omitted" ? null : ProjectTemplateType.SecretManager),
-                page => page.IsComplete && page.Items.Any(t => Match(t, false)), Observe, token);
+                page => page.IsComplete && page.Items.Select(t => t.Id).Distinct().Count() == page.Items.Count &&
+                    page.Items.Count(t => t.Name == before!.Name) == 1 &&
+                    page.Items.Any(t => Match(t, false)), Observe, token);
         else
         {
             Func<ManagementRequest<ProjectTemplateSummary>> factory = c.Operation switch
@@ -313,7 +356,8 @@ internal static class ProjectTemplatesEffects
                 "DeleteProjectTemplate" => () => ProjectTemplateOperations.DeleteProjectTemplate(c.OrganizationId, id),
                 _ => throw new NativeCaseFailureException("contract-mismatch")
             };
-            await c.CaseAsync(factory, t => Match(t, true), Observe, token);
+            await c.CaseAsync(factory, t => Match(t, true) && (!create || owned.Acknowledge(t)), Observe, token,
+                captureReceipt: create ? owned.Capture : remove ? owned.CaptureDeletion : null);
         }
     }
 }

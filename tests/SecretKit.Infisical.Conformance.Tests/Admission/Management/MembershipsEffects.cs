@@ -6,6 +6,16 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 internal static class MembershipsEffects
 {
+    internal static bool ExactPermanentRole(IReadOnlyList<ProjectMembershipRole> roles, string expected,
+        string? customId = null, string? customSlug = null) =>
+        roles is [{ IsTemporary: false } role] && role.Role == expected &&
+        TemporalMembershipEffects.ProjectedText(role.CustomRoleId) == customId &&
+        TemporalMembershipEffects.ProjectedText(role.CustomRoleSlug) == customSlug &&
+        TemporalMembershipEffects.ProjectedText(role.Mode) is null &&
+        TemporalMembershipEffects.ProjectedText(role.Range) is null &&
+        TemporalMembershipEffects.ProjectedText(role.StartsAt) is null &&
+        TemporalMembershipEffects.ProjectedText(role.EndsAt) is null;
+
     internal static string? UnavailableReason(NativeCaseDefinition definition)
     {
         if (definition.Key.Variant == "roles.omitted" && definition.Key.Operation.EndsWith(".Roles", StringComparison.Ordinal))
@@ -51,7 +61,12 @@ internal static class MembershipsEffects
             "role-and-roles.supplied" => new MembershipRoleSelection("viewer", roles),
             _ => new MembershipRoleSelection(roles: roles)
         };
-        bool Match(MembershipSummary m) => m.PrincipalId == principal && (add || m.Id == before!.Id);
+        string? membershipId = before?.Id;
+        bool Match(MembershipSummary m) => m.PrincipalId == principal && (membershipId is null || m.Id == membershipId);
+        bool GroupRoles(MembershipSummary m, bool applied) => m.Group?.Id == principal &&
+            m.Roles is { IsPresent: true, IsNull: false } && Roles(m.Roles.Value, applied);
+        bool Roles(IReadOnlyList<ProjectMembershipRole> values, bool applied) => applied && empty ? values.Count == 0 :
+            ExactPermanentRole(values, applied ? "viewer" : initialRole);
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
         {
             bool present = applied ? !remove : !add;
@@ -61,10 +76,7 @@ internal static class MembershipsEffects
             {
                 SecretOutcome<MembershipSummary> observed = await c.ExecuteAsync(
                     () => MembershipOperations.GetProjectGroup(org, project, principal), NativeIdentityRole.Observer, ct);
-                state = present ? observed.IsSuccess && Match(observed.Value) &&
-                    observed.Value.Group?.Id == principal && observed.Value.Roles.IsPresent &&
-                    (access ? observed.Value.Roles.Value.Any(r => r.Role == "viewer" && r.IsTemporary != true) :
-                        !empty || observed.Value.Roles.Value.Count == 0) :
+                state = present ? observed.IsSuccess && Match(observed.Value) && GroupRoles(observed.Value, applied) :
                     await c.AbsentAsync(observed, () => MembershipOperations.ListProjectGroups(org, project),
                         new AbsenceTarget<MembershipSummary>(before?.Id, principal, m => m.Id, m => m.PrincipalId), ct);
             }
@@ -73,9 +85,8 @@ internal static class MembershipsEffects
                 SecretOutcome<ProjectIdentityMembershipSummary> observed = await c.ExecuteAsync(
                     () => MembershipOperations.GetProjectIdentityMembership(org, project, principal), NativeIdentityRole.Observer, ct);
                 state = present ? observed.IsSuccess && observed.Value.IdentityId == principal &&
-                    (before is null || observed.Value.Id == before.Id) &&
-                    (access ? observed.Value.Roles.Any(r => r.Role == "viewer" && r.IsTemporary != true) :
-                        !empty || observed.Value.Roles.Count == 0) :
+                    (membershipId is null || observed.Value.Id == membershipId) &&
+                    Roles(observed.Value.Roles, applied) :
                     await c.AbsentAsync(observed,
                         () => ProjectMembershipOperations.ListProjectIdentityMemberships(org, project, limit: 100),
                         new AbsenceTarget<ProjectIdentityMembershipSummary>(before?.Id, principal, m => m.Id, m => m.IdentityId), ct);
@@ -88,18 +99,21 @@ internal static class MembershipsEffects
         if (c.Operation == "GetProjectIdentityMembership")
         {
             await c.CaseAsync(() => MembershipOperations.GetProjectIdentityMembership(org, project, principal),
-                m => m.Id == before!.Id && m.IdentityId == principal && m.Roles.Any(r => r.Role == "viewer"),
+                m => m.Id == before!.Id && m.IdentityId == principal && ExactPermanentRole(m.Roles, "viewer"),
                 Observe, token);
         }
         else if (c.Operation == "ListProjectGroups")
         {
             await c.CaseAsync(() => MembershipOperations.ListProjectGroups(org, project),
-                p => p.IsComplete && p.Items.Any(Match), Observe, token);
+                p => p.IsComplete && p.Items.Select(m => m.Id).Distinct().Count() == p.Items.Count &&
+                    p.Items.Count(m => m.PrincipalId == principal) == 1 &&
+                    p.Items.Any(m => Match(m) && GroupRoles(m, true)), Observe, token);
         }
         else if (c.Operation == "UpdateProjectGroupRoles")
         {
             await c.CaseAsync(() => MembershipOperations.UpdateProjectGroupRoles(org, project, principal, before!.Id, roles),
-                p => p.IsComplete && p.Items.Any(r => r.MembershipId == before!.Id && r.Role == "viewer" && r.IsTemporary != true),
+                p => p.IsComplete && p.Items is [{ Role: "viewer", IsTemporary: false } row] &&
+                    row.MembershipId == before!.Id && TemporalMembershipEffects.ProjectedText(row.CustomRoleId) is null,
                 Observe, token);
         }
         else
@@ -117,7 +131,12 @@ internal static class MembershipsEffects
                 "UpdateProjectIdentityRoles" => () => MembershipOperations.UpdateProjectIdentityRoles(org, project, principal, roles),
                 _ => throw new NativeCaseFailureException("contract-mismatch")
             };
-            await c.CaseAsync(request, Match, Observe, token);
+            await c.CaseAsync(request, m =>
+            {
+                if (!Match(m) || group && !remove && !GroupRoles(m, true)) return false;
+                membershipId ??= m.Id;
+                return true;
+            }, Observe, token);
         }
     }
 
@@ -125,27 +144,8 @@ internal static class MembershipsEffects
     {
         var owner = await OrganizationGroupOwner.CreateAsync(c, token);
         string org = c.OrganizationId;
-        string roleName = ProjectFamilyContext.FreshName();
-        string? roleId = null;
-        var roleChange = new OrganizationRoleChange(roleName, roleName,
-            permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)]);
-        c.Cleanup(async ct =>
-        {
-            ValueTask<bool> Absent(SecretOutcome<RoleSummary> exact) => c.AbsentAsync(exact,
-                () => ScopedAccessOperations.ListOrganizationRoles(org),
-                new AbsenceTarget<RoleSummary>(roleId, roleName, r => r.Id, r => r.Slug), ct);
-            SecretOutcome<RoleSummary> found = await c.ExecuteAsync(
-                () => ScopedAccessOperations.GetOrganizationRoleBySlug(org, roleName), NativeIdentityRole.Observer, ct);
-            if (await Absent(found)) return true;
-            if (!found.IsSuccess || roleId is not null && found.Value.Id != roleId) return false;
-            SecretOutcome<RoleSummary> deleted = await c.ExecuteAsync(
-                () => ScopedAccessOperations.DeleteOrganizationRole(org, found.Value.Id), NativeIdentityRole.Setup, ct);
-            SecretOutcome<RoleSummary> absent = await c.ExecuteAsync(
-                () => ScopedAccessOperations.GetOrganizationRoleBySlug(org, roleName), NativeIdentityRole.Observer, ct);
-            return deleted.IsSuccess && await Absent(absent);
-        });
-        var custom = await c.NeedAsync(() => RoleChangeOperations.CreateOrganizationRole(org, roleChange), NativeIdentityRole.Setup, token);
-        roleId = custom.Id;
+        var custom = await owner.SeedRoleAsync(token);
+        string roleName = custom.Slug, roleId = custom.Id;
         GroupMetadata group = await owner.SeedAsync(token);
         bool add = c.Operation == "AddOrganizationGroup", update = c.Operation == "UpdateOrganizationGroupRoles";
         bool remove = c.Operation == "RemoveOrganizationGroup";
@@ -156,14 +156,14 @@ internal static class MembershipsEffects
             c.AbsentAsync(exact, () => MembershipOperations.ListOrganizationGroups(org),
                 new AbsenceTarget<MembershipSummary>(membershipId, group.Id, m => m.Id, m => m.PrincipalId), ct);
         c.Probe.Contract(await MembershipAbsent(existing, null, token), NativeFailure.MissingPrerequisite);
-        string? targetId = null;
-        owner.CleanupTarget(group, () => targetId);
+        var target = owner.OwnTarget(group);
         MembershipSummary? before = null;
         if (!add)
         {
             before = await c.NeedAsync(() => MembershipOperations.AddOrganizationGroup(org, group.Id,
-                [new(update ? "no-access" : roleName)]), NativeIdentityRole.Setup, token);
-            targetId = before.Id;
+                [new(update ? "no-access" : roleName)]), NativeIdentityRole.Setup, token, target.CaptureCreate);
+            c.Probe.Contract(target.Creation?.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
+            target.Id = before.Id;
             c.Probe.Contract(before.Id != owner.MembershipId(group) &&
                 OrganizationGroupOwner.Parent(before, group.Id, owner.OrganizationId), NativeFailure.MissingPrerequisite);
         }
@@ -173,13 +173,10 @@ internal static class MembershipsEffects
             priorAccess.Error?.Category == SecretErrorCategory.Denied, NativeFailure.MissingPrerequisite);
         MembershipRole[] roles = [new(roleName, omitPermanentDiscriminator: c.Variant == "roles.permanent-discriminator-omitted")];
         bool Match(MembershipSummary m) => OrganizationGroupOwner.Parent(m, group.Id, owner.OrganizationId) &&
-            m.Id != owner.MembershipId(group) && (targetId is null || m.Id == targetId);
+            m.Id != owner.MembershipId(group) && (target.Id is null || m.Id == target.Id);
         bool Role(MembershipSummary m, bool access) => m.Roles.IsPresent && !m.Roles.IsNull &&
-            m.Roles.Value.Count == 1 && m.Roles.Value[0].IsTemporary == false &&
-            (access ? m.Roles.Value[0].CustomRoleId is { IsPresent: true, IsNull: false } id && id.Value == roleId &&
-                m.Roles.Value[0].CustomRoleSlug is { IsPresent: true, IsNull: false } slug && slug.Value == roleName :
-                m.Roles.Value[0].Role == "no-access" &&
-                (!m.Roles.Value[0].CustomRoleId.IsPresent || m.Roles.Value[0].CustomRoleId.IsNull));
+            (access ? ExactPermanentRole(m.Roles.Value, expected: "custom", customId: roleId, customSlug: roleName) :
+                ExactPermanentRole(m.Roles.Value, "no-access"));
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
         {
             bool present = applied ? !remove : !add, access = applied ? !remove : !add && !update;
@@ -190,22 +187,21 @@ internal static class MembershipsEffects
             SecretOutcome<GroupMetadata> denied = await c.ExecuteAsync(
                 () => ScopedAccessOperations.GetGroup(owner.OrganizationId, group.Id), NativeIdentityRole.Denied, ct);
             bool matched = (present ? membership.IsSuccess && Match(membership.Value) && Role(membership.Value, access) :
-                    await MembershipAbsent(membership, targetId, ct)) &&
+                    await MembershipAbsent(membership, target.Id, ct)) &&
                 (access ? allowed.IsSuccess && allowed.Value.Id == group.Id : allowed.Error?.Category == SecretErrorCategory.Denied) &&
                 denied.Error?.Category == SecretErrorCategory.Denied && await owner.ObserveAsync(group, ct);
-            if (matched && present) targetId ??= membership.Value.Id;
             if (matched) c.Environment.ConfirmPrerequisite(c.Definition.Key.Scope, "membership-principal-observer", NativeObservation.Matched);
             return matched;
         }
         if (c.Operation == "ListOrganizationGroups")
         {
             GroupMetadata second = await owner.SeedAsync(token, "zz" + ProjectFamilyContext.FreshName(), linkRuntime: false);
-            string? secondId = null;
-            owner.CleanupTarget(second, () => secondId);
+            var secondTarget = owner.OwnTarget(second);
             var secondMembership = await c.NeedAsync(() => MembershipOperations.AddOrganizationGroup(org, second.Id,
-                [new("viewer")]), NativeIdentityRole.Setup, token);
-            secondId = secondMembership.Id;
-            c.Probe.Contract(secondId != owner.MembershipId(second) &&
+                [new("viewer")]), NativeIdentityRole.Setup, token, secondTarget.CaptureCreate);
+            c.Probe.Contract(secondTarget.Creation?.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
+            secondTarget.Id = secondMembership.Id;
+            c.Probe.Contract(secondTarget.Id != owner.MembershipId(second) &&
                 OrganizationGroupOwner.Parent(secondMembership, second.Id, owner.OrganizationId), NativeFailure.MissingPrerequisite);
             OrganizationGroupOrder? column = c.Variant switch
             {
@@ -226,10 +222,16 @@ internal static class MembershipsEffects
             bool MatchPage(ManagementPage<MembershipSummary> page)
             {
                 if (!page.IsComplete || page.Items.Select(m => m.Id).Distinct().Count() != page.Items.Count ||
-                    page.Items.Count(Match) != 1) return false;
+                    page.Items.Count(m => m.PrincipalId == group.Id) != 1 ||
+                    !page.Items.Any(m => Match(m) && Role(m, true))) return false;
                 if (search is not null)
-                    return page.Items.All(m => m.Group is not null && ProjectsEffects.Field(m.Group.Name, group.Name));
-                if (page.Items.Count(m => m.PrincipalId == second.Id) != 1) return false;
+                    return page.Items.All(m => m.PrincipalId != second.Id && m.Group is not null &&
+                        ProjectsEffects.Field(m.Group.Name, group.Name));
+                if (page.Items.Count(m => m.PrincipalId == second.Id) != 1 ||
+                    !page.Items.Any(m => m.Id == secondTarget.Id &&
+                        OrganizationGroupOwner.Parent(m, second.Id, owner.OrganizationId) &&
+                        m.Roles is { IsPresent: true, IsNull: false } && ExactPermanentRole(m.Roles.Value, "viewer")))
+                    return false;
                 if (column is null || order is null) return true;
                 int firstIndex = page.Items.ToList().FindIndex(m => m.PrincipalId == group.Id);
                 int secondIndex = page.Items.ToList().FindIndex(m => m.PrincipalId == second.Id);
@@ -260,11 +262,11 @@ internal static class MembershipsEffects
             };
             await c.CaseAsync(request, m =>
             {
-                bool matches = m.PrincipalId == group.Id && (targetId is null || m.Id == targetId) &&
+                bool matches = m.PrincipalId == group.Id && (target.Id is null || m.Id == target.Id) &&
                     (remove || Match(m) && Role(m, true));
-                if (matches && !remove) targetId ??= m.Id;
+                if (matches && !remove) target.Id ??= m.Id;
                 return matches;
-            }, Observe, token);
+            }, Observe, token, captureReceipt: add ? target.CaptureCreate : remove ? target.CaptureRemoval : null);
         }
     }
 

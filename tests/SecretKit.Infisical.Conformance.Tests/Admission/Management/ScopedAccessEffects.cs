@@ -131,7 +131,7 @@ internal static class ScopedAccessEffects
         return created;
     }
 
-    private static async ValueTask<string> SeedRoleAsync(ProjectFamilyContext c,
+    internal static async ValueTask<RoleSummary> SeedRoleAsync(ProjectFamilyContext c,
         Func<CancellationToken, ValueTask<bool>> canRemove, CancellationToken token)
     {
         string slug = ProjectFamilyContext.FreshName();
@@ -180,7 +180,7 @@ internal static class ScopedAccessEffects
             permissions[0].Action is { IsScalar: true } action && action.Values.SequenceEqual(["read"]) &&
             permissions[0].Inverted != true && (!permissions[0].Conditions.IsPresent || permissions[0].Conditions.IsNull),
             NativeFailure.MissingPrerequisite);
-        return slug;
+        return created;
     }
 
     private static async ValueTask GroupsAsync(ProjectFamilyContext c, CancellationToken token)
@@ -197,9 +197,9 @@ internal static class ScopedAccessEffects
         if (user) await EligibleUserAsync(c, runtime, username!, token);
         ManagementReceipt? roleAssignment = null;
         GroupOwnership? roleBearingGroup = null;
-        string? readRole = c.Variant == "role.value" ? await SeedRoleAsync(c, async ct =>
+        string? readRole = c.Variant == "role.value" ? (await SeedRoleAsync(c, async ct =>
             roleAssignment is null || roleAssignment.Evidence is DispatchEvidence.Rejected or DispatchEvidence.NotDispatched ||
-            (roleBearingGroup is { CleanupConfirmedAbsence: true } && await roleBearingGroup.AbsentAsync(ct)), token) : null;
+            (roleBearingGroup is { CleanupConfirmedAbsence: true } && await roleBearingGroup.AbsentAsync(ct)), token)).Slug : null;
         string name = ProjectFamilyContext.FreshName(), slug = ProjectFamilyContext.FreshName();
         string nextName = ProjectFamilyContext.FreshName(), nextSlug = ProjectFamilyContext.FreshName();
         var group = new GroupOwnership(c, name, create && c.Variant == "slug.omitted" ? null : slug);

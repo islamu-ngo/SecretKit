@@ -15,7 +15,22 @@ internal sealed class OrganizationGroupOwner
     private readonly SelectedTokens setup;
     private readonly SelectedTokens observer;
     private readonly Dictionary<string, Ownership> groups = new(StringComparer.Ordinal);
+    private bool retain;
     internal string OrganizationId { get; }
+
+    internal ValueTask<RoleSummary> SeedRoleAsync(CancellationToken token) =>
+        ScopedAccessEffects.SeedRoleAsync(context, _ => ValueTask.FromResult(!retain), token);
+
+    // Cleanup runs in reverse setup order. An unsettled link or assignment must
+    // also protect its parent group and the role it could still reference.
+    internal void Cleanup(Func<CancellationToken, ValueTask<bool>> action) =>
+        context.Cleanup(async ct =>
+        {
+            if (retain) return false;
+            retain = true;
+            retain = !await action(ct);
+            return !retain;
+        });
 
     private OrganizationGroupOwner(ProjectFamilyContext context, string organizationId, string setupToken, string observerToken)
     {
@@ -82,7 +97,7 @@ internal sealed class OrganizationGroupOwner
     }
 
     internal async ValueTask<SecretOutcome<T>> ExecuteAsync<T>(Func<ManagementRequest<T>> factory,
-        bool write, CancellationToken token) where T : notnull
+        bool write, CancellationToken token, Action<ManagementReceipt>? capture = null) where T : notnull
     {
         using var intent = factory();
         using var request = factory();
@@ -90,14 +105,15 @@ internal sealed class OrganizationGroupOwner
             NativeFailure.ContractMismatch);
         var authority = new ManagementAuthority(client.Authority, write ? setup : observer, OrganizationId);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
+        if (receipt is not null) capture?.Invoke(receipt);
         return await client.ExecuteAsync(request, authority, authority.IssueGrant(intent.OperationId, intent.Target),
             receipt, token);
     }
 
     internal async ValueTask<T> NeedAsync<T>(Func<ManagementRequest<T>> factory,
-        bool write, CancellationToken token) where T : notnull
+        bool write, CancellationToken token, Action<ManagementReceipt>? capture = null) where T : notnull
     {
-        var result = await ExecuteAsync(factory, write, token);
+        var result = await ExecuteAsync(factory, write, token, capture);
         context.Probe.Contract(result.IsSuccess, NativeFailure.MissingPrerequisite);
         return result.Value;
     }
@@ -112,21 +128,33 @@ internal sealed class OrganizationGroupOwner
     {
         string name = selectedName ?? ProjectFamilyContext.FreshName();
         var ownership = new Ownership();
-        context.Cleanup(async ct =>
+        ManagementReceipt? creation = null;
+        bool Matches(GroupMetadata row) => row.Name == name && row.Slug == name && row.OrganizationId == OrganizationId;
+        Cleanup(async ct =>
         {
+            if (ownership.GroupId is null && creation?.Evidence is not (DispatchEvidence.Rejected or DispatchEvidence.NotDispatched))
+                return false;
             var inventory = await ExecuteAsync(() => ScopedAccessOperations.ListGroups(OrganizationId), false, ct);
             if (!inventory.IsSuccess || !inventory.Value.IsComplete ||
+                inventory.Value.Items.Any(g => g.OrganizationId != OrganizationId) ||
                 inventory.Value.Items.Select(g => g.Id).Distinct().Count() != inventory.Value.Items.Count) return false;
-            var found = inventory.Value.Items.Where(g => g.Name == name && g.Slug == name).ToArray();
-            if (found.Length == 0) return true;
-            if (found.Length != 1 || ownership.GroupId is not null && found[0].Id != ownership.GroupId) return false;
-            var deleted = await ExecuteAsync(() => ScopedAccessOperations.DeleteGroup(OrganizationId, found[0].Id), true, ct);
-            var absent = await ExecuteAsync(() => ScopedAccessOperations.GetGroup(OrganizationId, found[0].Id), false, ct);
+            var found = inventory.Value.Items.Where(g => g.Id == ownership.GroupId || g.Name == name || g.Slug == name).ToArray();
+            if (ownership.GroupId is not { } id) return found.Length == 0;
+            var exact = await ExecuteAsync(() => ScopedAccessOperations.GetGroup(OrganizationId, id), false, ct);
+            if (found.Length == 0) return AbsenceWitness.Concealed(exact);
+            if (found.Length != 1 || found[0].Id != id || !Matches(found[0]) ||
+                !exact.IsSuccess || exact.Value.Id != id || !Matches(exact.Value)) return false;
+            var members = await ExecuteAsync(() => ScopedAccessOperations.ListGroupMembers(OrganizationId, id), false, ct);
+            if (!members.IsSuccess || !members.Value.IsComplete || members.Value.Items.Count != 0) return false;
+            var deleted = await ExecuteAsync(() => ScopedAccessOperations.DeleteGroup(OrganizationId, id), true, ct);
+            var absent = await ExecuteAsync(() => ScopedAccessOperations.GetGroup(OrganizationId, id), false, ct);
             return deleted.IsSuccess && await AbsentAsync(absent, () => ScopedAccessOperations.ListGroups(OrganizationId),
-                new AbsenceTarget<GroupMetadata>(found[0].Id, name, g => g.Id, g => g.Slug), ct);
+                new AbsenceTarget<GroupMetadata>(id, name, g => g.Id, g => g.Slug), ct);
         });
         var group = await NeedAsync(() => ScopedAccessOperations.CreateGroup(OrganizationId, name, name, "no-access"),
-            true, token);
+            true, token, value => creation = value);
+        context.Probe.Contract(creation?.Evidence == DispatchEvidence.Applied && Matches(group) &&
+            !string.IsNullOrWhiteSpace(group.Id), NativeFailure.MissingPrerequisite);
         ownership.GroupId = group.Id;
         groups.Add(group.Id, ownership);
         var selected = await NeedAsync(() => ScopedAccessOperations.GetGroup(OrganizationId, group.Id), false, token);
@@ -139,19 +167,26 @@ internal sealed class OrganizationGroupOwner
         if (linkRuntime)
         {
             string runtime = context.Required("runtimeIdentityId");
-            context.Cleanup(async ct =>
+            ManagementReceipt? addition = null;
+            Cleanup(async ct =>
             {
+                if (ownership.LinkId is null && addition?.Evidence is not (DispatchEvidence.Rejected or DispatchEvidence.NotDispatched))
+                    return false;
                 var links = await ExecuteAsync(() => ScopedAccessOperations.ListGroupMembers(OrganizationId, group.Id), false, ct);
                 if (!links.IsSuccess || !links.Value.IsComplete) return false;
-                var owned = links.Value.Items.Where(m => m.PrincipalId == runtime && m.Kind == GroupMemberKind.MachineIdentity).ToArray();
-                if (owned.Length == 0) return true;
-                if (owned.Length != 1 || ownership.LinkId is not null && owned[0].Id != ownership.LinkId) return false;
+                if (links.Value.Items.Count == 0) return true;
+                if (ownership.LinkId is not { } linkId || links.Value.Items.Count != 1 ||
+                    links.Value.Items[0].Id != linkId || links.Value.Items[0].PrincipalId != runtime ||
+                    links.Value.Items[0].Kind != GroupMemberKind.MachineIdentity) return false;
                 var removed = await ExecuteAsync(() => ScopedAccessOperations.RemoveGroupIdentity(OrganizationId, group.Id, runtime), true, ct);
                 var absent = await ExecuteAsync(() => ScopedAccessOperations.ListGroupMembers(OrganizationId, group.Id), false, ct);
-                return removed.IsSuccess && absent.IsSuccess && absent.Value.IsComplete &&
-                    absent.Value.Items.All(m => m.PrincipalId != runtime);
+                return removed.IsSuccess && removed.Value.Id == linkId && absent.IsSuccess && absent.Value.IsComplete &&
+                    absent.Value.Items.Count == 0;
             });
-            var link = await NeedAsync(() => ScopedAccessOperations.AddGroupIdentity(OrganizationId, group.Id, runtime), true, token);
+            var link = await NeedAsync(() => ScopedAccessOperations.AddGroupIdentity(OrganizationId, group.Id, runtime),
+                true, token, value => addition = value);
+            context.Probe.Contract(addition?.Evidence == DispatchEvidence.Applied && !string.IsNullOrWhiteSpace(link.Id),
+                NativeFailure.MissingPrerequisite);
             ownership.LinkId = link.Id;
         }
         context.Probe.Contract(await ObserveAsync(group, token), NativeFailure.MissingPrerequisite);
@@ -161,24 +196,41 @@ internal sealed class OrganizationGroupOwner
     internal string MembershipId(GroupMetadata group) => groups[group.Id].MembershipId!;
     internal string RuntimeLinkId(GroupMetadata group) => groups[group.Id].LinkId!;
 
-    internal void CleanupTarget(GroupMetadata group, Func<string?> expected)
+    internal sealed class TargetAssignment
     {
-        context.Cleanup(async token =>
+        internal string? Id { get; set; }
+        internal ManagementReceipt? Creation { get; private set; }
+        internal ManagementReceipt? Removal { get; private set; }
+        internal void CaptureCreate(ManagementReceipt receipt) => Creation = receipt;
+        internal void CaptureRemoval(ManagementReceipt receipt) => Removal = receipt;
+    }
+
+    internal TargetAssignment OwnTarget(GroupMetadata group)
+    {
+        var target = new TargetAssignment();
+        Cleanup(async token =>
         {
             ValueTask<bool> Absent(SecretOutcome<MembershipSummary> exact, string? membershipId) => context.AbsentAsync(exact,
                 () => MembershipOperations.ListOrganizationGroups(context.OrganizationId),
                 new AbsenceTarget<MembershipSummary>(membershipId, group.Id, m => m.Id, m => m.PrincipalId), token);
+            string? acknowledged = target.Id;
+            if (acknowledged is null && target.Creation is { Evidence: not (DispatchEvidence.Rejected or DispatchEvidence.NotDispatched) })
+                return false;
             var found = await context.ExecuteAsync(() => MembershipOperations.GetOrganizationGroup(
                 context.OrganizationId, group.Id), NativeIdentityRole.Observer, token);
-            if (await Absent(found, expected())) return true;
+            if (await Absent(found, acknowledged)) return true;
+            // A selected removal may still commit. Cleanup cannot resubmit that request.
+            if (target.Removal is { Evidence: not (DispatchEvidence.Rejected or DispatchEvidence.NotDispatched) })
+                return false;
             if (!found.IsSuccess || !Parent(found.Value, group.Id, OrganizationId) ||
-                found.Value.Id == MembershipId(group) || expected() is { } id && found.Value.Id != id) return false;
+                found.Value.Id == MembershipId(group) || found.Value.Id != acknowledged) return false;
             var removed = await context.ExecuteAsync(() => MembershipOperations.RemoveOrganizationGroup(
                 context.OrganizationId, group.Id), NativeIdentityRole.Setup, token);
             var absent = await context.ExecuteAsync(() => MembershipOperations.GetOrganizationGroup(
                 context.OrganizationId, group.Id), NativeIdentityRole.Observer, token);
             return removed.IsSuccess && removed.Value.Id == found.Value.Id && await Absent(absent, found.Value.Id);
         });
+        return target;
     }
 
     internal async ValueTask<bool> ObserveAsync(GroupMetadata group, CancellationToken token)
