@@ -6,11 +6,11 @@ namespace SecretKit.ProviderContract.Tests;
 public sealed class PortableInventoryTests
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task InventoryIsBoundedMetadataNotMaterialOrPointInTime(bool azure)
+    [Arguments(ProviderCase.Infisical)]
+    [Arguments(ProviderCase.AzureKeyVault)]
+    public async Task InventoryIsBoundedMetadataNotMaterialOrPointInTime(ProviderCase provider)
     {
-        await using IProviderFixture fixture = PortableReadTests.Create(azure);
+        await using IProviderFixture fixture = ProviderCases.Create(provider);
         fixture.Wire.Respond = (_, _) => Task.FromResult(fixture.InventoryResponse("inventory-material-canary"));
         SecretInventory inventory = (await fixture.Inventory.InspectAsync(fixture.Scope(1))).Value;
         await Assert.That(inventory.Items.Count).IsEqualTo(1);
@@ -21,12 +21,12 @@ public sealed class PortableInventoryTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ForeignInventoryAuthorityNeverAcquiresOrSends(bool azure)
+    [Arguments(ProviderCase.Infisical)]
+    [Arguments(ProviderCase.AzureKeyVault)]
+    public async Task ForeignInventoryAuthorityNeverAcquiresOrSends(ProviderCase provider)
     {
-        await using IProviderFixture first = PortableReadTests.Create(azure);
-        await using IProviderFixture second = PortableReadTests.Create(azure);
+        await using IProviderFixture first = ProviderCases.Create(provider);
+        await using IProviderFixture second = ProviderCases.Create(provider);
         first.RejectUse = true;
         SecretOutcome<SecretInventory> result = await first.Inventory.InspectAsync(second.Scope());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);

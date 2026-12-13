@@ -14,11 +14,11 @@ public sealed class AbsenceCharacterizationTests
     }
 
     [Test]
-    [Arguments(true, SecretErrorCode.Absent)]
-    [Arguments(false, SecretErrorCode.NotFoundOrInaccessible)]
-    public async Task RequiredReadThrowsWithTheProviderSpecific404Status(bool azure, SecretErrorCode expected)
+    [Arguments(ProviderCase.AzureKeyVault, SecretErrorCode.Absent)]
+    [Arguments(ProviderCase.Infisical, SecretErrorCode.NotFoundOrInaccessible)]
+    public async Task RequiredReadThrowsWithTheProviderSpecific404Status(ProviderCase provider, SecretErrorCode expected)
     {
-        await using IProviderFixture fixture = PortableReadTests.Create(azure);
+        await using IProviderFixture fixture = ProviderCases.Create(provider);
         fixture.Wire.Respond = (_, _) => Task.FromResult(FixtureHandler.Json("{}", 404));
 
         SecretUnavailableException? failure = null;

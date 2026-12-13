@@ -22,9 +22,9 @@ portable reader extensions and the Infisical scope. Use `ReadAsync`, handle
 
 | Types | Contract and declaration |
 | --- | --- |
-| `ISecretReader` | Selected-authority asynchronous read; [declaration](../../src/SecretKit.Core/Primitives/ISecretReader.cs) |
-| `ISecretInventory`, `SecretInventory` | Bounded metadata collection. `ISecretInventory.Authority` identifies the instance to which its inventory scopes must belong; [declarations](../../src/SecretKit.Core/Primitives/ISecretInventory.cs) |
-| `SecretAuthority`, `SecretAddress`, `SecretReference`, `SecretInventoryScope` | Instance authority and provider-owned coordinates; [declarations](../../src/SecretKit.Core/Primitives/SecretReference.cs) |
+| `ISecretReader` | Selected-authority asynchronous read; [declaration](../../src/SecretKit.Core/Reading/ISecretReader.cs) |
+| `ISecretInventory`, `SecretInventory` | Bounded metadata collection. `ISecretInventory.Authority` identifies the instance to which its inventory scopes must belong; [declarations](../../src/SecretKit.Core/Inventory/ISecretInventory.cs) |
+| `SecretAuthority`, `SecretAddress`, `SecretReference`, `SecretInventoryScope` | Instance authority and provider-owned coordinates; [declarations](../../src/SecretKit.Core/Authority/SecretReference.cs) |
 | `SecretOutcome<T>` | A successful value or a closed failure, not both; [declaration](../../src/SecretKit.Core/Outcomes/SecretOutcome.cs) |
 | `SecretError`, `SecretErrorCode`, `SecretErrorCategory` | Closed failure identity, derived category and retryability, and optional protected evidence; [declarations](../../src/SecretKit.Core/Outcomes/SecretError.cs) |
 | `SecretCorrelationId` | Bounded identifier with explicit disclosure; [declaration](../../src/SecretKit.Core/Outcomes/SecretCorrelationId.cs) |
@@ -150,8 +150,20 @@ HTTP hosts using the removed `SecretKitRequestOptions.NonIdempotentKey` should
 upgrade the provider and Hosting packages together. Replace setting that key to
 `true` with `request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey,
 SecretOperationSemantics.MayMutate)`. The key belongs to `SecretKit.Extensions.Hosting`.
-Read retry remains opt-in: only eligible transient GET/HEAD failures may be
-retried, never a marked mutation or a request whose caller counts each dispatch.
+Hosts that previously relied on unmarked GET/HEAD retries now receive the first
+outcome. For a verified, body-free observation on a retry-enabled named client,
+set the request option before dispatch.
+
+```csharp
+using SecretKit.Core;
+using SecretKit.Extensions.Hosting;
+
+request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey, SecretOperationSemantics.ReadOnly);
+```
+
+Absent or malformed metadata, mutations, caller-counted attempts and any
+content, including an empty body, rule out retry. A host that labels a mutation
+as a read can repeat the effect. See [retry eligibility and ownership](authentication-and-hosting.md#opt-in-read-retry).
 
 ## Material and read ownership
 

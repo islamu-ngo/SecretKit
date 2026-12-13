@@ -3,29 +3,15 @@ using SecretKit.Core;
 
 namespace SecretKit.ProviderContract.Tests;
 
-internal interface IProviderFixture : IAsyncDisposable
-{
-    ISecretReader Reader { get; }
-    ISecretInventory Inventory { get; }
-    SecretReference Reference { get; }
-    SecretInventoryScope Scope(int maximumItems = 1000);
-    FixtureHandler Wire { get; }
-    bool RejectUse { get; set; }
-    HttpResponseMessage ReadResponse(string material, bool wrongCoordinates = false);
-    HttpResponseMessage InventoryResponse(string canary);
-}
-
 public sealed class PortableReadTests
 {
-    internal static IProviderFixture Create(bool azure) => azure ? new AzureFixture() : new InfisicalFixture();
-
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task SameCoordinatesNeverCrossAuthorityEvenDuringConcurrentReads(bool azure)
+    [Arguments(ProviderCase.Infisical)]
+    [Arguments(ProviderCase.AzureKeyVault)]
+    public async Task SameCoordinatesNeverCrossAuthorityEvenDuringConcurrentReads(ProviderCase provider)
     {
-        await using IProviderFixture first = Create(azure);
-        await using IProviderFixture second = Create(azure);
+        await using IProviderFixture first = ProviderCases.Create(provider);
+        await using IProviderFixture second = ProviderCases.Create(provider);
         first.RejectUse = second.RejectUse = true;
         SecretOutcome<SecretRead> foreignFirst = await first.Reader.ReadAsync(second.Reference);
         SecretOutcome<SecretRead> foreignSecond = await second.Reader.ReadAsync(first.Reference);
@@ -73,13 +59,13 @@ public sealed class PortableReadTests
     }
 
     [Test]
-    [Arguments(false, "")]
-    [Arguments(true, "")]
-    [Arguments(false, " \r\n\n ")]
-    [Arguments(true, " \r\n\n ")]
-    public async Task SuccessfulMaterialIsExactAndIndependentlyOwned(bool azure, string material)
+    [Arguments(ProviderCase.Infisical, "")]
+    [Arguments(ProviderCase.AzureKeyVault, "")]
+    [Arguments(ProviderCase.Infisical, " \r\n\n ")]
+    [Arguments(ProviderCase.AzureKeyVault, " \r\n\n ")]
+    public async Task SuccessfulMaterialIsExactAndIndependentlyOwned(ProviderCase provider, string material)
     {
-        await using IProviderFixture fixture = Create(azure);
+        await using IProviderFixture fixture = ProviderCases.Create(provider);
         fixture.Wire.Respond = (_, _) => Task.FromResult(fixture.ReadResponse(material));
         using SecretRead first = (await fixture.Reader.ReadAsync(fixture.Reference)).Value;
         using SecretRead second = (await fixture.Reader.ReadAsync(fixture.Reference)).Value;
@@ -89,15 +75,15 @@ public sealed class PortableReadTests
     }
 
     [Test]
-    [Arguments(false, 404, SecretErrorCategory.Unknown, SecretErrorCode.NotFoundOrInaccessible)]
-    [Arguments(true, 404, SecretErrorCategory.Absent, SecretErrorCode.Absent)]
-    [Arguments(false, 403, SecretErrorCategory.Denied, SecretErrorCode.Denied)]
-    [Arguments(true, 403, SecretErrorCategory.Denied, SecretErrorCode.Denied)]
-    [Arguments(false, 503, SecretErrorCategory.Unavailable, SecretErrorCode.Unavailable)]
-    [Arguments(true, 503, SecretErrorCategory.Unavailable, SecretErrorCode.Unavailable)]
-    public async Task NativeFailuresExposeNoMaterial(bool azure, int status, SecretErrorCategory expected, SecretErrorCode expectedCode)
+    [Arguments(ProviderCase.Infisical, 404, SecretErrorCategory.Unknown, SecretErrorCode.NotFoundOrInaccessible)]
+    [Arguments(ProviderCase.AzureKeyVault, 404, SecretErrorCategory.Absent, SecretErrorCode.Absent)]
+    [Arguments(ProviderCase.Infisical, 403, SecretErrorCategory.Denied, SecretErrorCode.Denied)]
+    [Arguments(ProviderCase.AzureKeyVault, 403, SecretErrorCategory.Denied, SecretErrorCode.Denied)]
+    [Arguments(ProviderCase.Infisical, 503, SecretErrorCategory.Unavailable, SecretErrorCode.Unavailable)]
+    [Arguments(ProviderCase.AzureKeyVault, 503, SecretErrorCategory.Unavailable, SecretErrorCode.Unavailable)]
+    public async Task NativeFailuresExposeNoMaterial(ProviderCase provider, int status, SecretErrorCategory expected, SecretErrorCode expectedCode)
     {
-        await using IProviderFixture fixture = Create(azure);
+        await using IProviderFixture fixture = ProviderCases.Create(provider);
         fixture.Wire.Respond = (_, _) => Task.FromResult(FixtureHandler.Json("{}", status));
         SecretOutcome<SecretRead> result = await fixture.Reader.ReadAsync(fixture.Reference);
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
@@ -106,11 +92,11 @@ public sealed class PortableReadTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task CoordinateSubstitutionAndBudgetOverflowFailClosed(bool azure)
+    [Arguments(ProviderCase.Infisical)]
+    [Arguments(ProviderCase.AzureKeyVault)]
+    public async Task CoordinateSubstitutionAndBudgetOverflowFailClosed(ProviderCase provider)
     {
-        await using IProviderFixture fixture = Create(azure);
+        await using IProviderFixture fixture = ProviderCases.Create(provider);
         fixture.Wire.Respond = (_, _) => Task.FromResult(fixture.ReadResponse("material", wrongCoordinates: true));
         await Assert.That((await fixture.Reader.ReadAsync(fixture.Reference)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         fixture.Wire.Respond = (_, _) => Task.FromResult(fixture.ReadResponse(new string('x', 2048)));
@@ -124,11 +110,11 @@ public sealed class PortableReadTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task CancellationPropagatesBeforeAndDuringNativeSend(bool azure)
+    [Arguments(ProviderCase.Infisical)]
+    [Arguments(ProviderCase.AzureKeyVault)]
+    public async Task CancellationPropagatesBeforeAndDuringNativeSend(ProviderCase provider)
     {
-        await using IProviderFixture fixture = Create(azure);
+        await using IProviderFixture fixture = ProviderCases.Create(provider);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         fixture.RejectUse = true;

@@ -6,12 +6,12 @@ namespace SecretKit.ProviderContract.Tests;
 public sealed class InventoryBoundaryTests
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task InventoryReferenceCannotTransferAuthorityOrOverrideReadDenial(bool azure)
+    [Arguments(ProviderCase.Infisical)]
+    [Arguments(ProviderCase.AzureKeyVault)]
+    public async Task InventoryReferenceCannotTransferAuthorityOrOverrideReadDenial(ProviderCase provider)
     {
-        await using IProviderFixture owner = PortableReadTests.Create(azure);
-        await using IProviderFixture peer = PortableReadTests.Create(azure);
+        await using IProviderFixture owner = ProviderCases.Create(provider);
+        await using IProviderFixture peer = ProviderCases.Create(provider);
         owner.Wire.Respond = (_, _) => Task.FromResult(owner.InventoryResponse("inventory-material-canary"));
         SecretInventory inventory = (await owner.Inventory.InspectAsync(owner.Scope(1))).Value;
         SecretReference selected = inventory.Items.Single().Reference;
@@ -36,11 +36,11 @@ public sealed class InventoryBoundaryTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task EveryIncompleteInventoryEnvelopeRejectsEvenWhenTheFirstItemMeetsTheLimit(bool azure)
+    [Arguments(ProviderCase.Infisical)]
+    [Arguments(ProviderCase.AzureKeyVault)]
+    public async Task EveryIncompleteInventoryEnvelopeRejectsEvenWhenTheFirstItemMeetsTheLimit(ProviderCase provider)
     {
-        await using IProviderFixture fixture = PortableReadTests.Create(azure);
+        await using IProviderFixture fixture = ProviderCases.Create(provider);
         using HttpResponseMessage response = fixture.InventoryResponse("inventory-material-canary");
         string document = await response.Content.ReadAsStringAsync();
         SecretInventoryScope scope = fixture.Scope(1);
