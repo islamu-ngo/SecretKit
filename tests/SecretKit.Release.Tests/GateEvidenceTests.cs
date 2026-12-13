@@ -105,6 +105,24 @@ public sealed class GateEvidenceTests
     }
 
     [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(240)]
+    public async Task ReportJobCannotPredateProducerRun(int runDelaySeconds)
+    {
+        using var bundle = new TestBundle();
+        const string file = "run-metadata.json";
+        var run = JsonNode.Parse(File.ReadAllBytes(Path.Combine(bundle.OracleRoot, file)))!;
+        run["created_at"] = TestBundle.RunStart.AddSeconds(runDelaySeconds);
+        bundle.WriteOracle(file, run);
+
+        if (runDelaySeconds == 0)
+            await Assert.That(bundle.Verify().Packages.Count).IsEqualTo(9);
+        else
+            await Assert.That(bundle.Verify).Throws<ReleaseException>().WithMessage("report-observation-time");
+    }
+
+    [Test]
     public async Task IndependentReportArtifactCannotPredateReportCompletion()
     {
         using var bundle = new TestBundle();

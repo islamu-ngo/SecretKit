@@ -46,7 +46,7 @@ public sealed class IndependentEvidence
         IndexSha256 = Manifest.Hash(bytes);
     }
 
-    internal void Validate(ReleaseManifest manifest, ReleaseScope scope, bool candidate)
+    internal DateTimeOffset Validate(ReleaseManifest manifest, ReleaseScope scope, bool candidate)
     {
         Guard.Require(Index.SchemaVersion == 1 && Index.Kind == "independent-release-evidence" &&
             Index.Repository == Manifest.RepositoryName && Index.SourceCommit == manifest.SourceCommit &&
@@ -92,9 +92,10 @@ public sealed class IndependentEvidence
                 attestation.ObservedAt <= Index.ReviewedAt && Manifest.SafeLabel(attestation.EvidenceLocator) &&
                 Manifest.IsHash(attestation.EvidenceSha256), "authority-attestation");
         }
+        return created;
     }
 
-    internal MachineReport ReadReport(ReportOrigin origin, MachineReport assertion)
+    internal MachineReport ReadReport(ReportOrigin origin, MachineReport assertion, DateTimeOffset runCreatedAt)
     {
         byte[] bytes = Manifest.ReadDigest(Directory, origin.Report);
         // Exact serialization of parsed facts, not a synthetic marker, detects
@@ -123,7 +124,7 @@ public sealed class IndependentEvidence
         DateTimeOffset start = job.GetProperty("started_at").GetDateTimeOffset();
         DateTimeOffset finish = job.GetProperty("completed_at").GetDateTimeOffset();
         DateTimeOffset uploaded = artifact.GetProperty("created_at").GetDateTimeOffset();
-        Guard.Require(start <= raw.StartedAt && raw.StartedAt <= raw.CompletedAt &&
+        Guard.Require(runCreatedAt <= start && start <= raw.StartedAt && raw.StartedAt <= raw.CompletedAt &&
             raw.CompletedAt <= uploaded && uploaded <= finish && finish <= Index.ReviewedAt,
             "report-observation-time");
         return raw;
@@ -162,8 +163,9 @@ public static class GateSemantics
             Guard.Require(report.Installation is null, "unexpected-installation");
     }
 
-    public static void Validate(SemanticGateRecord record, GateEvidence evidence, ReleaseManifest manifest,
-        ReleaseScope scope, IReadOnlyList<AdmissionInventory> inventories, IndependentEvidence independent)
+    internal static void Validate(SemanticGateRecord record, GateEvidence evidence, ReleaseManifest manifest,
+        ReleaseScope scope, IReadOnlyList<AdmissionInventory> inventories, IndependentEvidence independent,
+        DateTimeOffset runCreatedAt)
     {
         Guard.Require(record.SchemaVersion == 2, "gate-record-schema");
         if (!AutomatedKinds.Contains(evidence.Kind))
@@ -183,7 +185,7 @@ public static class GateSemantics
         {
             ReportOrigin origin = independent.Index.Reports.Single(r =>
                 r.Kind == evidence.Kind && r.Platform == assertion.Platform);
-            MachineReport report = independent.ReadReport(origin, assertion);
+            MachineReport report = independent.ReadReport(origin, assertion, runCreatedAt);
             Guard.Require(report.SchemaVersion == 2 && report.Purpose == "release-observation" &&
                 report.Kind == evidence.Kind && report.Version == manifest.Version &&
                 report.SourceCommit == manifest.SourceCommit && report.RunId == manifest.SourceRunId &&

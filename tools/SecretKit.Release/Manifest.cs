@@ -135,7 +135,7 @@ public static partial class Manifest
         ExactSet(scope.ProviderScopes.Select(s => s.Label),
             scope.NativeOperations.Select(o => o.Scope).Distinct(), "unused-provider-scope");
         ExactSet(scope.Inventories.Select(r => r.File), ["infisical.json", "azure-key-vault.json"], "inventory-coverage");
-        independent.Validate(manifest, scope, candidate);
+        DateTimeOffset runCreatedAt = independent.Validate(manifest, scope, candidate);
         var inventories = new List<AdmissionInventory>();
         foreach (FileDigest inventoryFile in scope.Inventories)
         {
@@ -176,7 +176,7 @@ public static partial class Manifest
             };
             ExactSet(evidence.Checks, expected, "gate-checks");
             GateSemantics.Validate(Parse<SemanticGateRecord>(ReadDigest(directory, evidence.Record), EvidenceLimits.RecordBytes),
-                evidence, manifest, scope, inventories, independent);
+                evidence, manifest, scope, inventories, independent, runCreatedAt);
         }
 
         var packages = new Dictionary<string, byte[]>(StringComparer.Ordinal);
