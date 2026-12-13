@@ -212,8 +212,6 @@ static async Task Reject<T>(string json, WireMaterialScope scope) where T : clas
     Require(rejected, "invalid-envelope-accepted");
 }
 
-internal sealed class ProbeFailure(string contract) : Exception(contract);
-
 internal sealed class RecordingMaterial(WireMaterialScope scope) : JsonConverter<SecretMaterial>
 {
     internal List<SecretMaterial> Values { get; } = [];
