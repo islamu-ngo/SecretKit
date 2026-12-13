@@ -1384,8 +1384,8 @@ External sources were accessed on 2026-10-11. Current service metadata can chang
 [S13]: ../../public/connector-scope-decision.md
 [S14]: ../../../SecretKit.slnx
 [S15]: ../../../PROJECTS.md
-[S16]: ../../../src/SecretKit.Core/Primitives/ISecretReader.cs
-[S17]: ../../../src/SecretKit.Core/Primitives/ISecretInventory.cs
+[S16]: ../../../src/SecretKit.Core/Reading/ISecretReader.cs
+[S17]: ../../../src/SecretKit.Core/Inventory/ISecretInventory.cs
 [S18]: ../../../src/SecretKit.Extensions.Configuration/Snapshots/SecretSelection.cs
 [S19]: ../../../src/SecretKit.Core/Outcomes/SecretCapabilityEvidence.cs
 [S20]: ../../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs
@@ -1395,12 +1395,12 @@ External sources were accessed on 2026-10-11. Current service metadata can chang
 [S24]: ../../../README.md
 [S25]: ../../../tests/SecretKit.AzureKeyVault.Tests/AzureKeyVaultTests.cs
 [S26]: ../../../tests/SecretKit.Infisical.Conformance.Tests/README.md
-[S27]: ../../../tests/SecretKit.Hosting.Tests/TokenMaintenanceTests.cs
+[S27]: ../../../tests/SecretKit.Hosting.Tests/Infisical/Maintenance/TokenMaintenanceTests.cs
 [S28]: ../../../tools/SecretKit.Release/Program.cs
 [S29]: ../../../LICENSE
-[S30]: ../../../src/SecretKit.Core/Primitives/SecretReference.cs
+[S30]: ../../../src/SecretKit.Core/Authority/SecretReference.cs
 [S31]: ../../../src/SecretKit.Infisical/Internal/InfisicalContractAvailability.cs
-[S32]: ../../../tests/SecretKit.Infisical.Tests/InfisicalReadTests.cs
+[S32]: ../../../tests/SecretKit.Infisical.Tests/Secrets/InfisicalReadTests.cs
 [E01]: https://api.github.com/repos/roger-castaldo/MQContract/commits/master
 [E02]: https://www.nuget.org/packages/MQContract.InMemory/4.0.0
 [E03]: https://api.github.com/repos/roger-castaldo/MQContract/actions/runs?head_sha=fcd14d6103a743b4d0688a2633a1ffcf788c6261&event=push&per_page=1

@@ -16,8 +16,8 @@ change before closed-source, single-provider (including Azure Key Vault-only)
 SecretKit is **not** an anti-vendor-lock-in wrapper that makes switching secret
 managers effortless:
 
-1. **Core is intentionally small.** [`ISecretReader`](../../src/SecretKit.Core/Primitives/ISecretReader.cs)
-   and [`ISecretInventory`](../../src/SecretKit.Core/Primitives/ISecretInventory.cs)
+1. **Core is intentionally small.** [`ISecretReader`](../../src/SecretKit.Core/Reading/ISecretReader.cs)
+   and [`ISecretInventory`](../../src/SecretKit.Core/Inventory/ISecretInventory.cs)
    cover only bounded reads, metadata inventory, authority-bound references,
    outcomes, and receipts ([ADR-001](adr/ADR-001-capability-aware-secret-sdk.md)).
 2. **Coordinates and native semantics stay non-portable.** `InfisicalSecretAddress`
@@ -82,7 +82,7 @@ SecretKit rejects or patches:
   of `DefaultAzureCredential` probing chains.
 - **No cross-vault confused deputy:** `SecretAuthority` (`ReferenceEquals`)
   prevents passing Vault A's `SecretReference` to Vault B's client
-  ([SecretReference.cs](../../src/SecretKit.Core/Primitives/SecretReference.cs)).
+  ([SecretReference.cs](../../src/SecretKit.Core/Authority/SecretReference.cs)).
 - **No silent duplicate versions on uncertain writes:** `Retry.MaxRetries = 0`
   plus pre-dispatch [`MutationReceipt`](../../src/SecretKit.Core/Receipts/MutationReceipt.cs).
 - **Consumption validity gating:** Rejects `NotBefore`-future and

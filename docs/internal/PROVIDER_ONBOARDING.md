@@ -27,7 +27,7 @@ operation. New dependencies require provenance/license and notices review.
 | Origin | Explicit fixed HTTPS origin; development HTTP is explicit and loopback-only | Explicit trusted HTTPS vault origin; management has its own fixed public-cloud endpoints |
 | Identity | Host-selected `IInfisicalTokenSource`; native administration has separately selected authority | Host-selected `TokenCredential`; administration and monitoring select their own identity |
 | Coordinates | Explicit project/environment/folder/key/version/reference-resolution/import choices | Explicit vault/name/version; native resource and administrative coordinates remain typed |
-| Client lifetime | Asynchronously dispose/drain `InfisicalClient`; token sources remain host-owned | The adapter has no invented disposal contract; supplied credentials/transports remain host-owned |
+| Client lifetime | Drain and asynchronously dispose `InfisicalConnection`. The host owns the token source. | Dispose `AzureKeyVaultClient`. The host owns the supplied credential and transport. |
 | Test seam | Narrow internal friend for the native handler, owned by the shared test fixture | Existing public pipeline transport; fixture disposes only resources it created |
 | Native support | Generated typed operation contracts and controlled HttpClient transport, no official Infisical SDK | Official Azure SDK, fixed revisions, no automatic retry or diagnostics |
 
@@ -45,18 +45,30 @@ fresh access check reports only the bounded status and disposes successful mater
 ```csharp
 using SecretKit.Core;
 
-// Current preview uses SecretStatus; the remediation (D3) replaces it with SecretError.
-static async ValueTask<SecretStatus> CheckAccessAsync(
+static async ValueTask<SecretError?> CheckAccessAsync(
     ISecretReader reader, SecretReference reference, CancellationToken cancellationToken)
 {
     SecretOutcome<SecretRead> outcome =
         await reader.ReadAsync(reference, cancellationToken).ConfigureAwait(false);
     if (!outcome.IsSuccess)
-        return outcome.Status;
+        return outcome.Error;
 
     using SecretRead read = outcome.Value;
-    return SecretStatus.Success;
+    return null;
 }
+```
+
+In the calling method, bind coordinates to the selected client. Keep borrowed
+dependencies alive through the last operation and dispose every successful read.
+
+```csharp
+await using var connection = new InfisicalConnection(origin, tokens);
+var scope = connection.CreateScope(projectId, environment, folder);
+using SecretRead read = await scope.GetSecretAsync(key, cancellationToken);
+
+using var vault = new AzureKeyVaultClient(vaultUri, credential, transport);
+var reference = new SecretReference(vault.Authority, address);
+SecretError? failure = await CheckAccessAsync(vault, reference, cancellationToken);
 ```
 
 Do not print material, references, native payloads or credential exceptions.

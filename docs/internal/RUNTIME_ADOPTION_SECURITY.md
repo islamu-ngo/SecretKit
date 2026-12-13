@@ -39,7 +39,7 @@ settings or environment variables.
 | Purpose | Selection and checks |
 | --- | --- |
 | Runtime | Select an [Infisical session](../../src/SecretKit.Infisical/Authentication/InfisicalRuntimeSession.cs), [explicit proof](../../src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs) or [supplied token](../../src/SecretKit.Infisical/Authentication/InfisicalSuppliedTokenSource.cs). For [Azure Key Vault](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs), supply a host-owned `TokenCredential` for the intended vault. Grant value reads only where needed. |
-| Administration | Use a separate identity for lifecycle writes, management or role changes. Bind [Infisical management grants](../../src/SecretKit.Infisical.Management/Access/ManagementAuthorization.cs) to the desired operation and target. [Workload identity configuration](../../src/SecretKit.Infisical.Management/Identities/WorkloadIdentityAuthentication.cs) changes provider configuration and requires its own authorization. |
+| Administration | Use a separate identity for lifecycle writes, management or role changes. Bind [Infisical management grants](../../src/SecretKit.Infisical.Management/Authorization/ManagementAuthorization.cs) to the desired operation and target. [Workload identity configuration](../../src/SecretKit.Infisical.Management/Identities/WorkloadIdentityAuthentication.cs) changes provider configuration and requires its own authorization. |
 | Audit | Select a monitoring identity with only the required query scope. [Azure AuditDiagnostics](../../src/SecretKit.AzureKeyVault.Management/Audit/AuditDiagnostics.cs) takes an explicit monitoring credential and transport. Check completeness before drawing conclusions from missing results. |
 
 The SDK cannot prove the selected principals are distinct. It does not derive
@@ -49,10 +49,10 @@ On expiry, uncertain renewal or consumed bootstrap, stop dependent operations
 and recover explicitly under the intended authority. Dispose session, source,
 token and returned material according to their individual ownership contracts.
 
-[Runtime session tests](../../tests/SecretKit.Infisical.Tests/RuntimeSessionTests.cs),
-[supplied-token tests](../../tests/SecretKit.Infisical.Tests/SuppliedTokenSourceTests.cs),
-[management input lifetime tests](../../tests/SecretKit.Infisical.Management.Tests/AuthInputLifetimeTests.cs)
-and [audit request tests](../../tests/SecretKit.AzureKeyVault.Management.Tests/AuditRequestBindingTests.cs)
+[Runtime session tests](../../tests/SecretKit.Infisical.Tests/Authentication/Sessions/RuntimeSessionTests.cs),
+[supplied-token tests](../../tests/SecretKit.Infisical.Tests/Authentication/Sessions/SuppliedTokenSourceTests.cs),
+[management input lifetime tests](../../tests/SecretKit.Infisical.Management.Tests/Identities/Authentication/AuthInputLifetimeTests.cs)
+and [audit request tests](../../tests/SecretKit.AzureKeyVault.Management.Tests/Audit/AuditRequestBindingTests.cs)
 exercise local boundaries. See the [threat model](THREAT_MODEL.md) for role
 separation, native lifecycle coverage and unresolved provider evidence.
 

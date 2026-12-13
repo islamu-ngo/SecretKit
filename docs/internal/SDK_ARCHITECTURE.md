@@ -51,6 +51,7 @@ not require a host, and hosting does not require Configuration. Applications can
 compose both without a facade package.
 
 Core uses only the BCL. All packages target `net10.0` with the pinned SDK and C# 14.
+[ADR-009](adr/ADR-009-capability-ownership.md) defines operation ownership and retry boundaries.
 [ADR-008](adr/ADR-008-architecture-quality-remediation.md) records the source
 sharing and authority decisions. The [Linux x64 consumer check](../../eng/verify-aot.sh)
 publishes and runs a trimmed native application against six installed packages.
@@ -107,8 +108,8 @@ Management bodies and intent fingerprints share `ManagementJson.Serialize` and
 rented arrays are fully zeroed before return, with SHA-256 computed in place.
 The Azure data-plane default transport is a `SocketsHttpHandler` without
 redirects, cookies or trace-header propagation and with a two-minute pooled
-connection lifetime. Azure subscription discovery reuses `VaultAdministration`
-collection and `ControlledTransport` for public-cloud `/subscriptions` with ARM
+connection lifetime. Azure subscription discovery uses `admin.Subscriptions`
+and the root's `ControlledTransport` for public-cloud `/subscriptions` with ARM
 `2022-12-01`; notification destinations map `NotificationWebhookAuthentication`
 into the locked Event Grid model and validate returned bindings before
 publication. Core, Extensions and Infisical/Management

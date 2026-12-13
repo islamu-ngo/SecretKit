@@ -63,7 +63,7 @@ not covered by SDK diagnostic controls.
 
 Source/evidence:
 [Infisical client](../../src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs),
-[transport ownership tests](../../tests/SecretKit.Infisical.Tests/InfisicalTransportOwnershipTests.cs),
+[transport ownership tests](../../tests/SecretKit.Infisical.Tests/Transport/InfisicalTransportOwnershipTests.cs),
 [Azure client](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs),
 [Azure controlled transport](../../src/SecretKit.AzureKeyVault.Management/Internal/ControlledTransport.cs).
 Deployment proxy/private-CA/DNS acceptance is separate from controlled tests.
@@ -78,7 +78,7 @@ Request and response byte limits are independent, each defaulting to 1 MiB.
 Caller cancellation takes precedence; arbitrary host callbacks must cooperate,
 and timeout does not establish no remote effect or completed cleanup.
 See [network options](../../src/SecretKit.Infisical/Transport/InfisicalNetworkOptions.cs)
-and [budget tests](../../tests/SecretKit.Infisical.Tests/OperationBudgetTests.cs).
+and [budget tests](../../tests/SecretKit.Infisical.Tests/Execution/OperationBudgetTests.cs).
 Azure management operations
 default to 30 seconds and permit at most two minutes. Query-specific bounds are
 documented in the [audit guide](providers/management.md#azure-audit).
@@ -109,6 +109,8 @@ Retain the surface's receipt before awaiting dispatch:
 | Infisical management | `ManagementClient.CreateReceipt(request)`; exact immutable request/client plus independent grant. |
 | Azure management | `VaultAdministration.PrepareReceipt(scope, operation)`; exact scope instance/client/native operation. |
 
+For Azure administration, invoke the mutation on the [corresponding operation group](providers/management.md#azure-administration) of the root that prepared the receipt. Cancellation after claim may spend the receipt while dispatch evidence remains `NotDispatched`. A second use is always refused.
+
 These receipts are not interchangeable. Evidence can remain `NotDispatched`,
 `PossiblyDispatched`, pending, applied or rejected according to the specific
 surface; rotation has its own dispatch/effect enums. Cancellation after possible
@@ -123,10 +125,10 @@ acknowledged start before absence can mean pending. Import configuration success
 does not prove replication/approval application. Rotation acceptance/status does
 not prove changed backend credentials, consumer activation or fleet convergence.
 
-See [mutation tests](../../tests/SecretKit.Infisical.Tests/InfisicalMutationTests.cs),
-[rotation tests](../../tests/SecretKit.Infisical.Tests/RotationOutcomeTests.cs),
+See [mutation tests](../../tests/SecretKit.Infisical.Tests/Mutations/InfisicalMutationTests.cs),
+[rotation tests](../../tests/SecretKit.Infisical.Tests/Rotation/RotationOutcomeTests.cs),
 [Azure lifecycle tests](../../tests/SecretKit.AzureKeyVault.Tests/NativeLifecycleTests.cs)
-and [management grant tests](../../tests/SecretKit.Infisical.Management.Tests/ManagementBoundaryTests.cs).
+and [management grant tests](../../tests/SecretKit.Infisical.Management.Tests/Transport/ManagementBoundaryTests.cs).
 
 ## Authentication lifetime, restart and shutdown
 

@@ -44,6 +44,8 @@ explains validated client generations and leases. Onboarding samples live under
 Read [CONTRIBUTING.md](../CONTRIBUTING.md), [AGENTS.md](../AGENTS.md), and
 [PROJECTS.md](../PROJECTS.md). The [engineering hub](internal/README.md) routes
 architecture, runtime contracts, provider inventories, decisions and evidence.
+See [ADR-009](internal/adr/ADR-009-capability-ownership.md) for capability boundaries
+and the checks required when moving an operation.
 
 The [documentation guide](internal/DOCUMENTATION_GUIDE.md) defines page ownership,
 source accuracy, example conventions, maintenance checks and research sources.

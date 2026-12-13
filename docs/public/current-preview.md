@@ -14,6 +14,10 @@ and bounded shutdown from original packages. Its controlled installed results
 are distinct from native deployment observations and do not alter the existing
 17-case functional or 21-case native denominators.
 
+**Rebuild existing consumers.** Azure administration now groups operations under
+five properties. Optional HTTP retries require explicit read intent and no body.
+See the [migration guide](../internal/releases/remediation-migration.md#breaking-changes-within-the-development-preview).
+
 SecretKit implements .NET 10 secret reads, metadata inventory, selected native
 operations and optional runtime composition for Infisical and Azure Key Vault.
 **In development. Not ready for production. APIs may change without backward

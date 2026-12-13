@@ -55,7 +55,7 @@ Files:
 - `src/SecretKit.Infisical/Rotation/InfisicalRotationClient.cs`
 - `src/SecretKit.Infisical/Rotation/InfisicalRotationModels.cs`
 - `src/SecretKit.Infisical/Rotation/InfisicalRotationApi.cs`
-- `tests/SecretKit.Infisical.Tests/RotationOutcomeTests.cs`
+- `tests/SecretKit.Infisical.Tests/Rotation/RotationOutcomeTests.cs`
 
 No Core, existing provider client, management, root project, README, dependency,
 registry or existing test file is modified by this slice.

@@ -185,7 +185,7 @@ deletion/recreation even when both objects have version 1. It does not make
 client-bound references interchangeable, provide CAS, or describe import/reference
 dependency changes. Source:
 [revision](../../../src/SecretKit.Infisical/Secrets/InfisicalSecretRevision.cs);
-evidence: [InfisicalRevisionTests](../../../tests/SecretKit.Infisical.Tests/InfisicalRevisionTests.cs).
+evidence: [InfisicalRevisionTests](../../../tests/SecretKit.Infisical.Tests/Secrets/InfisicalRevisionTests.cs).
 
 For one key, call `connection.CreateScope(projectId, environment, folder)`, then
 `scope.InspectAsync(key, maximumItems: 1000, cancellationToken: cancellationToken)`.
@@ -250,7 +250,7 @@ The latter is not delivery. A lost response after possible dispatch is `Unknown`
 with `PossiblyDispatched`; never blindly retry it. No compare-and-swap or
 application activation is performed. See
 [implementation](../../../src/SecretKit.Infisical/Secrets/InfisicalStaticChanges.cs) and
-[mutation tests](../../../tests/SecretKit.Infisical.Tests/InfisicalMutationTests.cs).
+[mutation tests](../../../tests/SecretKit.Infisical.Tests/Mutations/InfisicalMutationTests.cs).
 
 Applied static responses require returned key, workspace, environment and a
 positive integral version. Missing or malformed required evidence is Unknown;
@@ -316,7 +316,7 @@ a destination approval was required or merged.
 Provider-side expansion, import precedence and grants remain server-owned;
 SecretKit does not recursively resolve references or emulate permissions.
 See [effect implementation](../../../src/SecretKit.Infisical/Imports/ImportEffectObservation.cs)
-and [ImportEffectTests](../../../tests/SecretKit.Infisical.Tests/ImportEffectTests.cs).
+and [ImportEffectTests](../../../tests/SecretKit.Infisical.Tests/Imports/ImportEffectTests.cs).
 
 ### Dynamic definitions are broader than credential acquisition
 
@@ -389,10 +389,10 @@ parent uncertainty. After a validated rename, old name-addressed handles return
 `Invalid` before credentials, even if another definition reuses that name.
 These controls coordinate this client's live objects; they do not synchronize
 other clients, processes or external provider actors.
-Evidence: [LeaseLifecycleTests](../../../tests/SecretKit.Infisical.Tests/LeaseLifecycleTests.cs),
-[LeaseAliasLifecycleTests](../../../tests/SecretKit.Infisical.Tests/LeaseAliasLifecycleTests.cs),
-[DefinitionLifecycleTests](../../../tests/SecretKit.Infisical.Tests/DefinitionLifecycleTests.cs),
-[DynamicDefinitionTests](../../../tests/SecretKit.Infisical.Tests/DynamicDefinitionTests.cs).
+Evidence: [LeaseLifecycleTests](../../../tests/SecretKit.Infisical.Tests/Dynamic/Leases/LeaseLifecycleTests.cs),
+[LeaseAliasLifecycleTests](../../../tests/SecretKit.Infisical.Tests/Dynamic/Leases/LeaseAliasLifecycleTests.cs),
+[DefinitionLifecycleTests](../../../tests/SecretKit.Infisical.Tests/Dynamic/Definitions/DefinitionLifecycleTests.cs),
+[DynamicDefinitionTests](../../../tests/SecretKit.Infisical.Tests/Dynamic/Definitions/DynamicDefinitionTests.cs).
 
 ### Rotation trigger acceptance is not completion
 
@@ -422,7 +422,7 @@ is a fresh observation, not reconciliation of that trigger. Open native status
 strings, job IDs and timestamps are not completion attribution.
 `RequireCompareAndSwap` and `RequireIdempotency` preconditions are unsupported.
 Native rotation progress does not establish consumer delivery or fleet convergence.
-Evidence: [RotationOutcomeTests](../../../tests/SecretKit.Infisical.Tests/RotationOutcomeTests.cs).
+Evidence: [RotationOutcomeTests](../../../tests/SecretKit.Infisical.Tests/Rotation/RotationOutcomeTests.cs).
 
 ## Transport and remaining gaps
 
@@ -437,8 +437,8 @@ Response acceptance is operation-specific. Required fields, types, scope and
 structural bounds remain enforced; authentication admits bounded additive
 fields but rejects duplicate members and malformed known fields. Rejection after
 dispatch does not prove that a mutation had no effect. See
-[authentication envelope tests](../../../tests/SecretKit.Infisical.Tests/AuthenticationEnvelopeTests.cs)
-and [revision tests](../../../tests/SecretKit.Infisical.Tests/InfisicalRevisionTests.cs).
+[authentication envelope tests](../../../tests/SecretKit.Infisical.Tests/Authentication/AuthenticationEnvelopeTests.cs)
+and [revision tests](../../../tests/SecretKit.Infisical.Tests/Secrets/InfisicalRevisionTests.cs).
 Hosting freezes the selected runtime at resolution. Options reload cannot
 replace its identity; admit a new runtime deliberately, use fresh authority-bound
 references and retire old work under host policy. See
@@ -462,7 +462,7 @@ mutation did not happen. Host DNS, proxy and instrumentation remain host
 responsibilities.
 
 Source: [network options](../../../src/SecretKit.Infisical/Transport/InfisicalNetworkOptions.cs).
-Authored [operation budget tests](../../../tests/SecretKit.Infisical.Tests/OperationBudgetTests.cs)
+Authored [operation budget tests](../../../tests/SecretKit.Infisical.Tests/Execution/OperationBudgetTests.cs)
 cover independent limits, streaming deadlines, late credentials and publication
 without erasing known receipts. These tests were inspected, not rerun here.
 

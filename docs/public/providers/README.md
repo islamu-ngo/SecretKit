@@ -16,7 +16,7 @@ provider's entire product catalog.
 | Manage Infisical native folders, tags, environments, imports, validation, dynamic definitions/leases or rotation execution | Connection-backed policy, import, inventory, dynamic and rotation clients | [Native owner map](infisical.md#native-api-owner-map) |
 | Read/write Azure Key Vault secrets, inspect versions, delete/recover, purge or back up/restore | `SecretKit.AzureKeyVault`: `AzureKeyVaultClient` | [Azure data plane](azure-key-vault.md) |
 | Administer Infisical projects, identities, access, selected governance, SQL rotation configuration or gateways/proxies | `SecretKit.Infisical.Management`: operation factories and `ManagementClient` | [Management](management.md#infisical-administration) |
-| Administer Azure vaults, access policies, role assignments, private connections or notifications | `SecretKit.AzureKeyVault.Management`: `VaultAdministration` | [Azure administration](management.md#azure-administration) |
+| Administer Azure vaults, access policies, role assignments, private connections or notifications | `SecretKit.AzureKeyVault.Management`: `VaultAdministration` and its five operation groups | [Azure administration](management.md#azure-administration) |
 | Query selected Azure secret audit events | `SecretKit.AzureKeyVault.Management`: separately constructed `AuditDiagnostics` | [Azure audit](management.md#azure-audit) |
 
 `ISecretReader.ReadAsync` and `ISecretInventory.InspectAsync` are the shared

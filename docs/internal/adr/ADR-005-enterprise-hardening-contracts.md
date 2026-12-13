@@ -22,10 +22,10 @@ Authentication envelopes admit bounded additive fields but reject duplicate
 members and malformed known fields; strict acceptance does not mean a universal
 unknown-field ban. Rejected mutation responses preserve dispatch uncertainty.
 
-Evidence: [authentication envelopes](../../../tests/SecretKit.Infisical.Tests/AuthenticationEnvelopeTests.cs)
+Evidence: [authentication envelopes](../../../tests/SecretKit.Infisical.Tests/Authentication/AuthenticationEnvelopeTests.cs)
 (`AdditivePolicyRetainsKnownTypesLifetimeAndStructuralBounds`,
 `RenewalAcceptsAdditionsButNeverDuplicateUnknownMembers`) and
-[revision tests](../../../tests/SecretKit.Infisical.Tests/InfisicalRevisionTests.cs)
+[revision tests](../../../tests/SecretKit.Infisical.Tests/Secrets/InfisicalRevisionTests.cs)
 (`MissingEvidenceCannotProduceQualifiedMaterial`,
 `ContradictoryReturnedCoordinatesAreInvalid`). Native raw revisions require
 returned identity and positive version; ordinary resolved reads do not acquire
@@ -45,7 +45,7 @@ owns `AddSecretKitInfisical` and `AddKeyedSecretKitInfisical`.
 [Registration tests](../../../tests/SecretKit.Hosting.Tests/HostingRegistrationTests.cs)
 cover conflicting borrowed owners and disposal ownership; they do not establish
 an automatic identity migration protocol.
-[Revision tests](../../../tests/SecretKit.Infisical.Tests/InfisicalRevisionTests.cs)
+[Revision tests](../../../tests/SecretKit.Infisical.Tests/Secrets/InfisicalRevisionTests.cs)
 cover replacement versus resource recreation.
 
 The [Infisical Hosting project](../../../src/SecretKit.Extensions.Hosting.Infisical/SecretKit.Extensions.Hosting.Infisical.csproj)
@@ -61,13 +61,13 @@ and at most one minute. One monotonic cooperative budget spans credentials,
 serialization, dispatch, response and publication. Arbitrary host callbacks
 must cooperate; timeout is not proof of cleanup completion or no remote effect.
 
-[ManagementClient](../../../src/SecretKit.Infisical.Management/Transport/ManagementClient.cs)
+[ManagementClient](../../../src/SecretKit.Infisical.Management/Execution/ManagementClient.cs)
 uses the same execution selections through
 `ManagementTransport(Uri origin, InfisicalNetworkOptions? network = null)`.
 The request factory's 64 KiB construction ceiling remains separate from the
 selected execution request limit. A larger response limit cannot enlarge it.
 
-[OperationBudgetTests](../../../tests/SecretKit.Infisical.Tests/OperationBudgetTests.cs)
+[OperationBudgetTests](../../../tests/SecretKit.Infisical.Tests/Execution/OperationBudgetTests.cs)
 cover `LargerRequestBudgetDoesNotDependOnSmallerResponseBudget`,
 `RequestAndResponseLimitsAreIndependentAndOversizeNeverDispatches`,
 `LateCredentialIsDisposedWithoutDispatchAndCallerCancellationWins` and

@@ -145,6 +145,20 @@ removed from applications. Track support incidents and upgrade effort over a
 stated observation period. Additional providers require demonstrated demand and
 [admission](../internal/PROVIDER_ADMISSION.md), not automatic expansion.
 
+### Run the controlled comparison
+
+Run `dotnet run --project tools/SecretKit.ConsumerBaseline -c Release` with no
+arguments for the offline fixtures. The report checks expected results for every
+path. `MatchedEquivalentOutputs` is true when equivalent cases agree. The
+Infisical fixture returns a 404 that can mean either absence or concealed access.
+SecretKit reports `NotFoundOrInaccessible` there, so `MatchedOutputs` is false
+even on a successful run.
+
+The only accepted command argument is the exact string `live-infisical`. Use the
+[local provisioning workflow](../internal/LIVE_INFISICAL_PROVISIONING.md) for
+that mode in an authorized sandbox. All other arguments produce usage text and
+exit code 2 before setup or measurement.
+
 ## Application policy stays outside the SDK
 
 Applications own tenant boundaries, secret meaning, required/optional decisions,
