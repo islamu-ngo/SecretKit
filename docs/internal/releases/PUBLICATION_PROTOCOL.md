@@ -5,8 +5,8 @@ Execution owner: the appointed SecretKit release maintainer.
 
 The accepted 2026-10-23
 [Infisical-first local-readiness direction](../INFISICAL_LOCAL_READINESS.md)
-does not change this public protocol. A planned five-package local qualification
-profile must have a distinct record kind and cannot create a `VerifiedRelease`,
+does not change this public protocol. The [five-package local profile](../local/infisical-runtime.json)
+uses a distinct record kind and cannot create a `VerifiedRelease`,
 approval, journal or publication authority. Public NuGet publication and
 completion of this protocol are outside that workstream. Existing nine-package
 and complete-live evidence requirements below remain intact.
@@ -119,6 +119,9 @@ and `depth: complete`. Its check key is
 provider scope covers **every** admitted operation and variant, on both
 `linux-x64-net10.0` and `windows-x64-net10.0`. No subset selected from passing
 tests is admitted. Inventory `contract-gap` rows block release.
+Admission and source refresh require `selected-contract`, `denied-authority`,
+`cancellation-boundary` and `independent-effect` on every operation. Additional
+operation-specific cases remain mandatory wherever declared.
 
 `providerScopes` bind `label`, `provider`, `deployment`, `apiVersion`,
 `runtimeIdentity`, `observerIdentity`, `setupIdentity`, `deniedIdentity`, and
@@ -197,7 +200,9 @@ GitHub's artifact API exposes run origin, **not job origin or protected
 environment configuration**. An independently reviewed index must establish
 the artifact/job/environment mapping from the trusted producer's upload and
 deployment evidence. The verifier cross-checks that mapping against both APIs,
-fixed job/artifact names, source/attempt and time ordering. Merely putting a
+fixed job/artifact names, source/attempt and time ordering. Each report job
+must start at or after the independently verified run creation time. Report
+collection must fit inside the job and finish by artifact upload. Merely putting a
 job ID in a bundled report does not establish this mapping.
 
 ### Observation and attestation semantics
@@ -238,6 +243,20 @@ Lifecycle status cases use a separate `statusNamespace`; their denied principal
 must be permitted to start that lifecycle operation but denied to inspect its
 status. Pending variants require an actual independently observed propagation
 state, not a simulated response or a timed retry.
+
+Lifecycle cleanup must account for every setup write and the original
+operation before deleting a name. A lost seed reply, uncertain transition or
+conflicting version inventory leaves the fixture for recovery. Never repeat
+a delete to establish absence. Check the original operation and independently
+observe the resulting state. Incomplete cleanup invalidates an earlier
+cleanup confirmation for the same scope without replacing the primary failure.
+
+Property updates use two acknowledged versions in an exclusive namespace.
+An unsettled write blocks further mutations, including re-enabling a disabled
+version. Before deleting by name, the harness independently rechecks both
+values, expected metadata and the complete two-version inventory. That check
+and deletion are separate requests. An uncertain cleanup invalidates the
+cleanup prerequisite while preserving the original failure.
 
 Backup/restore cases require `backupDestination`, a full Azure provider settings
 object with a distinct vault and five explicitly selected destination credentials.
@@ -376,8 +395,31 @@ Selection occurs before provisioning, preserves caller-owned inputs and uses
 the public typed constructors. All 302 admitted create-definition variants now
 have dispatch support; that is not protected-field or backend certification.
 
+Static read fixtures retain seed, update and recreation delete receipts
+through teardown. The recreation delete must settle for both the batch
+and its item before the fixture can be removed. Pinned reads
+select version 1 after an acknowledged advance to version 2. Pending or
+uncertain setup writes block folder removal and must never be replayed.
+For selected static creates and updates, an unexpected pending receipt also
+blocks removal. Retain the folder if an approval submission may have reached
+the provider. A read of old or absent material cannot settle the approval.
+Cancellation at request headers also leaves dispatch uncertain. A lost
+response can permit cleanup only after independent and downstream reads
+confirm the requested value at version 1 for a new key or version 2 after
+a distinct version 1 baseline. Preserve the original failure and record
+incomplete cleanup separately.
+
+For a removed import, the selected visibility and delivery checks expect
+`NotFoundOrInaccessible` when testing a concealed 404. Only independent
+observation can establish absence.
+
 Imported inventory checks require unique source groups and secret coordinates,
-and every source group must belong to the owned fixture. An unexpected successful
+and every source group must belong to the owned fixture. Imported reads and
+native inventory record the source dependency before sending the import.
+Release the source only after an acknowledged destination deletion and
+independent confirmation through both exact lookup and complete parent listing.
+Otherwise retain the source and report incomplete cleanup, preserving any
+earlier failure. An unexpected successful
 material read on a denial path is disposed before reporting the failed assertion.
 Environment-only import updates provision the same fresh owned relative path in
 two selected environments. Source and replacement must use the same project and
@@ -391,6 +433,21 @@ independent destination-approval certification.
 Organization folder and tag inventory scenarios require complete, unique-ID
 results containing the exact owned resource. A matching item inside a truncated
 or duplicate inventory cannot qualify the scenario.
+
+For organization folder cases, corroborate the original child ID, name
+and path before a selected delete. A delete by name must acknowledge that
+same ID. Verify both seeds before a batch update. Before administrative
+teardown, bind each original parent ID to its name and path again, including
+both sides of a move. Require complete direct and recursive observer listings
+with exactly the expected children. Reject a conflicting parent ID, replacement,
+unexpected sibling or nested folder. Preserve the original failure and mark
+cleanup incomplete when a check fails, including during fixture setup.
+
+Retain the parents after a lost create, an unresolved cancellation or a
+partial batch. An observed name cannot supply a missing create receipt.
+These separate checks cannot exclude concurrent writers between observation
+and deletion. Live qualification still requires an isolated namespace,
+independent visibility and recovery for retained resources.
 
 Selected project creation and shared project setup require a validated create
 acknowledgement ID before observer enrollment, clearing delete protection, or
@@ -431,8 +488,16 @@ and both owned privilege witnesses; a duplicate or omitted peer cannot qualify.
 These checks do not project opaque condition values or establish live rights.
 
 Scoped group and auxiliary role cleanup binds acknowledged IDs before deletion,
-including renamed group coordinates; genuine lost acknowledgements retain fresh
-selector recovery. Group/member/project inventories require complete unique rows
+including renamed group coordinates. For organization membership fixtures,
+a matching slug, user or assignment cannot replace a missing setup acknowledgement.
+Retain unresolved dependencies. An explicit permanent role selection requires
+the exact role set, including the preserved baseline on rejection. A successful
+read alone cannot exclude extra permissions. Match returned project membership
+IDs to independent reads. Reject contradictory or duplicate assignments in
+lists, including an extra role on either organization group used for ordering.
+Project template lists, witnesses and cleanup must agree on the acknowledged
+template ID across renames. A second ID for the same name fails the check.
+Group/member/project inventories require complete unique rows
 and known owned inclusions/exclusions. Member ordering uses both a machine identity
 and a user with contrasting names. Project ordering uses two assigned owned
 projects and one unassigned project; OrganizationAll must contain all three.
@@ -612,6 +677,17 @@ settled late-commit fence and complete empty registration/delivery inventory,
 then removes the independently owned privilege and projects. Explicit deletion
 never substitutes for natural expiry. Native clock, activation, expired-row
 retention/removal, reversion, entitlement and enforcement remain unverified.
+If closure fails or the acknowledged privilege ID and slug cannot be
+corroborated, retain the affected project and report incomplete cleanup.
+
+For token revocation, compare the issued credential's post-operation denial
+and inventory state with a fresh read of the same known material by the
+unaffected runtime principal. A general outage, denial or changed value
+cannot establish selective revocation.
+
+For Kubernetes authentication, locally rejected attachment inputs can show
+validation and observed absence. Cancellation and lost-response checks require
+a constructible request. Refuse those combinations before setup.
 
 Host-mTLS proof inputs for `C08-IR-InfisicalProofAuthentication` require HTTPS and
 separate `proof.certificate` and `deniedProof.certificate` packets. Each packet
@@ -933,9 +1009,12 @@ the request omitted a limit: `maximumViews`, `viewsBeforeExhaustedAccess`, `view
 `exhaustedObservationTime`, `exhaustedStatus` and `materialReturned`. A successful
 delivery's `viewsAfter` may equal but must not exceed the limit. Exhaustion facts
 without a declared maximum are contradictory. Both exhaustion counters must equal
-the reported limit, which must match the selected limit if one was specified.
+the reported limit, which must match the independently observed finite cap
+even when the request omitted it. An explicit request must match both.
 The first access beyond it must return denied
-or absent without material, and its observation must precede expiry. These
+or absent without material. Observe it at or after creation and strictly
+before expiry. Every timestamp in the `share/deliver` response, including
+the envelope time, requires an explicit time zone. These
 variants establish view exhaustion; unlimited variants independently establish
 expiry. Later rejection of an already-exhausted share does not establish expiry.
 Recipient copies are disposed if subsequent observation throws, and unexpected
@@ -3040,6 +3119,22 @@ explicit injection. Native issuer transactionality, credential joins, clocks,
 permissions, service provenance and cleanup remain unqualified, as do metadata
 readback and a native-valid partial-batch trigger.
 
+For ordinary `C08-IR-NativeBulk` writes, preserve the original receipt and
+check each item. A pending approval, partial reply or unresolved dispatch
+keeps the owned folder in place and blocks cleanup credit. Preserve the
+primary failure separately. Never replay a mutation to settle it.
+
+An applied result requires a successful SDK outcome, an applied envelope
+and every item applied. For both acknowledged and lost replies, simple
+shared writes require independent evidence for **every** original key.
+Before dispatch verify absence or the seeded value and version.
+Require the exact new material and version for creation
+or update, or confirmed absence after a seeded deletion. An upsert can mix
+new and existing keys. Duplicate expectations, unchanged state or material
+alone cannot prove settlement. Personal rows, explicit unobserved results,
+approval and auxiliary fields need their own witnesses. Local retention
+does not provide durable recovery or authorize subsequent deletion.
+
 Bulk auxiliary persistence can select `auxiliaryWitness` in the existing
 `C08-IR-NativeBulk` operation/variant/case input. It carries typed `bulk`,
 protected `baseline`/`expected` full rows, `providerRevision`, `deploymentId`,
@@ -3459,10 +3554,19 @@ For `C08-IM-Governance`, audit-setting requests contain exactly the mutable
 read/filter classes and permanent logging classes; their setter variants are
 explicit local precondition rejections, not provider-side suppression, denial,
 cancellation or lost-response evidence. All original admission labels remain.
+Generic management-client audit setters select the mutable `Authentication`
+case and require the independent event for both organization and project scope.
 Legal write cases retain the original independent event/persistence witnesses,
 and configuration readback alone never proves effective policy. Authorization
 logging requires the native new-privilege system; published propagation may take
 up to ten minutes. Missing producer or propagation authority stays unavailable.
+
+Selected validation rule listings must be complete, with distinct rule IDs
+and exactly one match for the seeded ID, kind and configuration. This applies
+to both kind-specific and all-kind listings. Other distinct rules may coexist.
+If the selected deletion might have reached the service, cleanup must never
+repeat it. Require independent confirmation of absence or retain the rule
+and its parent folder for recovery. Preserve the original failure separately.
 
 Rotation-validation trials also belong to `C08-IR-ValidationPolicies`. Their
 private `rotationTrial` requires `organizationId`, a UUID `connectionId`, `host`,

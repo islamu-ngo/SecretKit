@@ -3,12 +3,29 @@
 > **Audience:** Developers evaluating SecretKit, operators and maintainers
 > **Status:** In development; not ready for production or publication sign-off
 > **Owner:** SecretKit maintainers
-> **Last verified:** 2026-11-22 documentation reconciliation at `46dc645`; no new provider calls
+> **Last verified:** 2026-12-12 source and evidence review. No new provider calls.
 > **Source anchors:** [support reference](provider-support.md), [dated evidence](../internal/compatibility/provider-engineering-2026-11.md), [provisioning guide](../internal/LIVE_INFISICAL_PROVISIONING.md)
 
 SecretKit has implemented and tested subsets, but it does not yet have complete
 native provider qualification. Successful builds, installed examples and live
 effect observations answer different questions. None alone authorizes publication.
+
+## What can be verified now
+
+| Environment | What it can establish | What still needs evidence |
+| --- | --- | --- |
+| Local checkout | Deterministic tests exercise the SDK, denied access, cancellation, lost replies and cleanup on controlled transports. | Actual provider behavior and effective permissions on a named deployment. |
+| Installed local packages | The [five-package profile](../internal/local/infisical-runtime.json) exercises consumers against specific archives. | Other packages, platform combinations and a protected release run. |
+| Unlicensed Infisical playground | An authorized operator can check selected installed workflows with isolated fixtures and known roles. | The original credential's authority, version-bound observers, licensed policies and any external backend used by the case. |
+| Azure sandbox | Offline Azure checks can run without a vault. Live tests need an authorized vault and separate actors. | Resource ownership, actual data and management effects, delivery, denial and recovery on Azure. |
+
+For a licensed workflow, verify the entitlement for that specific feature.
+For example, Infisical documents the requirements for
+[approval workflows](https://infisical.com/docs/documentation/platform/pr-workflows)
+and [audit streaming](https://infisical.com/docs/documentation/platform/audit-log-streams/audit-log-streams-with-fluentbit).
+An approval request can still be pending. Verify the merged change at the
+intended destination before reporting a successful write. A license cannot
+supply an independent observer or establish access to a downstream database.
 
 ## Infisical deployment and license limits
 

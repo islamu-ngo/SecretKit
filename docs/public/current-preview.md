@@ -153,11 +153,11 @@ managed strings that disposal cannot erase process-wide.
 
 ## Evidence and current limits
 
-Source and authored offline tests establish implementation scope; dated run
-reports establish only their exact inputs and environment. No build, test,
-restore or provider call was run for this documentation review. Historical
-counts are retained in the [development checkpoints](../internal/compatibility/development-checkpoints.md),
-not presented as a current passing total.
+See [what can be verified now](qualification-limitations.md#what-can-be-verified-now)
+for the scope of local checks, installed packages, the Infisical playground
+and Azure. Each run covers only its recorded inputs and environment. The
+[development checkpoints](../internal/compatibility/development-checkpoints.md)
+retain historical counts.
 
 The owned Infisical v0.166.3 narrative on 2026-10-10 covered selected installed
 reads, denial/isolation, bootstrap/export and generation workflows. It does not

@@ -1,12 +1,10 @@
 # SecretKit Delivery And Maintenance
 
 > Audience: SDK maintainers, implementers, reviewers and release owners
-> Status: Delivery requirements with an implemented public publisher and planned local profile
+> Status: Separate local and public profiles. Native qualification and publication remain open.
 > Owner: SecretKit delivery maintainer
-> Last Verified: 2026-10-09, bounded design evidence and local links only
+> Last Verified: 2026-12-12, source inventories and local evidence
 > Source Anchors: [overview](README.md), [architecture](SDK_ARCHITECTURE.md), [runtime contracts](RUNTIME_CONTRACTS.md), [historical research](RESEARCH_EVIDENCE.md)
-
-This proposal puts documentation and early adopting-consumer evidence before comprehensive feature expansion, with an honest declared-coverage release gate.
 
 ## Current delivery direction
 
@@ -15,13 +13,10 @@ explicit installed-app and causal-evidence obligations. Keep partial setup
 cleanup, unavailable cases and exact candidate bindings visible; no new support
 claim follows until its corresponding checks are observed.
 
-The accepted 2026-10-23 goal is
-[Infisical-first local qualification](INFISICAL_LOCAL_READINESS.md). Documentation
-is updated before the library implementation plan. The next implementation
-must separate a five-package local application profile from the existing
-nine-package/two-provider `complete-live` public publisher. It must preserve
-unfinished provider work, source-owned admission inventories and public
-approval authority.
+The [five-package application profile](local/infisical-runtime.json) supports
+[Infisical-first local qualification](INFISICAL_LOCAL_READINESS.md). The
+[public protocol](releases/PUBLICATION_PROTOCOL.md) still requires nine
+packages and both providers under `complete-live`.
 
 Local qualification is complete only for named package bytes, native members,
 scenarios, identities and platforms. It is not package-wide certification,
@@ -37,6 +32,36 @@ sync catalog is removed from local source. Selected administration, native SQL
 rotation configuration/runtime features and existing gateway/proxy administration
 remain. Local removal checks passed; live-provider and release gates remain separate. The earlier broad delivery plan is
 historical where it conflicts with that boundary.
+
+## Evidence required before candidate preparation
+
+On December 12 the [Infisical](releases/admission/infisical.json) and
+[Azure](releases/admission/azure-key-vault.json) inventories covered 350
+operations in 48 families, 5,497 variants and 26,822 variant and case
+combinations per scope and platform. Of those operations, 88 have unresolved
+contracts. These counts describe admission requirements. They measure
+neither passing tests nor features requiring a paid subscription.
+
+| Open operations | Required primary evidence |
+| --- | --- |
+| 1 import | Join source revision, approval when required, delivery and application at the intended destination. |
+| 52 authentication | Verify the versioned response and actual enforcement for each mechanism and verb. |
+| 29 permissions | Establish supported projections and effective allowed and denied access for the intended principal. |
+| 1 Azure property update | Verify empty tags, omission and loss on an exact version while preserving other versions. |
+| 5 nested updates | Verify stored fields, unchanged siblings and the resulting credential, gateway or proxy effect. |
+
+Continue controlled tests and installed checks within their
+[documented limits](../public/qualification-limitations.md). For live
+Infisical work, first bind the original issuance to the actor, rights,
+deployment, API revision and independent observer. On Azure, isolate
+the entire secret name before cleanup because
+[deletion covers all versions](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/delete-secret/delete-secret?view=rest-keyvault-secrets-2025-07-01).
+Record [recovery state](https://learn.microsoft.com/en-us/azure/key-vault/general/key-vault-recovery)
+separately. Never infer purge authority from delete permission.
+
+Recheck inventories after source changes. Native qualification requires
+the protected producer's original archives on both required platforms,
+independent effect and cleanup evidence, and separate release review.
 
 ## Offline operator contract maintenance
 
