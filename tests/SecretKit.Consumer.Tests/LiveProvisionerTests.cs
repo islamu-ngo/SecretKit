@@ -8,6 +8,21 @@ namespace SecretKit.Consumer.Tests;
 public sealed class LiveProvisionerTests
 {
     [Test]
+    [Arguments("baseline")]
+    [Arguments("owned-sandbox")]
+    [Arguments("native-conformance")]
+    [Arguments("unrecognized-scenario-canary")]
+    public async Task RemoteRunRejectsLocalOnlyOrIncompleteRequestsBeforeStartup(string scenario)
+    {
+        using var config = LiveEnvConfig.Parse(text: EnvironmentText("https://example.test"), repositoryRoot: "/fixture");
+        var failure = await Assert.That(() => LiveRunner.RunAsync(config, scenario, candidatePath: null,
+            requestPath: null, settingsTemplatePath: null, new CancellationToken(canceled: true))).Throws<ProvisioningException>();
+
+        await Assert.That(failure!.Message).DoesNotContain("test-sensitive").And.DoesNotContain("unrecognized-scenario-canary");
+        await Assert.That(failure.Message).Contains(scenario == "native-conformance" ? "explicit request" : "incompatible");
+    }
+
+    [Test]
     [Arguments("http://example.test")]
     [Arguments("https://example.test/subpath")]
     [Arguments("invalid")]
@@ -214,12 +229,21 @@ public sealed class LiveProvisionerTests
     }
 
     [Test]
-    public async Task LiveProvisionerStopsAfterConfirmedCreationIfTheEnvironmentChangedBeforeCheckpoint()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task LiveProvisionerNeverReplaysCreationAfterAMissingCheckpoint(bool lostAcknowledgement)
     {
         using var fixture = new TemporaryClone();
         fixture.WriteEnv(EnvironmentText("https://example.test"));
         using var config = LiveEnvConfig.Load(fixture.Checkout);
-        using var wire = new ProviderWire { OnProjectCreated = () => File.AppendAllText(path: fixture.EnvPath, contents: "\n# operator edit\n") };
+        using var wire = new ProviderWire
+        {
+            OnProjectCreated = () =>
+            {
+                if (lostAcknowledgement) throw new HttpRequestException("acknowledgement-canary");
+                File.AppendAllText(path: fixture.EnvPath, contents: "\n# operator edit\n");
+            }
+        };
         using var pipeline = new HttpClient(wire);
         var reconciler = new FixtureReconciler(pipeline);
         async Task Reconcile(LiveEnvConfig loaded)
@@ -227,12 +251,18 @@ public sealed class LiveProvisionerTests
             using var result = await reconciler.ReconcileAsync(loaded, default, issueCredentials: false);
         }
         var failure = await Assert.That(() => Reconcile(config)).Throws<ProvisioningException>();
-        await Assert.That(failure!.Message).Contains(".env changed");
+        await Assert.That(failure!.Message).DoesNotContain("acknowledgement-canary");
+        if (!lostAcknowledgement)
+        {
+            await Assert.That(failure.Message).Contains(".env changed");
+            await Assert.That(File.ReadAllText(fixture.EnvPath)).Contains("# operator edit");
+        }
         await Assert.That(string.Join(",", wire.Projects.Keys)).IsEqualTo("sdk-live-a");
-        await Assert.That(File.ReadAllText(fixture.EnvPath)).Contains("# operator edit").And.DoesNotContain("PROJECT_A_ID");
+        await Assert.That(File.ReadAllText(fixture.EnvPath)).DoesNotContain("PROJECT_A_ID");
         using var reloaded = LiveEnvConfig.Load(fixture.Checkout);
         var replay = await Assert.That(() => Reconcile(reloaded)).Throws<ProvisioningException>();
         await Assert.That(replay!.Message).Contains("refusing adoption");
+        await Assert.That(wire.Mutations).IsEqualTo(1);
         await Assert.That(wire.Projects.Count).IsEqualTo(1);
     }
 

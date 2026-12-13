@@ -5,8 +5,8 @@
 > **Owner:** SecretKit maintainers
 > **Last verified:** 2026-11-21 source review; local startup, fresh bootstrap, repeated provisioning and native identity runner passed; remote evidence remains separate
 > **Source anchors:** [CLI](../../tools/SecretKit.LiveProvisioner/Program.cs),
-> [configuration](../../tools/SecretKit.LiveProvisioner/LiveEnvConfig.cs),
-> [reconciliation](../../tools/SecretKit.LiveProvisioner/FixtureReconciler.cs),
+> [configuration](../../tools/SecretKit.LiveProvisioner/Enrollment/LiveEnvConfig.cs),
+> [reconciliation](../../tools/SecretKit.LiveProvisioner/Provisioning/FixtureReconciler.cs),
 > [runner](../../tools/SecretKit.LiveProvisioner/LiveRunner.cs),
 > [sandbox](../../eng/live-infisical/)
 

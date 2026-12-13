@@ -13,6 +13,15 @@ namespace SecretKit.Consumer.Tests;
 public sealed class LiveProvisionerRunnerTests
 {
     [Test]
+    public async Task BaselineLaunchSelectsTheExplicitComparisonCommand()
+    {
+        string[] arguments = LiveRunner.BaselineArguments();
+        await Assert.That(arguments.Length).IsEqualTo(2);
+        await Assert.That(arguments[0]).IsEqualTo("tools/SecretKit.ConsumerBaseline/bin/Release/net10.0/SecretKit.ConsumerBaseline.dll");
+        await Assert.That(arguments[1]).IsEqualTo("live-infisical");
+    }
+
+    [Test]
     [Arguments("distinct")]
     [Arguments("identity")]
     [Arguments("token")]

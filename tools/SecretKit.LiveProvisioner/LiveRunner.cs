@@ -107,8 +107,7 @@ internal static class LiveRunner
             case "baseline":
                 selected["SECRETKIT_LIVE_ORGANIZATION"] = config.OrganizationId;
                 selected["SECRETKIT_LIVE_ADMIN_TOKEN"] = tokens.Reveal(LiveRole.Setup);
-                return await LiveProcess.RunAsync(root, new(LiveProcess.Command(root, "dotnet",
-                    ["tools/SecretKit.ConsumerBaseline/bin/Release/net10.0/SecretKit.ConsumerBaseline.dll", "live-infisical"]),
+                return await LiveProcess.RunAsync(root, new(LiveProcess.Command(root, "dotnet", BaselineArguments()),
                     selected), token);
             default:
                 throw new ProvisioningException("Invalid live scenario.");
@@ -117,6 +116,9 @@ internal static class LiveRunner
 
     private static LivePrincipal Principal(ActorCredentials actor) =>
         new(actor.IdentityId, actor.ClientId, actor.ClientSecret);
+
+    internal static string[] BaselineArguments() =>
+        ["tools/SecretKit.ConsumerBaseline/bin/Release/net10.0/SecretKit.ConsumerBaseline.dll", "live-infisical"];
 
     internal static string[] TestArguments(string test) =>
         ["tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll",
