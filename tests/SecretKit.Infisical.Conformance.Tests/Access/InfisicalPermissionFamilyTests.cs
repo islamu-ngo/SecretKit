@@ -406,6 +406,52 @@ public sealed partial class InfisicalPermissionFamilyTests
         await Assert.That(result.CleanupIncomplete).IsEqualTo(!healthy);
     }
 
+    public static IEnumerable<(string Operation, string Fault, string Boundary)> TemporalCleanupCases()
+    {
+        foreach (string operation in new[] { "CreateTemporaryLegacyPrivilege", "CreateProjectPrivilege" })
+        {
+            foreach (string fault in new[] { "good", "expired-removed", "cleanup-residue", "cleanup-pending",
+                "cleanup-inventory", "cleanup-open", "cleanup-throws", "cleanup-unsettled", "cleanup-unfenced",
+                "cleanup-attempt", "cleanup-replaced", "cleanup-renamed", "cleanup-duplicate", "cleanup-omitted",
+                "cleanup-exact", "missing-ack" })
+                yield return (operation, fault, "independent-effect");
+            yield return (operation, "missing-terminal-fence", "lost-response-no-replay");
+            yield return (operation, "good", "lost-response-no-replay");
+        }
+        foreach (string operation in new[] { "UpdateLegacyPrivilege", "UpdateProjectPrivilege", "GetProjectPrivilegeBySlug" })
+            yield return (operation, "missing-seed-ack", "independent-effect");
+    }
+
+    [Test]
+    [MethodDataSource(nameof(TemporalCleanupCases))]
+    public async Task TemporalPrivilegeCleanupRequiresSettledOwnedAttempt(string operation, string fault, string boundary)
+    {
+        await using var backend = new Backend(fault);
+        var expiry = new ControlledPrivilegeExpiryObserver(backend, fault);
+        using NativeEnvironment environment = Environment(backend.Origin, temporalDuration: "1m");
+        var result = await RunAsync(environment, Definition(operation: "IdentityPrivilegeChangeOperations." + operation,
+            variant: operation == "GetProjectPrivilegeBySlug" ? "response.relative" : "lifetime.relative-minute",
+            caseName: boundary), expiry);
+
+        bool clean = fault is "good" or "expired-removed";
+        string reason = fault switch
+        {
+            "missing-ack" or "missing-terminal-fence" => "contract-mismatch",
+            "missing-seed-ack" => "missing-prerequisite",
+            _ => clean ? "observed" : "cleanup-incomplete"
+        };
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(clean);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
+        await Assert.That(expiry.CloseCalls).IsEqualTo(operation.StartsWith("Update", StringComparison.Ordinal) ? 0 : 1);
+        await Assert.That(backend.SetupPrivilegeDeletes).IsEqualTo(fault == "good" ? 1 : 0);
+        await Assert.That(backend.PrivilegeSetupInventory).IsEqualTo(clean ? (0, 0) : (1, fault == "cleanup-duplicate" ? 2 : 1));
+        if (!clean && expiry.LastAttempt is { } attempt)
+            await Assert.That(backend.HasProject(attempt.ProjectId)).IsTrue();
+        await Assert.That(environment.PrerequisiteResults([
+            new(Provider: "Infisical", Scope: "local", Prerequisite: "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
+    }
+
     public static IEnumerable<(string Operation, string Variant, string Case, string Duration)> TemporalPrivilegeCases()
     {
         string[] cases = ["selected-contract", "independent-effect", "denied-authority",
@@ -550,7 +596,14 @@ public sealed partial class InfisicalPermissionFamilyTests
         await Assert.That(expiry.LastAttempt is not null).IsTrue();
         await Assert.That(expiry.CloseCalls).IsEqualTo(1);
         await Assert.That(expiry.Registrations).IsEqualTo(fault == "cleanup-residue" ? 1 : 0);
-        await Assert.That(backend.OwnedCount).IsEqualTo(0);
+        bool retain = fault is "cleanup-residue" or "cleanup-pending" or "cleanup-inventory" or "wrong-slug" ||
+            fault == "wrong-member" && operation.Contains("Legacy", StringComparison.Ordinal) ||
+            operation.StartsWith("Create", StringComparison.Ordinal) &&
+                fault is "extra-action" or "extra-subject" or "false-denied-commit";
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        await Assert.That(backend.OwnedCount).IsEqualTo(retain ? 2 : 0);
+        await Assert.That(backend.PrivilegeSetupInventory).IsEqualTo(retain ? (1, 1) : (0, 0));
+        if (retain) await Assert.That(backend.SetupPrivilegeDeletes).IsEqualTo(0);
         if (fault == "lost-arm") await Assert.That(expiry.CompleteCalls).IsEqualTo(0);
         if (fault == "false-denied-commit")
         {
@@ -982,11 +1035,15 @@ public sealed partial class InfisicalPermissionFamilyTests
             token.ThrowIfCancellationRequested();
             CloseCalls++;
             closed.Add(attempt.Id, attempt);
+            backend.OnExpiryClose(attempt);
+            if (fault == "cleanup-throws") throw new IOException("fixture-close-failed");
             if (fault != "cleanup-residue") registrations.Remove(attempt.Id);
             bool settled = !terminals.TryGetValue(attempt.Id, out var terminal) || terminal.Task.IsCompleted ||
                 AppliedMutations == 0;
             terminals.Remove(attempt.Id);
-            return ValueTask.FromResult(new PrivilegeExpiryCleanup(attempt, Closed: true, LateCreationFenced: true, MutationSettled: settled,
+            return ValueTask.FromResult(new PrivilegeExpiryCleanup(fault == "cleanup-attempt" ? attempt with { Id = "foreign" } : attempt,
+                Closed: fault != "cleanup-open", LateCreationFenced: fault != "cleanup-unfenced",
+                MutationSettled: settled && fault != "cleanup-unsettled",
                 InventoryComplete: fault != "cleanup-inventory", RemainingRegistrations: registrations.Count,
                 PendingDeliveries: fault == "cleanup-pending" ? 1 : 0));
         }
@@ -1045,6 +1102,28 @@ public sealed partial class InfisicalPermissionFamilyTests
         internal int IngressWrites => Volatile.Read(ref ingressWrites);
         internal (int Projects, int Privileges) PrivilegeSetupInventory
         { get { lock (projects) return (projects.Count, privileges.Count); } }
+        internal bool HasProject(string id) { lock (projects) return projects.ContainsKey(id); }
+        private bool expiryClosed;
+
+        internal void OnExpiryClose(PrivilegeExpiryAttempt attempt)
+        {
+            lock (projects)
+            {
+                expiryClosed = true;
+                var existing = privileges.Values.SingleOrDefault(p => Text(p, "projectId") == attempt.ProjectId &&
+                    Text(p, "slug") == attempt.PrivilegeSlug);
+                if (existing is null) return;
+                if (mode is "cleanup-replaced" or "expired-removed") privileges.Remove(Text(existing, "id"));
+                if (mode == "cleanup-renamed") existing["slug"] = "foreign";
+                if (mode is "cleanup-duplicate" or "cleanup-replaced")
+                {
+                    var replacement = existing.DeepClone().AsObject();
+                    string id = Guid.NewGuid().ToString();
+                    replacement["id"] = id;
+                    privileges.Add(id, replacement);
+                }
+            }
+        }
 
         internal Backend(string mode = "good")
         {
@@ -1398,6 +1477,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                 JsonNode[] rows = privileges.Values.Where(v => Text(v, "projectId") == project)
                     .Select(v => legacy ? Without(v, "projectId", "identityId") :
                         Without(v, "projectId", "identityId", "projectMembershipId", "permissions")).ToArray();
+                if (expiryClosed && mode == "cleanup-omitted") rows = [];
                 if (!legacy && credential == "administrative" && rows.Length != 0)
                 {
                     if (mode == "duplicate-privileges") rows = [.. rows, rows[0].DeepClone()];
@@ -1430,6 +1510,7 @@ public sealed partial class InfisicalPermissionFamilyTests
                     return (404, new JsonObject());
                 if (id is null || !privileges.TryGetValue(id, out JsonObject? found)) return (404, new JsonObject());
                 value = (JsonObject)found.DeepClone();
+                if (expiryClosed && mode == "cleanup-exact" && method == "GET") value["slug"] = "foreign";
             }
             if ((create || method == "PATCH") && !(method == "PATCH" && credential == "administrative" && mode == "ignore-update"))
             {

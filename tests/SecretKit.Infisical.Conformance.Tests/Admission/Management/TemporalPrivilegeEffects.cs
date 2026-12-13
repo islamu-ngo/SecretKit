@@ -58,7 +58,8 @@ internal static class TemporalPrivilegeEffects
         bool legacy = c.Operation.Contains("Legacy", StringComparison.Ordinal);
         bool update = c.Operation.StartsWith("Update", StringComparison.Ordinal);
         bool read = c.Operation == "GetProjectPrivilegeBySlug";
-        await c.EnsureProjectAsync(token);
+        bool privilegeCleared = true;
+        await c.EnsureProjectAsync(token, mayRemove: () => privilegeCleared);
         string principal = c.Required("runtimeIdentityId");
         MembershipSummary membership = await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(
             c.OrganizationId, c.ProjectId, principal, new MembershipRoleSelection(roles: [new("no-access")])),
@@ -104,36 +105,51 @@ internal static class TemporalPrivilegeEffects
                 NativeFailure.ContractMismatch);
             return row.Value;
         }
-        // Register resource ownership before either setup or measured creation.
-        c.Cleanup(async ct =>
+        // The cleanup stack continues after failures. Only release the dependent project
+        // after the original observer has closed and the privilege is independently absent.
+        bool closed = true;
+        ManagementReceipt? creation = null;
+        privilegeCleared = false;
+        c.Cleanup(async ct => privilegeCleared = closed && await ClearPrivilegeAsync(ct));
+
+        async ValueTask<bool> ClearPrivilegeAsync(CancellationToken ct)
         {
-            // Cleanup inventory is the selected project/identity's V2 ID catalog,
-            // not a fallback mutation after a malformed V1 membership response.
+            // Preserve the selected mutation route. Use the V2 ID catalog to detect
+            // a replacement at the original slug or the original ID under a different slug.
             var inventory = await c.ExecuteAsync(() =>
                 IdentityPrivilegeOperations.ListProjectPrivileges(c.OrganizationId, c.ProjectId, principal),
                 NativeIdentityRole.Observer, ct);
-            if (!inventory.IsSuccess || !inventory.Value.IsComplete ||
-                inventory.Value.Items.Select(p => p.Id).Distinct().Count() != inventory.Value.Items.Count) return false;
-            var owned = inventory.Value.Items.Where(p => id is null ? p.Slug == slug : p.Id == id).ToArray();
-            if (owned.Length == 0) return true;
-            if (owned.Length != 1) return false;
-            var current = owned[0];
-            var removed = await c.ExecuteAsync(() => legacy ? LegacyIdentityPrivilegeOperations.DeletePrivilege(selection, current.Slug) :
-                IdentityPrivilegeOperations.DeleteProjectPrivilege(c.OrganizationId, c.ProjectId, principal, current.Id),
-                NativeIdentityRole.Setup, ct);
-            var absent = await c.ExecuteAsync(() => legacy ? LegacyIdentityPrivilegeOperations.GetPrivilege(selection, current.Slug) :
-                IdentityPrivilegeOperations.GetProjectPrivilege(c.OrganizationId, c.ProjectId, principal, current.Id),
+            if (!OwnedProjectPrivilege.Complete(inventory)) return false;
+            var target = new AbsenceTarget<IdentityPrivilegeSummary>(id, slug, p => p.Id, p => p.Slug);
+            var candidates = inventory.Value.Items.Where(target.Identifies).ToArray();
+            if (id is null)
+                return candidates.Length == 0 && (creation is null ||
+                    creation.Evidence is DispatchEvidence.Rejected or DispatchEvidence.NotDispatched);
+            if (candidates.Length > 1 || candidates.Length == 1 &&
+                (candidates[0].Id != id || candidates[0].Slug != slug)) return false;
+            var exact = await c.ExecuteAsync(() => legacy ? LegacyIdentityPrivilegeOperations.GetPrivilege(selection, slug) :
+                IdentityPrivilegeOperations.GetProjectPrivilege(c.OrganizationId, c.ProjectId, principal, id),
                 NativeIdentityRole.Observer, ct);
-            return removed.IsSuccess && await c.AbsentAsync(absent,
+            if (candidates.Length == 0) return AbsenceWitness.Holds(exact, inventory, target);
+            if (!exact.IsSuccess || exact.Value.Id != id || exact.Value.Slug != slug) return false;
+            var removed = await c.ExecuteAsync(() => legacy ? LegacyIdentityPrivilegeOperations.DeletePrivilege(selection, slug) :
+                IdentityPrivilegeOperations.DeleteProjectPrivilege(c.OrganizationId, c.ProjectId, principal, id),
+                NativeIdentityRole.Setup, ct);
+            if (!removed.IsSuccess || removed.Value.Id != id || removed.Value.Slug != slug) return false;
+            var absent = await c.ExecuteAsync(() => legacy ? LegacyIdentityPrivilegeOperations.GetPrivilege(selection, slug) :
+                IdentityPrivilegeOperations.GetProjectPrivilege(c.OrganizationId, c.ProjectId, principal, id),
+                NativeIdentityRole.Observer, ct);
+            return await c.AbsentAsync(absent,
                 () => IdentityPrivilegeOperations.ListProjectPrivileges(c.OrganizationId, c.ProjectId, principal),
-                new AbsenceTarget<IdentityPrivilegeSummary>(current.Id, current.Slug, p => p.Id, p => p.Slug), ct);
-        });
+                target, ct);
+        }
         if (update)
         {
             var seed = await c.NeedAsync(() => legacy ?
                 IdentityPrivilegeChangeOperations.CreatePermanentLegacyPrivilege(selection, new(slug, permissions: [])) :
                 IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, new([], PrivilegeLifetime.Permanent(), slug)),
-                NativeIdentityRole.Setup, token);
+                NativeIdentityRole.Setup, token, receipt => creation = receipt);
+            c.Probe.Contract(seed.Slug == slug && Text(seed.Id), NativeFailure.MissingPrerequisite);
             id = seed.Id;
         }
         IdentityPrivilegeSummary? before = await Read(token);
@@ -145,16 +161,14 @@ internal static class TemporalPrivilegeEffects
             NativeEnvironment.AdmittedManagementRelease, deployment,
             c.OrganizationId, c.ProjectId, c.ProjectSlug, principal, membership.Id, slug, id, source);
         var intent = new PrivilegeExpiryIntent(attempt, duration, lead);
-        bool armed = false;
         c.Cleanup(async ct =>
         {
-            if (!armed) return true;
             var cleanup = await observer.CloseAsync(attempt, ct);
-            return cleanup.Attempt == attempt && cleanup.Closed && cleanup.LateCreationFenced &&
+            return closed = cleanup.Attempt == attempt && cleanup.Closed && cleanup.LateCreationFenced &&
                 cleanup.MutationSettled && cleanup.InventoryComplete && cleanup.RemainingRegistrations == 0 &&
                 cleanup.PendingDeliveries == 0;
         });
-        armed = true;
+        closed = false;
         PrivilegeExpiryArm arm = await observer.ArmAsync(intent, token);
         c.Probe.Contract(arm.Intent == intent && Text(arm.RegistrationId) && Text(arm.SourceIdentity) &&
             !new[] { "setup", "runtime", "denied", "administrative", "observer", principal,
@@ -174,7 +188,7 @@ internal static class TemporalPrivilegeEffects
         var modern = new ProjectPrivilegeChange(PermissionWitness.Policy(c.Variant), lifetime, slug);
         bool Match(IdentityPrivilegeSummary row)
         {
-            bool matches = row.Slug == slug && (id is null || row.Id == id) &&
+            bool matches = row.Slug == slug && Text(row.Id) && (id is null || row.Id == id) &&
                 Temporary(row, arm) && PermissionPrivilegeScenario.PermissionMetadata(row.Permissions, c.Variant);
             if (matches) id ??= row.Id;
             return matches;
@@ -182,7 +196,7 @@ internal static class TemporalPrivilegeEffects
         if (read)
         {
             var seeded = await c.NeedAsync(() => IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, modern),
-                NativeIdentityRole.Setup, token);
+                NativeIdentityRole.Setup, token, receipt => creation = receipt);
             c.Probe.Contract(Match(seeded), NativeFailure.MissingPrerequisite);
             id = seeded.Id;
         }
@@ -238,7 +252,8 @@ internal static class TemporalPrivilegeEffects
             "GetProjectPrivilegeBySlug" => () => IdentityPrivilegeChangeOperations.GetProjectPrivilegeBySlug(selection, slug),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
-        await c.CaseAsync(request, Match, Observe, token);
+        await c.CaseAsync(request, Match, Observe, token,
+            captureReceipt: update || read ? null : receipt => creation = receipt);
     }
 
     private static bool Temporary(IdentityPrivilegeSummary row, PrivilegeExpiryArm arm) =>
