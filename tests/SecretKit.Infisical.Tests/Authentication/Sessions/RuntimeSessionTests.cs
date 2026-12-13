@@ -564,6 +564,78 @@ public sealed class RuntimeSessionTests
         }
     }
 
+    [Test]
+    public async Task ShutdownRetiresSharedRenewalWithoutRevokingAnExistingLoan()
+    {
+        var clock = new Clock();
+        using var wire = new Wire { HoldRenewal = true };
+        using var original = SecretMaterial.FromText("selected-token");
+        await using var runtime = InfisicalRuntimeSession.CreateFromToken(Options(wire, clock), original,
+            Evidence(clock, InfisicalTokenLifetime.Finite, 3600)).Value;
+        var session = runtime.TokenSession;
+        using var loan = (await session.GetTokenAsync(default)).Value;
+        Task first = session.RenewAsync().AsTask();
+        await wire.RenewalEntered.Task.WaitAsync(Bound);
+        Task second = session.RenewAsync().AsTask();
+        Task stop = runtime.StopAsync();
+        try
+        {
+            await wire.RenewalCancelEntered.Task.WaitAsync(Bound);
+            await Assert.That(stop.IsCompleted).IsFalse();
+        }
+        finally { wire.RenewalRelease.TrySetResult(); }
+
+        await Assert.That(async () => await first.WaitAsync(Bound)).Throws<OperationCanceledException>();
+        await Assert.That(async () => await second.WaitAsync(Bound)).Throws<OperationCanceledException>();
+        await stop.WaitAsync(Bound);
+        await Assert.That(await session.Retirement.WaitAsync(Bound)).IsNull();
+        await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.Stopped);
+        await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
+        await Assert.That(wire.Paths.ToArray()).IsEquivalentTo(["/api/v1/auth/token/renew"]);
+        await Assert.That(loan.Material.Reveal()).IsEqualTo("selected-token");
+    }
+
+    [Test]
+    [Arguments("malformed token", "600")]
+    [Arguments("renewed", "1e500")]
+    [Arguments("renewed", "60")]
+    public async Task InvalidRenewalCandidateCannotReplaceAnOutstandingLoan(string token, string seconds)
+    {
+        var clock = new Clock();
+        using var wire = new Wire { RenewalToken = token, RenewalLifetime = seconds };
+        using var original = SecretMaterial.FromText("selected-token");
+        await using var runtime = InfisicalRuntimeSession.CreateFromToken(Options(wire, clock), original,
+            Evidence(clock, InfisicalTokenLifetime.Finite, 3600)).Value;
+        var session = runtime.TokenSession;
+        using var loan = (await session.GetTokenAsync(default)).Value;
+        var result = await session.RenewAsync();
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
+        await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
+        await Assert.That(loan.Material.Reveal()).IsEqualTo("selected-token");
+        await Assert.That(result.ToString()!.Contains(token, StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
+    public async Task OversizedRenewalBodyFailsBeforeHandoff()
+    {
+        var clock = new Clock();
+        using var wire = new Wire();
+        using var original = SecretMaterial.FromText(new string('t', 1024));
+        await using var session = new InfisicalPeriodicTokenSession(new Uri("https://selected.test"), original,
+            Evidence(clock, InfisicalTokenLifetime.Finite, 3600), renewBefore: TimeSpan.FromMinutes(1),
+            requestTimeout: TimeSpan.FromSeconds(10), new InfisicalNetworkOptions
+            {
+                Transport = InfisicalTransportOptions.HostControlled(wire),
+                MaximumRequestBytes = 1024
+            }, clock);
+        var result = await session.RenewAsync();
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
+        await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.NotDispatched);
+        await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
+        await Assert.That(wire.Paths.IsEmpty).IsTrue();
+    }
+
     private static async Task ExpectOriginal(Task task, SyntheticMemoryFault expected)
     {
         SyntheticMemoryFault? actual = null;
@@ -622,6 +694,8 @@ public sealed class RuntimeSessionTests
         internal bool HoldRead { get; init; }
         internal bool HoldRenewal { get; init; }
         internal Exception? RenewalFault { get; init; }
+        internal string RenewalToken { get; init; } = "renewed";
+        internal string RenewalLifetime { get; init; } = "600";
         internal string RenewalMaximum { get; init; } = "3600";
         internal bool ThrowOnCancel { get; init; }
         internal bool Disposed { get; private set; }
@@ -661,7 +735,7 @@ public sealed class RuntimeSessionTests
                 return new(HttpStatusCode.OK)
                 {
                     Content = new StringContent(
-                        $$"""{"accessToken":"renewed","tokenType":"Bearer","expiresIn":600,"accessTokenMaxTTL":{{RenewalMaximum}}}""")
+                        $$"""{"accessToken":"{{RenewalToken}}","tokenType":"Bearer","expiresIn":{{RenewalLifetime}},"accessTokenMaxTTL":{{RenewalMaximum}}}""")
                 };
             }
             using var registration = cancellationToken.Register(() =>

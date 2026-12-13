@@ -10,6 +10,26 @@ namespace SecretKit.Infisical.Tests;
 public sealed class InfisicalReadTests
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SingleReadDeclaresBodyFreeObservationAtTheTransport(bool native)
+    {
+        bool observed = false;
+        await using var connection = Client(new WireHandler((request, _) =>
+        {
+            observed = request.Method == HttpMethod.Get && request.Content is null &&
+                request.Options.TryGetValue(SecretKit.Internal.HttpOperationMetadata.Key, out var intent) &&
+                intent == SecretOperationSemantics.ReadOnly;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+        }));
+        var client = new InfisicalSecretClient(connection);
+        var reference = Reference(connection);
+        var error = native ? (await client.ReadNativeAsync(reference)).Error : (await client.ReadAsync(reference)).Error;
+        await Assert.That(error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That(observed).IsTrue();
+    }
+
+    [Test]
     [Arguments("workspace", "foreign-project")]
     [Arguments("environment", "foreign-environment")]
     [Arguments("secretPath", "/foreign")]
