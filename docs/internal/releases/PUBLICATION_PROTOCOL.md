@@ -47,6 +47,8 @@ overrides and consumer repacking fail. The policy does not execute or generally
 interpret shell programs. Bootstrap and GitHub evidence collection retain their
 explicit reviewed commands; test orchestration uses fixed Release entrypoints.
 
+Run `bash eng/check-projects.sh` before each solution restore. The offline conformance lane requires [Linux namespace isolation](../DELIVERY_AND_MAINTENANCE.md#offline-conformance-guard).
+
 From the repository root, the supported verification operations are:
 
 ```sh

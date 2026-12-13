@@ -324,6 +324,14 @@ Prerelease pilots could establish value before complete breadth. Their artifacts
 
 ### Pull requests and scheduled checks
 
+Run `bash eng/check-projects.sh` before each solution restore. Review the
+[inventory](../../eng/projects.tsv) and evaluated graph separately. The
+[ordinary lane](../../PROJECTS.md) checks seven coverage reports for nine SDKs.
+Every assembly must meet 80% lines and 70% branches. Use fresh output paths
+for generation checks and package qualification. Recheck the cohort before
+installed and native probes and after consuming it. Public and friend management
+probes must use different assembly names and isolated restore outputs.
+
 [CodeQL](../../.github/workflows/codeql.yml) analyzes both solution builds on
 pull requests, main pushes and a weekly schedule. [Dependency review](../../.github/workflows/dependency-review.yml)
 checks pull requests for newly vulnerable dependencies at low severity and above.
@@ -335,6 +343,45 @@ compilation. Use the connected audit below for the resolved NuGet graph.
 Hosted results require GitHub Actions, advanced CodeQL setup and dependency
 graph access. Confirm the repository's feature availability and required
 checks before relying on merge enforcement.
+
+### Offline conformance guard
+
+Run the following command at the repository root after locked Release builds of both solutions.
+Use a trusted Linux x64 build worker with `/usr/bin/bwrap` (Bubblewrap), private mount, PID and
+network namespaces enabled, and a working loopback interface. An unavailable sandbox blocks
+this lane. Never rerun a rejected selection directly on a credentialed machine.
+
+```sh
+dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification offline-conformance
+```
+
+Each host receives a private copy of its compiled inputs and selected public fixture documents.
+The Infisical fixtures also use both reviewed wire OpenAPI documents to check the pinned release.
+The copy is mounted read-only for both discovery and execution. Every invocation gets an empty
+temporary profile, an explicit environment and a fresh network namespace with only local loopback.
+Keep builds and fixture updates out of this interval. A changed input, malformed discovery,
+nonzero discovery exit or missing sandbox blocks admission. A blocked host records
+`verification-blocked`. The other host can still report. Only launched selectors record an exit
+code under `verification-result`. Child output is bounded and suppressed to keep row data private.
+
+To change the reviewed scope, inspect each affected method and its data sources first.
+Keep provider-capable cases separate. Update the provider roster and the independent expectations in
+[`Verification/Offline`](../../tools/SecretKit.Release/Verification/Offline/). The existing 309 Infisical
+and 71 Azure selectors retain their floors. Six project ownership and 27 vault recovery selectors
+add 57 and 155 cases respectively. The database wildcard intentionally overlaps the two original
+Postgres delete and project connection checks. Azure overlaps cover the signed chunked delivery
+test, the declared delivery length test and three webhook checks for trigger timing, cancellation
+and event limits. Preserve these stronger per-method checks.
+
+Qualify each selector twice in credential-free isolation with `--list-tests json --no-banner`
+and its exact `--treenode-filter`. Compare each discovered method and row count to the reviewed
+source, including every data source. Never populate expectations automatically from discovery.
+For schema 1, check assembly and namespace against the host name. For each distinct UID, encode
+one UTF-8 line containing the type name, method name and standard Base64 of the UTF-8 UID,
+separated by tabs and terminated by LF. Sort lines in ordinal order and take lowercase SHA-256
+of the concatenation. Store only this commitment beside the independently reviewed
+`host:filter:minimum` key. A change to arguments that preserves a positional UID still requires
+source review. The strict positive execution floor separately detects under-execution.
 
 ### Connected dependency advisory gate
 

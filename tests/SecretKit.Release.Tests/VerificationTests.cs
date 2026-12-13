@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Xml.Linq;
 using SecretKit.Release;
 
@@ -6,6 +7,62 @@ namespace SecretKit.Release.Tests;
 
 public sealed class VerificationTests
 {
+    [Test]
+    [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/StatusDeniedVaultRecoverThrowingRetentionHookStillJoinsActualTask", 2)]
+    [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/StatusDeniedVaultRecoverGenericCaptureCannotGrantQualifiedMembership", 1)]
+    [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/StatusDeniedVaultRecoverOwnsOriginalStartAndDeniedTask", 2)]
+    [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/StatusDeniedVaultRecoverRequiresOriginalQualified201", 9)]
+    [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/StatusDeniedVaultRecoverUnqualifiedPollCannotMintDenial", 6)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverGenericJournalCannotEndOrSettleOriginalDispatch", 1)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverCorruptHistoryCannotReviveAfterRestoration", 9)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverNeverSelectedDeletedSetupPurgesWithoutRecovering", 2)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverLostCleanupResponseCannotReplayOrBorrowFreshAbsence", 2)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverRequiresCompletePreDeleteConfigurationAndOwnedTombstone", 24)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverDisposalJoinsActualBorrowers", 9)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverCleanupRequiresFreshFullSelectedConfiguration", 5)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverRequiresOriginalExclusionBeforeSetup", 7)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverLostContinuityCannotSettle", 2)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverFinalAbsenceRequiresDurableFlush", 1)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverJoinsOriginalTasksAndFullConfiguration", 2)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverRequiresIndependentCompletionAndOwnedConfiguration", 17)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverForeignHandleCannotConsumeOriginalCheck", 1)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverObservationFlushRetryPreservesOriginalCandidate", 2)]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedVaultRecoverColdCleanupRequiresDurableSettlement", 2)]
+    [Arguments("/*/*/AzureManagementOperationResourceCollectorTests/StatusDeniedVaultRecoverTombstoneCannotDefaultMissingFields", 9)]
+    [Arguments("/*/*/AzureManagementOperationResourceCollectorTests/StatusDeniedVaultRecoverTombstoneRequiresExactPreDeleteIdentity", 5)]
+    [Arguments("/*/*/AzureManagementOperationResourceCollectorTests/StatusDeniedVaultRecoverAbsenceRequiresNativeErrorAgreement", 5)]
+    [Arguments("/*/*/AzureManagementOperationResourceCollectorTests/StatusDeniedVaultRecoverGenericReadCannotGrantTypedProof", 1)]
+    [Arguments("/*/*/AzureManagementOperationResourceCollectorTests/StatusDeniedVaultRecoverLateOriginalCallerCancellationRevokesReadProof", 1)]
+    [Arguments("/*/*/AzureManagementOperationResourceCollectorTests/StatusDeniedVaultRecoverReadOwnsExactPhaseAndNativeTask", 12)]
+    [Arguments("/*/*/AzureManagementOperationResourceCollectorTests/StatusDeniedVaultRecoverReadCannotDefaultMissingConfiguration", 16)]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/ProjectCleanupRequiresExactAbsenceAndCompleteObserverOmission", 4)]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OrganizationGroupOwnershipRejectsInvalidProfileBeforeOwnership", 41)]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OrganizationGroupOwnershipFaultsCannotCertifyEarlyFailure", 8)]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OrganizationGroupOwnershipTemporalProfileMustBeExplicit", 2)]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OrganizationGroupOwnershipNativeOwnerAssignmentCannotBeUnlinked", 1)]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/ProjectFixtureRequiresCreatorAuthorityAndExplicitObserverMembership", 1)]
+    public async Task RecoveryAndOwnershipRequireExactOfflineCases(string filter, int minimum)
+    {
+        using var fixture = new Repository();
+        var rule = Verification.Hosts.Single(host => host.Lane == "offline-conformance" && host.Filter == filter);
+        await Assert.That(rule.Minimum).IsEqualTo(minimum);
+        VerificationHost[] removed = Verification.Hosts.Where(host => host != rule).ToArray();
+        VerificationHost[] lowered = Verification.Hosts.Select(host => host == rule
+            ? host with { Minimum = minimum - 1 }
+            : host).ToArray();
+        await Assert.That(() => Verification.ValidateCoverage(fixture.Root, removed)).Throws<ReleaseException>();
+        await Assert.That(() => Verification.ValidateCoverage(fixture.Root, lowered)).Throws<ReleaseException>();
+    }
+
+    [Test]
+    public async Task OfflineCannotReceiveInputs()
+    {
+        using var fixture = new Repository();
+        var inputs = new Dictionary<string, string> { ["SYNTHETIC_OFFLINE_SETTING"] = "denied" };
+        await Assert.That(() => Verification.RunAsync(source: fixture.Root, lane: "offline-conformance", inputs))
+            .Throws<ReleaseException>();
+    }
+
     [Test]
     [Arguments("public-install", false)]
     [Arguments("post-pack", true)]
@@ -752,25 +809,211 @@ public sealed class VerificationTests
         fixture.CopyHost(name: "SecretKit.Infisical.Conformance.Tests", original: "SecretKit.Core.Tests");
         fixture.CopyHost(name: "SecretKit.AzureKeyVault.Conformance.Tests", original: "SecretKit.Core.Tests");
 
-        // This negative control starts a fresh test host for each manifest selector.
-        // The deadline bounds the entire lane, not an individual zero-discovery result.
-        (int exit, string output) = await fixture.Run(TimeSpan.FromMinutes(5), "offline-conformance");
-
+        (int exit, string output) = await fixture.Run("offline-conformance");
         await Assert.That(exit).IsEqualTo(1);
-        var expected = Verification.Hosts.Where(host => host.Lane == "offline-conformance").ToArray();
-        var results = output.Split('\n', StringSplitOptions.TrimEntries)
-            .Where(line => line.StartsWith("total:", StringComparison.Ordinal) ||
-                line.StartsWith("verification-result:", StringComparison.Ordinal)).ToArray();
-        await Assert.That(expected.Length > 0).IsTrue();
-        await Assert.That(results.Length).IsEqualTo(2 * expected.Length);
-        for (int i = 0; i < expected.Length; i++)
+        await Assert.That(output.Contains("verification-result:", StringComparison.Ordinal)).IsFalse();
+        foreach (string provider in new[] { "Infisical", "AzureKeyVault" })
+            await Assert.That(output.Contains(
+                $"verification-blocked:SecretKit.{provider}.Conformance.Tests:verification-host-identity",
+                StringComparison.Ordinal)).IsTrue();
+    }
+
+    [Test]
+    public async Task TrustedInertHostStillEnforcesTheRealMinimum()
+    {
+        string assembly = Path.Combine(Repository.Source, "tests", "SecretKit.Core.Tests", "bin",
+            "Release", "net10.0", "SecretKit.Core.Tests.dll");
+        int exit = await Verification.RunProcessAsync(Repository.Source,
+            [assembly, "--treenode-filter", "/*/*/CoreMutationTests/NoSuchOfflineControl",
+             "--minimum-expected-tests", "1", "--zero-tests-policy", "strict"]);
+        await Assert.That(exit).IsEqualTo(9);
+    }
+
+    [Test]
+    [Arguments("malformed")]
+    [Arguments("unknown-version")]
+    [Arguments("extra-method")]
+    [Arguments("extra-argument")]
+    [Arguments("duplicate")]
+    [Arguments("missing")]
+    [Arguments("wrong-suite")]
+    [Arguments("wrong-assembly")]
+    [Arguments("wrong-namespace")]
+    [Arguments("wrong-uid")]
+    [Arguments("same-total")]
+    [Arguments("duplicate-property")]
+    public async Task LateDiscoveryFailureBlocksEveryBody(string fault)
+    {
+        var good = new VerificationHost(Name: "Controlled", Lane: "offline-conformance", Filter: "/*/*/Suite/Reviewed");
+        var late = good with { Filter = "/*/*/Suite/*" };
+        const string row = """
+            {"uid":"stable","displayName":"Reviewed","type":{"assemblyFullName":"Controlled, Version=1.0.0.0",
+            "namespace":"Controlled","typeName":"Suite","methodName":"Reviewed"}}
+            """;
+        const string template = """{"schemaVersion":1,"tests":[ROW]}""";
+        string valid = template.Replace(oldValue: "ROW", newValue: row, StringComparison.Ordinal);
+        string bad = fault switch
         {
-            await Assert.That(results[2 * i]).IsEqualTo("total: 0");
-            // MTP exit 9 is the minimum-expected-tests violation, not a launch error.
-            await Assert.That(results[2 * i + 1])
-                .IsEqualTo($"verification-result:{expected[i].Name}:9:{expected[i].Filter}");
+            "malformed" => "{",
+            "unknown-version" => valid.Replace(oldValue: "Version\":1", newValue: "Version\":2", StringComparison.Ordinal),
+            "extra-method" => template.Replace(oldValue: "ROW", newValue: row + "," + row.Replace(oldValue: "stable", newValue: "new", StringComparison.Ordinal)
+                .Replace(oldValue: "Reviewed", newValue: "Unreviewed", StringComparison.Ordinal), StringComparison.Ordinal),
+            "extra-argument" => template.Replace(oldValue: "ROW", newValue: row + "," + row.Replace(oldValue: "stable", newValue: "new", StringComparison.Ordinal),
+                StringComparison.Ordinal),
+            "duplicate" => template.Replace(oldValue: "ROW", newValue: row + "," + row, StringComparison.Ordinal),
+            "missing" => template.Replace(oldValue: "ROW", newValue: "", StringComparison.Ordinal),
+            "wrong-suite" => valid.Replace(oldValue: "Suite", newValue: "Substitute", StringComparison.Ordinal),
+            "wrong-assembly" => valid.Replace(oldValue: "Controlled,", newValue: "Other,", StringComparison.Ordinal),
+            "wrong-namespace" => valid.Replace(oldValue: ":\"Controlled\"", newValue: ":\"Other\"", StringComparison.Ordinal),
+            "wrong-uid" => valid.Replace(oldValue: "stable", newValue: "swapped", StringComparison.Ordinal),
+            "same-total" => valid.Replace(oldValue: "methodName\":\"Reviewed", newValue: "methodName\":\"Different", StringComparison.Ordinal),
+            "duplicate-property" => valid.Replace(oldValue: "\"stable\"", newValue: "\"hidden\",\"uid\":\"stable\"", StringComparison.Ordinal),
+            _ => throw new InvalidOperationException()
+        };
+        VerificationHost[] rules = [good, late];
+        string digest = Manifest.Hash(Encoding.UTF8.GetBytes("Suite\tReviewed\tc3RhYmxl\n"));
+        var policy = rules.ToDictionary(keySelector: SelectionValidation.Key, elementSelector: _ => digest);
+        int bodies = 0;
+        SelectionValidation.Validate(good, Encoding.UTF8.GetBytes(valid), digest);
+        await Assert.That(() => SelectionValidation.RunApprovedAsync(rules,
+            (rule, _) => Task.FromResult(Encoding.UTF8.GetBytes(rule == good ? valid : bad)),
+            (_, _) => { Interlocked.Increment(ref bodies); return Task.CompletedTask; },
+            () => { }, policy, CancellationToken.None)).Throws<ReleaseException>();
+        await Assert.That(bodies).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ChangedDependencyAtTheSamePathRevokesTheWholeAdmission()
+    {
+        using var fixture = new Repository();
+        const string host = "SecretKit.Core.Tests";
+        fixture.CopyHost(name: host, original: host);
+        fixture.CopyOfflineInputs();
+        using var snapshot = new OfflineSnapshot(source: fixture.Root, host);
+        var rule = new VerificationHost(Name: host, Lane: "offline-conformance", Filter: "/*/*/Suite/*");
+        const string json = """
+            {"schemaVersion":1,"tests":[{"uid":"stable","type":{"assemblyFullName":"SecretKit.Core.Tests, Version=1.0.0.0",
+            "namespace":"SecretKit.Core.Tests","typeName":"Suite","methodName":"Reviewed"}}]}
+            """;
+        var policy = new Dictionary<string, string>
+        {
+            [SelectionValidation.Key(rule)] = Manifest.Hash(Encoding.UTF8.GetBytes("Suite\tReviewed\tc3RhYmxl\n"))
+        };
+        int bodies = 0;
+        await Assert.That(() => SelectionValidation.RunApprovedAsync([rule], (_, _) =>
+        {
+            string dependency = Path.Combine(fixture.Root, Path.GetDirectoryName(snapshot.AssemblyPath)!, "SecretKit.Core.dll");
+            File.AppendAllText(path: dependency, contents: "changed");
+            return Task.FromResult(Encoding.UTF8.GetBytes(json));
+        }, (_, _) => { Interlocked.Increment(ref bodies); return Task.CompletedTask; },
+            snapshot.Verify, policy, CancellationToken.None)).Throws<ReleaseException>();
+        await Assert.That(bodies).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task FailedHostAllowsAnIndependentTrustedHostToReport()
+    {
+        const string host = "SecretKit.Core.Tests";
+        const string method = "IncompleteDispatchCannotConsumeOrSettleEvidence";
+        var rule = new VerificationHost(Name: host, Lane: "offline-conformance", Filter: "/*/*/CoreMutationTests/" + method);
+        string uid = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{host}.CoreMutationTests.1.1.{method}.1.1.0"));
+        var policy = new Dictionary<string, string>
+        {
+            [SelectionValidation.Key(rule)] = Manifest.Hash(Encoding.UTF8.GetBytes($"CoreMutationTests\t{method}\t{uid}\n"))
+        };
+        using var log = new StringWriter();
+        int exit = await Verification.RunOfflineAsync(Repository.Source, [rule with { Name = "Missing.Tests" }, rule],
+            policy, log, CancellationToken.None);
+        await Assert.That(exit).IsEqualTo(1);
+        await Assert.That(log.ToString().Contains("verification-blocked:Missing.Tests:", StringComparison.Ordinal)).IsTrue();
+        if (OperatingSystem.IsLinux() && File.Exists("/usr/bin/bwrap"))
+            await Assert.That(log.ToString().Contains($"verification-result:{host}:0:", StringComparison.Ordinal)).IsTrue();
+        else
+            await Assert.That(log.ToString().Contains($"verification-blocked:{host}:", StringComparison.Ordinal)).IsTrue();
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task IsolatedOfflineInvocationHasNoAmbientAuthority(bool discovery)
+    {
+        using var snapshot = new OfflineSnapshot(source: Repository.Source, host: "SecretKit.Core.Tests");
+        var rule = new VerificationHost(Name: "SecretKit.Core.Tests", Lane: "offline-conformance", Filter: "/*/*/Suite/*");
+        if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/bwrap"))
+        {
+            await Assert.That(() => OfflineProcess.StartInfo(snapshot, rule, discovery)).Throws<ReleaseException>();
+            return;
+        }
+        ProcessStartInfo start = OfflineProcess.StartInfo(snapshot, rule, discovery);
+        start.Environment["DOTNET_STARTUP_HOOKS"] = "synthetic-hook";
+        start.Environment["AZURE_CONFIG_DIR"] = "synthetic-profile";
+        start.Environment["SECRETKIT_CANDIDATE_VERSION"] = "synthetic-setting";
+        OfflineProcess.SetEnvironment(start);
+        await Assert.That(start.Environment.ContainsKey("DOTNET_STARTUP_HOOKS")).IsFalse();
+        await Assert.That(start.Environment.ContainsKey("AZURE_CONFIG_DIR")).IsFalse();
+        await Assert.That(start.Environment.ContainsKey("SECRETKIT_CANDIDATE_VERSION")).IsFalse();
+        using var fixture = new Repository();
+        File.WriteAllText(path: Path.Combine(fixture.Root, ".profile"), contents: "synthetic");
+        while (start.ArgumentList[^1] != "/runtime/dotnet") start.ArgumentList.RemoveAt(start.ArgumentList.Count - 1);
+        start.ArgumentList.RemoveAt(start.ArgumentList.Count - 1);
+        start.ArgumentList.Add("/bin/sh");
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("""
+            test "$HOME" = /tmp && test ! -f "$1/.profile" && test ! -e /app/.env &&
+            test ! -w /app/SecretKit.slnx && test -w /tmp && test -d /proc/self &&
+            test -z "$AZURE_CONFIG_DIR$SECRETKIT_CANDIDATE_VERSION$DOTNET_STARTUP_HOOKS" &&
+            grep -q 'lo:' /proc/net/dev && ! grep -q 'eth' /proc/net/dev
+            """);
+        start.ArgumentList.Add("probe");
+        start.ArgumentList.Add(fixture.Root);
+        var result = await OfflineProcess.RunAsync(start, TimeSpan.FromSeconds(10), CancellationToken.None);
+        await Assert.That(result.Exit).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("stdout")]
+    [Arguments("stderr")]
+    [Arguments("timeout")]
+    [Arguments("cancel")]
+    public async Task UnboundedChildrenCannotOutliveDiscovery(string fault)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            await Assert.That(() => OfflineProcess.RunAsync(new ProcessStartInfo(), TimeSpan.FromSeconds(1), cancelled.Token))
+                .Throws<OperationCanceledException>();
+            return;
+        }
+        var start = new ProcessStartInfo("/bin/sh")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        start.Environment.Clear();
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add(fault switch
+        {
+            "stdout" => "yes",
+            "stderr" => "yes >&2",
+            _ => "cat /dev/zero >/dev/null"
+        });
+        using var cancellation = new CancellationTokenSource();
+        if (fault == "cancel")
+        {
+            cancellation.CancelAfter(TimeSpan.FromMilliseconds(100));
+            await Assert.That(() => OfflineProcess.RunAsync(start, TimeSpan.FromMinutes(1), cancellation.Token))
+                .Throws<OperationCanceledException>();
+        }
+        else
+        {
+            TimeSpan limit = fault == "timeout" ? TimeSpan.FromMilliseconds(100) : TimeSpan.FromSeconds(15);
+            await Assert.That(() => OfflineProcess.RunAsync(start, limit, cancellation.Token)).Throws<ReleaseException>();
         }
     }
+
 
     [Test]
     public async Task IncompletePostPackInputsFailBeforeLaunchingChildren()
@@ -813,6 +1056,23 @@ public sealed class VerificationTests
                 }
         }
 
+        internal void CopyOfflineInputs()
+        {
+            string[] files =
+            [
+                "docs/internal/local/infisical-runtime.json",
+                "docs/internal/compatibility/enterprise-hardening-profile.json",
+                "docs/internal/releases/admission/infisical.json",
+                "docs/internal/releases/admission/azure-key-vault.json"
+            ];
+            foreach (string relative in files)
+            {
+                string destination = Path.Combine(Root, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(sourceFileName: Path.Combine(Source, relative), destFileName: destination);
+            }
+        }
+
         internal void AddHost(string name)
         {
             string path = $"tests/{name}/{name}.csproj";
@@ -831,6 +1091,7 @@ public sealed class VerificationTests
             Directory.CreateDirectory(destination);
             foreach (string file in Directory.GetFiles(source))
                 File.Copy(sourceFileName: file, destFileName: Path.Combine(destination, Path.GetFileName(file)));
+            if (name == original) return;
             foreach (string extension in new[] { ".dll", ".deps.json", ".runtimeconfig.json" })
                 File.Copy(sourceFileName: Path.Combine(source, original + extension), destFileName: Path.Combine(destination, name + extension));
             string intermediate = Path.Combine(Root, "tests", name, "obj");
