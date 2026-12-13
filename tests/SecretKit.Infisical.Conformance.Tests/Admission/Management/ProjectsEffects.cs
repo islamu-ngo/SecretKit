@@ -63,11 +63,7 @@ internal static class ProjectsEffects
             if (applied)
             {
                 id = ownership.Id ?? throw new NativeCaseFailureException("observer-unavailable");
-                SecretOutcome<ProjectSummary> creator = await c.ExecuteAsync(
-                    () => ProjectOperations.GetProjectBySlug(c.OrganizationId, slug), NativeIdentityRole.Administrative, ct);
-                if (!creator.IsSuccess) return false;
-                c.Probe.Contract(creator.Value.Id == id, NativeFailure.ContractMismatch);
-                await c.AddObserversAsync(id, ct, NativeIdentityRole.Administrative);
+                if (!await c.EnrolCreatedProjectObserversAsync(slug, projectId: id, ct)) return false;
             }
             SecretOutcome<ProjectSummary> observed = await c.ExecuteAsync(
                 () => ProjectOperations.GetProjectBySlug(c.OrganizationId, slug), NativeIdentityRole.Observer, ct);

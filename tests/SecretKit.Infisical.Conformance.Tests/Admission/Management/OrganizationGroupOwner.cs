@@ -158,10 +158,11 @@ internal sealed class OrganizationGroupOwner
         ownership.GroupId = group.Id;
         groups.Add(group.Id, ownership);
         var selected = await NeedAsync(() => ScopedAccessOperations.GetGroup(OrganizationId, group.Id), false, token);
-        context.Probe.Contract(selected.Id == group.Id && selected.Name == name && selected.Slug == name,
+        context.Probe.Contract(selected.Id == group.Id && Matches(selected),
             NativeFailure.MissingPrerequisite);
         var membership = await NeedAsync(() => MembershipOperations.GetOrganizationGroup(OrganizationId, group.Id), false, token);
-        context.Probe.Contract(membership.PrincipalId == group.Id && NoAccess(membership), NativeFailure.MissingPrerequisite);
+        context.Probe.Contract(GroupOwnershipObservation.IsParentMembership(group, membership),
+            NativeFailure.MissingPrerequisite);
         ownership.MembershipId = membership.Id;
         ownership.RoleId = membership.Roles.Value[0].Id;
         if (linkRuntime)
@@ -239,14 +240,10 @@ internal sealed class OrganizationGroupOwner
         var selected = await ExecuteAsync(() => ScopedAccessOperations.GetGroup(OrganizationId, group.Id), false, token);
         var membership = await ExecuteAsync(() => MembershipOperations.GetOrganizationGroup(OrganizationId, group.Id), false, token);
         var links = await ExecuteAsync(() => ScopedAccessOperations.ListGroupMembers(OrganizationId, group.Id), false, token);
-        return selected.IsSuccess && selected.Value.Id == group.Id && selected.Value.Name == group.Name &&
-            selected.Value.Slug == group.Slug && membership.IsSuccess && membership.Value.Id == ownership.MembershipId &&
-            membership.Value.PrincipalId == group.Id && NoAccess(membership.Value) &&
-            membership.Value.Roles.Value[0].Id == ownership.RoleId &&
-            links.IsSuccess && links.Value.IsComplete && (ownership.LinkId is null ? links.Value.Items.Count == 0 :
-                links.Value.Items.Count == 1 && links.Value.Items[0].Id == ownership.LinkId &&
-                    links.Value.Items[0].PrincipalId == context.Required("runtimeIdentityId") &&
-                    links.Value.Items[0].Kind == GroupMemberKind.MachineIdentity);
+        return GroupOwnershipObservation.Matches(group, membershipId: ownership.MembershipId,
+            roleId: ownership.RoleId, linkId: ownership.LinkId,
+            runtimeIdentityId: ownership.LinkId is null ? null : context.Required("runtimeIdentityId"),
+            selected, membership, links);
     }
 
     internal static bool Parent(MembershipSummary membership, string groupId, string ownerOrg) =>
@@ -254,13 +251,6 @@ internal sealed class OrganizationGroupOwner
         (!membership.Group.OrganizationId.IsPresent || !membership.Group.OrganizationId.IsNull &&
             membership.Group.OrganizationId.Value == ownerOrg);
 
-    private static bool NoAccess(MembershipSummary membership) =>
-        membership.Roles.IsPresent && !membership.Roles.IsNull && membership.Roles.Value.Count == 1 &&
-        membership.Roles.Value[0].Role == "no-access" && membership.Roles.Value[0].IsTemporary == false &&
-        TemporalMembershipEffects.ProjectedText(membership.Roles.Value[0].Mode) is null &&
-        TemporalMembershipEffects.ProjectedText(membership.Roles.Value[0].Range) is null &&
-        TemporalMembershipEffects.ProjectedText(membership.Roles.Value[0].StartsAt) is null &&
-        TemporalMembershipEffects.ProjectedText(membership.Roles.Value[0].EndsAt) is null;
     public override string ToString() => "[OrganizationGroupOwner]";
 
     private sealed class Ownership
