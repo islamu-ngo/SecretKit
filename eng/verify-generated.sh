@@ -26,4 +26,9 @@ for run in first second; do
     check_output SecretKit.Infisical IncludeInfisicalWire InfisicalWire RuntimeWire
     check_output SecretKit.Infisical.Management IncludeInfisicalWire InfisicalWire ManagementWire
     check_output SecretKit.Infisical.Management IncludeManagementDescriptors ManagementDescriptors ManagementDescriptors
+    dotnet restore src/SecretKit.AzureKeyVault.Management/SecretKit.AzureKeyVault.Management.csproj \
+        --locked-mode "-p:ArtifactsPath=$scratch/$run" -p:Configuration=Release
+    # The generator consumes ReferencePathWithRefAssemblies, populated after ResolveReferences.
+    check_output SecretKit.AzureKeyVault.Management "FindReferenceAssembliesForReferences;GenerateLockedArmContracts" \
+        ArmContracts ArmMethodContracts
 done
