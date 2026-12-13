@@ -117,7 +117,11 @@ public sealed class AzureClientObserverCoordinatesTests
         registry.Add(new(definition, (probe, token) =>
             AzureKeyVaultClientEffects.Execute(environment, definition, probe, token, fixture)));
 
-        return (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
+        environment.ConfirmPrerequisite(scope: "owned", prerequisite: "approved-sandbox-cleanup", NativeObservation.Matched);
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
+        await Assert.That(environment.PrerequisiteResults([new(Provider: "AzureKeyVault", Scope: "owned", Prerequisite: "approved-sandbox-cleanup")])
+            .Single().Confirmed).IsEqualTo(!result.CleanupIncomplete);
+        return result;
     }
 
     private sealed class ReadWire(string observation) : HttpMessageHandler

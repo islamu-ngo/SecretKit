@@ -28,10 +28,75 @@ internal static class AzureKeyVaultClientEffects
     {
         public override string ToString() => "[SeedEvidence]";
     }
-    private sealed class CleanupEvidence
+    internal sealed class CleanupEvidence(Uri vault, string name)
     {
-        internal readonly Dictionary<string, SeedEvidence> Versions = new(StringComparer.Ordinal);
-        internal bool Unsettled;
+        private readonly Dictionary<string, SeedEvidence> versions = new(StringComparer.Ordinal);
+        private bool unsettled;
+
+        internal bool RecordApplied(string version, string material) =>
+            version.Length == 32 && version.All(char.IsAsciiHexDigit) &&
+            versions.TryAdd(version, new(material, true, null, null));
+
+        internal async Task<KeyVaultSecret> SeedAsync(SecretClient setup, KeyVaultSecret seed, CancellationToken token)
+        {
+            if (setup.VaultUri != vault || seed.Name != name) throw new NativeCaseFailureException("missing-prerequisite");
+            seed.Properties.Enabled ??= true;
+            unsettled = true;
+            KeyVaultSecret acknowledged;
+            try { acknowledged = (await setup.SetSecretAsync(seed, token)).Value; }
+            catch (RequestFailedException error) when (error.Status == 403)
+            {
+                unsettled = false;
+                throw;
+            }
+            string version = acknowledged.Properties.Version;
+            if (!ExactCoordinate(acknowledged.Properties, vault, name, version) ||
+                !versions.TryAdd(version, new(seed.Value, seed.Properties.Enabled,
+                    seed.Properties.NotBefore, seed.Properties.ExpiresOn)))
+                throw new NativeCaseFailureException("missing-prerequisite");
+            unsettled = false;
+            return acknowledged;
+        }
+
+        internal async Task RequireOwnedAsync(SecretClient observer, CancellationToken token)
+        {
+            if (observer.VaultUri != vault || unsettled || versions.Count == 0)
+                throw new NativeCaseFailureException("missing-prerequisite");
+            foreach (var (version, expected) in versions)
+            {
+                try
+                {
+                    var actual = (await observer.GetSecretAsync(name, version, token)).Value;
+                    if (!ExactCoordinate(actual.Properties, observer.VaultUri, name, version) ||
+                        !MatchesValidity(actual.Properties, expected) || actual.Value != expected.Material)
+                        throw new NativeCaseFailureException("effect-mismatch");
+                }
+                catch (RequestFailedException error) when (error.Status == 403 &&
+                    (expected.Enabled == false || expected.NotBefore is not null || expected.ExpiresOn is not null))
+                { /* Exact inventory validity is the witness for a deliberately restricted seed. */ }
+            }
+            // The final complete inventory narrows the race with a non-atomic name delete.
+            var observed = await Versions(observer, name, NativeFailure.EffectMismatch, token);
+            if (observed.Count != versions.Count) throw new NativeCaseFailureException("effect-mismatch");
+            foreach (var (version, expected) in versions)
+                if (!observed.TryGetValue(version, out SecretProperties? properties) ||
+                    !ExactCoordinate(properties, observer.VaultUri, name, version) ||
+                    !MatchesValidity(properties, expected))
+                    throw new NativeCaseFailureException("effect-mismatch");
+        }
+
+        internal async Task<bool> TryDeleteAsync(SecretClient setup, SecretClient observer)
+        {
+            if (setup.VaultUri != vault) return false;
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                await RequireOwnedAsync(observer, cleanup.Token);
+                await AzureNativeLifecycleEffects.RequireLifecycleStatusCleanupAsync(setup, observer, name, cleanup.Token);
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
     }
 
     public static void Register(NativeCaseRegistry registry, OwnedAzureEnvironment environment,
@@ -75,7 +140,7 @@ internal static class AzureKeyVaultClientEffects
         var setup = new SecretClient(environment.VaultUri, environment.Credential(NativeIdentityRole.Setup), options);
         var observer = new SecretClient(environment.VaultUri, environment.Credential(NativeIdentityRole.Observer), options);
         var ownedNames = new Dictionary<string, CleanupEvidence>(StringComparer.OrdinalIgnoreCase);
-        var primary = new CleanupEvidence();
+        var primary = new CleanupEvidence(setup.VaultUri, name);
         ownedNames.Add(name, primary);
         MutationReceipt? selectedReceipt = null;
         Task? selectedExecution = null;
@@ -84,14 +149,14 @@ internal static class AzureKeyVaultClientEffects
         {
             var seed = new KeyVaultSecret(name, initial);
             seed.Properties.Enabled = true;
-            KeyVaultSecret first = await SeedAsync(seed, primary);
+            KeyVaultSecret first = await primary.SeedAsync(setup, seed, token);
             seed = new KeyVaultSecret(name, replacement);
             seed.Properties.Enabled = true;
             if (definition.Key.Variant == "validity.disabled-denied") seed.Properties.Enabled = false;
             DateTimeOffset selectedTime = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             if (definition.Key.Variant == "validity.not-yet-valid") seed.Properties.NotBefore = selectedTime.AddDays(1);
             if (definition.Key.Variant == "validity.expired") seed.Properties.ExpiresOn = selectedTime.AddDays(-1);
-            KeyVaultSecret latest = await SeedAsync(seed, primary);
+            KeyVaultSecret latest = await primary.SeedAsync(setup, seed, token);
             string firstVersion = first.Properties.Version;
             string latestVersion = latest.Properties.Version;
             probe.Contract(firstVersion != latestVersion &&
@@ -105,11 +170,11 @@ internal static class AzureKeyVaultClientEffects
                 for (int index = 0; index < 25; index++)
                 {
                     string additional = sandbox + "-" + Guid.NewGuid().ToString("N");
-                    var evidence = new CleanupEvidence();
+                    var evidence = new CleanupEvidence(setup.VaultUri, additional);
                     ownedNames.Add(additional, evidence);
                     var pageSeed = new KeyVaultSecret(additional, initial);
                     pageSeed.Properties.Enabled = true;
-                    await SeedAsync(pageSeed, evidence);
+                    await evidence.SeedAsync(setup, pageSeed, token);
                 }
             }
             var baseline = await Versions(observer, name, NativeFailure.MissingPrerequisite, token);
@@ -218,7 +283,7 @@ internal static class AzureKeyVaultClientEffects
                                     write.Value.Reference.BelongsTo(client.Authority) &&
                                     write.Value.Reference.Address is AzureSecretAddress { Version: { } version } address &&
                                     string.Equals(address.Name, name, StringComparison.OrdinalIgnoreCase))
-                                    selectedVersionRecorded = primary.Versions.TryAdd(version, new(written, true, null, null));
+                                    selectedVersionRecorded = primary.RecordApplied(version, written);
                                 probe.Contract(rejected ? write.Error?.Category == SecretErrorCategory.Unsupported &&
                                     receipt.Evidence == DispatchEvidence.NotDispatched :
                                     definition.Key.Case == "denied-authority" ?
@@ -288,63 +353,9 @@ internal static class AzureKeyVaultClientEffects
                 });
             bool clean = true;
             foreach (var (ownedName, evidence) in ownedNames)
-            {
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                try
-                {
-                    if (evidence.Unsettled || evidence.Versions.Count == 0 || ownedName == name && !selectedSettled)
-                    {
-                        clean = false;
-                        continue;
-                    }
-                    var observed = await Versions(observer, ownedName, NativeFailure.CleanupIncomplete, cleanup.Token);
-                    if (observed.Count != evidence.Versions.Count)
-                        throw new NativeCaseFailureException("cleanup-incomplete");
-                    foreach (var (version, expected) in evidence.Versions)
-                    {
-                        if (!observed.TryGetValue(version, out SecretProperties? properties) ||
-                            !ExactCoordinate(properties, observer.VaultUri, ownedName, version) ||
-                            !MatchesValidity(properties, expected))
-                            throw new NativeCaseFailureException("cleanup-incomplete");
-                        try
-                        {
-                            var actual = (await observer.GetSecretAsync(ownedName, version, cleanup.Token)).Value;
-                            if (!ExactCoordinate(actual.Properties, observer.VaultUri, ownedName, version) ||
-                                !MatchesValidity(actual.Properties, expected) || actual.Value != expected.Material)
-                                throw new NativeCaseFailureException("cleanup-incomplete");
-                        }
-                        catch (RequestFailedException error) when (error.Status == 403 &&
-                            (expected.Enabled == false || expected.NotBefore is not null || expected.ExpiresOn is not null))
-                        { /* Exact inventory validity is the witness for a deliberately restricted seed. */ }
-                    }
-                    // This is a name-based delete, not a conditional delete; fixture names must be exclusive.
-                    try { await setup.StartDeleteSecretAsync(ownedName, cleanup.Token); }
-                    catch (RequestFailedException error) when (error.Status == 404) { }
-                    await AzureNativeLifecycleEffects.RequireSecretAbsent(observer, ownedName, cleanup.Token);
-                }
-                catch (Exception) { clean = false; }
-            }
-            if (!clean) probe.MarkCleanupIncomplete();
-            else environment.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Matched);
-        }
-
-        async Task<KeyVaultSecret> SeedAsync(KeyVaultSecret seed, CleanupEvidence evidence)
-        {
-            evidence.Unsettled = true;
-            KeyVaultSecret acknowledged;
-            try { acknowledged = (await setup.SetSecretAsync(seed, token)).Value; }
-            catch (RequestFailedException error) when (error.Status == 403)
-            {
-                evidence.Unsettled = false;
-                throw;
-            }
-            string version = acknowledged.Properties.Version;
-            if (!ExactCoordinate(acknowledged.Properties, setup.VaultUri, seed.Name, version) ||
-                !evidence.Versions.TryAdd(version, new(seed.Value, seed.Properties.Enabled,
-                    seed.Properties.NotBefore, seed.Properties.ExpiresOn)))
-                throw new NativeCaseFailureException("missing-prerequisite");
-            evidence.Unsettled = false;
-            return acknowledged;
+                if ((ownedName == name && !selectedSettled) || !await evidence.TryDeleteAsync(setup, observer))
+                    clean = false;
+            AzureNativeLifecycleEffects.ReportCleanup(environment, definition, probe, clean);
         }
     }
 
