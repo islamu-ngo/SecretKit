@@ -105,6 +105,25 @@ public sealed class AdmissionTests
     }
 
     [Test]
+    [Arguments("Infisical", "selected-contract")]
+    [Arguments("Infisical", "denied-authority")]
+    [Arguments("Infisical", "cancellation-boundary")]
+    [Arguments("Infisical", "independent-effect")]
+    [Arguments("AzureKeyVault", "selected-contract")]
+    [Arguments("AzureKeyVault", "denied-authority")]
+    [Arguments("AzureKeyVault", "cancellation-boundary")]
+    [Arguments("AzureKeyVault", "independent-effect")]
+    public async Task ReplacingOneRequiredCaseCannotPreserveAdmission(string provider, string required)
+    {
+        var inventory = Inventory(provider);
+        var cases = inventory.Operations[^1].RequiredCases;
+        cases[Array.IndexOf(cases, required)] = "unrelated-case";
+
+        var failure = await Assert.That(() => Admission.Validate(inventory, Members(provider))).Throws<ReleaseException>();
+        await Assert.That(failure!.Message).IsEqualTo("admission-operations");
+    }
+
+    [Test]
     [Arguments("Infisical", "omit")]
     [Arguments("AzureKeyVault", "omit")]
     [Arguments("Infisical", "duplicate")]
@@ -321,7 +340,7 @@ public sealed class AdmissionTests
             .. Admission.InfisicalContractInputs.Select(p => new FileDigest(File: p, Sha256: new string('a', 64)))],
         [new(Id: "read", Member: "SecretKit.Infisical.InfisicalSecretClient.ReadAsync", ["selected-version"],
             Contract: "implemented-subset", Effect: "Selected-authority owned material, not metadata-only visibility.",
-            RequiredCases: ["read-effect", "denied-read"], Prerequisites: ["owned-environment", "runtime-identity", "observer-identity"])],
+            RequiredCases: ["selected-contract", "denied-authority", "cancellation-boundary", "independent-effect"], Prerequisites: ["owned-environment", "runtime-identity", "observer-identity"])],
         ["Removed third-party connection/sync catalog; no callable compatibility aliases."]);
 
     [Test]

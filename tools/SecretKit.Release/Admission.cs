@@ -11,6 +11,8 @@ public sealed record AdmissionInventory(int SchemaVersion, string Kind, string P
 
 public static class Admission
 {
+    private static readonly string[] CommonCases = ["selected-contract", "denied-authority", "cancellation-boundary", "independent-effect"];
+
     internal static IReadOnlyList<string> ArmContractInputs { get; } = Array.AsReadOnly<string>(
         ["eng/ArmContracts/Bindings.txt", "eng/ArmContracts/ArmContractReader.cs", "eng/ArmContracts/Generate.cs",
          "eng/ArmContracts/LockedPackage.fsx", "eng/ArmContracts/ArmContracts.targets",
@@ -67,7 +69,7 @@ public static class Admission
                 o.Contract is "implemented-subset" or "contract-gap" && Bounded(o.Effect) &&
                 o.Variants.Length > 0 && o.Variants.All(Bounded) &&
                 o.Variants.Distinct(StringComparer.Ordinal).Count() == o.Variants.Length &&
-                o.RequiredCases.Length > 0 && o.RequiredCases.All(Label) &&
+                CommonCases.All(o.RequiredCases.Contains) && o.RequiredCases.All(Label) &&
                 o.RequiredCases.Distinct(StringComparer.Ordinal).Count() == o.RequiredCases.Length &&
                 o.Prerequisites.Length > 0 && o.Prerequisites.All(Label) &&
                 o.Prerequisites.Distinct(StringComparer.Ordinal).Count() == o.Prerequisites.Length) &&

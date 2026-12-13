@@ -50,7 +50,7 @@ internal sealed class TestBundle : IDisposable
                  }.Select(file => new FileDigest(file, Sha256: new string('a', 64))) : Admission.InfisicalContractInputs.Select(file => new FileDigest(file, Sha256: new string('a', 64))))],
                 [new(Id: "read", Member: $"SecretKit.{provider}.Client.ReadAsync", ["selected-version", "current-version"],
                     Contract: "implemented-subset", Effect: "Independently witnessed selected read outcome.",
-                    RequiredCases: ["read-effect", "denied-read"], Prerequisites: ["owned-environment", "runtime-identity", "observer-identity"])],
+                    RequiredCases: ["selected-contract", "denied-authority", "cancellation-boundary", "independent-effect"], Prerequisites: ["owned-environment", "runtime-identity", "observer-identity"])],
                 ["Fixture denominator only; never production admission."])).ToArray();
         FileDigest[] inventoryFiles = inventories.Select(i =>
         {
@@ -98,7 +98,7 @@ internal sealed class TestBundle : IDisposable
                     bool native = kind is "native-operations" or "live-conformance";
                     string environment = native ? "release-evidence" : "none";
                     NativeCaseObservation[] cases = native ? scope.NativeOperations.SelectMany(o =>
-                        new[] { "read-effect", "denied-read" }.Select(c =>
+                        new[] { "selected-contract", "denied-authority", "cancellation-boundary", "independent-effect" }.Select(c =>
                             new NativeCaseObservation(o.Provider, o.Operation, o.Variant, o.Scope, Case: c, Passed: true, EffectObserved: true, "observed")))
                         .ToArray() : [];
                     CheckObservation[] results = (kind == "compatibility-install" ? [platform] : checks)
