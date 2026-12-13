@@ -5,33 +5,58 @@ namespace SecretKit.Release.Tests;
 
 public sealed class CodeCoverageTests
 {
+    private const string Configuration = "SecretKit.Extensions.Configuration";
+    private const string Hosting = "SecretKit.Extensions.Hosting";
+
     [Test]
     public async Task EachHostMustProduceItsOwnFreshPassingReport()
     {
         using var repository = new VerificationTests.Repository();
         var coverage = new CodeCoverage(repository.Root);
-        string[] products = ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Infisical.Management",
-            "SecretKit.AzureKeyVault", "SecretKit.AzureKeyVault.Management"];
-        string WriteReport(string product, string branch)
+        string WriteReport(string host, params XElement[] packages)
         {
             var arguments = new List<string>();
-            coverage.Configure(product + ".Tests", arguments);
+            coverage.Configure(host, arguments);
             string path = arguments[arguments.IndexOf("--coverage-output") + 1];
-            var report = XElement.Parse($"""
-                <coverage><packages>
-                  <package name="{product}" line-rate="0.8" branch-rate="{branch}" />
-                </packages></coverage>
-                """);
-            report.Save(path);
+            Report(packages).Save(path);
             return path;
         }
 
-        foreach (string product in products) WriteReport(product, branch: "0.7");
+        string[] dedicated = ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Infisical.Management",
+            "SecretKit.AzureKeyVault", "SecretKit.AzureKeyVault.Management"];
+        foreach (string product in dedicated) WriteReport(product + ".Tests", Package(product));
+        await Assert.That(coverage.Verify()).IsFalse();
+        string configuration = WriteReport("SecretKit.Configuration.Tests", Package(Configuration));
+        await Assert.That(coverage.Verify()).IsFalse();
+
+        XElement[] hosting = [Package(Hosting), Package(Hosting + ".Infisical"), Package(Hosting + ".AzureKeyVault")];
+        string path = WriteReport("SecretKit.Hosting.Tests", [.. hosting, Package("SecretKit.Core", coveredBranches: 1)]);
         await Assert.That(coverage.Verify()).IsTrue();
         await Assert.That(new CodeCoverage(repository.Root).Verify()).IsFalse();
-        string last = WriteReport(product: products[^1], branch: "0.69999");
+
+        foreach (XElement omitted in hosting)
+        {
+            Report(hosting.Except([omitted]).ToArray()).Save(path);
+            await Assert.That(coverage.Verify()).IsFalse();
+        }
+        Report([.. hosting, hosting[0]]).Save(path);
         await Assert.That(coverage.Verify()).IsFalse();
-        File.WriteAllText(path: last, contents: "<coverage>");
+        Report(Package(Configuration)).Save(path);
+        Report(hosting).Save(configuration);
+        await Assert.That(coverage.Verify()).IsFalse();
+        Report(Package(Configuration)).Save(configuration);
+
+        XElement stale = Report(hosting);
+        stale.SetAttributeValue("timestamp", 1);
+        stale.Save(path);
+        await Assert.That(coverage.Verify()).IsFalse();
+        Report(Package(Hosting), Package(Hosting + ".Infisical", coveredBranches: 6),
+            Package(Hosting + ".AzureKeyVault")).Save(path);
+        await Assert.That(coverage.Verify()).IsFalse();
+        Report(Package(Hosting, coveredLines: 3), Package(Hosting + ".Infisical"),
+            Package(Hosting + ".AzureKeyVault")).Save(path);
+        await Assert.That(coverage.Verify()).IsFalse();
+        File.WriteAllText(path, contents: "<coverage>");
         await Assert.That(coverage.Verify()).IsFalse();
     }
 
@@ -42,19 +67,13 @@ public sealed class CodeCoverageTests
     [Arguments("NaN", "1", false)]
     [Arguments("1", "1.01", false)]
     [Arguments("1", null, false)]
-    public async Task BothFloorsApplyToTheExactAssembly(string line, string? branch, bool expected)
+    [Arguments(null, "1", false)]
+    public async Task BothFloorsApplyToTheExactAssembly(string? line, string? branch, bool expected)
     {
-        XElement report = XElement.Parse("""
-            <coverage line-rate="1" branch-rate="1">
-              <packages>
-                <package name="SecretKit.Testing" line-rate="1" branch-rate="1" />
-                <package name="SecretKit.Core" />
-              </packages>
-            </coverage>
-            """);
-        XElement product = report.Descendants("package").Last();
+        XElement product = Package("SecretKit.Core", coveredBranches: 7, coveredLines: 4);
         product.SetAttributeValue("line-rate", line);
         product.SetAttributeValue("branch-rate", branch);
+        XElement report = Report(Package("SecretKit.Testing"), product);
 
         await Assert.That(CodeCoverage.MeetsFloors(report, "SecretKit.Core")).IsEqualTo(expected);
     }
@@ -62,10 +81,61 @@ public sealed class CodeCoverageTests
     [Test]
     public async Task MissingAndDuplicateReportsCannotPass()
     {
-        XElement report = XElement.Parse("<coverage><packages /></coverage>");
+        XElement report = Report(Package("SecretKit.Testing"));
         await Assert.That(CodeCoverage.MeetsFloors(report, "SecretKit.Core")).IsFalse();
-        XElement product = XElement.Parse("""<package name="SecretKit.Core" line-rate="1" branch-rate="1" />""");
-        report.Element("packages")!.Add(product, product);
+        report = Report(Package("SecretKit.Core"), Package("SecretKit.Core"));
         await Assert.That(CodeCoverage.MeetsFloors(report, "SecretKit.Core")).IsFalse();
     }
+
+    [Test]
+    [Arguments("lines-valid", "0")]
+    [Arguments("branches-valid", "0")]
+    [Arguments("branches-valid", "invalid")]
+    [Arguments("lines-valid", null)]
+    public async Task ValidDenominatorsAreRequired(string attribute, string? value)
+    {
+        XElement report = Report(Package(Configuration));
+        report.SetAttributeValue(attribute, value);
+        await Assert.That(CodeCoverage.MeetsFloors(report, Configuration)).IsFalse();
+    }
+
+    [Test]
+    [Arguments("100% (0/0)")]
+    [Arguments("100% (1/invalid)")]
+    [Arguments("100% (11/10)")]
+    [Arguments("60% (6/10)")]
+    [Arguments(null)]
+    public async Task OtherProductsCannotSupplyMissingOrContradictoryBranchEvidence(string? evidence)
+    {
+        XElement product = Package(Hosting, coveredBranches: 7);
+        product.Descendants("line").First().SetAttributeValue("condition-coverage", evidence);
+        XElement report = Report(product, Package("SecretKit.Core"));
+        await Assert.That(CodeCoverage.MeetsFloors(report, Hosting)).IsFalse();
+    }
+
+    [Test]
+    public async Task UnmeasuredAssemblyCannotUseOtherProductsLines()
+    {
+        XElement product = Package(Hosting, coveredBranches: 7);
+        product.Element("classes")!.Remove();
+        await Assert.That(CodeCoverage.MeetsFloors(Report(product, Package("SecretKit.Core")), Hosting)).IsFalse();
+    }
+
+    private static XElement Report(params XElement[] packages) =>
+        new("coverage", new XAttribute("timestamp", DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+            new XAttribute("lines-valid", 5 * packages.Length), new XAttribute("branches-valid", 10 * packages.Length),
+            new XElement("packages", packages));
+
+    private static XElement Package(string name, int coveredBranches = 10, int coveredLines = 5) =>
+        XElement.Parse(FormattableString.Invariant($"""
+            <package name="{name}" line-rate="{coveredLines / 5d}" branch-rate="{coveredBranches / 10d}">
+              <classes><class><lines>
+                <line number="1" hits="1" branch="True" condition-coverage="{coveredBranches * 10}% ({coveredBranches}/10)" />
+                <line number="2" hits="1" branch="False" />
+                <line number="3" hits="1" branch="False" />
+                <line number="4" hits="{(coveredLines >= 4 ? 1 : 0)}" branch="False" />
+                <line number="5" hits="{(coveredLines == 5 ? 1 : 0)}" branch="False" />
+              </lines></class></classes>
+            </package>
+            """));
 }
