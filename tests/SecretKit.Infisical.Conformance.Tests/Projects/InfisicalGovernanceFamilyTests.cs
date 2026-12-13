@@ -586,6 +586,40 @@ public sealed class InfisicalGovernanceFamilyTests
     }
 
     [Test]
+    [Arguments("SetOrganizationAuditSettings", "selected-contract", "good")]
+    [Arguments("SetOrganizationAuditSettings", "independent-effect", "good")]
+    [Arguments("SetOrganizationAuditSettings", "denied-authority", "good")]
+    [Arguments("SetOrganizationAuditSettings", "cancellation-boundary", "good")]
+    [Arguments("SetOrganizationAuditSettings", "lost-response-no-replay", "good")]
+    [Arguments("SetOrganizationAuditSettings", "independent-effect", "audit-event")]
+    [Arguments("SetProjectAuditSettings", "selected-contract", "good")]
+    [Arguments("SetProjectAuditSettings", "independent-effect", "good")]
+    [Arguments("SetProjectAuditSettings", "denied-authority", "good")]
+    [Arguments("SetProjectAuditSettings", "cancellation-boundary", "good")]
+    [Arguments("SetProjectAuditSettings", "lost-response-no-replay", "good")]
+    [Arguments("SetProjectAuditSettings", "independent-effect", "audit-event")]
+    public async Task GenericAuditSetterRequiresIndependentEvent(string operation, string caseName, string mode)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        var definition = Definition(suffix: "ManagementClient.ExecuteAsync",
+            variant: "factory.i.management.GovernanceOperations." + operation, caseName);
+
+        NativeCaseResult result = await RunAsync(environment, definition, backend.Observers);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(mode == "good" ? "observed" : "effect-mismatch");
+        await Assert.That(result.Passed).IsEqualTo(mode == "good");
+        await Assert.That(result.EffectObserved).IsEqualTo(mode == "good");
+        await Assert.That(backend.AuditProvisions).IsEqualTo(1);
+        await Assert.That(backend.ProducedEvents).IsEqualTo(1);
+        await Assert.That(backend.AdministrativeMutations).IsEqualTo(caseName is "denied-authority" or "cancellation-boundary" ? 0 : 1);
+        await Assert.That(backend.DeniedAuditWrites).IsEqualTo(caseName == "denied-authority" ? 1 : 0);
+        await Assert.That(backend.AuditRemovalCalls).IsEqualTo(1);
+        await Assert.That(backend.AuditScopeCount).IsEqualTo(0);
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+    }
+
+    [Test]
     [Arguments("factory.i.management.GatewayAdministrationOperations.Create", "selected-contract")]
     [Arguments("factory.i.management.GovernanceOperations.SetProjectAuditSettings", "denied-authority")]
     [Arguments("factory.i.management.ProxiedServiceAdministrationOperations.Create", "independent-effect")]
@@ -980,6 +1014,7 @@ public sealed class InfisicalGovernanceFamilyTests
         public Uri Origin { get; }
         public GovernanceObservers Observers => new() { Gateway = this, Share = this, Audit = this, Proxy = this };
         public int AdministrativeMutations { get; private set; }
+        public int DeniedAuditWrites { get; private set; }
         public int AcceptedAgents { get; private set; }
         public int ProducedEvents { get; private set; }
         public int GatewayCount { get { lock (gate) return gateways.Count; } }
@@ -1088,6 +1123,8 @@ public sealed class InfisicalGovernanceFamilyTests
                 if (method == "DELETE") ProxyDeleteDispatches++;
                 if (method == "GET") ProxyExactReads++;
             }
+            if (role == "denied-token" && method == "PUT" && uri.AbsolutePath.EndsWith("/audit-log-settings", StringComparison.Ordinal))
+                DeniedAuditWrites++;
             if (role == "denied-token" && !(mode == "share-denial" && uri.AbsolutePath.EndsWith("/access", StringComparison.Ordinal)))
                 return (403, new());
             if (p[0] == "tunnel") return TunnelResponse(uri, p);

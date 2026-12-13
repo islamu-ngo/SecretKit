@@ -196,6 +196,8 @@ internal static class ManagementClientEffects
         string? preferred = operation switch
         {
             "i.management.GatewayAdministrationOperations.Create" => "auth.Token",
+            "i.management.GovernanceOperations.SetOrganizationAuditSettings" or
+                "i.management.GovernanceOperations.SetProjectAuditSettings" => "eventClass.Authentication",
             "i.management.ProxiedServiceAdministrationOperations.Create" => "credential.static-secret",
             _ => null
         };
