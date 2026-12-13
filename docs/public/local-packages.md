@@ -63,6 +63,7 @@ The local profile owns the version; global.json owns SDK selection. Bootstrap
 the tool without requiring any completed package or demo qualification:
 
 ```bash
+bash eng/check-projects.sh
 dotnet restore SecretKit.slnx --locked-mode
 dotnet build SecretKit.slnx --configuration Release --no-restore
 dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification ordinary
@@ -97,16 +98,17 @@ platform observation files are published exclusively and cannot replace existing
 linked or producer-owned evidence. Independent Linux/Windows consumers download
 the same cohort and never repack or regenerate source locks.
 
-Build the separate conformance solution before the fixed safe offline lane:
+Check the [Linux isolation prerequisites](../internal/DELIVERY_AND_MAINTENANCE.md#offline-conformance-guard) before building the separate conformance solution.
 
 ```bash
+bash eng/check-projects.sh
 dotnet restore SecretKit.Conformance.slnx --locked-mode
 dotnet build SecretKit.Conformance.slnx --configuration Release --no-restore
 dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification offline-conformance
 ```
 
 This lane runs only the fixed safe selections and positive discovery floors in
-[`Verification.cs`](../../tools/SecretKit.Release/Verification.cs), including
+[the offline roster](../../tools/SecretKit.Release/Verification/Offline/), including
 process, sandbox, delivery/webhook and local admission guards. Whole live
 conformance hosts remain separately authorized. Offline, installed, native and
 publication evidence retain their existing distinct meanings and denominators.

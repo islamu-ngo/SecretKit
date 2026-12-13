@@ -16,7 +16,6 @@ public sealed class PackageInstallTests
         string? sourceCommit = null;
         string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         var candidate = PackageCandidate.FromEnvironment(root);
-        string fixture = Path.Combine(root, "tests", "fixtures", "SecretKit.PackageConsumer");
         string outputs = Path.Combine(root, "artifacts", "package-consumers", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(outputs);
         foreach (string package in PackageCandidate.PackageIds)
@@ -41,12 +40,7 @@ public sealed class PackageInstallTests
         var installation = candidate.PrepareConsumer(outputs);
         string intermediate = installation.Intermediate;
         string binary = installation.Binary;
-        string[] properties = installation.Properties;
-        await Run(root, ["restore", Path.Combine(fixture, "SecretKit.PackageConsumer.csproj"),
-            "--configfile", installation.Configuration, .. properties]);
-        candidate.VerifyRestored(assetsPath: Path.Combine(intermediate, "project.assets.json"), packagesPath: installation.Packages);
-        await Run(root, ["build", Path.Combine(fixture, "SecretKit.PackageConsumer.csproj"), "--no-restore",
-            "--configuration", "Release", .. properties]);
+        await InstalledInputs.RestoreAndBuildAsync(root, candidate, installation);
         string result = await Run(root, [Path.Combine(binary, "Release", "net10.0", "SecretKit.PackageConsumer.dll")]);
         await Assert.That(result.Contains("PACKAGE_CONSUMER_OK", StringComparison.Ordinal)).IsTrue();
 
@@ -172,7 +166,7 @@ public sealed class PackageInstallTests
         library.StartsWith("MariaDB", StringComparison.OrdinalIgnoreCase) ||
         library.StartsWith("Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase);
 
-    internal static async Task<string> Run(string root, string[] arguments)
+    internal static async Task<string> Run(string root, string[] arguments, int expectedExitCode = 0)
     {
         using var process = new Process
         {
@@ -208,7 +202,7 @@ public sealed class PackageInstallTests
 
         string output = await standardOutput;
         _ = await standardError;
-        await Assert.That(process.ExitCode).IsEqualTo(0).Because("Installed consumer process failed; protected diagnostics withheld.");
+        await Assert.That(process.ExitCode).IsEqualTo(expectedExitCode).Because("Installed consumer process failed; protected diagnostics withheld.");
         return output;
     }
 }

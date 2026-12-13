@@ -20,13 +20,8 @@ public sealed class EnterpriseHardeningInstallTests
             .IsEqualTo(Path.GetFullPath(Path.Combine(cohort, "family")));
         string output = Path.Combine(root, "artifacts/enterprise-hardening", Guid.NewGuid().ToString("N"));
         ConsumerInstallation installation = candidate.PrepareConsumer(output);
-        string project = Path.Combine(root, "tests/fixtures/SecretKit.PackageConsumer/SecretKit.PackageConsumer.csproj");
-        await PackageInstallTests.Run(root, ["restore", project, "--configfile", installation.Configuration,
-            .. installation.Properties]);
+        await InstalledInputs.RestoreAndBuildAsync(root, candidate, installation);
         string assets = Path.Combine(installation.Intermediate, "project.assets.json");
-        candidate.VerifyRestored(assetsPath: assets, packagesPath: installation.Packages);
-        await PackageInstallTests.Run(root, ["build", project, "-c", "Release", "--no-restore",
-            "-p:UseSharedCompilation=false", .. installation.Properties]);
         string text = await PackageInstallTests.Run(root,
             [Path.Combine(installation.Binary, "Release/net10.0/SecretKit.PackageConsumer.dll"),
                 "enterprise-hardening", "offline"]);

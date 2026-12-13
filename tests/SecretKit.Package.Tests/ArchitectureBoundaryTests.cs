@@ -99,11 +99,7 @@ public sealed class ArchitectureBoundaryTests
             "bin", "Release", "net10.0", "SecretKit.Infisical.dll"));
         using var image = new PEReader(assembly, PEStreamOptions.PrefetchMetadata);
         MetadataReader metadata = image.GetMetadataReader();
-        string[] friends = metadata.GetAssemblyDefinition().GetCustomAttributes()
-            .Select(metadata.GetCustomAttribute)
-            .Where(attribute => IsFriendAttribute(metadata, attribute))
-            .Select(attribute => FriendName(metadata, attribute)).ToArray();
-        await Assert.That(friends.Contains("SecretKit.Infisical.Management", StringComparer.Ordinal)).IsFalse();
+        await Assert.That(IsNonFriend("SecretKit.Infisical.Management", Friends(metadata))).IsTrue();
     }
 
     [Test]
@@ -120,7 +116,8 @@ public sealed class ArchitectureBoundaryTests
         string output = await PackageInstallTests.Run(root,
         [
             "msbuild", $"tests/fixtures/{fixture}/{fixture}.csproj", "-nologo",
-            "-getProperty:IsPackable,IsTestProject,OutputType", "-getItem:ProjectReference,PackageReference"
+            "-getProperty:IsPackable,IsTestProject,OutputType", "-getItem:ProjectReference,PackageReference",
+            "-p:SecretKitCandidateVersion=0.1.0-preview.2"
         ]);
         using JsonDocument evaluation = JsonDocument.Parse(output);
         JsonElement properties = evaluation.RootElement.GetProperty("Properties");
@@ -161,6 +158,73 @@ public sealed class ArchitectureBoundaryTests
             _ => []
         };
         await Assert.That(packages.SequenceEqual(expectedPackages.Order(StringComparer.Ordinal), StringComparer.Ordinal)).IsTrue();
+        if (consumer)
+            foreach (JsonElement reference in items.GetProperty("PackageReference").EnumerateArray())
+                if (PackageCandidate.PackageIds.Contains(reference.GetProperty("Identity").GetString()))
+                    await Assert.That(reference.GetProperty("Version").GetString()).IsEqualTo("[0.1.0-preview.2]");
+    }
+
+    [Test]
+    [Arguments("Friend", "SecretKit.Infisical.Management.Tests", "Program.cs")]
+    [Arguments("Public", "SecretKit.Infisical.Management.PublicProbe", "PublicProgram.cs")]
+    public async Task ManagementProbesHaveDistinctIdentitiesAndSources(string mode, string assembly, string entryPoint)
+    {
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
+        const string fixture = "SecretKit.Infisical.Management.Aot.Tests";
+        string output = await PackageInstallTests.Run(root,
+        [
+            "msbuild", $"tests/fixtures/{fixture}/{fixture}.csproj", "-nologo", $"-p:ManagementProbe={mode}",
+            "-getProperty:AssemblyName", "-getItem:Compile,ProjectReference"
+        ]);
+        using JsonDocument evaluation = JsonDocument.Parse(output);
+        await Assert.That(evaluation.RootElement.GetProperty("Properties").GetProperty("AssemblyName").GetString())
+            .IsEqualTo(assembly);
+        using var image = CandidateAssembly(root, package: "SecretKit.Infisical.Management");
+        MetadataReader metadata = image.GetMetadataReader();
+        await Assert.That(IsNonFriend(assembly, Friends(metadata))).IsEqualTo(mode == "Public");
+        JsonElement items = evaluation.RootElement.GetProperty("Items");
+        await Assert.That(items.GetProperty("ProjectReference").GetArrayLength()).IsEqualTo(0);
+        string[] sources = [entryPoint, "ProbeFailure.cs", "PublicManagementProbe.cs"];
+        await Assert.That(items.GetProperty("Compile").EnumerateArray()
+            .Select(item => item.GetProperty("Identity").GetString()).Order(StringComparer.Ordinal)
+            .SequenceEqual(sources.Order(StringComparer.Ordinal))).IsTrue();
+    }
+
+    [Test]
+    public async Task ManagementProbeRejectsUnknownMode()
+    {
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
+        const string fixture = "SecretKit.Infisical.Management.Aot.Tests";
+        string output = await PackageInstallTests.Run(root,
+        [
+            "msbuild", $"tests/fixtures/{fixture}/{fixture}.csproj", "-nologo", "-t:RequireCandidate",
+            "-p:ManagementProbe=Unknown", "-p:SecretKitCandidateVersion=0.1.0-preview.2"
+        ], expectedExitCode: 1);
+        await Assert.That(output.Contains("Unknown management probe.", StringComparison.Ordinal)).IsTrue();
+    }
+
+    [Test]
+    public async Task PublicManagementProbeCannotBeAFriend()
+    {
+        await Assert.That(IsNonFriend("SecretKit.Infisical.Management.PublicProbe",
+            ["secretkit.infisical.management.publicprobe"])).IsFalse();
+    }
+
+    private static bool IsNonFriend(string assembly, IEnumerable<string> friends) =>
+        !friends.Any(friend => string.Equals(new AssemblyName(friend).Name, assembly, StringComparison.OrdinalIgnoreCase));
+
+    private static IEnumerable<string> Friends(MetadataReader metadata) =>
+        metadata.GetAssemblyDefinition().GetCustomAttributes()
+            .Select(metadata.GetCustomAttribute)
+            .Where(attribute => IsFriendAttribute(metadata, attribute))
+            .Select(attribute => FriendName(metadata, attribute));
+
+    private static PEReader CandidateAssembly(string root, string package)
+    {
+        PackageCandidate candidate = PackageCandidate.FromEnvironment(root);
+        ArchiveContent archive = PackageArchive.Read(File.ReadAllBytes(candidate.ArchivePath(package)));
+        var assembly = new MemoryStream(archive.Files[$"lib/net10.0/{package}.dll"], writable: false);
+        return new PEReader(assembly, PEStreamOptions.PrefetchMetadata);
     }
 
     [Test]
@@ -176,10 +240,7 @@ public sealed class ArchitectureBoundaryTests
     public async Task ShippedAssemblyDependenciesAndFriendshipsRespectReviewedBoundaries(string package)
     {
         string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
-        PackageCandidate candidate = PackageCandidate.FromEnvironment(root);
-        ArchiveContent archive = PackageArchive.Read(File.ReadAllBytes(candidate.ArchivePath(package)));
-        using var assembly = new MemoryStream(archive.Files[$"lib/net10.0/{package}.dll"], writable: false);
-        using var image = new PEReader(assembly, PEStreamOptions.PrefetchMetadata);
+        using var image = CandidateAssembly(root, package);
         MetadataReader metadata = image.GetMetadataReader();
         string[] dependencies = metadata.AssemblyReferences
             .Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name)).ToArray();
@@ -202,10 +263,7 @@ public sealed class ArchitectureBoundaryTests
             await Assert.That(dependencies.Contains("System.Net.Http", StringComparer.OrdinalIgnoreCase)).IsFalse();
         }
 
-        string[] friends = metadata.GetAssemblyDefinition().GetCustomAttributes()
-            .Select(handle => metadata.GetCustomAttribute(handle))
-            .Where(attribute => IsFriendAttribute(metadata, attribute))
-            .Select(attribute => FriendName(metadata, attribute)).Order(StringComparer.Ordinal).ToArray();
+        string[] friends = Friends(metadata).Order(StringComparer.Ordinal).ToArray();
         string[] expected = package switch
         {
             "SecretKit.Infisical" => ["SecretKit.Hosting.Tests", "SecretKit.Infisical.Tests", "SecretKit.ProviderContract.Tests"],
