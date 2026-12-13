@@ -26,15 +26,19 @@ services.AddSecretKitInfisical(options =>
 ```
 
 Set `options.RetryReads = true` to allow one sequential retry on transient
-GET/HEAD failures inside the existing operation deadline. Login, renewal,
-effects and inventory operations with a physical request allowance do not
-retry. A provider's `Retry-After` delay consumes that same deadline; expiry
-prevents another attempt. Each registration uses its own named SDK pipeline with the selected
+failures of body-free single reads. The SDK marks these reads explicitly.
+The second observation can return a newer revision. Only the final result
+is used. The default is disabled. Login, renewal, mutations and caller-counted
+inventory operations remain excluded. A provider's `Retry-After` delay consumes
+the original deadline. Each registration uses its own named SDK pipeline with the selected
 proxy and trust roots. It does not inherit application HTTP handlers or logging.
 Arbitrary host clients/handlers remain borrowed and cannot be combined with
 this option or an SDK proxy. Set `UseHttpClientFactory` to use the isolated
 factory without retry. `AddSecretKitReadRetry()` can separately configure
-a host's own named client; it does not turn it into an SDK-controlled transport.
+a host's own named client once. Unmarked host GET/HEAD requests now return
+their first outcome. Declare `SecretOperationSemantics.ReadOnly` through
+`SecretKitHttpPipeline.OperationSemanticsKey` only for verified body-free
+observations. The host remains responsible for its transport and declarations.
 
 The registered runtime owns its factory pipeline. A shutdown timeout ends the
 public wait; it does not dispose the primary under an unfinished read, login or

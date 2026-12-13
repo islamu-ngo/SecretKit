@@ -9,7 +9,8 @@ namespace SecretKit.Extensions.Hosting.Infisical;
 /// Registration and options validation perform no credential acquisition or network I/O.</remarks>
 public sealed class InfisicalHostingOptions
 {
-    /// <summary>Opts into one sequential transient read retry using the selected SDK-safe transport.</summary>
+    /// <summary>Opts into one sequential retry for transient, explicitly marked, body-free single reads.
+    /// The second observation can return a newer revision. Disabled by default.</summary>
     public bool RetryReads { get; set; }
 
     /// <summary>Uses an isolated SDK-primary factory even without retry. Read retry implies this selection.</summary>

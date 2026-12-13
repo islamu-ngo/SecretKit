@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Options;
 using SecretKit.Infisical;
 
-namespace SecretKit.Extensions.Hosting.Infisical.Internal.Registration;
+namespace SecretKit.Extensions.Hosting.Infisical.Internal.Options;
 
 internal sealed class InfisicalHostingOptionsValidator : IValidateOptions<InfisicalHostingOptions>
 {

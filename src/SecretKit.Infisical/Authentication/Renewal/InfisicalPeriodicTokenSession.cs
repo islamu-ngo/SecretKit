@@ -1,17 +1,15 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical.Internal;
 using SecretKit.Infisical.Internal.Authentication;
+using SecretKit.Infisical.Internal.Authentication.Renewal;
 using SecretKit.Infisical.Internal.Transport;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 using SecretKit.Telemetry.Internal;
-
-[assembly: InternalsVisibleTo("SecretKit.Hosting.Tests")]
 
 namespace SecretKit.Infisical;
 
@@ -420,7 +418,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         try
         {
             using var custody = new RuntimeWireMaterialScope(8, credentialWrites: true);
-            var serialized = SerializeRenewal(ownedToken, custody);
+            var serialized = RenewalCodec.Serialize(ownedToken, custody.Context, _requestLimit);
             if (!serialized.IsSuccess) return FailRecovery(serialized.Error!.Code);
             try
             {
@@ -445,23 +443,6 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         }
     }
 
-    private SecretOutcome<byte[]> SerializeRenewal(SecretMaterial token, RuntimeWireMaterialScope custody)
-    {
-        var input = new RenewIdentityAccessTokenInput { AccessToken = token };
-        try
-        {
-            var serialized = BoundedJson.Serialize(writer =>
-                JsonSerializer.Serialize(writer, input, custody.Context.RenewIdentityAccessTokenInput), _requestLimit);
-            if (serialized.IsSuccess) return serialized;
-            return SecretOutcome<byte[]>.Failure(new SecretError(serialized.Error?.Code == SecretErrorCode.RequestTooLarge
-                ? SecretErrorCode.UncertainResponse : SecretErrorCode.Invalid));
-        }
-        catch (ArgumentException)
-        {
-            return SecretOutcome<byte[]>.Failure(new SecretError(SecretErrorCode.CredentialUnavailable));
-        }
-    }
-
     private async Task<SecretOutcome<InfisicalTokenRenewal>> SendRenewalAsync(InfisicalTokenRenewal receipt,
         byte[] payload, RuntimeWireMaterialScope custody, InfisicalOperationBudget budget, DateTimeOffset sentAt,
         OperationObservation observation, DiagnosticPublication.Scope deferred)
@@ -480,7 +461,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
             custody.Context.RenewIdentityAccessTokenResult, budget.Token).ConfigureAwait(false);
         if (dto is null) return FailRecovery(SecretErrorCode.UncertainResponseTooLarge);
-        if (!IsValidRenewal(dto)) return FailRecovery();
+        if (!RenewalCodec.IsValid(dto, _lifetime, _renewBefore)) return FailRecovery();
         DateTimeOffset expires = sentAt.AddSeconds(dto.ExpiresIn);
         if (LifetimeLimit is { } limit && expires > limit) expires = limit;
         if (expires - _time.GetUtcNow() <= _renewBefore) return FailRecovery();
@@ -502,21 +483,6 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         if (budget.Expired) observation.ObserveCancellation(OperationTermination.DeadlineExceeded);
         return failure;
     }
-
-    private bool IsValidRenewal(RenewIdentityAccessTokenResult dto)
-    {
-        double seconds = dto.ExpiresIn, maximumSeconds = dto.AccessTokenMaxTTL;
-        if (dto.TokenType != "Bearer" ||
-            !double.IsFinite(seconds) || seconds <= _renewBefore.TotalSeconds || seconds > 3153600000 ||
-            !MatchesMaximumTtl(maximumSeconds) ||
-            (_lifetime.Lifetime == InfisicalTokenLifetime.Periodic && seconds > _lifetime.Period!.Value.TotalSeconds))
-            return false;
-        return dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
-            !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters));
-    }
-
-    private bool MatchesMaximumTtl(double seconds) => double.IsFinite(seconds) && seconds >= 0 &&
-        Math.Abs(seconds - _lifetime.ReportedMaximumTtl.TotalSeconds) <= 1e-6;
 
     private SecretOutcome<InfisicalTokenRenewal> PublishRenewal(InfisicalTokenRenewal receipt,
         SecretMaterial candidate, RuntimeWireMaterialScope custody, InfisicalOperationBudget budget, DateTimeOffset expires)

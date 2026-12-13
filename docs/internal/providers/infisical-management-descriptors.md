@@ -60,11 +60,11 @@ signatures against their historical grants without changing the frozen digest.
 ## Dispatch and authority policy
 
 `management-execute-once` is a route-independent executor, not a 225th route.
-[ManagementClient.ExecuteAsync and ExecuteOnceAsync](../../../src/SecretKit.Infisical.Management/Transport/ManagementClient.cs)
+[ManagementClient.ExecuteAsync and ExecuteOnceAsync](../../../src/SecretKit.Infisical.Management/Execution/ManagementClient.cs)
 admit the selected authority and an exact grant before token acquisition.
 `ManagementTransport.BuildAsync` checks the generated method, origin, path and
 query against the hand-authored intent before attaching the selected bearer.
-The [grant and receipt types](../../../src/SecretKit.Infisical.Management/Access/ManagementAuthorization.cs)
+The [grant and receipt types](../../../src/SecretKit.Infisical.Management/Authorization/ManagementAuthorization.cs)
 bind grants to the issuer, client, operation and exact target, and receipts to
 one client and one immutable request. The scope is organization plus exact
 project selector; null is absent, not a wildcard, and differs from empty.
@@ -73,7 +73,7 @@ project selector; null is absent, not a wildcard, and differs from empty.
 spent immediately before send. There is no executor replay. The executor
 preserves callback failures, applies the request and response budgets, and
 projects the selected exact success code through
-[ManagementRequest](../../../src/SecretKit.Infisical.Management/Transport/ManagementContracts.cs).
+[ManagementRequest](../../../src/SecretKit.Infisical.Management/Execution/ManagementContracts.cs).
 It records `Applied` after projection, `Pending` for HTTP 202, `Conflict` for
 classified conflict and `Rejected` for the admitted rejection cases. Unknown
 response evidence does not establish rollback. Cancellation propagates and

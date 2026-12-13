@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using SecretKit.Core;
+using SecretKit.Extensions.Hosting.Infisical.Internal.Options;
 using SecretKit.Infisical;
 
 namespace SecretKit.Extensions.Hosting.Infisical.Internal.Registration;

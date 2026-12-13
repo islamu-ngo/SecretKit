@@ -109,10 +109,6 @@
       "sha256": "e38882714c7a20641bffe0faeafaec5f01d87680d847f9ef5e7e37d1d3abd73e"
     },
     {
-      "file": "src/SecretKit.Infisical.Management/Access/ManagementAuthorization.cs",
-      "sha256": "285c7c816fccfcff33ebfdc698cd54b3a591d8b72d55779dcf9818eae6edaea3"
-    },
-    {
       "file": "src/SecretKit.Infisical.Management/Access/ManagementCoordinates.cs",
       "sha256": "8ecc39f3c2284203489138957ce7a3b22083d0bdc2ada1cf718c9b318d21c05d"
     },
@@ -243,6 +239,18 @@
     {
       "file": "src/SecretKit.Infisical.Management/Audit/SharingOperations.cs",
       "sha256": "62c08f4eef6bef7ec3fa26ae84b04cdf2fc67d71740324eb24cb9f5438fe297d"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Authorization/ManagementAuthorization.cs",
+      "sha256": "285c7c816fccfcff33ebfdc698cd54b3a591d8b72d55779dcf9818eae6edaea3"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Execution/ManagementClient.cs",
+      "sha256": "5e04ea6cceb8dd22a3d4c63203aa5d93f3f478e60f1d8162fe3d52f872c13588"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Execution/ManagementContracts.cs",
+      "sha256": "733ccf011544b0bc9bd17c58d18b4274e7d7b5d8119a68f7a2c9959ebe1bea18"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Gateways/GatewayAdministration.cs",
@@ -557,16 +565,8 @@
       "sha256": "084c48f3e5503d170fd34ae014e54b8b18a5bc30fee7f3656fc6fd7ee8c95631"
     },
     {
-      "file": "src/SecretKit.Infisical.Management/Transport/ManagementClient.cs",
-      "sha256": "e66394626c83cabf2bf594311c9f697f96f32fd82b789bb3c6803f66d9771ddf"
-    },
-    {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementContractException.cs",
       "sha256": "7c0fce607e7f822053035a252859018c371c16cdcd8056b486cceead1d74e571"
-    },
-    {
-      "file": "src/SecretKit.Infisical.Management/Transport/ManagementContracts.cs",
-      "sha256": "733ccf011544b0bc9bd17c58d18b4274e7d7b5d8119a68f7a2c9959ebe1bea18"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementDiagnostics.cs",
@@ -581,6 +581,10 @@
       "sha256": "0886fcc14dd4266facd8066a83e1079984d235bf599d799eb1ca430aef2e41e3"
     },
     {
+      "file": "src/SecretKit.Infisical.Management/Transport/ManagementTransport.cs",
+      "sha256": "3b6378b61d99562ce23a279cc3c8c61705231fa4a566a346386585647907d24e"
+    },
+    {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalAuthTransportLease.cs",
       "sha256": "8d829440a1b7642bd24983a3757e72ce77ec14815e671c6162039415fcf5c44a"
     },
@@ -591,10 +595,6 @@
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalAuthenticationResponse.cs",
       "sha256": "fcbd69dc6f67b087b52df7e9c287a588490eaed7b14b69ff90b321008a0dd920"
-    },
-    {
-      "file": "src/SecretKit.Infisical/Authentication/InfisicalPeriodicTokenSession.cs",
-      "sha256": "0e2737a584cebdac3ae56d5a5ae42c8a84f2685d94e364cfc7915f32e40c62f7"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs",
@@ -631,6 +631,14 @@
     {
       "file": "src/SecretKit.Infisical/Authentication/ProofLoginStrategy.cs",
       "sha256": "dbd1ce7a4043d3ebd67702c78007be0d0397c0acd5fe80e00fee1b1db0fc45a9"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Authentication/Renewal/InfisicalPeriodicTokenSession.cs",
+      "sha256": "0482d8a47c0bdac906e7cd1b9b2288e1e49a2aa4e3e1f548d34eeda7915ed086"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Authentication/Renewal/RenewalCodec.cs",
+      "sha256": "b066d9ec1e91d16d3acbde1be5c53c60ce1a4289dacabea8e958b844043d5336"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/SessionRetirement.cs",
