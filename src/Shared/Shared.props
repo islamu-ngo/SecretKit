@@ -15,10 +15,12 @@
     <_HttpRuntime Include="@(_HttpManagement);@(_HttpRetry);$(_SharedHttp)/AsyncOperationDrain.cs" />
     <_InfisicalWire Include="../Shared/SecretKit.Infisical.Internal/WireJson.cs;../Shared/SecretKit.Infisical.Internal/WireUuidConverters.cs" />
 
-    <!-- Telemetry is common to all seven importers. Each selects at most one
-         dependency-closed HTTP profile; only Infisical selects its wire helpers. -->
-    <Compile Include="../Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs" Link="Internal/SecretKitTelemetry.cs" />
+    <!-- Retry-only Hosting needs fatal exception handling without the telemetry emitter.
+         Only Infisical selects its wire helpers. -->
+    <Compile Include="../Shared/SecretKit.Telemetry.Internal/FatalException.cs" Link="Internal/FatalException.cs" />
+    <Compile Condition="'$(SecretKitSharedHttp)' != 'Retry'" Include="../Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs" Link="Internal/SecretKitTelemetry.cs" />
     <Compile Condition="'$(SecretKitSharedHttp)' != ''" Include="@(_Http$(SecretKitSharedHttp))" Link="Internal/%(Filename)%(Extension)" />
     <Compile Condition="'$(SecretKitSharedInfisicalWire)' == 'true'" Include="@(_InfisicalWire)" Link="Internal/%(Filename)%(Extension)" />
+    <Compile Condition="'$(SecretKitSharedAzure)' == 'true'" Include="../Shared/SecretKit.Azure.Internal/AzureFailureClassification.cs" Link="Internal/AzureFailureClassification.cs" />
   </ItemGroup>
 </Project>

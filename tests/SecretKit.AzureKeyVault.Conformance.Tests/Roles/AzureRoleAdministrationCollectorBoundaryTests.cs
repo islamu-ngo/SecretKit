@@ -269,7 +269,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
             SelectedAudienceCredential.ArmEnrollmentAudience));
         var selected = new VaultAdministration(credential, new HttpClientTransport(http));
         var receipt = selected.PrepareReceipt(binding.Target, ManagementMutation.CreateRoleAssignment);
-        var echoed = await selected.CreateRoleAssignmentAsync(binding.Target, new(new(SubscriptionId), DefinitionId),
+        var echoed = await selected.Roles.CreateRoleAssignmentAsync(binding.Target, new(new(SubscriptionId), DefinitionId),
             PrincipalId, receipt);
         await Assert.That(echoed.IsSuccess).IsTrue();
         var after = await collector.CollectAsync(window, binding, RoleAdministrationCollector.Phase.After);

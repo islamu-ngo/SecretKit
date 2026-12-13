@@ -27,13 +27,13 @@ internal static class NotificationAdministrationEffects
         Member("GetNotificationDeliveryAttributesAsync", Type + "CollectionLimits",
             ["selector.exact", "attribute.Static.secret", "attribute.Static.nonsecret", "attribute.Dynamic", "page.complete", "page.bounded"]),
         Member("GetNotificationFullUrlAsync", null, ["selector.exact"]),
-        new(Prefix + "ListNotificationsAsync", Type + "VaultAdministration.ListNotificationsAsync(" + Type + "VaultScope," +
+        new(Prefix + "ListNotificationsAsync", Type + "NotificationAdministration.ListNotificationsAsync(" + Type + "VaultScope," +
             Type + "CollectionLimits,System.Threading.CancellationToken)",
             ["collection.bounded", "response.destination.Unknown", "response.destination.WebHook", "response.destination.Other"], false),
         Member("UpdateNotificationAsync", Type + "NotificationConfiguration," + Type + "ManagementReceipt", ConfigurationVariants, true)
     ];
     private static ManagementMember Member(string name, string? arguments, string[] variants, bool mutation = false) =>
-        new(Prefix + name, Type + "VaultAdministration." + name + "(" + Type + "NotificationScope" +
+        new(Prefix + name, Type + "NotificationAdministration." + name + "(" + Type + "NotificationScope" +
             (arguments is null ? "" : "," + arguments) + ",System.Threading.CancellationToken)", variants, mutation);
 
     internal sealed record Attribute([property: JsonRequired] string Name,
@@ -352,33 +352,33 @@ internal static class NotificationAdministrationEffects
                 {
                     using var native = configuration.Build();
                     var outcome = operation == "CreateOrUpdateNotificationAsync"
-                        ? await client.CreateOrUpdateNotificationAsync(scope, native, receipt!, token).ConfigureAwait(false)
-                        : await client.UpdateNotificationAsync(scope, native, receipt!, token).ConfigureAwait(false);
+                        ? await client.Notifications.CreateOrUpdateNotificationAsync(scope, native, receipt!, token).ConfigureAwait(false)
+                        : await client.Notifications.UpdateNotificationAsync(scope, native, receipt!, token).ConfigureAwait(false);
                     return new(outcome.ToObservation(), outcome.IsSuccess ? outcome.Value : null);
                 }
             case "DeleteNotificationAsync":
                 {
-                    var outcome = await client.DeleteNotificationAsync(scope, receipt!, token).ConfigureAwait(false);
+                    var outcome = await client.Notifications.DeleteNotificationAsync(scope, receipt!, token).ConfigureAwait(false);
                     return new(outcome.ToObservation(), outcome.IsSuccess ? outcome.Value : null);
                 }
             case "GetNotificationAsync":
                 {
-                    var outcome = await client.GetNotificationAsync(scope, token).ConfigureAwait(false);
+                    var outcome = await client.Notifications.GetNotificationAsync(scope, token).ConfigureAwait(false);
                     return new(outcome.ToObservation(), Notification: outcome.IsSuccess ? outcome.Value : null);
                 }
             case "GetNotificationFullUrlAsync":
                 {
-                    var outcome = await client.GetNotificationFullUrlAsync(scope, token).ConfigureAwait(false);
+                    var outcome = await client.Notifications.GetNotificationFullUrlAsync(scope, token).ConfigureAwait(false);
                     return new(outcome.ToObservation(), FullUrl: outcome.IsSuccess ? outcome.Value : null);
                 }
             case "GetNotificationDeliveryAttributesAsync":
                 {
-                    var outcome = await client.GetNotificationDeliveryAttributesAsync(scope, limits, token).ConfigureAwait(false);
+                    var outcome = await client.Notifications.GetNotificationDeliveryAttributesAsync(scope, limits, token).ConfigureAwait(false);
                     return new(outcome.ToObservation(), Attributes: outcome);
                 }
             case "ListNotificationsAsync":
                 {
-                    var outcome = await client.ListNotificationsAsync(scope.Vault, limits, token).ConfigureAwait(false);
+                    var outcome = await client.Notifications.ListNotificationsAsync(scope.Vault, limits, token).ConfigureAwait(false);
                     return new(outcome.ToObservation(), Notifications: outcome);
                 }
             default: throw new NativeCaseFailureException("contract-mismatch");

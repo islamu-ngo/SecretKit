@@ -26,12 +26,14 @@ internal sealed class WireBackend(Func<HttpRequestMessage, CancellationToken, Ta
 internal sealed class Credential : TokenCredential
 {
     public List<string> Audiences { get; } = [];
+    internal Action? OnToken { get; init; }
     public bool Fail { get; init; }
     public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
         throw new InvalidOperationException("Async only.");
     public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext,
         CancellationToken cancellationToken)
     {
+        OnToken?.Invoke();
         cancellationToken.ThrowIfCancellationRequested();
         if (Fail)
         {

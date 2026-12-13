@@ -22,6 +22,14 @@ with an explicit monitoring credential and transport. Neither can read secret
 content or infer an application's runtime identity. ARM results, access policies,
 name availability and monitoring visibility never prove runtime delivery.
 
+Call `ListSubscriptionsAsync` through `admin.Subscriptions`. Use `admin.Roles`
+for assignments and definitions, `admin.Notifications` for event subscriptions,
+`admin.PrivateConnections` for connections and private links, and `admin.Vaults`
+for vault lifecycle, inventories, settings, access policies and name checks.
+Prepare each mutation receipt on the same root with `admin.PrepareReceipt`.
+The operation and exact scope instance must match. A claimed receipt stays
+spent even if cancellation prevents dispatch or the response is lost.
+
 ARM administration uses the SDK's public-cloud environment. Each method's API
 revision is generated from the exact locked SDK package metadata.
 For audit queries, select `AuditCloud.Public` (default), `USGovernment`, or

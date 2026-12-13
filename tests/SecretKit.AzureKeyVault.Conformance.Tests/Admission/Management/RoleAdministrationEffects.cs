@@ -26,7 +26,7 @@ internal static class RoleAdministrationEffects
         Member("ListRoleDefinitionsAsync", Type + "SubscriptionScope," + Type + "CollectionLimits", ["collection.bounded"])
     ];
     private static ManagementMember Member(string name, string arguments, string[] variants, bool mutation = false) =>
-        new(Prefix + name, Type + "VaultAdministration." + name + "(" + arguments + ",System.Threading.CancellationToken)",
+        new(Prefix + name, Type + "RoleAdministration." + name + "(" + arguments + ",System.Threading.CancellationToken)",
             variants, mutation);
     internal sealed record Input(ObserverEndpoint Observer, ManagementIdentities Arm, Guid SubscriptionId,
         string ResourceGroup, string Location, Guid TenantId, Guid RoleDefinitionId, Guid IntendedPrincipalId,
@@ -372,32 +372,32 @@ internal static class RoleAdministrationEffects
         {
             case "CreateRoleAssignmentAsync":
                 {
-                    var o = await client.CreateRoleAssignmentAsync(assignment, definition, principalId, receipt!, token).ConfigureAwait(false);
+                    var o = await client.Roles.CreateRoleAssignmentAsync(assignment, definition, principalId, receipt!, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Assignment: o.IsSuccess ? o.Value : null);
                 }
             case "DeleteRoleAssignmentAsync":
                 {
-                    var o = await client.DeleteRoleAssignmentAsync(assignment, receipt!, token).ConfigureAwait(false);
+                    var o = await client.Roles.DeleteRoleAssignmentAsync(assignment, receipt!, token).ConfigureAwait(false);
                     return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
                 }
             case "GetRoleAssignmentAsync":
                 {
-                    var o = await client.GetRoleAssignmentAsync(assignment, token).ConfigureAwait(false);
+                    var o = await client.Roles.GetRoleAssignmentAsync(assignment, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Assignment: o.IsSuccess ? o.Value : null);
                 }
             case "GetRoleDefinitionAsync":
                 {
-                    var o = await client.GetRoleDefinitionAsync(definition, token).ConfigureAwait(false);
+                    var o = await client.Roles.GetRoleDefinitionAsync(definition, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Definition: o.IsSuccess ? o.Value : null);
                 }
             case "ListRoleAssignmentsAsync":
                 {
-                    var o = await client.ListRoleAssignmentsAsync(vault, limits, token).ConfigureAwait(false);
+                    var o = await client.Roles.ListRoleAssignmentsAsync(vault, limits, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Assignments: o);
                 }
             case "ListRoleDefinitionsAsync":
                 {
-                    var o = await client.ListRoleDefinitionsAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false);
+                    var o = await client.Roles.ListRoleDefinitionsAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Definitions: o);
                 }
             default: throw new NativeCaseFailureException("contract-mismatch");

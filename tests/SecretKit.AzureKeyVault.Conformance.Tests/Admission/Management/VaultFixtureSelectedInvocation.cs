@@ -93,7 +93,7 @@ internal sealed partial class VaultFixtureObserverService
                 // The SDK itself checks the receipt's private client authority,
                 // exact scope reference, operation and Used flag before asking
                 // for credentials. Never substitute a new client/scope/receipt.
-                call.OriginalTask = call.Client.ChangeAccessPoliciesAsync(call.Vault, change, selected,
+                call.OriginalTask = call.Client.Vaults.ChangeAccessPoliciesAsync(call.Vault, change, selected,
                     call.Receipt, linked.Token).AsTask();
             }
             var result = await call.OriginalTask.ConfigureAwait(false);

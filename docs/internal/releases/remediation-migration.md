@@ -11,6 +11,25 @@ This inventory covers consumer-visible changes in the development preview. The c
 Integration build labels identify local qualification artifacts, not preview
 releases. This note does not establish publication or live-provider support.
 
+## Breaking changes within the development preview
+
+Rebuild all consumers. Move the 31 Azure administration calls to
+[`admin.Subscriptions`, `admin.Roles`, `admin.Notifications`, `admin.PrivateConnections` or `admin.Vaults`](../../public/providers/management.md#azure-administration).
+For example, replace `admin.RecoverVaultAsync(...)` with
+`admin.Vaults.RecoverVaultAsync(...)`. Continue to call `admin.PrepareReceipt`
+on the same root with the exact scope instance. Preserve existing journal
+identifiers. Never reissue an operation to resolve an ambiguous acknowledgement.
+
+For [optional HTTP retries](../../public/authentication-and-hosting.md), remove
+stacked handlers. Unmarked requests now get a single attempt from this policy.
+Set `SecretKitHttpPipeline.OperationSemanticsKey` to `SecretOperationSemantics.ReadOnly`
+only for a body-free GET or HEAD that the host has verified can be repeated.
+If in doubt leave it unmarked. Do not retry a mutation to compensate.
+
+The comparison tool accepts no arguments for offline use. The only other form
+is exactly `live-infisical` with separate authorization. Incorrect commands fail
+without producing measurements.
+
 ## Reads, authority and ownership
 
 - **Replace `TryGetSecretAsync` with `ReadAsync`.** Branch on `IsSuccess`, then
@@ -25,7 +44,7 @@ releases. This note does not establish publication or live-provider support.
   [Azure](../../public/providers/azure-key-vault.md#common-reads-and-version-semantics)
   and [Infisical](../../public/providers/infisical.md#raw-revision-versus-resolved-material).
 - **Bind both capabilities to the selected client.** Custom implementations
-  of [`ISecretInventory`](../../../src/SecretKit.Core/Primitives/ISecretInventory.cs)
+  of [`ISecretInventory`](../../../src/SecretKit.Core/Inventory/ISecretInventory.cs)
   now expose `Authority`. Bind inventory scopes to that instance, and read
   references to the selected reader's authority. Equal coordinates do not
   transfer authority; a successful read must retain the exact requested

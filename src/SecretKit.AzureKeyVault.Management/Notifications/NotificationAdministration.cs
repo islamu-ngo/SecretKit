@@ -8,8 +8,12 @@ using SecretKit.Core;
 
 namespace SecretKit.AzureKeyVault.Management;
 
-public sealed partial class VaultAdministration
+/// <summary>Manages vault event subscriptions and reads authorized delivery information.</summary>
+public sealed class NotificationAdministration
 {
+    private readonly AdministrationContext _context;
+
+    internal NotificationAdministration(AdministrationContext context) => _context = context;
 
     /// <summary>Reads bounded notification metadata without exporting its full endpoint or delivery attributes.</summary>
     /// <param name="scope">The exact vault event-subscription coordinates.</param>
@@ -21,7 +25,7 @@ public sealed partial class VaultAdministration
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return Read(ArmCallTarget.At(ArmMethodContracts.NotificationGet, scope), async (client, token) => ObserveNotification(scope,
+        return _context.Read(ArmCallTarget.At(ArmMethodContracts.NotificationGet, scope), async (client, token) => ObserveNotification(scope,
             (await client.GetEventSubscriptionResource(new ResourceIdentifier(scope.ResourceId))
                 .GetAsync(token).ConfigureAwait(false)).Value.Data),
             cancellationToken);
@@ -38,7 +42,7 @@ public sealed partial class VaultAdministration
         CollectionLimits limits, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return Collect(ArmCallTarget.Below(ArmMethodContracts.NotificationList, scope), limits,
+        return _context.Collect(ArmCallTarget.Below(ArmMethodContracts.NotificationList, scope), limits,
             (client, token) => client.GetEventSubscriptions(new ResourceIdentifier(scope.ResourceId))
                 .GetAllAsync(cancellationToken: token),
             resource => ObserveNotification(new NotificationScope(scope, resource.Data.Name), resource.Data),
@@ -55,7 +59,7 @@ public sealed partial class VaultAdministration
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return Read(ArmCallTarget.Below(ArmMethodContracts.NotificationGetFullUrl, scope), async (client, token) =>
+        return _context.Read(ArmCallTarget.Below(ArmMethodContracts.NotificationGetFullUrl, scope), async (client, token) =>
             new NotificationFullUrl((await client.GetEventSubscriptionResource(new ResourceIdentifier(scope.ResourceId))
                 .GetFullUriAsync(token).ConfigureAwait(false)).Value.Endpoint),
             cancellationToken, method: RequestMethod.Post);
@@ -72,7 +76,7 @@ public sealed partial class VaultAdministration
         NotificationScope scope, CollectionLimits limits, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return Collect(ArmCallTarget.Below(ArmMethodContracts.NotificationGetDeliveryAttributes, scope), limits,
+        return _context.Collect(ArmCallTarget.Below(ArmMethodContracts.NotificationGetDeliveryAttributes, scope), limits,
             (client, token) => client.GetEventSubscriptionResource(new ResourceIdentifier(scope.ResourceId))
                 .GetDeliveryAttributesAsync(token), attribute => attribute switch
                 {
@@ -98,7 +102,7 @@ public sealed partial class VaultAdministration
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(configuration);
-        return Mutate(scope, ManagementMutation.CreateOrUpdateNotification, receipt, ArmCallTarget.At(ArmMethodContracts.NotificationCreateOrUpdate, scope), RequestMethod.Put,
+        return _context.Mutate(scope, ManagementMutation.CreateOrUpdateNotification, receipt, ArmCallTarget.At(ArmMethodContracts.NotificationCreateOrUpdate, scope), RequestMethod.Put,
             [201], async (client, transport, token) =>
             {
                 var data = new EventGridSubscriptionData
@@ -127,7 +131,7 @@ public sealed partial class VaultAdministration
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(configuration);
-        return Mutate(scope, ManagementMutation.UpdateNotification, receipt, ArmCallTarget.At(ArmMethodContracts.NotificationUpdate, scope), RequestMethod.Patch,
+        return _context.Mutate(scope, ManagementMutation.UpdateNotification, receipt, ArmCallTarget.At(ArmMethodContracts.NotificationUpdate, scope), RequestMethod.Patch,
             [201], async (client, transport, token) =>
             {
                 var patch = new EventGridSubscriptionPatch
@@ -154,14 +158,14 @@ public sealed partial class VaultAdministration
         ManagementReceipt receipt, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return Mutate(scope, ManagementMutation.DeleteNotification, receipt, ArmCallTarget.At(ArmMethodContracts.NotificationDelete, scope), RequestMethod.Delete,
+        return _context.Mutate(scope, ManagementMutation.DeleteNotification, receipt, ArmCallTarget.At(ArmMethodContracts.NotificationDelete, scope), RequestMethod.Delete,
             [200, 202, 204], async (client, transport, token) =>
             {
                 var operation = await client.GetEventSubscriptionResource(new ResourceIdentifier(scope.ResourceId))
                     .DeleteAsync(WaitUntil.Started, token).ConfigureAwait(false);
                 return transport.LastStatus is HttpStatusCode.OK or HttpStatusCode.NoContent
-                    ? ManagementOperation.Completed(transport, _timeout, _time)
-                    : ManagementOperation.From(operation, transport, _timeout, _time);
+                    ? ManagementOperation.Completed(transport, _context.Timeout, _context.Time)
+                    : ManagementOperation.From(operation, transport, _context.Timeout, _context.Time);
             },
             cancellationToken);
     }
@@ -178,12 +182,12 @@ public sealed partial class VaultAdministration
                 throw new ControlledTransport.BoundaryException();
         }
         if (operation.HasCompleted && !validate()) throw new ControlledTransport.BoundaryException();
-        return ManagementOperation.From(operation, transport, _timeout, _time, validate);
+        return ManagementOperation.From(operation, transport, _context.Timeout, _context.Time, validate);
     }
 
     private static NotificationObservation ObserveNotification(NotificationScope scope, EventGridSubscriptionData data)
     {
-        if (!Same(data.Id, scope.ResourceId) ||
+        if (!AdministrationContext.Same(data.Id, scope.ResourceId) ||
             !string.Equals(data.Name, scope.SubscriptionName, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(data.Topic, scope.Vault.ResourceId, StringComparison.OrdinalIgnoreCase))
             throw new ControlledTransport.BoundaryException();
@@ -197,7 +201,7 @@ public sealed partial class VaultAdministration
             if (tenant is { } tenantId && audience is not null)
                 authentication = new NotificationWebhookAuthentication(tenantId, audience);
         }
-        return new(scope, Provisioning(data.ProvisioningState?.ToString()), data.Destination switch
+        return new(scope, AdministrationContext.Provisioning(data.ProvisioningState?.ToString()), data.Destination switch
         {
             WebHookEventSubscriptionDestination => NotificationDestinationKind.WebHook,
             null => NotificationDestinationKind.Unknown,

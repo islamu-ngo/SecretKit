@@ -26,7 +26,7 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Access/RoleAdministration.cs",
-      "sha256": "c642e44f9db6e8377dff2b7a0956f0617c55749a8df50f3a29c73fe6fc49b212"
+      "sha256": "9d6a14fa6724575d76724308c8db327bcd9d5c0a3596c5387687ba3ef4ea61fb"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Access/Scopes.cs",
@@ -35,6 +35,10 @@
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Audit/AuditDiagnostics.cs",
       "sha256": "43243c0093d8d16ad522575d1d505beadd017320be0b0c8078b234aa67346dcc"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Internal/AdministrationContext.cs",
+      "sha256": "25b48ccac480e85ddc7aebe599cc2b5490c8a8c6d92ac82d6e6b125f59fda5b7"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/ArmCallTarget.cs",
@@ -78,11 +82,35 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Notifications/NotificationAdministration.cs",
-      "sha256": "a5bb42234c095e5062317019ad6016296a50444c8a3cfb84ec6bff14c865e603"
+      "sha256": "1bf7be954980fadde055ca3ffda5d18879c542bd243e8fe7d0b5752aeae92ddf"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Notifications/NotificationModels.cs",
       "sha256": "be3488026c0873f5b07e5471d136fe3b5bdcb5fef7337c7b1010b2c6cb215cb9"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/PrivateNetworking/PrivateConnectionAdministration.cs",
+      "sha256": "5ee65516ecaa76f6f360cf7b7bff0d64c70698241395c83867ef90be59dcd35e"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/PrivateNetworking/PrivateConnectionObservation.cs",
+      "sha256": "660fad0387b15dc34a4761d63473773d2eb54784541d8a5e0f8244b4d37ecb46"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/PrivateNetworking/PrivateConnectionState.cs",
+      "sha256": "bfae0a7dddeff615c158c51e04a6fc7e9f832a79adc153715ed5bafdd1883d97"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/PrivateNetworking/PrivateLinkObservation.cs",
+      "sha256": "22ad9f2b434066ae46e6803c89ebfade30ccf9ad0df6cfc9b5089ff72027f850"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Subscriptions/SubscriptionAdministration.cs",
+      "sha256": "1ca59d0963978c50f6fbf9339fd52c4140ff3c99e4f6c5da7dbd25bac6627cd1"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Subscriptions/SubscriptionObservation.cs",
+      "sha256": "79a109912ab741f5ee64d23c29cabfbb6cac15b081e263b230db358239d2e564"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/AccessPolicyChange.cs",
@@ -101,18 +129,6 @@
       "sha256": "cdbc48d627a4578eb91742dffa28279842403480becb58da0a7aa3ebd48be173"
     },
     {
-      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/PrivateConnectionObservation.cs",
-      "sha256": "660fad0387b15dc34a4761d63473773d2eb54784541d8a5e0f8244b4d37ecb46"
-    },
-    {
-      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/PrivateConnectionState.cs",
-      "sha256": "bfae0a7dddeff615c158c51e04a6fc7e9f832a79adc153715ed5bafdd1883d97"
-    },
-    {
-      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/PrivateLinkObservation.cs",
-      "sha256": "22ad9f2b434066ae46e6803c89ebfade30ccf9ad0df6cfc9b5089ff72027f850"
-    },
-    {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/SecretAccessPolicy.cs",
       "sha256": "19ae6f96b46ddd62bae3f7ba038ff19dadbada3c34a648f4e999c3bedfeceb0d"
     },
@@ -121,16 +137,8 @@
       "sha256": "453a551065f71347a0eef8dc54f8ae8fe5129aab5460424d4099893489b69c6c"
     },
     {
-      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/SubscriptionAdministration.cs",
-      "sha256": "e1a53cab14fe088cb25c9238182097db2cc394c8a19a3162651381eae7d906d2"
-    },
-    {
-      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/SubscriptionObservation.cs",
-      "sha256": "79a109912ab741f5ee64d23c29cabfbb6cac15b081e263b230db358239d2e564"
-    },
-    {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultAdministration.cs",
-      "sha256": "1c42b1e64a411655a2664746c15282bd993b98d8d8397385460e18bd66e6ebaf"
+      "sha256": "3f707011920618312a3aea954bb32f2cbbd3b95e8a9ac03178f369c66a9baaf7"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultConfiguration.cs",
@@ -143,6 +151,14 @@
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultObservation.cs",
       "sha256": "06f58af3add77b4a223a98b43c41c8a562c925583a30ec7080351bf2432d11d1"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultOperations.cs",
+      "sha256": "0bf73e305aacec4b2a824e15c2704a167dc8edbf856d591ee6798e4edc3a07a3"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultProjection.cs",
+      "sha256": "4d0364d8fe720c6a13d359ccbf419acb741466d5291346077106ea39b868480a"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultSettings.cs",
@@ -175,10 +191,6 @@
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureEmptyTagsPolicy.cs",
       "sha256": "29cfafd815c3353446e35dbefe9cee915b7280b994d91ffbb74773cea1808405"
-    },
-    {
-      "file": "src/SecretKit.AzureKeyVault/Internal/AzureFailureClassification.cs",
-      "sha256": "d4557f7b40712e6b3969a771ed0bc52b3264893336c4325e09961a59643a4ab6"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureMutationContext.cs",
@@ -239,6 +251,10 @@
     {
       "file": "src/SecretKit.AzureKeyVault/Secrets/AzureSetSecret.cs",
       "sha256": "b5feeeddd2c0dabbeae63e6f8853b42b81e6621325a19c3db2b9d986a4e9b1c2"
+    },
+    {
+      "file": "src/Shared/SecretKit.Azure.Internal/AzureFailureClassification.cs",
+      "sha256": "d4557f7b40712e6b3969a771ed0bc52b3264893336c4325e09961a59643a4ab6"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/AsyncOperationDrain.cs",
@@ -317,8 +333,12 @@
       "sha256": "d14a6080cb446a8aa129d6ea9d53d7ffbc1a709dd1a7d4b80f1f7aa716b37ffc"
     },
     {
+      "file": "src/Shared/SecretKit.Telemetry.Internal/FatalException.cs",
+      "sha256": "61850c728f3f94fe68d6ecc0e54bb3ff3b8ca3336a7f021ca3b147fb323aa65b"
+    },
+    {
       "file": "src/Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs",
-      "sha256": "e6a6516e21ad30a8a927855335c8cd6ac931949843bd1b8e36ce7123a4c9887c"
+      "sha256": "593e997ceb8eeeb156001cd5e5c9b50c99a098fd52f5560ffdb8c104f6f89eaa"
     }
   ],
   "operations": [
@@ -848,7 +868,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ChangeAccessPoliciesAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ChangeAccessPoliciesAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.AccessPolicyChange,System.Collections.Generic.IReadOnlyList\u003CSecretKit.AzureKeyVault.Management.SecretAccessPolicy\u003E,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.ChangeAccessPoliciesAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.AccessPolicyChange,System.Collections.Generic.IReadOnlyList\u003CSecretKit.AzureKeyVault.Management.SecretAccessPolicy\u003E,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "change.Add",
         "change.Replace",
@@ -890,7 +910,7 @@
     },
     {
       "id": "a.management.VaultAdministration.CheckNameAvailabilityAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.CheckNameAvailabilityAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,System.String,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.CheckNameAvailabilityAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,System.String,System.Threading.CancellationToken)",
       "variants": [
         "selector.exact"
       ],
@@ -916,7 +936,7 @@
     },
     {
       "id": "a.management.VaultAdministration.CreateOrUpdateNotificationAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.CreateOrUpdateNotificationAsync(SecretKit.AzureKeyVault.Management.NotificationScope,SecretKit.AzureKeyVault.Management.NotificationConfiguration,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.NotificationAdministration.CreateOrUpdateNotificationAsync(SecretKit.AzureKeyVault.Management.NotificationScope,SecretKit.AzureKeyVault.Management.NotificationConfiguration,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "event.SecretNewVersionCreated",
         "event.SecretNearExpiry",
@@ -956,7 +976,7 @@
     },
     {
       "id": "a.management.VaultAdministration.CreateOrUpdateVaultAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.CreateOrUpdateVaultAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.VaultConfiguration,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.CreateOrUpdateVaultAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.VaultConfiguration,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "sku.Standard",
         "sku.Premium",
@@ -994,7 +1014,7 @@
     },
     {
       "id": "a.management.VaultAdministration.CreateRoleAssignmentAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.CreateRoleAssignmentAsync(SecretKit.AzureKeyVault.Management.RoleAssignmentScope,SecretKit.AzureKeyVault.Management.RoleDefinitionScope,System.Guid,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.RoleAdministration.CreateRoleAssignmentAsync(SecretKit.AzureKeyVault.Management.RoleAssignmentScope,SecretKit.AzureKeyVault.Management.RoleDefinitionScope,System.Guid,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "scope.vault"
       ],
@@ -1023,7 +1043,7 @@
     },
     {
       "id": "a.management.VaultAdministration.DeleteNotificationAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.DeleteNotificationAsync(SecretKit.AzureKeyVault.Management.NotificationScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.NotificationAdministration.DeleteNotificationAsync(SecretKit.AzureKeyVault.Management.NotificationScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "input.scope"
       ],
@@ -1053,7 +1073,7 @@
     },
     {
       "id": "a.management.VaultAdministration.DeletePrivateConnectionAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.DeletePrivateConnectionAsync(SecretKit.AzureKeyVault.Management.PrivateConnectionScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.PrivateConnectionAdministration.DeletePrivateConnectionAsync(SecretKit.AzureKeyVault.Management.PrivateConnectionScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "input.scope"
       ],
@@ -1082,7 +1102,7 @@
     },
     {
       "id": "a.management.VaultAdministration.DeleteRoleAssignmentAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.DeleteRoleAssignmentAsync(SecretKit.AzureKeyVault.Management.RoleAssignmentScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.RoleAdministration.DeleteRoleAssignmentAsync(SecretKit.AzureKeyVault.Management.RoleAssignmentScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "scope.vault"
       ],
@@ -1111,7 +1131,7 @@
     },
     {
       "id": "a.management.VaultAdministration.DeleteVaultAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.DeleteVaultAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.DeleteVaultAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "input.scope"
       ],
@@ -1138,7 +1158,7 @@
     },
     {
       "id": "a.management.VaultAdministration.GetDeletedVaultAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.GetDeletedVaultAsync(SecretKit.AzureKeyVault.Management.DeletedVaultScope,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.GetDeletedVaultAsync(SecretKit.AzureKeyVault.Management.DeletedVaultScope,System.Threading.CancellationToken)",
       "variants": [
         "selector.exact"
       ],
@@ -1164,7 +1184,7 @@
     },
     {
       "id": "a.management.VaultAdministration.GetNotificationAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.GetNotificationAsync(SecretKit.AzureKeyVault.Management.NotificationScope,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.NotificationAdministration.GetNotificationAsync(SecretKit.AzureKeyVault.Management.NotificationScope,System.Threading.CancellationToken)",
       "variants": [
         "selector.exact",
         "response.destination.Unknown",
@@ -1196,7 +1216,7 @@
     },
     {
       "id": "a.management.VaultAdministration.GetNotificationDeliveryAttributesAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.GetNotificationDeliveryAttributesAsync(SecretKit.AzureKeyVault.Management.NotificationScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.NotificationAdministration.GetNotificationDeliveryAttributesAsync(SecretKit.AzureKeyVault.Management.NotificationScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "selector.exact",
         "attribute.Static.secret",
@@ -1230,7 +1250,7 @@
     },
     {
       "id": "a.management.VaultAdministration.GetNotificationFullUrlAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.GetNotificationFullUrlAsync(SecretKit.AzureKeyVault.Management.NotificationScope,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.NotificationAdministration.GetNotificationFullUrlAsync(SecretKit.AzureKeyVault.Management.NotificationScope,System.Threading.CancellationToken)",
       "variants": [
         "selector.exact"
       ],
@@ -1259,7 +1279,7 @@
     },
     {
       "id": "a.management.VaultAdministration.GetPrivateConnectionAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.GetPrivateConnectionAsync(SecretKit.AzureKeyVault.Management.PrivateConnectionScope,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.PrivateConnectionAdministration.GetPrivateConnectionAsync(SecretKit.AzureKeyVault.Management.PrivateConnectionScope,System.Threading.CancellationToken)",
       "variants": [
         "selector.exact"
       ],
@@ -1287,7 +1307,7 @@
     },
     {
       "id": "a.management.VaultAdministration.GetRoleAssignmentAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.GetRoleAssignmentAsync(SecretKit.AzureKeyVault.Management.RoleAssignmentScope,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.RoleAdministration.GetRoleAssignmentAsync(SecretKit.AzureKeyVault.Management.RoleAssignmentScope,System.Threading.CancellationToken)",
       "variants": [
         "selector.exact",
         "scope.vault",
@@ -1318,7 +1338,7 @@
     },
     {
       "id": "a.management.VaultAdministration.GetRoleDefinitionAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.GetRoleDefinitionAsync(SecretKit.AzureKeyVault.Management.RoleDefinitionScope,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.RoleAdministration.GetRoleDefinitionAsync(SecretKit.AzureKeyVault.Management.RoleDefinitionScope,System.Threading.CancellationToken)",
       "variants": [
         "selector.exact"
       ],
@@ -1344,7 +1364,7 @@
     },
     {
       "id": "a.management.VaultAdministration.GetVaultAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.GetVaultAsync(SecretKit.AzureKeyVault.Management.VaultScope,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.GetVaultAsync(SecretKit.AzureKeyVault.Management.VaultScope,System.Threading.CancellationToken)",
       "variants": [
         "selector.exact"
       ],
@@ -1370,7 +1390,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListDeletedVaultsAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListDeletedVaultsAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.ListDeletedVaultsAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded"
       ],
@@ -1396,7 +1416,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListNotificationsAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListNotificationsAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.NotificationAdministration.ListNotificationsAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded",
         "response.destination.Unknown",
@@ -1428,7 +1448,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListPrivateConnectionsAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListPrivateConnectionsAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.PrivateConnectionAdministration.ListPrivateConnectionsAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded"
       ],
@@ -1456,7 +1476,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListPrivateLinkResourcesAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListPrivateLinkResourcesAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.PrivateConnectionAdministration.ListPrivateLinkResourcesAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded"
       ],
@@ -1484,7 +1504,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListRoleAssignmentsAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListRoleAssignmentsAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.RoleAdministration.ListRoleAssignmentsAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded",
         "scope.vault",
@@ -1515,7 +1535,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListRoleDefinitionsAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListRoleDefinitionsAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.RoleAdministration.ListRoleDefinitionsAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded"
       ],
@@ -1541,7 +1561,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListSubscriptionsAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListSubscriptionsAsync(SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.SubscriptionAdministration.ListSubscriptionsAsync(SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded"
       ],
@@ -1564,7 +1584,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListVaultsAsync.ResourceGroup",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListVaultsByResourceGroupAsync(SecretKit.AzureKeyVault.Management.ResourceGroupScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.ListVaultsByResourceGroupAsync(SecretKit.AzureKeyVault.Management.ResourceGroupScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded"
       ],
@@ -1590,7 +1610,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListVaultsAsync.Subscription",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListVaultsBySubscriptionAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.ListVaultsBySubscriptionAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded"
       ],
@@ -1616,7 +1636,7 @@
     },
     {
       "id": "a.management.VaultAdministration.PurgeDeletedVaultAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.PurgeDeletedVaultAsync(SecretKit.AzureKeyVault.Management.DeletedVaultScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.PurgeDeletedVaultAsync(SecretKit.AzureKeyVault.Management.DeletedVaultScope,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "input.scope"
       ],
@@ -1643,7 +1663,7 @@
     },
     {
       "id": "a.management.VaultAdministration.RecoverVaultAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.RecoverVaultAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.VaultConfiguration,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.RecoverVaultAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.VaultConfiguration,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "sku.Standard",
         "sku.Premium",
@@ -1681,7 +1701,7 @@
     },
     {
       "id": "a.management.VaultAdministration.UpdateNotificationAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.UpdateNotificationAsync(SecretKit.AzureKeyVault.Management.NotificationScope,SecretKit.AzureKeyVault.Management.NotificationConfiguration,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.NotificationAdministration.UpdateNotificationAsync(SecretKit.AzureKeyVault.Management.NotificationScope,SecretKit.AzureKeyVault.Management.NotificationConfiguration,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "event.SecretNewVersionCreated",
         "event.SecretNearExpiry",
@@ -1721,7 +1741,7 @@
     },
     {
       "id": "a.management.VaultAdministration.UpdatePrivateConnectionAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.UpdatePrivateConnectionAsync(SecretKit.AzureKeyVault.Management.PrivateConnectionScope,SecretKit.AzureKeyVault.Management.PrivateConnectionState,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.PrivateConnectionAdministration.UpdatePrivateConnectionAsync(SecretKit.AzureKeyVault.Management.PrivateConnectionScope,SecretKit.AzureKeyVault.Management.PrivateConnectionState,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "state.Unknown.rejected",
         "state.Pending.rejected",
@@ -1754,7 +1774,7 @@
     },
     {
       "id": "a.management.VaultAdministration.UpdateSettingsAsync",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.UpdateSettingsAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.VaultSettingsPatch,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultOperations.UpdateSettingsAsync(SecretKit.AzureKeyVault.Management.VaultScope,SecretKit.AzureKeyVault.Management.VaultSettingsPatch,SecretKit.AzureKeyVault.Management.ManagementReceipt,System.Threading.CancellationToken)",
       "variants": [
         "rbac.omitted",
         "rbac.false",

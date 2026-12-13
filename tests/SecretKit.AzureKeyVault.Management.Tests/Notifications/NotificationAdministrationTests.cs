@@ -7,12 +7,38 @@ namespace SecretKit.AzureKeyVault.Management.Tests;
 public sealed class NotificationAdministrationTests
 {
     [Test]
+    public async Task MetadataReadDoesNotAuthorizeDeliveryDetails()
+    {
+        int denied = 0;
+        var backend = new WireBackend((request, _) =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get && path == Path) return Task.FromResult(WireBackend.Json(200, Resource()));
+            if (request.Method != HttpMethod.Post || (path != Path + "/getFullUrl" && path != Path + "/getDeliveryAttributes"))
+                throw new InvalidOperationException();
+            denied++;
+            return Task.FromResult(WireBackend.Json(403, """{"error":{"code":"Forbidden","message":"delivery-canary"}}"""));
+        });
+        var api = new VaultAdministration(new Credential(), backend).Notifications;
+        var target = Scope();
+        await Assert.That((await api.GetNotificationAsync(target)).IsSuccess).IsTrue();
+        var url = await api.GetNotificationFullUrlAsync(target);
+        var attributes = await api.GetNotificationDeliveryAttributesAsync(target, new CollectionLimits());
+        await Assert.That(url.Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+        await Assert.That(attributes.Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+        await Assert.That(attributes.Complete).IsFalse();
+        await Assert.That(attributes.Items.Count).IsEqualTo(0);
+        await Assert.That(denied).IsEqualTo(2);
+        await Assert.That((url.ToString() + attributes).Contains("delivery-canary", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
     [Arguments("original")]
     [Arguments("identifier")]
     [Arguments("case")]
     public async Task PollingCannotEnrollAnOperationUrlAbsentFromTheOriginalResponse(string substitution)
     {
-        string first = "https://management.azure.com" + ScopeAuthorityTests.Id.Split("/providers/")[0] +
+        string first = "https://management.azure.com" + ScopeInputs.Id.Split("/providers/")[0] +
             "/providers/Microsoft.EventGrid/locations/eastus/operationResults/55555555-5555-5555-5555-555555555555/Spring/default?api-version=2025-02-15";
         string other = substitution == "case"
             ? first.Replace(oldValue: "Spring", newValue: "spring", StringComparison.Ordinal)
@@ -36,7 +62,7 @@ public sealed class NotificationAdministrationTests
         var client = new VaultAdministration(new Credential(), backend);
         var target = Scope();
         var receipt = client.PrepareReceipt(target, ManagementMutation.DeleteNotification);
-        var started = await client.DeleteNotificationAsync(target, receipt);
+        var started = await client.Notifications.DeleteNotificationAsync(target, receipt);
         using var handle = started.Value;
 
         var firstCheck = await started.Value.CheckStatusAsync();
@@ -65,8 +91,8 @@ public sealed class NotificationAdministrationTests
             .UpdateAsync(Azure.WaitUntil.Started, new Azure.ResourceManager.EventGrid.Models.EventGridSubscriptionPatch());
         await Assert.That(operation.HasCompleted).IsFalse();
     }
-    private static NotificationScope Scope() => new(ScopeAuthorityTests.Scope(), "notification-canary");
-    private static string Path => ScopeAuthorityTests.Id + "/providers/Microsoft.EventGrid/eventSubscriptions/notification-canary";
+    private static NotificationScope Scope() => new(ScopeInputs.Scope(), "notification-canary");
+    private static string Path => ScopeInputs.Id + "/providers/Microsoft.EventGrid/eventSubscriptions/notification-canary";
     private const string Endpoint = "https://delivery.example.test/events?key=protected-canary";
     private static string Resource(string? id = null, string state = "Succeeded", string? topic = null) =>
         JsonSerializer.Serialize(new
@@ -76,7 +102,7 @@ public sealed class NotificationAdministrationTests
             type = "Microsoft.EventGrid/eventSubscriptions",
             properties = new
             {
-                topic = topic ?? ScopeAuthorityTests.Id,
+                topic = topic ?? ScopeInputs.Id,
                 provisioningState = state,
                 destination = new { endpointType = "WebHook", properties = new { endpointUrl = Endpoint } }
             }
@@ -120,7 +146,7 @@ public sealed class NotificationAdministrationTests
                 return WireBackend.Json(200, """{"value":[{"name":"Authorization","type":"Static","properties":{"value":"credential-canary","isSecret":true}},{"name":"x-event","type":"Dynamic","properties":{"sourceField":"eventType"}}]}""");
             if (request.Method == HttpMethod.Get && uri.AbsolutePath == Path)
                 return WireBackend.Json(exists ? 200 : 404, exists ? Resource() : "{}");
-            if (request.Method == HttpMethod.Get && uri.AbsolutePath == ScopeAuthorityTests.Id + "/providers/Microsoft.EventGrid/eventSubscriptions")
+            if (request.Method == HttpMethod.Get && uri.AbsolutePath == ScopeInputs.Id + "/providers/Microsoft.EventGrid/eventSubscriptions")
                 return WireBackend.Json(200, "{\"value\":[" + Resource() + "]}");
             throw new InvalidOperationException("Unexpected notification route.");
         });
@@ -128,7 +154,7 @@ public sealed class NotificationAdministrationTests
         var scope = Scope();
         using var configuration = Configuration();
         var create = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
-        var created = await client.CreateOrUpdateNotificationAsync(scope, configuration, create);
+        var created = await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, create);
         using var createdHandle = created.Value;
         await Assert.That(created.IsSuccess).IsTrue();
         await Assert.That(created.Value.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -137,22 +163,22 @@ public sealed class NotificationAdministrationTests
         await Assert.That(deliveredEndpoint).IsEqualTo(Endpoint);
         await Assert.That((await created.Value.CheckStatusAsync()).Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(created.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
-        var update = await client.UpdateNotificationAsync(scope, configuration,
+        var update = await client.Notifications.UpdateNotificationAsync(scope, configuration,
             client.PrepareReceipt(scope, ManagementMutation.UpdateNotification));
         using var updatedHandle = update.Value;
         await Assert.That(update.IsSuccess).IsTrue();
-        var get = await client.GetNotificationAsync(scope);
+        var get = await client.Notifications.GetNotificationAsync(scope);
         await Assert.That(get.IsSuccess).IsTrue();
         await Assert.That(JsonSerializer.Serialize(get.Value).Contains("canary", StringComparison.Ordinal)).IsFalse();
-        var list = await client.ListNotificationsAsync(scope.Vault, new CollectionLimits());
+        var list = await client.Notifications.ListNotificationsAsync(scope.Vault, new CollectionLimits());
         await Assert.That(list.Complete).IsTrue();
         await Assert.That(list.Items.Count).IsEqualTo(1);
-        var full = await client.GetNotificationFullUrlAsync(scope);
+        var full = await client.Notifications.GetNotificationFullUrlAsync(scope);
         await Assert.That(full.IsSuccess).IsTrue();
         using var url = full.Value;
         await Assert.That(url.Endpoint.Reveal()).IsEqualTo(Endpoint);
         await Assert.That(JsonSerializer.Serialize(url)).IsEqualTo("{}");
-        var attributes = await client.GetNotificationDeliveryAttributesAsync(scope, new CollectionLimits());
+        var attributes = await client.Notifications.GetNotificationDeliveryAttributesAsync(scope, new CollectionLimits());
         await Assert.That(attributes.Complete).IsTrue();
         await Assert.That(attributes.Items.Count).IsEqualTo(2);
         using var first = attributes.Items[0];
@@ -161,12 +187,12 @@ public sealed class NotificationAdministrationTests
         await Assert.That(first.IsSecret).IsTrue();
         await Assert.That(JsonSerializer.Serialize(first).Contains("canary", StringComparison.Ordinal)).IsFalse();
         var delete = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
-        var deleted = await client.DeleteNotificationAsync(scope, delete);
+        var deleted = await client.Notifications.DeleteNotificationAsync(scope, delete);
         using var deletedHandle = deleted.Value;
         await Assert.That(deleted.IsSuccess).IsTrue();
         await Assert.That(delete.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(exists).IsFalse();
-        await Assert.That((await client.GetNotificationAsync(scope)).Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
+        await Assert.That((await client.Notifications.GetNotificationAsync(scope)).Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
         await Assert.That(credential.Audiences.All(a => a == Azure.ResourceManager.ArmEnvironment.AzurePublicCloud.DefaultScope)).IsTrue();
     }
 
@@ -176,9 +202,9 @@ public sealed class NotificationAdministrationTests
     public async Task SubstitutedReturnedCoordinatesFailClosed(bool wrongTopic)
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            wrongTopic ? Resource(topic: ScopeAuthorityTests.Id.Replace(oldValue: "vault-canary", newValue: "other-vault")) :
+            wrongTopic ? Resource(topic: ScopeInputs.Id.Replace(oldValue: "vault-canary", newValue: "other-vault")) :
                 Resource(id: Path.Replace(oldValue: "notification-canary", newValue: "other-name")))));
-        var result = await new VaultAdministration(new Credential(), backend).GetNotificationAsync(Scope());
+        var result = await new VaultAdministration(new Credential(), backend).Notifications.GetNotificationAsync(Scope());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -196,11 +222,11 @@ public sealed class NotificationAdministrationTests
         var scope = Scope();
         using var configuration = Configuration();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
-        var result = await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
+        var result = await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(exists).IsTrue();
-        await Assert.That((await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt)).Error?.Category)
+        await Assert.That((await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, receipt)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -213,10 +239,10 @@ public sealed class NotificationAdministrationTests
         var scope = Scope();
         using var configuration = Configuration();
         var foreign = new VaultAdministration(credential, backend).PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
-        await Assert.That((await client.CreateOrUpdateNotificationAsync(scope, configuration, foreign)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, foreign)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
-        await Assert.That((await client.CreateOrUpdateNotificationAsync(Scope(), configuration, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
-        await Assert.That((await client.UpdateNotificationAsync(scope, configuration, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.Notifications.CreateOrUpdateNotificationAsync(Scope(), configuration, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.Notifications.UpdateNotificationAsync(scope, configuration, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(credential.Audiences.Count).IsEqualTo(0);
     }
@@ -240,7 +266,7 @@ public sealed class NotificationAdministrationTests
         var scope = Scope();
         using var configuration = Configuration();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
-        var result = await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
+        var result = await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
         await Assert.That(result.IsSuccess).IsTrue();
         using var handle = result.Value;
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -272,7 +298,7 @@ public sealed class NotificationAdministrationTests
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
-        var result = await client.DeleteNotificationAsync(scope, receipt);
+        var result = await client.Notifications.DeleteNotificationAsync(scope, receipt);
         await Assert.That(result.IsSuccess).IsTrue();
         using var handle = result.Value;
         await Assert.That(result.Value.State).IsEqualTo(status == 202 ? NativeProvisioningState.Pending : NativeProvisioningState.Succeeded);
@@ -288,7 +314,7 @@ public sealed class NotificationAdministrationTests
     public async Task DeleteAdmitsOnlyAnIssuedBoundedResultSegment(string segment, bool accepted)
     {
         var scope = Scope();
-        string url = "https://management.azure.com" + ScopeAuthorityTests.Id.Split("/providers/")[0] +
+        string url = "https://management.azure.com" + ScopeInputs.Id.Split("/providers/")[0] +
             "/providers/Microsoft.EventGrid/locations/eastus/operationResults/55555555-5555-5555-5555-555555555555/" +
             segment + "/default?api-version=2025-02-15";
         var backend = new WireBackend((request, _) =>
@@ -302,7 +328,7 @@ public sealed class NotificationAdministrationTests
         });
         var client = new VaultAdministration(new Credential(), backend);
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
-        var result = await client.DeleteNotificationAsync(scope, receipt);
+        var result = await client.Notifications.DeleteNotificationAsync(scope, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(accepted ? null : SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(accepted ? DispatchEvidence.Pending : DispatchEvidence.PossiblyDispatched);
         if (accepted)
@@ -329,7 +355,7 @@ public sealed class NotificationAdministrationTests
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
-        await Assert.That((await client.DeleteNotificationAsync(scope, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That((await client.Notifications.DeleteNotificationAsync(scope, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(requested).IsTrue();
     }
@@ -340,12 +366,12 @@ public sealed class NotificationAdministrationTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             "{\"value\":[" + Resource() + "," + Resource() + "]}")));
         var client = new VaultAdministration(new Credential(), backend);
-        var inventory = await client.ListNotificationsAsync(Scope().Vault, new CollectionLimits(maximumItems: 1));
+        var inventory = await client.Notifications.ListNotificationsAsync(Scope().Vault, new CollectionLimits(maximumItems: 1));
         await Assert.That(inventory.Items.Count).IsEqualTo(1);
         await Assert.That(inventory.Complete).IsFalse();
         var forged = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             "{\"value\":[" + Resource() + "],\"nextLink\":\"https://attacker.example.test/list?api-version=2025-02-15\"}")));
-        var rejected = await new VaultAdministration(new Credential(), forged).ListNotificationsAsync(Scope().Vault, new CollectionLimits());
+        var rejected = await new VaultAdministration(new Credential(), forged).Notifications.ListNotificationsAsync(Scope().Vault, new CollectionLimits());
         await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(rejected.Items.Count).IsEqualTo(0);
     }
@@ -362,7 +388,7 @@ public sealed class NotificationAdministrationTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             """{"value":[{"name":"x-one","type":"Static","properties":{"value":"credential-canary","isSecret":true}},{"name":"x-two","type":"Dynamic","properties":{"sourceField":"eventType"}}]}""")));
         var inventory = await new VaultAdministration(new Credential(), backend)
-            .GetNotificationDeliveryAttributesAsync(Scope(), new CollectionLimits(maximumItems: 1));
+            .Notifications.GetNotificationDeliveryAttributesAsync(Scope(), new CollectionLimits(maximumItems: 1));
         await Assert.That(inventory.IsSuccess).IsTrue();
         await Assert.That(inventory.Items.Count).IsEqualTo(1);
         await Assert.That(inventory.Complete).IsFalse();
@@ -375,7 +401,7 @@ public sealed class NotificationAdministrationTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             JsonSerializer.Serialize(new { endpointUrl = "https://delivery.example.test/" + new string('x', 2000) }))));
         var result = await new VaultAdministration(new Credential(), backend, maximumResponseBytes: 1024)
-            .GetNotificationFullUrlAsync(Scope());
+            .Notifications.GetNotificationFullUrlAsync(Scope());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -399,7 +425,7 @@ public sealed class NotificationAdministrationTests
         receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
         using var configuration = Configuration();
         bool canceled = false;
-        try { await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt, cancellation.Token); }
+        try { await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, receipt, cancellation.Token); }
         catch (OperationCanceledException) { canceled = true; }
         await Assert.That(canceled).IsTrue();
         await Assert.That(committed).IsTrue();
@@ -417,7 +443,7 @@ public sealed class NotificationAdministrationTests
         var scope = Scope();
         using var configuration = Configuration();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
-        var result = await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
+        var result = await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
@@ -434,14 +460,14 @@ public sealed class NotificationAdministrationTests
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         bool canceled = false;
-        try { await client.UpdateNotificationAsync(scope, configuration, receipt, cancellation.Token); }
+        try { await client.Notifications.UpdateNotificationAsync(scope, configuration, receipt, cancellation.Token); }
         catch (OperationCanceledException) { canceled = true; }
         await Assert.That(canceled).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(credential.Audiences.Count).IsEqualTo(0);
         var failing = new VaultAdministration(new Credential { Fail = true }, backend);
         var failingReceipt = failing.PrepareReceipt(scope, ManagementMutation.UpdateNotification);
-        await Assert.That((await failing.UpdateNotificationAsync(scope, configuration, failingReceipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That((await failing.Notifications.UpdateNotificationAsync(scope, configuration, failingReceipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(failingReceipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 
@@ -456,17 +482,17 @@ public sealed class NotificationAdministrationTests
                 secondPage = true;
                 return Task.FromResult(WireBackend.Json(200, """{"value":[]}"""));
             }
-            var next = "https://management.azure.com" + ScopeAuthorityTests.Id +
+            var next = "https://management.azure.com" + ScopeInputs.Id +
                 "/providers/Microsoft.EventGrid/eventSubscriptions?api-version=2025-02-15&$skiptoken=next";
             return Task.FromResult(WireBackend.Json(200, "{\"value\":[" + Resource() + "],\"nextLink\":" +
                 JsonSerializer.Serialize(next) + "}"));
         });
         var client = new VaultAdministration(new Credential(), backend);
-        var bounded = await client.ListNotificationsAsync(Scope().Vault, new CollectionLimits(maximumPages: 1));
+        var bounded = await client.Notifications.ListNotificationsAsync(Scope().Vault, new CollectionLimits(maximumPages: 1));
         await Assert.That(bounded.Items.Count).IsEqualTo(1);
         await Assert.That(bounded.Complete).IsFalse();
         await Assert.That(secondPage).IsFalse();
-        var complete = await client.ListNotificationsAsync(Scope().Vault, new CollectionLimits(maximumPages: 2));
+        var complete = await client.Notifications.ListNotificationsAsync(Scope().Vault, new CollectionLimits(maximumPages: 2));
         await Assert.That(complete.IsSuccess).IsTrue();
         await Assert.That(complete.Complete).IsTrue();
         await Assert.That(secondPage).IsTrue();
@@ -478,7 +504,7 @@ public sealed class NotificationAdministrationTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             """{"value":[{"name":"Authorization","type":"Unknown","properties":{"value":"credential-canary"}}]}""")));
         var result = await new VaultAdministration(new Credential(), backend)
-            .GetNotificationDeliveryAttributesAsync(Scope(), new CollectionLimits());
+            .Notifications.GetNotificationDeliveryAttributesAsync(Scope(), new CollectionLimits());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Items.Count).IsEqualTo(0);
     }

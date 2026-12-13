@@ -85,10 +85,10 @@ public sealed class VaultSettingsTests
         var credential = new Credential();
         var client = new VaultAdministration(credential, new WireBackend((_, _) =>
             throw new InvalidOperationException("Excess policies must not reach ARM.")));
-        var scope = ScopeAuthorityTests.Scope();
+        var scope = ScopeInputs.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.AddAccessPolicy);
 
-        var result = await client.ChangeAccessPoliciesAsync(scope, AccessPolicyChange.Add, new ExcessPolicies(), receipt);
+        var result = await client.Vaults.ChangeAccessPoliciesAsync(scope, AccessPolicyChange.Add, new ExcessPolicies(), receipt);
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(credential.Audiences.Count).IsEqualTo(0);
@@ -104,21 +104,21 @@ public sealed class VaultSettingsTests
         {
             requests++;
             return Task.FromResult(WireBackend.Json(200,
-                $$$"""{"id":"{{{ScopeAuthorityTests.Id}}}","properties":{"accessPolicies":[]}}"""));
+                $$$"""{"id":"{{{ScopeInputs.Id}}}","properties":{"accessPolicies":[]}}"""));
         }));
-        var scope = ScopeAuthorityTests.Scope();
+        var scope = ScopeInputs.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.RemoveAccessPolicy);
         var policy = new SecretAccessPolicy(tenantId: Guid.Parse("22222222-2222-2222-2222-222222222222"),
             objectId: Guid.Parse("33333333-3333-3333-3333-333333333333"), [SecretPermission.Get]);
 
-        var rejected = await client.ChangeAccessPoliciesAsync(scope, (AccessPolicyChange)77, [policy], receipt);
+        var rejected = await client.Vaults.ChangeAccessPoliciesAsync(scope, (AccessPolicyChange)77, [policy], receipt);
 
         await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(credential.Audiences.Count).IsEqualTo(0);
         await Assert.That(requests).IsEqualTo(0);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
 
-        var removal = await client.ChangeAccessPoliciesAsync(scope, AccessPolicyChange.Remove, [policy], receipt);
+        var removal = await client.Vaults.ChangeAccessPoliciesAsync(scope, AccessPolicyChange.Remove, [policy], receipt);
         await Assert.That(removal.IsSuccess).IsTrue();
         await Assert.That(requests).IsEqualTo(1);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -132,14 +132,14 @@ public sealed class VaultSettingsTests
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             var policies = body.RootElement.GetProperty("properties").GetProperty("accessPolicies");
             return WireBackend.Json(200,
-                $$$"""{"id":"{{{ScopeAuthorityTests.Id}}}","properties":{"accessPolicies":{{{policies.GetRawText()}}}}}""");
+                $$$"""{"id":"{{{ScopeInputs.Id}}}","properties":{"accessPolicies":{{{policies.GetRawText()}}}}}""");
         });
         var client = new VaultAdministration(new Credential(), backend);
-        var scope = ScopeAuthorityTests.Scope();
+        var scope = ScopeInputs.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.AddAccessPolicy);
         var selected = new ExcessPolicies().Take(16).ToArray();
 
-        var result = await client.ChangeAccessPoliciesAsync(scope, AccessPolicyChange.Add, selected, receipt);
+        var result = await client.Vaults.ChangeAccessPoliciesAsync(scope, AccessPolicyChange.Add, selected, receipt);
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);

@@ -6,6 +6,45 @@ namespace SecretKit.AzureKeyVault.Management.Tests;
 public sealed class NativeLifecycleTests
 {
     [Test]
+    public async Task PrivateDeleteRejectsForeignParentAndNeverReplaysAfterLostResponse()
+    {
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int sends = 0, present = 1;
+        var backend = new WireBackend(async (request, token) =>
+        {
+            Interlocked.Increment(ref sends);
+            if (request.Method != HttpMethod.Delete || request.RequestUri!.AbsolutePath != ConnectionId ||
+                request.Headers.Authorization is null) throw new InvalidOperationException();
+            if (Interlocked.Exchange(location1: ref present, value: 0) != 1) throw new InvalidOperationException();
+            changed.SetResult();
+            await release.Task.WaitAsync(token);
+            throw new HttpRequestException("controlled-lost-reply");
+        });
+        var credential = new Credential();
+        var owner = new VaultAdministration(credential, backend);
+        var target = Connection();
+        var receipt = owner.PrepareReceipt(target, ManagementMutation.DeletePrivateConnection);
+        var other = new PrivateConnectionScope(new VaultScope(Scope().ResourceGroup, "another-vault"), "connection-canary");
+        var api = owner.PrivateConnections;
+        await Assert.That((await api.DeletePrivateConnectionAsync(other, receipt)).Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
+        await Assert.That(credential.Audiences.Count).IsEqualTo(0);
+        await Assert.That(sends).IsEqualTo(0);
+        var winner = api.DeletePrivateConnectionAsync(target, receipt).AsTask();
+        try
+        {
+            await changed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.That((await api.DeletePrivateConnectionAsync(target, receipt)).Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
+        }
+        finally { release.SetResult(); }
+        await Assert.That((await winner).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That((await api.DeletePrivateConnectionAsync(target, receipt)).Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+        await Assert.That(sends).IsEqualTo(1);
+        await Assert.That(present).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task ClosingHandleDrainsAdmittedChecksAndPreservesQueuedCancellation()
     {
         const string url = "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/operations/55555555-5555-5555-5555-555555555555?api-version=2026-02-01";
@@ -30,7 +69,7 @@ public sealed class NativeLifecycleTests
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Deleted();
-        var result = await client.PurgeDeletedVaultAsync(scope,
+        var result = await client.Vaults.PurgeDeletedVaultAsync(scope,
             client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault));
         using var handle = result.Value;
         var active = handle.CheckStatusAsync().AsTask();
@@ -103,7 +142,7 @@ public sealed class NativeLifecycleTests
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Deleted();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
-        var result = await client.PurgeDeletedVaultAsync(scope, receipt);
+        var result = await client.Vaults.PurgeDeletedVaultAsync(scope, receipt);
         using var handle = result.Value;
         await Assert.That((await handle.CheckStatusAsync()).Value).IsEqualTo(NativeProvisioningState.Pending);
         phase = 1;
@@ -123,14 +162,14 @@ public sealed class NativeLifecycleTests
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
     }
 
-    private static VaultScope Scope() => ScopeAuthorityTests.Scope();
+    private static VaultScope Scope() => ScopeInputs.Scope();
     private static DeletedVaultScope Deleted() => new(Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
     private static string DeletedId =>
         "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/vault-canary";
     private static string DeletedJson =>
-        $$$"""{"id":"{{{DeletedId}}}","name":"vault-canary","type":"Microsoft.KeyVault/deletedVaults","properties":{"vaultId":"{{{ScopeAuthorityTests.Id}}}","location":"eastus","deletionDate":"2026-01-01T00:00:00Z","scheduledPurgeDate":"2026-01-08T00:00:00Z","purgeProtectionEnabled":true}}""";
+        $$$"""{"id":"{{{DeletedId}}}","name":"vault-canary","type":"Microsoft.KeyVault/deletedVaults","properties":{"vaultId":"{{{ScopeInputs.Id}}}","location":"eastus","deletionDate":"2026-01-01T00:00:00Z","scheduledPurgeDate":"2026-01-08T00:00:00Z","purgeProtectionEnabled":true}}""";
     private static PrivateConnectionScope Connection() => new(Scope(), "connection-canary");
-    private static string ConnectionId => ScopeAuthorityTests.Id + "/privateEndpointConnections/connection-canary";
+    private static string ConnectionId => ScopeInputs.Id + "/privateEndpointConnections/connection-canary";
     private static string ConnectionJson(string state = "Approved") =>
         $$$$"""{"id":"{{{{ConnectionId}}}}","name":"connection-canary","type":"Microsoft.KeyVault/vaults/privateEndpointConnections","properties":{"privateLinkServiceConnectionState":{"status":"{{{{state}}}}"},"provisioningState":"Succeeded","privateEndpoint":{"id":"/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/group-canary/providers/Microsoft.Network/privateEndpoints/endpoint-canary"}}}""";
 
@@ -140,7 +179,7 @@ public sealed class NativeLifecycleTests
         var backend = new WireBackend((request, _) =>
         {
             if (request.Method != HttpMethod.Put) throw new InvalidOperationException("Unexpected status read.");
-            return Task.FromResult(WireBackend.Json(200, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)));
+            return Task.FromResult(WireBackend.Json(200, ScopeInputs.VaultJson(ScopeInputs.Id)));
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
@@ -148,7 +187,7 @@ public sealed class NativeLifecycleTests
         var configuration = new VaultConfiguration("eastus",
             Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard,
             VaultAuthorization.Rbac, VaultPurgeProtection.Enabled, 7, VaultPublicNetworkAccess.Disabled);
-        var result = await client.CreateOrUpdateVaultAsync(scope, configuration, receipt);
+        var result = await client.Vaults.CreateOrUpdateVaultAsync(scope, configuration, receipt);
         using var handle = result.Value;
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That((await result.Value.CheckStatusAsync()).Value).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -168,7 +207,7 @@ public sealed class NativeLifecycleTests
         {
             if (request.Method == HttpMethod.Put)
             {
-                var response = WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id, state: "Creating"));
+                var response = WireBackend.Json(201, ScopeInputs.VaultJson(ScopeInputs.Id, state: "Creating"));
                 response.Headers.TryAddWithoutValidation(name: "Azure-AsyncOperation", value: url);
                 return Task.FromResult(response);
             }
@@ -176,9 +215,9 @@ public sealed class NativeLifecycleTests
             return Task.FromResult(request.RequestUri!.AbsoluteUri == url
                 ? WireBackend.Json(200, """{"status":"Succeeded"}""")
                 : WireBackend.Json(validFinal ? 200 : finalStatus, validFinal
-                    ? ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)
+                    ? ScopeInputs.VaultJson(ScopeInputs.Id)
                     : finalStatus == 200
-                    ? ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace(oldValue: "group-canary", newValue: "foreign-group"))
+                    ? ScopeInputs.VaultJson(ScopeInputs.Id.Replace(oldValue: "group-canary", newValue: "foreign-group"))
                     : """{"error":{"code":"Denied"}}"""));
         });
         var client = new VaultAdministration(new Credential(), backend);
@@ -187,7 +226,7 @@ public sealed class NativeLifecycleTests
         var configuration = new VaultConfiguration("eastus",
             Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard,
             VaultAuthorization.Rbac, VaultPurgeProtection.Enabled, 7, VaultPublicNetworkAccess.Disabled);
-        var result = await client.CreateOrUpdateVaultAsync(scope, configuration, receipt);
+        var result = await client.Vaults.CreateOrUpdateVaultAsync(scope, configuration, receipt);
         using var handle = result.Value;
         await Assert.That((await result.Value.CheckStatusAsync()) is { IsSuccess: true, Value: NativeProvisioningState.Succeeded }).IsFalse();
         await Assert.That(result.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -209,11 +248,11 @@ public sealed class NativeLifecycleTests
             request.RequestUri!.AbsolutePath.EndsWith("/deletedVaults", StringComparison.Ordinal)
                 ? $$$"""{"value":[{{{DeletedJson}}}]}""" : DeletedJson)));
         var client = new VaultAdministration(new Credential(), backend);
-        var result = await client.GetDeletedVaultAsync(Deleted());
+        var result = await client.Vaults.GetDeletedVaultAsync(Deleted());
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.PurgeProtected).IsTrue();
         await Assert.That(result.Value.DeletedOn).IsNotNull();
-        var listed = await client.ListDeletedVaultsAsync(Scope().ResourceGroup.Subscription, new CollectionLimits());
+        var listed = await client.Vaults.ListDeletedVaultsAsync(Scope().ResourceGroup.Subscription, new CollectionLimits());
         await Assert.That(listed.IsSuccess).IsTrue();
         await Assert.That(listed.Items.Count).IsEqualTo(1);
         await Assert.That(listed.Complete).IsTrue();
@@ -224,9 +263,9 @@ public sealed class NativeLifecycleTests
     public async Task SubscriptionInventoryCannotSubstituteSubscription()
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace(oldValue: "11111111", newValue: "99999999"))}}}]}""")));
+            $$$"""{"value":[{{{ScopeInputs.VaultJson(ScopeInputs.Id.Replace(oldValue: "11111111", newValue: "99999999"))}}}]}""")));
         var result = await new VaultAdministration(new Credential(), backend)
-            .ListVaultsBySubscriptionAsync(Scope().ResourceGroup.Subscription, new CollectionLimits());
+            .Vaults.ListVaultsBySubscriptionAsync(Scope().ResourceGroup.Subscription, new CollectionLimits());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Items.Count).IsEqualTo(0);
     }
@@ -243,12 +282,12 @@ public sealed class NativeLifecycleTests
             return WireBackend.Json(200, JsonSerializer.Serialize(new { nameAvailable = available }));
         });
         var client = new VaultAdministration(new Credential(), backend);
-        var result = await client.CheckNameAvailabilityAsync(Scope().ResourceGroup.Subscription, Scope().VaultName);
+        var result = await client.Vaults.CheckNameAvailabilityAsync(Scope().ResourceGroup.Subscription, Scope().VaultName);
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(selected).IsEqualTo("vault-canary");
         await Assert.That(result.Value.Available).IsTrue();
         available = false;
-        var next = await client.CheckNameAvailabilityAsync(Scope().ResourceGroup.Subscription, Scope().VaultName);
+        var next = await client.Vaults.CheckNameAvailabilityAsync(Scope().ResourceGroup.Subscription, Scope().VaultName);
         await Assert.That(next.Value.Available).IsFalse();
         await Assert.That(result.Value.Available).IsTrue();
     }
@@ -272,7 +311,7 @@ public sealed class NativeLifecycleTests
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
-        var result = await client.DeleteVaultAsync(scope, receipt);
+        var result = await client.Vaults.DeleteVaultAsync(scope, receipt);
         using var handle = result.Value;
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(exists).IsFalse();
@@ -306,7 +345,7 @@ public sealed class NativeLifecycleTests
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Deleted();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
-        var result = await client.PurgeDeletedVaultAsync(scope, receipt);
+        var result = await client.Vaults.PurgeDeletedVaultAsync(scope, receipt);
         using var handle = result.Value;
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -343,7 +382,7 @@ public sealed class NativeLifecycleTests
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Deleted();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
-        var start = client.PurgeDeletedVaultAsync(scope, receipt).AsTask();
+        var start = client.Vaults.PurgeDeletedVaultAsync(scope, receipt).AsTask();
         var result = await start;
         await Assert.That(result.IsSuccess).IsTrue();
         using var handle = result.Value!;
@@ -380,7 +419,7 @@ public sealed class NativeLifecycleTests
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Deleted();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
-        var result = await client.PurgeDeletedVaultAsync(scope, receipt);
+        var result = await client.Vaults.PurgeDeletedVaultAsync(scope, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(requestedPurge).IsTrue();
@@ -414,7 +453,7 @@ public sealed class NativeLifecycleTests
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Deleted();
-        var result = await client.PurgeDeletedVaultAsync(scope,
+        var result = await client.Vaults.PurgeDeletedVaultAsync(scope,
             client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault));
         await Assert.That(result.IsSuccess).IsTrue();
         using var handle = result.Value;
@@ -433,16 +472,16 @@ public sealed class NativeLifecycleTests
             request.RequestUri!.AbsolutePath.EndsWith("/privateEndpointConnections", StringComparison.Ordinal)
                 ? $$$"""{"value":[{{{ConnectionJson()}}}]}""" :
             request.RequestUri.AbsolutePath.EndsWith("/privateLinkResources", StringComparison.Ordinal)
-                ? $$$"""{"value":[{"id":"{{{ScopeAuthorityTests.Id}}}/privateLinkResources/vault","name":"vault","properties":{"groupId":"vault","requiredMembers":["default"],"requiredZoneNames":["privatelink.vaultcore.azure.net"]}}]}"""
+                ? $$$"""{"value":[{"id":"{{{ScopeInputs.Id}}}/privateLinkResources/vault","name":"vault","properties":{"groupId":"vault","requiredMembers":["default"],"requiredZoneNames":["privatelink.vaultcore.azure.net"]}}]}"""
                 : ConnectionJson())));
         var client = new VaultAdministration(new Credential(), backend);
-        var single = await client.GetPrivateConnectionAsync(Connection());
+        var single = await client.PrivateConnections.GetPrivateConnectionAsync(Connection());
         await Assert.That(single.IsSuccess).IsTrue();
         await Assert.That(single.Value.State).IsEqualTo(PrivateConnectionState.Approved);
-        var listed = await client.ListPrivateConnectionsAsync(Scope(), new CollectionLimits());
+        var listed = await client.PrivateConnections.ListPrivateConnectionsAsync(Scope(), new CollectionLimits());
         await Assert.That(listed.Items.Count).IsEqualTo(1);
         await Assert.That(listed.Complete).IsTrue();
-        var links = await client.ListPrivateLinkResourcesAsync(Scope(), new CollectionLimits());
+        var links = await client.PrivateConnections.ListPrivateLinkResourcesAsync(Scope(), new CollectionLimits());
         await Assert.That(links.IsSuccess).IsTrue();
         await Assert.That(links.Items.Count).IsEqualTo(1);
         await Assert.That(JsonSerializer.Serialize(links.Items[0])).IsEqualTo("{}");
@@ -473,12 +512,12 @@ public sealed class NativeLifecycleTests
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Connection();
-        var result = await client.UpdatePrivateConnectionAsync(scope, PrivateConnectionState.Approved,
+        var result = await client.PrivateConnections.UpdatePrivateConnectionAsync(scope, PrivateConnectionState.Approved,
             client.PrepareReceipt(scope, ManagementMutation.UpdatePrivateConnection));
         using var updatedHandle = result.Value;
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(state).IsEqualTo("Approved");
-        var deleted = await client.DeletePrivateConnectionAsync(scope,
+        var deleted = await client.PrivateConnections.DeletePrivateConnectionAsync(scope,
             client.PrepareReceipt(scope, ManagementMutation.DeletePrivateConnection));
         using var deletedHandle = deleted.Value;
         await Assert.That(deleted.IsSuccess).IsTrue();

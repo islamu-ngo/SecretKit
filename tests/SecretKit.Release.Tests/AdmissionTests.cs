@@ -200,9 +200,9 @@ public sealed class AdmissionTests
             RequireVariants(infisical, "InfisicalRotationClient." + method,
                 Enum.GetNames<SecretKit.Infisical.InfisicalRotationProfile>().Select(v => "profile." + v));
         foreach (string method in new[] { "CreateOrUpdateNotificationAsync", "UpdateNotificationAsync" })
-            RequireVariants(azure, "VaultAdministration." + method,
+            RequireVariants(azure, "NotificationAdministration." + method,
                 Enum.GetNames<SecretKit.AzureKeyVault.Management.VaultNotificationEvent>().Select(v => "event." + v));
-        RequireVariants(azure, "VaultAdministration.ChangeAccessPoliciesAsync",
+        RequireVariants(azure, "VaultOperations.ChangeAccessPoliciesAsync",
             Enum.GetNames<SecretKit.AzureKeyVault.Management.SecretPermission>().Select(v => "permission." + v));
         RequireVariants(infisical, "ManagementClient.ExecuteAsync", infisical.Operations
             .Where(o => o.Member.StartsWith("SecretKit.Infisical.Management.", StringComparison.Ordinal) &&
@@ -237,6 +237,11 @@ public sealed class AdmissionTests
     [Arguments("eng/ArmContracts/../ArmContracts/Generate.cs", false)]
     [Arguments("src/SecretKit.AzureKeyVault/packages.lock.json", false)]
     [Arguments("src/Shared/SecretKit.Http.Internal/OperationBudget.cs", true)]
+    [Arguments("src/Shared/SecretKit.Azure.Internal/AzureFailureClassification.cs", true)]
+    [Arguments("src/Shared/SecretKit.Azure.Internal/AzureFailureClassifications.cs", false)]
+    [Arguments("src/Shared/SecretKit.Azure.Internal/Nested/AzureFailureClassification.cs", false)]
+    [Arguments("src/Shared/SecretKit.Azure.Internal/AzureFailureClassificationXcs", false)]
+    [Arguments("src/Shared/SecretKitXAzure.Internal/AzureFailureClassification.cs", false)]
     [Arguments("src/Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs", true)]
     [Arguments("src/Shared/Other/Policy.cs", false)]
     [Arguments("src/Shared/SecretKit.Http.Internal/../Policy.cs", false)]

@@ -11,8 +11,6 @@ public sealed class ComplexityBudgetTests
 
     private static readonly Dictionary<(string Owner, string Type), int> TypeAllowances = new()
     {
-        // All ARM capabilities share one administrative identity, client and authority for caller-bound receipts.
-        [("SecretKit.AzureKeyVault.Management", "SecretKit.AzureKeyVault.Management.VaultAdministration")] = 1085,
         // Keep the closed wire identifier catalog in one auditable table. Entries have no per-value logic.
         [("SecretKit.Infisical.Management", "SecretKit.Infisical.Management.Internal.Audit.AuditEventTypeNames")] = 699,
         // The coordinator owns publication and retirement of generations, including private per-attempt custody.

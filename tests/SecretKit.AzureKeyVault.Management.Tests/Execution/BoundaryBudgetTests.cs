@@ -5,7 +5,7 @@ namespace SecretKit.AzureKeyVault.Management.Tests;
 
 public sealed class BoundaryBudgetTests
 {
-    private sealed class CleanupClock : TimeProvider
+    internal sealed class CleanupClock : TimeProvider
     {
         internal int Releases;
         internal Action? OnRelease { get; init; }
@@ -36,7 +36,7 @@ public sealed class BoundaryBudgetTests
         };
         var wire = new WireBackend((_, _) => throw failure);
         var client = new VaultAdministration(new Credential(), wire, timeProvider: time);
-        var observed = await Assert.That(async () => await client.GetVaultAsync(ScopeAuthorityTests.Scope(), caller.Token)).Throws<OutOfMemoryException>();
+        var observed = await Assert.That(async () => await client.Vaults.GetVaultAsync(ScopeInputs.Scope(), caller.Token)).Throws<OutOfMemoryException>();
         await Assert.That(ReferenceEquals(observed, fatal)).IsTrue();
         await Assert.That(time.Releases).IsEqualTo(1);
     }
@@ -50,7 +50,7 @@ public sealed class BoundaryBudgetTests
         var time = new CleanupClock { OnRelease = caller.Cancel, Fail = cleanupFails };
         var wire = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(403, "{}")));
         var client = new VaultAdministration(new Credential(), wire, timeProvider: time);
-        var observed = await Assert.That(async () => await client.GetVaultAsync(ScopeAuthorityTests.Scope(), caller.Token)).Throws<OperationCanceledException>();
+        var observed = await Assert.That(async () => await client.Vaults.GetVaultAsync(ScopeInputs.Scope(), caller.Token)).Throws<OperationCanceledException>();
         await Assert.That(observed!.CancellationToken).IsEqualTo(caller.Token);
         await Assert.That(time.Releases).IsEqualTo(1);
     }
@@ -71,10 +71,10 @@ public sealed class BoundaryBudgetTests
         var client = new VaultAdministration(new Credential(), wire, timeProvider: time);
         if (cancel)
         {
-            var error = await Assert.That(async () => await client.GetVaultAsync(ScopeAuthorityTests.Scope(), caller.Token)).Throws<OperationCanceledException>();
+            var error = await Assert.That(async () => await client.Vaults.GetVaultAsync(ScopeInputs.Scope(), caller.Token)).Throws<OperationCanceledException>();
             await Assert.That(error!.CancellationToken).IsEqualTo(caller.Token);
         }
-        else await Assert.That((await client.GetVaultAsync(ScopeAuthorityTests.Scope())).Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+        else await Assert.That((await client.Vaults.GetVaultAsync(ScopeInputs.Scope())).Error?.Code).IsEqualTo(SecretErrorCode.Denied);
         await Assert.That(time.Releases).IsEqualTo(1);
     }
 
@@ -90,18 +90,18 @@ public sealed class BoundaryBudgetTests
         {
             "overflow" => new string('a', 1200),
             "malformed" => "not-json",
-            _ => ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)
+            _ => ScopeInputs.VaultJson(ScopeInputs.Id)
         };
         var body = new RetainedRead(text, scenario == "canceled" ? canceled : null);
         var client = new VaultAdministration(new Credential(), new WireBackend((_, _) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) })),
             maximumResponseBytes: 1024);
         if (scenario == "canceled")
-            await Assert.That(async () => await client.GetVaultAsync(ScopeAuthorityTests.Scope(), canceled.Token))
+            await Assert.That(async () => await client.Vaults.GetVaultAsync(ScopeInputs.Scope(), canceled.Token))
                 .Throws<OperationCanceledException>();
         else
         {
-            var result = await client.GetVaultAsync(ScopeAuthorityTests.Scope());
+            var result = await client.Vaults.GetVaultAsync(ScopeInputs.Scope());
             await Assert.That(result.IsSuccess).IsEqualTo(scenario == "success");
         }
         await Assert.That(body.Destination.IsEmpty).IsFalse();
@@ -134,7 +134,7 @@ public sealed class BoundaryBudgetTests
             ? new Azure.RequestFailedException(0, message: "protected-canary", null, new HttpRequestException("private-canary"))
             : new Azure.RequestFailedException(0, "protected-canary")));
         var result = await new VaultAdministration(new Credential(), backend)
-            .GetVaultAsync(ScopeAuthorityTests.Scope());
+            .Vaults.GetVaultAsync(ScopeInputs.Scope());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(result.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
@@ -162,9 +162,9 @@ public sealed class BoundaryBudgetTests
             return WireBackend.Json(200, """{"status":"Succeeded"}""");
         });
         var client = new VaultAdministration(new Credential(), backend, timeProvider: time);
-        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
+        var scope = new DeletedVaultScope(ScopeInputs.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
-        var started = await client.PurgeDeletedVaultAsync(scope, receipt);
+        var started = await client.Vaults.PurgeDeletedVaultAsync(scope, receipt);
         using var handle = started.Value;
         using var cancellation = new CancellationTokenSource();
         var check = handle.CheckStatusAsync(cancellation.Token).AsTask();
@@ -199,9 +199,9 @@ public sealed class BoundaryBudgetTests
         });
         time.Fail = false;
         var admin = new VaultAdministration(new Credential(), backend, timeProvider: time);
-        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
+        var scope = new DeletedVaultScope(ScopeInputs.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
         var receipt = admin.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
-        using var handle = (await admin.PurgeDeletedVaultAsync(scope, receipt)).Value;
+        using var handle = (await admin.Vaults.PurgeDeletedVaultAsync(scope, receipt)).Value;
         time.Fail = true;
         await Assert.That((await handle.CheckStatusAsync()).Error?.Code).IsEqualTo(SecretErrorCode.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -259,7 +259,7 @@ public sealed class BoundaryBudgetTests
         var transport = new ThrowOnDeniedDisposeTransport(backend) { RejectBufferedContent = true };
         var client = new VaultAdministration(new Credential(), transport);
 
-        var result = await client.GetVaultAsync(ScopeAuthorityTests.Scope());
+        var result = await client.Vaults.GetVaultAsync(ScopeInputs.Scope());
 
         await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(transport.RejectedBytes.Length).IsGreaterThanOrEqualTo(40_000);
@@ -287,9 +287,9 @@ public sealed class BoundaryBudgetTests
         time.Fail = false;
         var transport = new ThrowOnDeniedDisposeTransport(backend);
         var admin = new VaultAdministration(new Credential(), transport, timeProvider: time);
-        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
+        var scope = new DeletedVaultScope(ScopeInputs.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
         var receipt = admin.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
-        using var handle = (await admin.PurgeDeletedVaultAsync(scope, receipt)).Value;
+        using var handle = (await admin.Vaults.PurgeDeletedVaultAsync(scope, receipt)).Value;
         time.Fail = false;
         await Assert.That((await handle.CheckStatusAsync()).Error?.Code).IsEqualTo(SecretErrorCode.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -331,9 +331,9 @@ public sealed class BoundaryBudgetTests
         var time = new CleanupClock { OnRelease = caller.Cancel, Fail = cleanupFails };
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(204, "")));
         var client = new VaultAdministration(new Credential(), backend, timeProvider: time);
-        var scope = ScopeAuthorityTests.Scope();
+        var scope = ScopeInputs.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
-        var canceled = await Assert.That(async () => await client.DeleteVaultAsync(scope, receipt, caller.Token)).Throws<OperationCanceledException>();
+        var canceled = await Assert.That(async () => await client.Vaults.DeleteVaultAsync(scope, receipt, caller.Token)).Throws<OperationCanceledException>();
         await Assert.That(canceled!.CancellationToken).IsEqualTo(caller.Token);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
     }
@@ -348,9 +348,9 @@ public sealed class BoundaryBudgetTests
             return Task.FromResult(WireBackend.Json(204, ""));
         });
         var client = new VaultAdministration(new Credential { Fail = true }, backend);
-        var scope = ScopeAuthorityTests.Scope();
+        var scope = ScopeInputs.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
-        var result = await client.DeleteVaultAsync(scope, receipt);
+        var result = await client.Vaults.DeleteVaultAsync(scope, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(changed).IsFalse();
@@ -375,9 +375,9 @@ public sealed class BoundaryBudgetTests
             return Task.FromResult(WireBackend.Json(status, """{"error":{"code":"Rejected","message":"canary"}}"""));
         });
         var client = new VaultAdministration(new Credential(), backend);
-        var scope = ScopeAuthorityTests.Scope();
+        var scope = ScopeInputs.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
-        var result = await client.DeleteVaultAsync(scope, receipt);
+        var result = await client.Vaults.DeleteVaultAsync(scope, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(outcome);
         await Assert.That(receipt.Evidence).IsEqualTo(evidence);
         await Assert.That(exists).IsTrue();
@@ -388,10 +388,10 @@ public sealed class BoundaryBudgetTests
     {
         var backend = new WireBackend((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StreamingContent(ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id) + new string(' ', 2048))
+            Content = new StreamingContent(ScopeInputs.VaultJson(ScopeInputs.Id) + new string(' ', 2048))
         }));
         var result = await new VaultAdministration(new Credential(), backend, maximumResponseBytes: 1024)
-            .GetVaultAsync(ScopeAuthorityTests.Scope());
+            .Vaults.GetVaultAsync(ScopeInputs.Scope());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -399,14 +399,14 @@ public sealed class BoundaryBudgetTests
     public async Task InitialLroResponseSubstitutionCannotPublishPendingHandle()
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(201,
-            ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace(oldValue: "group-canary", newValue: "other-group")))));
+            ScopeInputs.VaultJson(ScopeInputs.Id.Replace(oldValue: "group-canary", newValue: "other-group")))));
         var client = new VaultAdministration(new Credential(), backend);
-        var scope = ScopeAuthorityTests.Scope();
+        var scope = ScopeInputs.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
         var configuration = new VaultConfiguration("eastus",
             Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard,
             VaultAuthorization.Rbac, VaultPurgeProtection.Enabled, 7, VaultPublicNetworkAccess.Disabled);
-        var result = await client.CreateOrUpdateVaultAsync(scope, configuration, receipt);
+        var result = await client.Vaults.CreateOrUpdateVaultAsync(scope, configuration, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
@@ -416,7 +416,7 @@ public sealed class BoundaryBudgetTests
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(204, "")));
         var result = await new VaultAdministration(new Credential(), backend)
-            .GetPrivateConnectionAsync(new PrivateConnectionScope(ScopeAuthorityTests.Scope(), "connection-canary"));
+            .PrivateConnections.GetPrivateConnectionAsync(new PrivateConnectionScope(ScopeInputs.Scope(), "connection-canary"));
         await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Absent);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
     }
@@ -435,7 +435,7 @@ public sealed class BoundaryBudgetTests
             return WireBackend.Json(200, "{}");
         });
         var pending = new VaultAdministration(new Credential(), backend, timeProvider: time)
-            .GetVaultAsync(ScopeAuthorityTests.Scope()).AsTask();
+            .Vaults.GetVaultAsync(ScopeInputs.Scope()).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         time.FireDeadline();
         var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));

@@ -16,7 +16,7 @@ internal static class SubscriptionInventoryEffects
 {
     internal const string Operation = "a.management.VaultAdministration.ListSubscriptionsAsync";
     internal static readonly ManagementMember Member = new(Operation,
-        "SecretKit.AzureKeyVault.Management.VaultAdministration.ListSubscriptionsAsync(SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+        "SecretKit.AzureKeyVault.Management.SubscriptionAdministration.ListSubscriptionsAsync(SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
         ["collection.bounded"], false);
     private const string Family = "subscriptionInventory";
     private static readonly Uri Origin = ArmEnvironment.AzurePublicCloud.Endpoint;
@@ -108,7 +108,7 @@ internal static class SubscriptionInventoryEffects
         using var boundary = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var transport = new InventoryTransport(selection.Transport, boundary, limits.MaximumPages, cancel, denied);
         var client = new VaultAdministration(credential, transport);
-        var original = client.ListSubscriptionsAsync(limits, boundary.Token).AsTask();
+        var original = client.Subscriptions.ListSubscriptionsAsync(limits, boundary.Token).AsTask();
         ManagementInventory<SubscriptionObservation>? result = null;
         bool canceled = false;
         try { result = await original.ConfigureAwait(false); }

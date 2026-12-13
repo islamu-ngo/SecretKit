@@ -300,7 +300,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         internal async Task ReadSelected()
         {
             var client = new VaultAdministration(selectedCredential, SelectedTransport);
-            var result = await client.GetRoleDefinitionAsync(new(new SubscriptionScope(Subscription), DefinitionId));
+            var result = await client.Roles.GetRoleDefinitionAsync(new(new SubscriptionScope(Subscription), DefinitionId));
             await Assert.That(result.IsSuccess).IsTrue();
         }
         internal ValueTask<SecretOutcome<RoleAssignmentObservation>> CreateSelected(RoleAdministrationEffects.Lease lease)
@@ -309,7 +309,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             var vault = new VaultScope(new ResourceGroupScope(new(Subscription), "fixture-group"), lease.VaultName);
             var target = new RoleAssignmentScope(vault, lease.AssignmentId);
             var receipt = client.PrepareReceipt(target, ManagementMutation.CreateRoleAssignment);
-            return client.CreateRoleAssignmentAsync(target,
+            return client.Roles.CreateRoleAssignmentAsync(target,
                 new(new SubscriptionScope(Subscription), DefinitionId), PrincipalId, receipt);
         }
         public async ValueTask DisposeAsync()

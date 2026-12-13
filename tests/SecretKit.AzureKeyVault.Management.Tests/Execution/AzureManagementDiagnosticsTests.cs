@@ -16,11 +16,11 @@ public sealed class AzureManagementDiagnosticsTests
         var backend = new WireBackend((_, _) =>
         {
             time.FailTimestamp = true;
-            return Task.FromResult(WireBackend.Json(200, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)));
+            return Task.FromResult(WireBackend.Json(200, ScopeInputs.VaultJson(ScopeInputs.Id)));
         });
         var client = new VaultAdministration(new Credential(), backend, timeProvider: time);
 
-        var result = await client.GetVaultAsync(ScopeAuthorityTests.Scope());
+        var result = await client.Vaults.GetVaultAsync(ScopeInputs.Scope());
 
         await Assert.That(result.IsSuccess).IsTrue();
     }
@@ -31,7 +31,7 @@ public sealed class AzureManagementDiagnosticsTests
         using var probe = new Probe();
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(403,
             """{"error":{"code":"protected-canary","message":"protected-body-canary"}}""")));
-        var query = new AuditQuery(ScopeAuthorityTests.Scope(), start: DateTimeOffset.UnixEpoch,
+        var query = new AuditQuery(ScopeInputs.Scope(), start: DateTimeOffset.UnixEpoch,
             end: DateTimeOffset.UnixEpoch.AddHours(1));
         var progress = new AuditBatchProgress(2);
         bool published = false;
@@ -58,7 +58,7 @@ public sealed class AzureManagementDiagnosticsTests
             return WireBackend.Json(200, "{}");
         });
         var pending = new VaultAdministration(new Credential(), backend, timeProvider: time)
-            .GetVaultAsync(ScopeAuthorityTests.Scope()).AsTask();
+            .Vaults.GetVaultAsync(ScopeInputs.Scope()).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         time.Expire();
         await Assert.That((await pending).Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
@@ -82,10 +82,10 @@ public sealed class AzureManagementDiagnosticsTests
         {
             entered.SetResult();
             await release.Task;
-            return WireBackend.Json(200, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id));
+            return WireBackend.Json(200, ScopeInputs.VaultJson(ScopeInputs.Id));
         }), timeProvider: time);
         int initializationCallbacks = probe.InitializationCallbacks;
-        var pending = client.GetVaultAsync(ScopeAuthorityTests.Scope()).AsTask();
+        var pending = client.Vaults.GetVaultAsync(ScopeInputs.Scope()).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(probe.Spans.Count).IsEqualTo(0);
         await Assert.That(probe.InitializationCallbacks).IsEqualTo(initializationCallbacks);
@@ -120,9 +120,9 @@ public sealed class AzureManagementDiagnosticsTests
             throw new OperationCanceledException("protected-canary");
         }));
         if (callerCanceled)
-            await Assert.That(async () => await client.GetVaultAsync(ScopeAuthorityTests.Scope(), cancellation.Token)).Throws<OperationCanceledException>();
+            await Assert.That(async () => await client.Vaults.GetVaultAsync(ScopeInputs.Scope(), cancellation.Token)).Throws<OperationCanceledException>();
         else
-            await Assert.That((await client.GetVaultAsync(ScopeAuthorityTests.Scope())).Error?.Code).IsEqualTo(SecretErrorCode.Unavailable);
+            await Assert.That((await client.Vaults.GetVaultAsync(ScopeInputs.Scope())).Error?.Code).IsEqualTo(SecretErrorCode.Unavailable);
         await Assert.That(probe.Spans.Count).IsEqualTo(1);
         await CheckTags(probe.Spans[0], outcome: callerCanceled ? "Unknown" : "Unavailable", termination: callerCanceled ? "CallerCanceled" : "DependencyCanceled");
     }
@@ -133,9 +133,9 @@ public sealed class AzureManagementDiagnosticsTests
         using var probe = new Probe();
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(403, """{"error":{"code":"protected-canary","message":"protected-body-canary"}}""")));
         var client = new VaultAdministration(new Credential(), backend);
-        var vault = ScopeAuthorityTests.Scope();
-        await Assert.That((await client.GetRoleAssignmentAsync(new RoleAssignmentScope(vault, Guid.Parse("33333333-3333-3333-3333-333333333333")))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
-        await Assert.That((await client.GetNotificationAsync(new NotificationScope(vault, "notification-canary"))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        var vault = ScopeInputs.Scope();
+        await Assert.That((await client.Roles.GetRoleAssignmentAsync(new RoleAssignmentScope(vault, Guid.Parse("33333333-3333-3333-3333-333333333333")))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That((await client.Notifications.GetNotificationAsync(new NotificationScope(vault, "notification-canary"))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var query = new AuditQuery(vault, start: DateTimeOffset.UnixEpoch, end: DateTimeOffset.UnixEpoch.AddHours(1));
         await Assert.That((await new AuditDiagnostics(new Credential(), backend).QueryAsync(query)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(probe.Spans.Count).IsEqualTo(3);
@@ -163,9 +163,9 @@ public sealed class AzureManagementDiagnosticsTests
             return Task.FromResult(WireBackend.Json(200, """{"status":"InProgress"}"""));
         });
         var client = new VaultAdministration(new Credential(), backend);
-        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
+        var scope = new DeletedVaultScope(ScopeInputs.Scope().ResourceGroup.Subscription, location: "eastus", vaultName: "vault-canary");
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
-        var result = await client.PurgeDeletedVaultAsync(scope, receipt);
+        var result = await client.Vaults.PurgeDeletedVaultAsync(scope, receipt);
         using var handle = result.Value;
         using var caller = new Activity("caller").Start();
         using var probe = new Probe { Hostile = hostile };

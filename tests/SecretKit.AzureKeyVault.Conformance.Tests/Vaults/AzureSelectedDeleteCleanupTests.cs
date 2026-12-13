@@ -383,7 +383,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var client = new VaultAdministration(credential, new HttpClientTransport(http));
         var scope = fixture.Source.Scope(plan);
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
-        var started = await client.DeleteVaultAsync(scope, receipt);
+        var started = await client.Vaults.DeleteVaultAsync(scope, receipt);
         await Assert.That(started.IsSuccess).IsTrue();
         await Assert.That((await started.Value!.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(started.Value!.State).IsEqualTo(NativeProvisioningState.Succeeded);

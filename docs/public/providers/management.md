@@ -36,7 +36,7 @@ permitting 1 KiB..16 MiB; the execution limit cannot enlarge factory capacity.
 covering credentials through publication with a monotonic cooperative budget.
 Caller cancellation takes precedence; arbitrary host callbacks must cooperate.
 Deadline expiry does not prove no effect or authorize replay. See
-[implementation](../../../src/SecretKit.Infisical.Management/Transport/ManagementClient.cs)
+[implementation](../../../src/SecretKit.Infisical.Management/Execution/ManagementClient.cs)
 and [network options](../../../src/SecretKit.Infisical/Transport/InfisicalNetworkOptions.cs).
 
 Named static factories construct disposable `ManagementRequest<T>` objects;
@@ -97,9 +97,9 @@ offset, limit, search (including omission versus empty), order column and direct
 through `OrganizationIdentityMembershipListTarget`. A coordinate-only grant or
 any changed selector is rejected before token acquisition; this binds local intent,
 not the remote token's principal or permissions.
-Sources: [authorization](../../../src/SecretKit.Infisical.Management/Access/ManagementAuthorization.cs),
-[request ownership](../../../src/SecretKit.Infisical.Management/Transport/ManagementContracts.cs),
-[executor](../../../src/SecretKit.Infisical.Management/Transport/ManagementClient.cs).
+Sources: [authorization](../../../src/SecretKit.Infisical.Management/Authorization/ManagementAuthorization.cs),
+[request ownership](../../../src/SecretKit.Infisical.Management/Execution/ManagementContracts.cs),
+[executor](../../../src/SecretKit.Infisical.Management/Execution/ManagementClient.cs).
 
 ### Inspecting protected returned fields
 
@@ -269,9 +269,9 @@ offset/limit and response total. An empty page at or beyond the total is complet
 a short page before the reported end is not consistent success. Counts describe
 one response, not a stable snapshot across successive requests.
 
-Start with [ManagementBoundaryTests](../../../tests/SecretKit.Infisical.Management.Tests/ManagementBoundaryTests.cs)
+Start with [ManagementBoundaryTests](../../../tests/SecretKit.Infisical.Management.Tests/Transport/ManagementBoundaryTests.cs)
 for exact grants, scope and retired-route rejection,
-[PostgresSecretRotationTests](../../../tests/SecretKit.Infisical.Management.Tests/PostgresSecretRotationTests.cs)
+[PostgresSecretRotationTests](../../../tests/SecretKit.Infisical.Management.Tests/Rotations/Sql/PostgresSecretRotationTests.cs)
 for SQL configuration/check boundaries, and the
 [family test directory](../../../tests/SecretKit.Infisical.Management.Tests/)
 for auth, memberships, governance and gateway variants. Event-stream
@@ -289,19 +289,28 @@ The credential and `HttpPipelineTransport` remain host-owned. The default
 operation deadline is 30 seconds; explicit deadlines must be positive and at
 most two minutes. Response budgets permit 1 KiB..16 MiB.
 
+Use one `VaultAdministration` instance (`admin`) per selected authority. The five
+properties below are stable objects on that root. For example, call
+`admin.Vaults.RecoverVaultAsync(...)` and prepare its receipt with
+`admin.PrepareReceipt(...)`. A receipt cannot move to another root, even if it
+shares the credential. Cancellation after claim can consume a receipt with
+`NotDispatched` evidence. After possible dispatch, reconcile against independent
+provider observations before deciding how to proceed. Never replay on timeout.
+
 Typed scopes form explicit coordinates:
 `SubscriptionScope(Guid)` -> `ResourceGroupScope(subscription, name)` ->
 `VaultScope(group, name)`. Deleted vault, private connection, role assignment,
 role definition and notification operations use their dedicated scopes.
 `VaultScope.ExportResourceId()` is an explicit plaintext export.
 
-| Family / source owner | `VaultAdministration` methods | Implemented boundary |
+| Family / source owner | `VaultAdministration` property methods | Implemented boundary |
 | --- | --- | --- |
-| [Vault lifecycle](../../../src/SecretKit.AzureKeyVault.Management/Vaults/VaultAdministration.cs) | `CreateOrUpdateVaultAsync`, `RecoverVaultAsync`, `UpdateSettingsAsync`, `GetVaultAsync`, `DeleteVaultAsync`, `GetDeletedVaultAsync`, `PurgeDeletedVaultAsync`, `ListVaultsByResourceGroupAsync`, `ListVaultsBySubscriptionAsync`, `ListDeletedVaultsAsync`, `CheckNameAvailabilityAsync` | Selected settings/SKU/tenant/network/retention; name check does not reserve. Updates do not expose all ARM fields or CAS. |
-| Access policies, same owner | `ChangeAccessPoliciesAsync` | Add/replace/remove, at most 16 policies, eight secret permissions; explicit tenant/principal/application, no directory lookup. |
-| Private connectivity metadata, same owner | `GetPrivateConnectionAsync`, `ListPrivateConnectionsAsync`, `UpdatePrivateConnectionAsync`, `DeletePrivateConnectionAsync`, `ListPrivateLinkResourcesAsync` | Approve/reject existing connection; no private-endpoint provisioning. |
-| [RBAC](../../../src/SecretKit.AzureKeyVault.Management/Access/RoleAdministration.cs) | `CreateRoleAssignmentAsync`, `GetRoleAssignmentAsync`, `DeleteRoleAssignmentAsync`, `ListRoleAssignmentsAsync`, `GetRoleDefinitionAsync`, `ListRoleDefinitionsAsync` | Vault-scoped writes, explicit same-subscription definition and principal; selected ancestor metadata is read-only. No custom-role writes or effective-permission proof. |
-| [Notifications](../../../src/SecretKit.AzureKeyVault.Management/Notifications/NotificationAdministration.cs) | `CreateOrUpdateNotificationAsync`, `UpdateNotificationAsync`, `DeleteNotificationAsync`, `GetNotificationAsync`, `ListNotificationsAsync`, `GetNotificationFullUrlAsync`, `GetNotificationDeliveryAttributesAsync` | Named vault-scoped Event Grid subscriptions; HTTPS webhook, three secret event kinds, at most ten static/dynamic delivery headers. No arbitrary destination catalog or delivery proof. |
+| [`admin.Subscriptions`](../../../src/SecretKit.AzureKeyVault.Management/Subscriptions/SubscriptionAdministration.cs) | `ListSubscriptionsAsync` | Bounded discovery under the administrative identity. Visibility does not grant vault access. |
+| [`admin.Vaults`](../../../src/SecretKit.AzureKeyVault.Management/Vaults/VaultOperations.cs) | `CreateOrUpdateVaultAsync`, `RecoverVaultAsync`, `UpdateSettingsAsync`, `GetVaultAsync`, `DeleteVaultAsync`, `GetDeletedVaultAsync`, `PurgeDeletedVaultAsync`, `ListVaultsByResourceGroupAsync`, `ListVaultsBySubscriptionAsync`, `ListDeletedVaultsAsync`, `CheckNameAvailabilityAsync` | Selected settings/SKU/tenant/network/retention; name check does not reserve. Updates do not expose all ARM fields or CAS. |
+| `admin.Vaults` access policies | `ChangeAccessPoliciesAsync` | Add/replace/remove, at most 16 policies, eight secret permissions; explicit tenant/principal/application, no directory lookup. |
+| [`admin.PrivateConnections`](../../../src/SecretKit.AzureKeyVault.Management/PrivateNetworking/PrivateConnectionAdministration.cs) | `GetPrivateConnectionAsync`, `ListPrivateConnectionsAsync`, `UpdatePrivateConnectionAsync`, `DeletePrivateConnectionAsync`, `ListPrivateLinkResourcesAsync` | Approve/reject existing connection; no private-endpoint provisioning. |
+| [`admin.Roles`](../../../src/SecretKit.AzureKeyVault.Management/Access/RoleAdministration.cs) | `CreateRoleAssignmentAsync`, `GetRoleAssignmentAsync`, `DeleteRoleAssignmentAsync`, `ListRoleAssignmentsAsync`, `GetRoleDefinitionAsync`, `ListRoleDefinitionsAsync` | Vault-scoped writes, explicit same-subscription definition and principal; selected ancestor metadata is read-only. No custom-role writes or effective-permission proof. |
+| [`admin.Notifications`](../../../src/SecretKit.AzureKeyVault.Management/Notifications/NotificationAdministration.cs) | `CreateOrUpdateNotificationAsync`, `UpdateNotificationAsync`, `DeleteNotificationAsync`, `GetNotificationAsync`, `ListNotificationsAsync`, `GetNotificationFullUrlAsync`, `GetNotificationDeliveryAttributesAsync` | Named vault-scoped Event Grid subscriptions; HTTPS webhook, three secret event kinds, at most ten static/dynamic delivery headers. No arbitrary destination catalog or delivery proof. |
 
 ### ARM and audit cloud selection
 
@@ -326,10 +335,10 @@ route construction. SecretKit freezes that initial request before credentials
 and checks its exact URI and method again at dispatch.
 
 These selections do not change ARM, infer a cloud from the vault, or fall back to another cloud.
-The [ARM client configuration](../../../src/SecretKit.AzureKeyVault.Management/Vaults/VaultAdministration.cs)
+The [ARM client configuration](../../../src/SecretKit.AzureKeyVault.Management/Internal/AdministrationContext.cs)
 and [Logs client configuration](../../../src/SecretKit.AzureKeyVault.Management/Audit/AuditDiagnostics.cs)
-are the source authority; [scope tests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/ScopeAuthorityTests.cs)
-and [audit tests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/AuditPartialResultTests.cs)
+are the source authority; [scope tests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/Access/ScopeAuthorityTests.cs)
+and [audit tests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/Audit/AuditPartialResultTests.cs)
 are controlled evidence, not sovereign or native qualification.
 A named consumer's specific sovereign cloud requirement must bind endpoints,
 audiences, API subsets, authorized identities and native effects before support
@@ -372,9 +381,9 @@ timeout: null)` and expose `Items`, `Complete`, `Status`. Partial rows are not
 complete success. If the SDK loses a native vault-list continuation, the adapter
 returns incomplete `Unsupported` rather than inventing manual pagination.
 
-Evidence: [ScopeAuthorityTests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/ScopeAuthorityTests.cs),
-[RoleAdministrationTests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/RoleAdministrationTests.cs),
-[NotificationAdministrationTests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/NotificationAdministrationTests.cs).
+Evidence: [ScopeAuthorityTests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/Access/ScopeAuthorityTests.cs),
+[RoleAdministrationTests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/Access/RoleAdministrationTests.cs),
+[NotificationAdministrationTests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/Notifications/NotificationAdministrationTests.cs).
 Remote provisioning, inherited access effects, private connectivity and actual
 notification delivery remain unverified.
 
@@ -409,6 +418,6 @@ Missing logs do not establish absence of an operation. Even a matching audit
 event does not establish current delivery to the intended identity.
 
 Source: [AuditDiagnostics](../../../src/SecretKit.AzureKeyVault.Management/Audit/AuditDiagnostics.cs).
-Evidence: [AuditPartialResultTests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/AuditPartialResultTests.cs).
+Evidence: [AuditPartialResultTests](../../../tests/SecretKit.AzureKeyVault.Management.Tests/Audit/AuditPartialResultTests.cs).
 See [operations](../operations-and-compatibility.md) and
 [current support](../provider-support.md) for the remaining native/platform gates.

@@ -142,7 +142,7 @@ public sealed class AzureManagementFamilyTests
         ManagementReceipt receipt = client.PrepareReceipt(scope, ManagementMutation.UpdateVault);
         SecretOutcome<VaultObservation>? outcome = null;
         bool canceled = false;
-        try { outcome = await client.UpdateSettingsAsync(scope, new(authorization: VaultAuthorization.Rbac), receipt, cancellation.Token); }
+        try { outcome = await client.Vaults.UpdateSettingsAsync(scope, new(authorization: VaultAuthorization.Rbac), receipt, cancellation.Token); }
         catch (OperationCanceledException) { canceled = true; }
         await subscribed.WaitAsync(TimeSpan.FromSeconds(5));
         if (@case == "lost-response-no-replay")
@@ -151,10 +151,10 @@ public sealed class AzureManagementFamilyTests
             await Assert.That(canceled).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         var observer = new VaultAdministration(new OfflineCredential(), transport);
-        SecretOutcome<VaultObservation> measured = await observer.GetVaultAsync(Vault());
+        SecretOutcome<VaultObservation> measured = await observer.Vaults.GetVaultAsync(Vault());
         await Assert.That(measured.IsSuccess).IsTrue();
         await Assert.That(measured.Value.EnableRbacAuthorization).IsTrue();
-        await Assert.That((await client.UpdateSettingsAsync(scope, new(authorization: VaultAuthorization.Rbac), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.Vaults.UpdateSettingsAsync(scope, new(authorization: VaultAuthorization.Rbac), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -172,10 +172,10 @@ public sealed class AzureManagementFamilyTests
         var client = new VaultAdministration(new OfflineCredential("denied"), transport);
         VaultScope scope = Vault();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.UpdateVault);
-        var result = await client.UpdateSettingsAsync(scope, new(authorization: VaultAuthorization.Rbac), receipt);
+        var result = await client.Vaults.UpdateSettingsAsync(scope, new(authorization: VaultAuthorization.Rbac), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
-        var observed = await new VaultAdministration(new OfflineCredential(), transport).GetVaultAsync(Vault());
+        var observed = await new VaultAdministration(new OfflineCredential(), transport).Vaults.GetVaultAsync(Vault());
         await Assert.That(observed.Value.EnableRbacAuthorization).IsFalse();
     }
 
@@ -234,7 +234,7 @@ public sealed class AzureManagementFamilyTests
         using var backend = new Backend((_, _) => Task.FromResult(Json(200, body)));
         using var http = new HttpClient(backend);
         var client = new VaultAdministration(new OfflineCredential(), new HttpClientTransport(http));
-        var result = await client.GetRoleAssignmentAsync(new(Vault(), assignmentId));
+        var result = await client.Roles.GetRoleAssignmentAsync(new(Vault(), assignmentId));
         await Assert.That(result.IsSuccess).IsTrue();
         var observed = new RoleAdministrationEffects.Assignment(assignmentId, id, definitionId, principalId,
             PrincipalType: "ServicePrincipal", Description: null, Condition: null, ConditionVersion: null);

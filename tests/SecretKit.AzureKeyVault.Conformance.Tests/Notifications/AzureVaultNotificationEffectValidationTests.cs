@@ -46,11 +46,11 @@ public sealed class AzureVaultNotificationEffectValidationTests
         });
         using var session = new Session(backend);
         var actual = subscription
-            ? await session.Selected.ListVaultsBySubscriptionAsync(new SubscriptionScope(Subscription), Limits(bounded ? 2 : 10))
-            : await session.Selected.ListVaultsByResourceGroupAsync(Vault().ResourceGroup, Limits(bounded ? 2 : 10));
+            ? await session.Selected.Vaults.ListVaultsBySubscriptionAsync(new SubscriptionScope(Subscription), Limits(bounded ? 2 : 10))
+            : await session.Selected.Vaults.ListVaultsByResourceGroupAsync(Vault().ResourceGroup, Limits(bounded ? 2 : 10));
         var independent = subscription
-            ? await session.Observer.ListVaultsBySubscriptionAsync(new SubscriptionScope(Subscription), Limits())
-            : await session.Observer.ListVaultsByResourceGroupAsync(Vault().ResourceGroup, Limits());
+            ? await session.Observer.Vaults.ListVaultsBySubscriptionAsync(new SubscriptionScope(Subscription), Limits())
+            : await session.Observer.Vaults.ListVaultsByResourceGroupAsync(Vault().ResourceGroup, Limits());
         await Assert.That(actual.IsSuccess).IsTrue();
         await Assert.That(independent.IsSuccess).IsTrue();
         await Assert.That(actual.Complete).IsEqualTo(!bounded);
@@ -145,8 +145,8 @@ public sealed class AzureVaultNotificationEffectValidationTests
             Task.FromResult(Json(200, IsObserver(request) ? persisted : selectedBody.ToJsonString())));
         using var session = new Session(backend);
         var scope = new DeletedVaultScope(new(Subscription), location: "eastus", vaultName: "owned-vault");
-        var selected = await session.Selected.GetDeletedVaultAsync(scope);
-        var observed = await session.Observer.GetDeletedVaultAsync(scope);
+        var selected = await session.Selected.Vaults.GetDeletedVaultAsync(scope);
+        var observed = await session.Observer.Vaults.GetDeletedVaultAsync(scope);
         await Assert.That(selected.IsSuccess).IsTrue();
         await Assert.That(observed.IsSuccess).IsTrue();
         var item = observed.Value;
@@ -221,10 +221,10 @@ public sealed class AzureVaultNotificationEffectValidationTests
             _ => ManagementMutation.RemoveAccessPolicy
         };
         var receipt = session.Selected.PrepareReceipt(scope, mutation);
-        var actual = await session.Selected.ChangeAccessPoliciesAsync(scope, change, [target.Build()], receipt);
+        var actual = await session.Selected.Vaults.ChangeAccessPoliciesAsync(scope, change, [target.Build()], receipt);
         await Assert.That(actual.IsSuccess).IsTrue();
         ManagementAdmission.Receipt(receipt, "selected-contract");
-        await Assert.That((await session.Observer.GetVaultAsync(Vault())).IsSuccess).IsTrue();
+        await Assert.That((await session.Observer.Vaults.GetVaultAsync(Vault())).IsSuccess).IsTrue();
         var afterState = ParseConfiguration(state);
         var measured = Measurement(afterState) with
         {
@@ -258,7 +258,7 @@ public sealed class AzureVaultNotificationEffectValidationTests
         });
         using var session = new Session(backend);
         var scope = Vault();
-        var actual = await session.Selected.ChangeAccessPoliciesAsync(scope, AccessPolicyChange.Replace,
+        var actual = await session.Selected.Vaults.ChangeAccessPoliciesAsync(scope, AccessPolicyChange.Replace,
             [first.Build(), second.Build()], session.Selected.PrepareReceipt(scope, ManagementMutation.ReplaceAccessPolicy));
         await Assert.That(actual.IsSuccess).IsTrue();
         var measured = Measurement(ParseConfiguration(persisted));
@@ -295,7 +295,7 @@ public sealed class AzureVaultNotificationEffectValidationTests
             return Json(200, state);
         });
         using var session = new Session(backend);
-        await Assert.That((await session.Observer.GetVaultAsync(Vault())).IsSuccess).IsTrue();
+        await Assert.That((await session.Observer.Vaults.GetVaultAsync(Vault())).IsSuccess).IsTrue();
         var lease = Lease(ParseConfiguration(state));
         await ValidateAsync(() => VA.RequireMutationBaseline(operation: "UpdateSettingsAsync", variant, selected, lease, [],
             AccessPolicyChange.Add), transition);
@@ -307,9 +307,9 @@ public sealed class AzureVaultNotificationEffectValidationTests
             "purgeProtection.true" => new VaultSettingsPatch(purgeProtection: VaultPurgeProtection.Enabled),
             _ => new VaultSettingsPatch(publicNetworkAccess: VaultPublicNetworkAccess.Disabled)
         };
-        var actual = await session.Selected.UpdateSettingsAsync(scope, patch, receipt);
+        var actual = await session.Selected.Vaults.UpdateSettingsAsync(scope, patch, receipt);
         await Assert.That(actual.IsSuccess).IsTrue();
-        var observed = await session.Observer.GetVaultAsync(Vault());
+        var observed = await session.Observer.Vaults.GetVaultAsync(Vault());
         await Assert.That(observed.IsSuccess).IsTrue();
         var measured = Measurement(ParseConfiguration(state));
         VA.MatchResult(new(actual.ToObservation(), Vault: actual.Value), measured, scope, 10);
@@ -339,7 +339,7 @@ public sealed class AzureVaultNotificationEffectValidationTests
             return Json(200, state);
         });
         using var session = new Session(backend);
-        await Assert.That((await session.Observer.GetVaultAsync(Vault())).IsSuccess).IsTrue();
+        await Assert.That((await session.Observer.Vaults.GetVaultAsync(Vault())).IsSuccess).IsTrue();
         var lease = Lease(ParseConfiguration(state));
         await ValidateAsync(() => VA.RequireMutationBaseline(operation: "CreateOrUpdateVaultAsync", variant: "", selected,
             lease, [], AccessPolicyChange.Add), transition);
@@ -348,10 +348,10 @@ public sealed class AzureVaultNotificationEffectValidationTests
             { VaultConfiguration = lease.Baseline }), transition);
         var scope = Vault();
         var receipt = session.Selected.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
-        var actual = await session.Selected.CreateOrUpdateVaultAsync(scope, selected.Build(), receipt);
+        var actual = await session.Selected.Vaults.CreateOrUpdateVaultAsync(scope, selected.Build(), receipt);
         await Assert.That(actual.IsSuccess).IsTrue();
         await Assert.That((await actual.Value.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
-        await Assert.That((await session.Observer.GetVaultAsync(Vault())).IsSuccess).IsTrue();
+        await Assert.That((await session.Observer.Vaults.GetVaultAsync(Vault())).IsSuccess).IsTrue();
         VA.ValidateEffect(operation: "CreateOrUpdateVaultAsync", variant: "", selected, lease, Measurement(ParseConfiguration(state)),
             [], AccessPolicyChange.Add, unchanged: false);
         MO.ValidatePersistedState(ManagementMutation.CreateOrUpdateVault, OperationInput(),
@@ -387,8 +387,8 @@ public sealed class AzureVaultNotificationEffectValidationTests
             return Task.FromResult(Json(200, Inventory(rows)));
         });
         using var session = new Session(backend);
-        var actual = await session.Selected.ListNotificationsAsync(Vault(), Limits());
-        var independent = await session.Observer.ListNotificationsAsync(Vault(), Limits());
+        var actual = await session.Selected.Notifications.ListNotificationsAsync(Vault(), Limits());
+        var independent = await session.Observer.Notifications.ListNotificationsAsync(Vault(), Limits());
         await Assert.That(actual.IsSuccess).IsTrue();
         await Assert.That(independent.IsSuccess).IsTrue();
         var states = independent.Items.Select(n => new NA.SubscriptionState(n.Scope.SubscriptionName,
@@ -417,8 +417,8 @@ public sealed class AzureVaultNotificationEffectValidationTests
         });
         using var session = new Session(backend);
         var scope = new NotificationScope(Vault(), "owned-notification");
-        var actual = await session.Selected.GetNotificationAsync(scope);
-        var independent = await session.Observer.GetNotificationAsync(scope);
+        var actual = await session.Selected.Notifications.GetNotificationAsync(scope);
+        var independent = await session.Observer.Notifications.GetNotificationAsync(scope);
         await Assert.That(actual.IsSuccess).IsTrue();
         await Assert.That(independent.IsSuccess).IsTrue();
         var state = new NA.SubscriptionState(scope.SubscriptionName, independent.Value.Destination,
@@ -442,8 +442,8 @@ public sealed class AzureVaultNotificationEffectValidationTests
         });
         using var session = new Session(backend);
         var scope = new NotificationScope(Vault(), "owned-notification");
-        var actual = await session.Selected.GetNotificationDeliveryAttributesAsync(scope, Limits(bounded ? 2 : 10));
-        var observed = await session.Observer.GetNotificationDeliveryAttributesAsync(scope, Limits());
+        var actual = await session.Selected.Notifications.GetNotificationDeliveryAttributesAsync(scope, Limits(bounded ? 2 : 10));
+        var observed = await session.Observer.Notifications.GetNotificationDeliveryAttributesAsync(scope, Limits());
         try
         {
             await Assert.That(actual.IsSuccess).IsTrue();
@@ -522,9 +522,9 @@ public sealed class AzureVaultNotificationEffectValidationTests
         var actual = mutation switch
         {
             ManagementMutation.CreateOrUpdateNotification =>
-                await session.Selected.CreateOrUpdateNotificationAsync(scope, configuration, receipt),
-            ManagementMutation.UpdateNotification => await session.Selected.UpdateNotificationAsync(scope, configuration, receipt),
-            _ => await session.Selected.DeleteNotificationAsync(scope, receipt)
+                await session.Selected.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, receipt),
+            ManagementMutation.UpdateNotification => await session.Selected.Notifications.UpdateNotificationAsync(scope, configuration, receipt),
+            _ => await session.Selected.Notifications.DeleteNotificationAsync(scope, receipt)
         };
         await Assert.That(actual.IsSuccess).IsTrue();
         await Assert.That((await actual.Value.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -553,16 +553,16 @@ public sealed class AzureVaultNotificationEffectValidationTests
         });
         using var session = new Session(backend);
         var scope = new PrivateConnectionScope(Vault(), "owned-connection");
-        var baseline = await session.Observer.GetPrivateConnectionAsync(scope);
+        var baseline = await session.Observer.PrivateConnections.GetPrivateConnectionAsync(scope);
         await Assert.That(baseline.IsSuccess).IsTrue();
         MO.RequireMutationBaseline(ManagementMutation.UpdatePrivateConnection, OperationInput(),
             OperationMeasurement(ManagementMutation.UpdatePrivateConnection, baseline.ToObservation(), baseline.Value.State));
         var receipt = session.Selected.PrepareReceipt(scope, ManagementMutation.UpdatePrivateConnection);
-        var actual = await session.Selected.UpdatePrivateConnectionAsync(scope, PrivateConnectionState.Approved, receipt);
+        var actual = await session.Selected.PrivateConnections.UpdatePrivateConnectionAsync(scope, PrivateConnectionState.Approved, receipt);
         await Assert.That(actual.IsSuccess).IsTrue();
         await Assert.That((await actual.Value.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(actual.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
-        var observed = await session.Observer.GetPrivateConnectionAsync(scope);
+        var observed = await session.Observer.PrivateConnections.GetPrivateConnectionAsync(scope);
         await Assert.That(observed.IsSuccess).IsTrue();
         await ValidateAsync(() => MO.ValidatePersistedState(ManagementMutation.UpdatePrivateConnection, OperationInput(),
             OperationMeasurement(ManagementMutation.UpdatePrivateConnection, observed.ToObservation(), observed.Value.State)), approved);
@@ -572,12 +572,12 @@ public sealed class AzureVaultNotificationEffectValidationTests
     private static async Task<NA.SubscriptionState> ObserveNotificationAsync(VaultAdministration observer,
         NotificationScope scope, string? persisted)
     {
-        var observation = await observer.GetNotificationAsync(scope);
+        var observation = await observer.Notifications.GetNotificationAsync(scope);
         await Assert.That(observation.ToObservation()).IsEqualTo(persisted is null ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Accepted);
         if (persisted is null)
             return new(scope.SubscriptionName, NotificationDestinationKind.Unknown, NativeProvisioningState.Unknown,
                 observation.ToObservation(), null);
-        var full = await observer.GetNotificationFullUrlAsync(scope);
+        var full = await observer.Notifications.GetNotificationFullUrlAsync(scope);
         await Assert.That(full.IsSuccess).IsTrue();
         using var url = full.Value;
         var parsed = ParseNotification(persisted) with { EndpointUrl = url.Endpoint.Reveal() };
@@ -632,25 +632,25 @@ public sealed class AzureVaultNotificationEffectValidationTests
         switch (kind)
         {
             case "vault":
-                var vaults = await client.ListVaultsByResourceGroupAsync(Vault().ResourceGroup, limits);
+                var vaults = await client.Vaults.ListVaultsByResourceGroupAsync(Vault().ResourceGroup, limits);
                 return (new(vaults.ToObservation(), Vaults: vaults),
                     measured with { Vaults = vaults.Items.Select(VaultRow).ToArray() });
             case "deleted":
-                var deleted = await client.ListDeletedVaultsAsync(new(Subscription), limits);
+                var deleted = await client.Vaults.ListDeletedVaultsAsync(new(Subscription), limits);
                 return (new(deleted.ToObservation(), DeletedVaults: deleted), measured with
                 {
                     DeletedVaults = deleted.Items.Select(v => new VA.DeletedVaultRow(v.Scope.Subscription.SubscriptionId,
                         v.Scope.Location, Name: v.Scope.VaultName, v.DeletedOn, v.ScheduledPurgeOn, v.PurgeProtected)).ToArray()
                 });
             case "connection":
-                var connections = await client.ListPrivateConnectionsAsync(Vault(), limits);
+                var connections = await client.PrivateConnections.ListPrivateConnectionsAsync(Vault(), limits);
                 return (new(connections.ToObservation(), Connections: connections), measured with
                 {
                     Connections = connections.Items.Select(c => new VA.ConnectionRow(c.Scope.ConnectionName,
                         c.State, c.ProvisioningState)).ToArray()
                 });
             default:
-                var links = await client.ListPrivateLinkResourcesAsync(Vault(), limits);
+                var links = await client.PrivateConnections.ListPrivateLinkResourcesAsync(Vault(), limits);
                 return (new(links.ToObservation(), Links: links), measured with
                 {
                     PrivateLinks = links.Items.Select(l => new VA.PrivateLinkRow(l.Name, l.GroupId,

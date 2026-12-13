@@ -22,33 +22,33 @@ internal static class VaultAdministrationEffects
     ];
     internal static readonly ManagementMember[] Members =
     [
-        Member("ChangeAccessPoliciesAsync", Type + "VaultScope," + Type + "AccessPolicyChange,System.Collections.Generic.IReadOnlyList<" +
+        Member("VaultOperations", "ChangeAccessPoliciesAsync", Type + "VaultScope," + Type + "AccessPolicyChange,System.Collections.Generic.IReadOnlyList<" +
             Type + "SecretAccessPolicy>" + Receipt,
             ["change.Add", "change.Replace", "change.Remove", "permission.Get", "permission.List", "permission.Set", "permission.Delete",
                 "permission.Recover", "permission.Backup", "permission.Restore", "permission.Purge", "applicationId.omitted",
                 "applicationId.value", "permissions.empty", "policies.multiple"], true),
-        Member("CheckNameAvailabilityAsync", Type + "SubscriptionScope,System.String", ["selector.exact"]),
-        Member("CreateOrUpdateVaultAsync", Type + "VaultScope," + Type + "VaultConfiguration" + Receipt, ConfigurationVariants, true),
-        Member("DeletePrivateConnectionAsync", Type + "PrivateConnectionScope" + Receipt, ["input.scope"], true),
-        Member("DeleteVaultAsync", Type + "VaultScope" + Receipt, ["input.scope"], true),
-        Member("GetDeletedVaultAsync", Type + "DeletedVaultScope", ["selector.exact"]),
-        Member("GetPrivateConnectionAsync", Type + "PrivateConnectionScope", ["selector.exact"]),
-        Member("GetVaultAsync", Type + "VaultScope", ["selector.exact"]),
-        Member("ListDeletedVaultsAsync", Type + "SubscriptionScope" + Limits, ["collection.bounded"]),
-        Member("ListPrivateConnectionsAsync", Type + "VaultScope" + Limits, ["collection.bounded"]),
-        Member("ListPrivateLinkResourcesAsync", Type + "VaultScope" + Limits, ["collection.bounded"]),
-        Member("ListVaultsByResourceGroupAsync", Type + "ResourceGroupScope" + Limits, ["collection.bounded"], id: "ListVaultsAsync.ResourceGroup"),
-        Member("ListVaultsBySubscriptionAsync", Type + "SubscriptionScope" + Limits, ["collection.bounded"], id: "ListVaultsAsync.Subscription"),
-        Member("PurgeDeletedVaultAsync", Type + "DeletedVaultScope" + Receipt, ["input.scope"], true),
-        Member("RecoverVaultAsync", Type + "VaultScope," + Type + "VaultConfiguration" + Receipt, ConfigurationVariants, true),
-        Member("UpdatePrivateConnectionAsync", Type + "PrivateConnectionScope," + Type + "PrivateConnectionState" + Receipt,
+        Member("VaultOperations", "CheckNameAvailabilityAsync", Type + "SubscriptionScope,System.String", ["selector.exact"]),
+        Member("VaultOperations", "CreateOrUpdateVaultAsync", Type + "VaultScope," + Type + "VaultConfiguration" + Receipt, ConfigurationVariants, true),
+        Member("PrivateConnectionAdministration", "DeletePrivateConnectionAsync", Type + "PrivateConnectionScope" + Receipt, ["input.scope"], true),
+        Member("VaultOperations", "DeleteVaultAsync", Type + "VaultScope" + Receipt, ["input.scope"], true),
+        Member("VaultOperations", "GetDeletedVaultAsync", Type + "DeletedVaultScope", ["selector.exact"]),
+        Member("PrivateConnectionAdministration", "GetPrivateConnectionAsync", Type + "PrivateConnectionScope", ["selector.exact"]),
+        Member("VaultOperations", "GetVaultAsync", Type + "VaultScope", ["selector.exact"]),
+        Member("VaultOperations", "ListDeletedVaultsAsync", Type + "SubscriptionScope" + Limits, ["collection.bounded"]),
+        Member("PrivateConnectionAdministration", "ListPrivateConnectionsAsync", Type + "VaultScope" + Limits, ["collection.bounded"]),
+        Member("PrivateConnectionAdministration", "ListPrivateLinkResourcesAsync", Type + "VaultScope" + Limits, ["collection.bounded"]),
+        Member("VaultOperations", "ListVaultsByResourceGroupAsync", Type + "ResourceGroupScope" + Limits, ["collection.bounded"], id: "ListVaultsAsync.ResourceGroup"),
+        Member("VaultOperations", "ListVaultsBySubscriptionAsync", Type + "SubscriptionScope" + Limits, ["collection.bounded"], id: "ListVaultsAsync.Subscription"),
+        Member("VaultOperations", "PurgeDeletedVaultAsync", Type + "DeletedVaultScope" + Receipt, ["input.scope"], true),
+        Member("VaultOperations", "RecoverVaultAsync", Type + "VaultScope," + Type + "VaultConfiguration" + Receipt, ConfigurationVariants, true),
+        Member("PrivateConnectionAdministration", "UpdatePrivateConnectionAsync", Type + "PrivateConnectionScope," + Type + "PrivateConnectionState" + Receipt,
             ["state.Unknown.rejected", "state.Pending.rejected", "state.Approved", "state.Rejected", "state.Disconnected.rejected"], true),
-        Member("UpdateSettingsAsync", Type + "VaultScope," + Type + "VaultSettingsPatch" + Receipt,
+        Member("VaultOperations", "UpdateSettingsAsync", Type + "VaultScope," + Type + "VaultSettingsPatch" + Receipt,
             ["rbac.omitted", "rbac.false", "rbac.true", "purgeProtection.omitted", "purgeProtection.true",
                 "purgeProtection.false.rejected", "publicNetworkAccess.omitted", "publicNetworkAccess.false", "publicNetworkAccess.true"], true)
     ];
-    private static ManagementMember Member(string name, string args, string[] variants, bool mutation = false, string? id = null) =>
-        new(Prefix + (id ?? name), Type + "VaultAdministration." + name + "(" + args + Token, variants, mutation);
+    private static ManagementMember Member(string owner, string name, string args, string[] variants, bool mutation = false, string? id = null) =>
+        new(Prefix + (id ?? name), Type + owner + "." + name + "(" + args + Token, variants, mutation);
 
     internal sealed record Policy(Guid TenantId, Guid PrincipalId, SecretPermission[] Permissions, Guid? ApplicationId)
     {
@@ -718,11 +718,11 @@ internal static class VaultAdministrationEffects
                     var originalConfiguration = configuration.Build();
                     var outcome = operation == "CreateOrUpdateVaultAsync"
                         ? createSelectedInvocation is null
-                            ? await client.CreateOrUpdateVaultAsync(vault, originalConfiguration, receipt!, token).ConfigureAwait(false)
+                            ? await client.Vaults.CreateOrUpdateVaultAsync(vault, originalConfiguration, receipt!, token).ConfigureAwait(false)
                             : await createSelectedInvocation.RunCreateOrUpdateVaultAsync(selector, client, vault,
                                 originalConfiguration, receipt!, token).ConfigureAwait(false)
                         : recoverSelectedInvocation is null
-                            ? await client.RecoverVaultAsync(vault, originalConfiguration, receipt!, token).ConfigureAwait(false)
+                            ? await client.Vaults.RecoverVaultAsync(vault, originalConfiguration, receipt!, token).ConfigureAwait(false)
                             : await recoverSelectedInvocation.RunRecoverVaultAsync(selector, client, vault,
                                 originalConfiguration, receipt!, token).ConfigureAwait(false);
                     return new(outcome.ToObservation(), outcome.IsSuccess ? outcome.Value : null);
@@ -730,14 +730,14 @@ internal static class VaultAdministrationEffects
             case "DeleteVaultAsync":
                 {
                     var o = deleteSelectedInvocation is null
-                        ? await client.DeleteVaultAsync(vault, receipt!, token).ConfigureAwait(false)
+                        ? await client.Vaults.DeleteVaultAsync(vault, receipt!, token).ConfigureAwait(false)
                         : await deleteSelectedInvocation.RunDeleteVaultAsync(selector, client, vault, receipt!, token).ConfigureAwait(false);
                     return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
                 }
             case "PurgeDeletedVaultAsync":
                 {
                     var o = purgeSelectedInvocation is null
-                        ? await client.PurgeDeletedVaultAsync(deleted, receipt!, token).ConfigureAwait(false)
+                        ? await client.Vaults.PurgeDeletedVaultAsync(deleted, receipt!, token).ConfigureAwait(false)
                         : await purgeSelectedInvocation.RunPurgeDeletedVaultAsync(selector, client, deleted, receipt!, token).ConfigureAwait(false);
                     return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
                 }
@@ -745,7 +745,7 @@ internal static class VaultAdministrationEffects
                 {
                     PrivateConnectionState state = Enum.Parse<PrivateConnectionState>(variant.Split('.')[1]);
                     var o = privateConnectionUpdateSelectedInvocation is null
-                        ? await client.UpdatePrivateConnectionAsync(connection!, state, receipt!, token).ConfigureAwait(false)
+                        ? await client.PrivateConnections.UpdatePrivateConnectionAsync(connection!, state, receipt!, token).ConfigureAwait(false)
                         : await privateConnectionUpdateSelectedInvocation.RunUpdatePrivateConnectionAsync(
                             selector, client, connection!, state, receipt!, token).ConfigureAwait(false);
                     return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
@@ -753,7 +753,7 @@ internal static class VaultAdministrationEffects
             case "DeletePrivateConnectionAsync":
                 {
                     var o = privateConnectionDeleteSelectedInvocation is null
-                        ? await client.DeletePrivateConnectionAsync(connection!, receipt!, token).ConfigureAwait(false)
+                        ? await client.PrivateConnections.DeletePrivateConnectionAsync(connection!, receipt!, token).ConfigureAwait(false)
                         : await privateConnectionDeleteSelectedInvocation.RunDeletePrivateConnectionAsync(
                             selector, client, connection!, receipt!, token).ConfigureAwait(false);
                     return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
@@ -764,7 +764,7 @@ internal static class VaultAdministrationEffects
                     // task creation or any native dispatch.
                     var patch = Patch(variant);
                     var o = selectedInvocation is null
-                        ? await client.UpdateSettingsAsync(vault, patch, receipt!, token).ConfigureAwait(false)
+                        ? await client.Vaults.UpdateSettingsAsync(vault, patch, receipt!, token).ConfigureAwait(false)
                         : await selectedInvocation.RunUpdateSettingsAsync(selector, client, vault, patch,
                             receipt!, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Vault: o.IsSuccess ? o.Value : null);
@@ -773,7 +773,7 @@ internal static class VaultAdministrationEffects
                 {
                     var selectedPolicies = policies.Select(p => p.Build()).ToArray();
                     var o = selectedInvocation is null
-                        ? await client.ChangeAccessPoliciesAsync(vault, change, selectedPolicies, receipt!, token).ConfigureAwait(false)
+                        ? await client.Vaults.ChangeAccessPoliciesAsync(vault, change, selectedPolicies, receipt!, token).ConfigureAwait(false)
                         : await selectedInvocation.RunChangeAccessPoliciesAsync(selector, client, vault, change, selectedPolicies,
                             receipt!, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Policies: o.IsSuccess ? o.Value : null);
@@ -781,28 +781,28 @@ internal static class VaultAdministrationEffects
             case "GetVaultAsync":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.GetVaultAsync(vault, token).ConfigureAwait(false)
+                        ? await client.Vaults.GetVaultAsync(vault, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunGetVaultAsync(selector, client, vault, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Vault: o.IsSuccess ? o.Value : null);
                 }
             case "GetDeletedVaultAsync":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.GetDeletedVaultAsync(deleted, token).ConfigureAwait(false)
+                        ? await client.Vaults.GetDeletedVaultAsync(deleted, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunGetDeletedVaultAsync(selector, client, deleted, token).ConfigureAwait(false);
                     return new(o.ToObservation(), DeletedVault: o.IsSuccess ? o.Value : null);
                 }
             case "GetPrivateConnectionAsync":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.GetPrivateConnectionAsync(connection!, token).ConfigureAwait(false)
+                        ? await client.PrivateConnections.GetPrivateConnectionAsync(connection!, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunGetPrivateConnectionAsync(selector, client, connection!, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Connection: o.IsSuccess ? o.Value : null);
                 }
             case "CheckNameAvailabilityAsync":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.CheckNameAvailabilityAsync(vault.ResourceGroup.Subscription, vault.VaultName, token).ConfigureAwait(false)
+                        ? await client.Vaults.CheckNameAvailabilityAsync(vault.ResourceGroup.Subscription, vault.VaultName, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunCheckNameAvailabilityAsync(selector, client,
                             vault.ResourceGroup.Subscription, vault.VaultName, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Name: o.IsSuccess ? o.Value : null);
@@ -810,7 +810,7 @@ internal static class VaultAdministrationEffects
             case "ListVaultsAsync.ResourceGroup":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.ListVaultsByResourceGroupAsync(vault.ResourceGroup, limits, token).ConfigureAwait(false)
+                        ? await client.Vaults.ListVaultsByResourceGroupAsync(vault.ResourceGroup, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListVaultsResourceGroupAsync(selector, client,
                             vault.ResourceGroup, limits, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Vaults: o);
@@ -818,7 +818,7 @@ internal static class VaultAdministrationEffects
             case "ListVaultsAsync.Subscription":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.ListVaultsBySubscriptionAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false)
+                        ? await client.Vaults.ListVaultsBySubscriptionAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListVaultsSubscriptionAsync(selector, client,
                             vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false);
                     return new(o.ToObservation(), Vaults: o);
@@ -826,7 +826,7 @@ internal static class VaultAdministrationEffects
             case "ListDeletedVaultsAsync":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.ListDeletedVaultsAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false)
+                        ? await client.Vaults.ListDeletedVaultsAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListDeletedVaultsAsync(selector, client,
                             vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false);
                     return new(o.ToObservation(), DeletedVaults: o);
@@ -834,7 +834,7 @@ internal static class VaultAdministrationEffects
             case "ListPrivateConnectionsAsync":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.ListPrivateConnectionsAsync(vault, limits, token).ConfigureAwait(false)
+                        ? await client.PrivateConnections.ListPrivateConnectionsAsync(vault, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListPrivateConnectionsAsync(selector, client, vault, limits, token)
                             .ConfigureAwait(false);
                     return new(o.ToObservation(), Connections: o);
@@ -842,7 +842,7 @@ internal static class VaultAdministrationEffects
             case "ListPrivateLinkResourcesAsync":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.ListPrivateLinkResourcesAsync(vault, limits, token).ConfigureAwait(false)
+                        ? await client.PrivateConnections.ListPrivateLinkResourcesAsync(vault, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListPrivateLinkResourcesAsync(selector, client, vault, limits, token)
                             .ConfigureAwait(false);
                     return new(o.ToObservation(), Links: o);

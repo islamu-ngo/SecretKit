@@ -24,13 +24,13 @@ public sealed class ManagementWireTests
         });
         var client = new VaultAdministration(new Credential(), backend);
 
-        var result = await client.ListVaultsByResourceGroupAsync(Scope().ResourceGroup, new CollectionLimits(maximumPages: 1));
+        var result = await client.Vaults.ListVaultsByResourceGroupAsync(Scope().ResourceGroup, new CollectionLimits(maximumPages: 1));
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(reads).IsEqualTo(1);
     }
 
-    private static VaultScope Scope() => ScopeAuthorityTests.Scope();
+    private static VaultScope Scope() => ScopeInputs.Scope();
     private static VaultConfiguration Configuration() => new("eastus",
         Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard,
         VaultAuthorization.Rbac, VaultPurgeProtection.Enabled, 7, VaultPublicNetworkAccess.Disabled);
@@ -50,19 +50,19 @@ public sealed class ManagementWireTests
         var backend = new WireBackend((request, _) =>
         {
             if (request.RequestUri?.Host != "management.azure.com" ||
-                request.RequestUri.AbsolutePath != ScopeAuthorityTests.Id ||
+                request.RequestUri.AbsolutePath != ScopeInputs.Id ||
                 request.RequestUri.Query != "?api-version=2026-02-01" ||
                 request.Headers.Authorization?.Parameter != "credential-canary")
             {
                 throw new InvalidOperationException("Unexpected wire authority.");
             }
 
-            return Task.FromResult(WireBackend.Json(200, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)));
+            return Task.FromResult(WireBackend.Json(200, ScopeInputs.VaultJson(ScopeInputs.Id)));
         });
-        var result = await new VaultAdministration(credential, backend).GetVaultAsync(Scope());
+        var result = await new VaultAdministration(credential, backend).Vaults.GetVaultAsync(Scope());
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.ProvisioningState).IsEqualTo(NativeProvisioningState.Succeeded);
-        await Assert.That(result.Value.Scope.ExportResourceId()).IsEqualTo(ScopeAuthorityTests.Id);
+        await Assert.That(result.Value.Scope.ExportResourceId()).IsEqualTo(ScopeInputs.Id);
         await Assert.That(credential.Audiences.All(s => s == Azure.ResourceManager.ArmEnvironment.AzurePublicCloud.DefaultScope)).IsTrue();
         await Assert.That(activities.Count).IsEqualTo(0);
         await Assert.That(JsonSerializer.Serialize(result.Value).Contains("canary", StringComparison.Ordinal)).IsFalse();
@@ -80,7 +80,7 @@ public sealed class ManagementWireTests
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(status,
             """{"error":{"code":"coordinate-canary","message":"secret-canary"}}""")));
-        var result = await new VaultAdministration(new Credential(), backend).GetVaultAsync(Scope());
+        var result = await new VaultAdministration(new Credential(), backend).Vaults.GetVaultAsync(Scope());
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
         await Assert.That(result.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
@@ -112,16 +112,16 @@ public sealed class ManagementWireTests
             }
 
             return WireBackend.Json(exists ? 200 : 404, exists
-                ? ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id) : "{}");
+                ? ScopeInputs.VaultJson(ScopeInputs.Id) : "{}");
         });
         var client = new VaultAdministration(new Credential(), backend);
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
-        var result = await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
+        var result = await client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(exists).IsTrue();
-        await Assert.That((await client.GetVaultAsync(scope)).IsSuccess).IsTrue();
-        await Assert.That((await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt)).Error?.Category)
+        await Assert.That((await client.Vaults.GetVaultAsync(scope)).IsSuccess).IsTrue();
+        await Assert.That((await client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -132,7 +132,7 @@ public sealed class ManagementWireTests
         var backend = new WireBackend((_, _) =>
         {
             exists = true;
-            return Task.FromResult(WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)));
+            return Task.FromResult(WireBackend.Json(201, ScopeInputs.VaultJson(ScopeInputs.Id)));
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
@@ -142,7 +142,7 @@ public sealed class ManagementWireTests
         bool canceled = false;
         try
         {
-            await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt, cancellation.Token);
+            await client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt, cancellation.Token);
         }
         catch (OperationCanceledException)
         {
@@ -152,7 +152,7 @@ public sealed class ManagementWireTests
         await Assert.That(canceled).IsTrue();
         await Assert.That(exists).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
-        await Assert.That((await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt)).Error?.Category)
+        await Assert.That((await client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -174,7 +174,7 @@ public sealed class ManagementWireTests
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
         using var cancellation = new CancellationTokenSource();
-        var pending = client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt, cancellation.Token).AsTask();
+        var pending = client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt, cancellation.Token).AsTask();
         await committed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         cancellation.Cancel();
         bool wasCanceled = false;
@@ -190,7 +190,7 @@ public sealed class ManagementWireTests
         await Assert.That(wasCanceled).IsTrue();
         await Assert.That(exists).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt)).Error?.Category)
+        await Assert.That((await client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -201,17 +201,17 @@ public sealed class ManagementWireTests
         var backend = new WireBackend((_, _) =>
         {
             exists = true;
-            return Task.FromResult(WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)));
+            return Task.FromResult(WireBackend.Json(201, ScopeInputs.VaultJson(ScopeInputs.Id)));
         });
         var client = new VaultAdministration(new Credential(), backend);
         var other = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
-        await Assert.That((await other.CreateOrUpdateVaultAsync(scope, Configuration(), receipt)).Error?.Category)
+        await Assert.That((await other.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
-        await Assert.That((await client.CreateOrUpdateVaultAsync(Scope(), Configuration(), receipt)).Error?.Category)
+        await Assert.That((await client.Vaults.CreateOrUpdateVaultAsync(Scope(), Configuration(), receipt)).Error?.Category)
             .IsEqualTo(SecretErrorCategory.Invalid);
-        await Assert.That((await client.DeleteVaultAsync(scope, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.Vaults.DeleteVaultAsync(scope, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(exists).IsFalse();
     }
 
@@ -225,19 +225,26 @@ public sealed class ManagementWireTests
         {
             if (request.Method == HttpMethod.Get)
             {
-                return WireBackend.Json(200, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id));
+                return WireBackend.Json(200, ScopeInputs.VaultJson(ScopeInputs.Id));
             }
 
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             mode = body.RootElement.GetProperty("properties").GetProperty("createMode").GetString();
-            return WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id));
+            return WireBackend.Json(201, ScopeInputs.VaultJson(ScopeInputs.Id));
         });
-        var client = new VaultAdministration(new Credential(), backend);
+        var credential = new Credential();
+        var client = new VaultAdministration(credential, backend);
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, recover ? ManagementMutation.RecoverVault : ManagementMutation.CreateOrUpdateVault);
+        var wrong = recover
+            ? await client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt)
+            : await client.Vaults.RecoverVaultAsync(scope, Configuration(), receipt);
+        await Assert.That(wrong.Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
+        await Assert.That(credential.Audiences.Count).IsEqualTo(0);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         var result = recover
-            ? await client.RecoverVaultAsync(scope, Configuration(), receipt)
-            : await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
+            ? await client.Vaults.RecoverVaultAsync(scope, Configuration(), receipt)
+            : await client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
         using var handle = result.Value;
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(mode).IsEqualTo(recover ? "recover" : "default");
@@ -261,11 +268,11 @@ public sealed class ManagementWireTests
 
             networkDisabled = request.Method == HttpMethod.Patch &&
                 properties.GetProperty("publicNetworkAccess").GetString() == "Disabled";
-            return WireBackend.Json(200, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id));
+            return WireBackend.Json(200, ScopeInputs.VaultJson(ScopeInputs.Id));
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
-        var result = await client.UpdateSettingsAsync(scope, new VaultSettingsPatch(publicNetworkAccess: VaultPublicNetworkAccess.Disabled),
+        var result = await client.Vaults.UpdateSettingsAsync(scope, new VaultSettingsPatch(publicNetworkAccess: VaultPublicNetworkAccess.Disabled),
             client.PrepareReceipt(scope, ManagementMutation.UpdateVault));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(networkDisabled).IsTrue();
@@ -309,7 +316,7 @@ public sealed class ManagementWireTests
             }
 
             return WireBackend.Json(200,
-                $$$"""{"id":"{{{ScopeAuthorityTests.Id}}}","properties":{"accessPolicies":{{{policies.GetRawText()}}}}}""");
+                $$$"""{"id":"{{{ScopeInputs.Id}}}","properties":{"accessPolicies":{{{policies.GetRawText()}}}}}""");
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
@@ -321,7 +328,7 @@ public sealed class ManagementWireTests
         };
         var policy = new SecretAccessPolicy(tenantId: Guid.Parse("22222222-2222-2222-2222-222222222222"),
             objectId: Guid.Parse("33333333-3333-3333-3333-333333333333"), [SecretPermission.Get]);
-        var result = await client.ChangeAccessPoliciesAsync(scope, change, [policy], client.PrepareReceipt(scope, mutation));
+        var result = await client.Vaults.ChangeAccessPoliciesAsync(scope, change, [policy], client.PrepareReceipt(scope, mutation));
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(permissions.Contains("get")).IsEqualTo(change != AccessPolicyChange.Remove);
         await Assert.That(JsonSerializer.Serialize(result.Value).Contains("33333333", StringComparison.Ordinal)).IsFalse();
@@ -331,7 +338,7 @@ public sealed class ManagementWireTests
     public async Task CollectionStopsAtPageBudgetAndRejectsEscapingContinuation()
     {
         var scope = Scope().ResourceGroup;
-        string path = ScopeAuthorityTests.Id[..ScopeAuthorityTests.Id.LastIndexOf('/')];
+        string path = ScopeInputs.Id[..ScopeInputs.Id.LastIndexOf('/')];
         var next = $"https://management.azure.com{path}?api-version=2026-02-01&$skiptoken=opaque";
         var backend = new WireBackend((request, _) =>
         {
@@ -341,10 +348,10 @@ public sealed class ManagementWireTests
             }
 
             return Task.FromResult(WireBackend.Json(200,
-                $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)}}}],"nextLink":"{{{next}}}"}"""));
+                $$$"""{"value":[{{{ScopeInputs.VaultJson(ScopeInputs.Id)}}}],"nextLink":"{{{next}}}"}"""));
         });
         var client = new VaultAdministration(new Credential(), backend);
-        var limited = await client.ListVaultsByResourceGroupAsync(scope, new CollectionLimits(maximumPages: 1, maximumItems: 10));
+        var limited = await client.Vaults.ListVaultsByResourceGroupAsync(scope, new CollectionLimits(maximumPages: 1, maximumItems: 10));
         await Assert.That(limited.Items.Count).IsEqualTo(1);
         await Assert.That(limited.Complete).IsFalse();
         await Assert.That(limited.Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
@@ -356,10 +363,10 @@ public sealed class ManagementWireTests
             }
 
             return Task.FromResult(WireBackend.Json(200,
-                $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)}}}],"nextLink":"https://evil.invalid/steal?api-version=2026-02-01"}"""));
+                $$$"""{"value":[{{{ScopeInputs.VaultJson(ScopeInputs.Id)}}}],"nextLink":"https://evil.invalid/steal?api-version=2026-02-01"}"""));
         });
         var invalid = await new VaultAdministration(new Credential(), escaped)
-            .ListVaultsByResourceGroupAsync(scope, new CollectionLimits(maximumPages: 2, maximumItems: 10));
+            .Vaults.ListVaultsByResourceGroupAsync(scope, new CollectionLimits(maximumPages: 2, maximumItems: 10));
         await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(invalid.Complete).IsFalse();
         await Assert.That(invalid.Items.Count).IsEqualTo(0);
@@ -369,8 +376,8 @@ public sealed class ManagementWireTests
     public async Task OversizedResponseCannotPublishCoordinates()
     {
         var backend = new WireBackend((_, _) => Task.FromResult(
-            WireBackend.Json(200, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id) + new string(' ', 2048))));
-        var result = await new VaultAdministration(new Credential(), backend, maximumResponseBytes: 1024).GetVaultAsync(Scope());
+            WireBackend.Json(200, ScopeInputs.VaultJson(ScopeInputs.Id) + new string(' ', 2048))));
+        var result = await new VaultAdministration(new Credential(), backend, maximumResponseBytes: 1024).Vaults.GetVaultAsync(Scope());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
@@ -380,7 +387,7 @@ public sealed class ManagementWireTests
         var scope = Scope();
         await Assert.That(JsonSerializer.Serialize(scope)).IsEqualTo("{}");
         await Assert.That(scope.ToString()).IsEqualTo("[SecretAddress]");
-        await Assert.That(scope.ExportResourceId()).IsEqualTo(ScopeAuthorityTests.Id);
+        await Assert.That(scope.ExportResourceId()).IsEqualTo(ScopeInputs.Id);
         bool rejected = false;
         try
         {
@@ -407,7 +414,7 @@ public sealed class ManagementWireTests
         {
             if (request.Method == HttpMethod.Put)
             {
-                var created = WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id, state: "Creating"));
+                var created = WireBackend.Json(201, ScopeInputs.VaultJson(ScopeInputs.Id, state: "Creating"));
                 created.Headers.Add(name: "Azure-AsyncOperation", value: operationUrl);
                 return created;
             }
@@ -429,13 +436,13 @@ public sealed class ManagementWireTests
                 token.ThrowIfCancellationRequested();
             }
             await Task.CompletedTask;
-            return WireBackend.Json(200, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id));
+            return WireBackend.Json(200, ScopeInputs.VaultJson(ScopeInputs.Id));
         });
 
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
-        var started = await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
+        var started = await client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
         await Assert.That(started.IsSuccess).IsTrue();
         using ManagementOperation operation = started.Value;
         await Assert.That(operation.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -475,7 +482,7 @@ public sealed class ManagementWireTests
         {
             if (request.Method == HttpMethod.Put)
             {
-                var created = WireBackend.Json(201, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id, state: "Creating"));
+                var created = WireBackend.Json(201, ScopeInputs.VaultJson(ScopeInputs.Id, state: "Creating"));
                 created.Headers.Add(name: "Azure-AsyncOperation", value: operationUrl);
                 return Task.FromResult(created);
             }
@@ -487,13 +494,13 @@ public sealed class ManagementWireTests
             {
                 throw new HttpRequestException("Simulated transient final GET failure.");
             }
-            return Task.FromResult(WireBackend.Json(200, ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)));
+            return Task.FromResult(WireBackend.Json(200, ScopeInputs.VaultJson(ScopeInputs.Id)));
         });
 
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
-        var started = await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
+        var started = await client.Vaults.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
         await Assert.That(started.IsSuccess).IsTrue();
         using ManagementOperation operation = started.Value;
         await Assert.That(operation.State).IsEqualTo(NativeProvisioningState.Pending);

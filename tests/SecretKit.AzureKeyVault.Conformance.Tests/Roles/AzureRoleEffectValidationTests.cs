@@ -127,12 +127,12 @@ public sealed class AzureRoleEffectValidationTests
             ManagementMutation.CreateRoleAssignment : ManagementMutation.DeleteRoleAssignment);
         if (create)
         {
-            var outcome = await client.CreateRoleAssignmentAsync(scope, Role(), PrincipalId, receipt);
+            var outcome = await client.Roles.CreateRoleAssignmentAsync(scope, Role(), PrincipalId, receipt);
             await Assert.That(outcome.IsSuccess).IsTrue();
             RoleAdministrationEffects.MatchAssignment(outcome.Value, await MeasureAsync(observer));
         }
         else
-            await Assert.That((await client.DeleteRoleAssignmentAsync(scope, receipt)).IsSuccess).IsTrue();
+            await Assert.That((await client.Roles.DeleteRoleAssignmentAsync(scope, receipt)).IsSuccess).IsTrue();
         ManagementAdmission.Receipt(receipt, "independent-effect");
         var measured = await MeasureAsync(observer);
         if (transition)
@@ -179,7 +179,7 @@ public sealed class AzureRoleEffectValidationTests
         var observer = new VaultAdministration(new Credential("observer"), transport);
         var selected = new VaultAdministration(new Credential("administrative"), transport);
         var limits = new CollectionLimits(maximumPages: 1, maximumItems: 10, TimeSpan.FromSeconds(5));
-        var before = await observer.ListRoleAssignmentsAsync(Vault(), limits);
+        var before = await observer.Roles.ListRoleAssignmentsAsync(Vault(), limits);
         await Assert.That(before.IsSuccess).IsTrue();
         await Assert.That(before.Complete).IsTrue();
 
@@ -187,11 +187,11 @@ public sealed class AzureRoleEffectValidationTests
         var receipt = selected.PrepareReceipt(scope, create
             ? ManagementMutation.CreateRoleAssignment : ManagementMutation.DeleteRoleAssignment);
         ObservedCall status = create
-            ? (await selected.CreateRoleAssignmentAsync(scope, Role(), PrincipalId, receipt)).ToObservation()
-            : (await selected.DeleteRoleAssignmentAsync(scope, receipt)).ToObservation();
+            ? (await selected.Roles.CreateRoleAssignmentAsync(scope, Role(), PrincipalId, receipt)).ToObservation()
+            : (await selected.Roles.DeleteRoleAssignmentAsync(scope, receipt)).ToObservation();
         await Assert.That(status).IsEqualTo(ObservedCall.Accepted);
         ManagementAdmission.Receipt(receipt, "independent-effect");
-        var after = await observer.ListRoleAssignmentsAsync(Vault(), limits);
+        var after = await observer.Roles.ListRoleAssignmentsAsync(Vault(), limits);
         await Assert.That(after.IsSuccess).IsTrue();
         await Assert.That(after.Complete).IsTrue();
         var baseline = before.Items.Select(Assignment).ToArray();
@@ -239,8 +239,8 @@ public sealed class AzureRoleEffectValidationTests
         var receipt = client.PrepareReceipt(scope, create ?
             ManagementMutation.CreateRoleAssignment : ManagementMutation.DeleteRoleAssignment);
         ObservedCall status = create
-            ? (await client.CreateRoleAssignmentAsync(scope, Role(), PrincipalId, receipt)).ToObservation()
-            : (await client.DeleteRoleAssignmentAsync(scope, receipt)).ToObservation();
+            ? (await client.Roles.CreateRoleAssignmentAsync(scope, Role(), PrincipalId, receipt)).ToObservation()
+            : (await client.Roles.DeleteRoleAssignmentAsync(scope, receipt)).ToObservation();
         await Assert.That(status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         ManagementAdmission.Receipt(receipt, "denied-authority");
         var measured = await MeasureAsync(observer);
@@ -280,17 +280,17 @@ public sealed class AzureRoleEffectValidationTests
         RoleAdministrationEffects.Measurement measured;
         if (definitions)
         {
-            var observed = await observer.ListRoleDefinitionsAsync(new(Subscription), new(maximumPages: 1, maximumItems: 10, TimeSpan.FromSeconds(5)));
+            var observed = await observer.Roles.ListRoleDefinitionsAsync(new(Subscription), new(maximumPages: 1, maximumItems: 10, TimeSpan.FromSeconds(5)));
             await Assert.That(observed.IsSuccess).IsTrue();
-            var actual = await client.ListRoleDefinitionsAsync(new(Subscription), limits);
+            var actual = await client.Roles.ListRoleDefinitionsAsync(new(Subscription), limits);
             result = new(actual.ToObservation(), Definitions: actual);
             measured = Measurement([], observed.Items.Select(Definition).ToArray());
         }
         else
         {
-            var observed = await observer.ListRoleAssignmentsAsync(Vault(), new(maximumPages: 1, maximumItems: 10, TimeSpan.FromSeconds(5)));
+            var observed = await observer.Roles.ListRoleAssignmentsAsync(Vault(), new(maximumPages: 1, maximumItems: 10, TimeSpan.FromSeconds(5)));
             await Assert.That(observed.IsSuccess).IsTrue();
-            var actual = await client.ListRoleAssignmentsAsync(Vault(), limits);
+            var actual = await client.Roles.ListRoleAssignmentsAsync(Vault(), limits);
             result = new(actual.ToObservation(), Assignments: actual);
             measured = Measurement(observed.Items.Select(Assignment).ToArray(), []);
         }
@@ -319,16 +319,16 @@ public sealed class AzureRoleEffectValidationTests
         RoleAdministrationEffects.Measurement measured;
         if (definitions)
         {
-            var actual = await selected.ListRoleDefinitionsAsync(new(Subscription), limits);
-            var independent = await observer.ListRoleDefinitionsAsync(new(Subscription), limits);
+            var actual = await selected.Roles.ListRoleDefinitionsAsync(new(Subscription), limits);
+            var independent = await observer.Roles.ListRoleDefinitionsAsync(new(Subscription), limits);
             await Assert.That(independent.IsSuccess).IsTrue();
             result = new(actual.ToObservation(), Definitions: actual);
             measured = Measurement([], independent.Items.Select(Definition).ToArray());
         }
         else
         {
-            var actual = await selected.ListRoleAssignmentsAsync(Vault(), limits);
-            var independent = await observer.ListRoleAssignmentsAsync(Vault(), limits);
+            var actual = await selected.Roles.ListRoleAssignmentsAsync(Vault(), limits);
+            var independent = await observer.Roles.ListRoleAssignmentsAsync(Vault(), limits);
             await Assert.That(independent.IsSuccess).IsTrue();
             result = new(actual.ToObservation(), Assignments: actual);
             measured = Measurement(independent.Items.Select(Assignment).ToArray(), []);
@@ -412,15 +412,15 @@ public sealed class AzureRoleEffectValidationTests
         var transport = new HttpClientTransport(http);
         var observer = new VaultAdministration(new Credential("observer"), transport);
         var limits = new CollectionLimits(maximumPages: 1, maximumItems: 10, TimeSpan.FromSeconds(5));
-        var before = await observer.ListRoleAssignmentsAsync(Vault(), limits);
+        var before = await observer.Roles.ListRoleAssignmentsAsync(Vault(), limits);
         await Assert.That(before.IsSuccess).IsTrue();
         var baseline = before.Items.Select(Assignment).ToArray();
         RoleAdministrationEffects.ValidateBaseline("DeleteRoleAssignmentAsync", Scope(), PrincipalId, DefinitionId, baseline);
         var selected = new VaultAdministration(new Credential("denied"), transport);
         var scope = Scope();
         var receipt = selected.PrepareReceipt(scope, ManagementMutation.DeleteRoleAssignment);
-        await Assert.That((await selected.DeleteRoleAssignmentAsync(scope, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
-        var after = await observer.ListRoleAssignmentsAsync(Vault(), limits);
+        await Assert.That((await selected.Roles.DeleteRoleAssignmentAsync(scope, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        var after = await observer.Roles.ListRoleAssignmentsAsync(Vault(), limits);
         await Assert.That(after.IsSuccess).IsTrue();
         await Assert.That(() => RoleAdministrationEffects.ValidateMutation("DeleteRoleAssignmentAsync", denied: true, scope,
             PrincipalId, DefinitionId, baseline, observed: after.Items.Select(Assignment).ToArray())).Throws<NativeCaseFailureException>();
@@ -466,8 +466,8 @@ public sealed class AzureRoleEffectValidationTests
         try
         {
             status = create
-                ? (await client.CreateRoleAssignmentAsync(scope, Role(), PrincipalId, receipt, cancellation.Token)).ToObservation()
-                : (await client.DeleteRoleAssignmentAsync(scope, receipt, cancellation.Token)).ToObservation();
+                ? (await client.Roles.CreateRoleAssignmentAsync(scope, Role(), PrincipalId, receipt, cancellation.Token)).ToObservation()
+                : (await client.Roles.DeleteRoleAssignmentAsync(scope, receipt, cancellation.Token)).ToObservation();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { canceled = true; }
         await subscribed.WaitAsync(TimeSpan.FromSeconds(5));
@@ -486,7 +486,7 @@ public sealed class AzureRoleEffectValidationTests
         using var backend = new Backend((_, _) => Task.FromResult(Json(200,
             DefinitionJson(DefinitionId, """{"actions":["read"],"notActions":[],"dataActions":[],"notDataActions":[]},{"actions":["read"],"notActions":[],"dataActions":[],"notDataActions":[]}"""))));
         using var http = new HttpClient(backend);
-        var outcome = await new VaultAdministration(new Credential(), new HttpClientTransport(http)).GetRoleDefinitionAsync(Role());
+        var outcome = await new VaultAdministration(new Credential(), new HttpClientTransport(http)).Roles.GetRoleDefinitionAsync(Role());
         await Assert.That(outcome.IsSuccess).IsTrue();
         var correct = Definition(outcome.Value);
         RoleAdministrationEffects.ValidateInventory(new(ObservedCall.Accepted,
@@ -499,7 +499,7 @@ public sealed class AzureRoleEffectValidationTests
 
     private static async Task<RoleAdministrationEffects.Assignment[]> MeasureAsync(VaultAdministration observer)
     {
-        var result = await observer.GetRoleAssignmentAsync(Scope());
+        var result = await observer.Roles.GetRoleAssignmentAsync(Scope());
         if (result.Error?.Category == SecretErrorCategory.Absent) return [];
         await Assert.That(result.IsSuccess).IsTrue();
         return [Assignment(result.Value)];

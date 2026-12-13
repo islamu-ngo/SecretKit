@@ -10,6 +10,33 @@ namespace SecretKit.Architecture.Tests;
 public sealed class PublicSurfaceTests
 {
     [Test]
+    [Arguments("Subscriptions", "SubscriptionAdministration", "ListSubscriptionsAsync")]
+    [Arguments("Roles", "RoleAdministration", "CreateRoleAssignmentAsync DeleteRoleAssignmentAsync GetRoleAssignmentAsync " +
+        "GetRoleDefinitionAsync ListRoleAssignmentsAsync ListRoleDefinitionsAsync")]
+    [Arguments("Notifications", "NotificationAdministration", "CreateOrUpdateNotificationAsync DeleteNotificationAsync " +
+        "GetNotificationAsync GetNotificationDeliveryAttributesAsync GetNotificationFullUrlAsync ListNotificationsAsync UpdateNotificationAsync")]
+    [Arguments("PrivateConnections", "PrivateConnectionAdministration", "DeletePrivateConnectionAsync GetPrivateConnectionAsync " +
+        "ListPrivateConnectionsAsync ListPrivateLinkResourcesAsync UpdatePrivateConnectionAsync")]
+    [Arguments("Vaults", "VaultOperations", "ChangeAccessPoliciesAsync CheckNameAvailabilityAsync CreateOrUpdateVaultAsync " +
+        "DeleteVaultAsync GetDeletedVaultAsync GetVaultAsync ListDeletedVaultsAsync ListVaultsByResourceGroupAsync " +
+        "ListVaultsBySubscriptionAsync PurgeDeletedVaultAsync RecoverVaultAsync UpdateSettingsAsync")]
+    public async Task AdministrationFamilyOwnsItsOnlyPublicEntryPoints(string group, string type, string methods)
+    {
+        const BindingFlags declared = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        Type root = typeof(SecretKit.AzureKeyVault.Management.VaultAdministration);
+        var property = root.GetProperty(group, declared);
+        await Assert.That(property is { CanWrite: false, GetMethod.IsStatic: false }).IsTrue();
+        Type child = property!.PropertyType;
+        await Assert.That(child.FullName).IsEqualTo(root.Namespace + "." + type);
+        await Assert.That(child.IsSealed && child.GetConstructors().Length == 0).IsTrue();
+        await Assert.That(string.Join(" ", child.GetMethods(declared).Select(method => method.Name).Order(StringComparer.Ordinal)))
+            .IsEqualTo(methods);
+        await Assert.That(string.Join(" ", root.GetMethods(declared).Where(method => !method.IsSpecialName)
+            .Select(method => method.Name))).IsEqualTo("PrepareReceipt");
+        await Assert.That(root.GetProperties(declared).Length).IsEqualTo(5);
+    }
+
+    [Test]
     public async Task CompiledCoreExportsOnlyTheClosedFailureSurface()
     {
         string[] legacyTypes = ["SecretStatus", "SecretFailureReason", "SecretStatusExtensions"];

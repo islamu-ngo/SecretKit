@@ -227,7 +227,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             Receipt = receipt;
             if (operation != ManagementMutation.PurgeDeletedVault || scope is not DeletedVaultScope deleted)
                 throw new InvalidOperationException("unexpected-original-operation");
-            StartTask = client.PurgeDeletedVaultAsync(deleted, receipt, token).AsTask();
+            StartTask = client.Vaults.PurgeDeletedVaultAsync(deleted, receipt, token).AsTask();
             Transport.Assign(Phase.Start, StartTask);
             var result = await StartTask;
             Handle = result.Value;
@@ -266,7 +266,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             if (path == "/operation/observe")
             {
                 var phase = JsonSerializer.Deserialize<ObserveLease>(await request.Content!.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!;
-                var read = await observer.GetDeletedVaultAsync(DeletedScope, token);
+                var read = await observer.Vaults.GetDeletedVaultAsync(DeletedScope, token);
                 var state = NativeProvisioningState.Pending;
                 if (phase.Phase == "selected-state")
                 {
@@ -295,8 +295,8 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                 }
                 finally
                 {
-                    var deleted = await observer.GetDeletedVaultAsync(DeletedScope, token);
-                    var vault = await observer.GetVaultAsync(new(new(new(Subscription), "pending-group"), VaultName), token);
+                    var deleted = await observer.Vaults.GetDeletedVaultAsync(DeletedScope, token);
+                    var vault = await observer.Vaults.GetVaultAsync(new(new(new(Subscription), "pending-group"), VaultName), token);
                     var missing = new List<string>();
                     if (deleted.Error?.Category == SecretErrorCategory.Absent) missing.Add(DeletedId);
                     if (vault.Error?.Category == SecretErrorCategory.Absent) missing.Add(VaultId);

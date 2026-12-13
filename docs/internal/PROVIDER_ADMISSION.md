@@ -46,6 +46,11 @@ infrastructure does not create a general database-support matrix. See the
 
 ## Separate implementation from qualification
 
+When an operation moves between capability owners, preserve its evidence ID.
+Review each compiled member against its independent native binding, regenerate
+the source inventory and verify the installed surface. Moving code does not
+reclassify historical observations or settle an outstanding mutation.
+
 The review records the scope, evidence, unresolved assumptions and decision:
 
 1. **Not admitted:** demand, contract or ownership is missing. Retain a bounded

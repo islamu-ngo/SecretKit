@@ -490,7 +490,7 @@ internal sealed partial class VaultFixtureObserverService
             linked.Token.ThrowIfCancellationRequested();
             currentSettings.Value = call;
             // Exactly one actual SDK task, with original object references.
-            call.Task = client.UpdateSettingsAsync(scope, settings, receipt, linked.Token).AsTask();
+            call.Task = client.Vaults.UpdateSettingsAsync(scope, settings, receipt, linked.Token).AsTask();
             var result = await call.Task.ConfigureAwait(false);
             outcome = result;
             status = result.ToObservation();

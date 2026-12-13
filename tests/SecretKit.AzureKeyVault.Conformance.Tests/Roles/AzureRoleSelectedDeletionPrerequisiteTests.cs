@@ -315,7 +315,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
 
         internal void Begin() => Dispatch = Native.Source.BeginSelectedDispatch("owner", Native.Selector, Plan.AssignmentId, delete: true);
         internal Task<SecretOutcome<ManagementOperation>> Start(CancellationToken token = default) =>
-            client.DeleteRoleAssignmentAsync(Scope, receipt, token).AsTask();
+            client.Roles.DeleteRoleAssignmentAsync(Scope, receipt, token).AsTask();
         internal void End(bool settled) => Native.Source.EndSelectedDispatch("owner", Native.Selector, Plan.AssignmentId, Dispatch, settled);
         public void Dispose()
         {

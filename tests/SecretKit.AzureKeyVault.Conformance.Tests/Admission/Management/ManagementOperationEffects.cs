@@ -269,28 +269,28 @@ internal static class ManagementOperationEffects
         switch (operation)
         {
             case ManagementMutation.CreateOrUpdateVault:
-                return client.CreateOrUpdateVaultAsync((VaultScope)scope,
+                return client.Vaults.CreateOrUpdateVaultAsync((VaultScope)scope,
                     new(input.Location, input.TenantId, input.Sku, VaultAuthorization.Rbac,
                         VaultPurgeProtection.Disabled, input.RetentionDays, VaultPublicNetworkAccess.Enabled), receipt, token);
             case ManagementMutation.RecoverVault:
-                return client.RecoverVaultAsync((VaultScope)scope,
+                return client.Vaults.RecoverVaultAsync((VaultScope)scope,
                     new(input.Location, input.TenantId, input.Sku, VaultAuthorization.Rbac,
                         VaultPurgeProtection.Disabled, input.RetentionDays, VaultPublicNetworkAccess.Enabled), receipt, token);
             case ManagementMutation.DeleteVault:
-                return client.DeleteVaultAsync((VaultScope)scope, receipt, token);
+                return client.Vaults.DeleteVaultAsync((VaultScope)scope, receipt, token);
             case ManagementMutation.PurgeDeletedVault:
-                return client.PurgeDeletedVaultAsync((DeletedVaultScope)scope, receipt, token);
+                return client.Vaults.PurgeDeletedVaultAsync((DeletedVaultScope)scope, receipt, token);
             case ManagementMutation.UpdatePrivateConnection:
-                return client.UpdatePrivateConnectionAsync((PrivateConnectionScope)scope, PrivateConnectionState.Approved, receipt, token);
+                return client.PrivateConnections.UpdatePrivateConnectionAsync((PrivateConnectionScope)scope, PrivateConnectionState.Approved, receipt, token);
             case ManagementMutation.DeletePrivateConnection:
-                return client.DeletePrivateConnectionAsync((PrivateConnectionScope)scope, receipt, token);
+                return client.PrivateConnections.DeletePrivateConnectionAsync((PrivateConnectionScope)scope, receipt, token);
             case ManagementMutation.DeleteRoleAssignment:
-                return client.DeleteRoleAssignmentAsync((RoleAssignmentScope)scope, receipt, token);
+                return client.Roles.DeleteRoleAssignmentAsync((RoleAssignmentScope)scope, receipt, token);
             case ManagementMutation.CreateOrUpdateNotification:
             case ManagementMutation.UpdateNotification:
                 return StartNotificationAsync(client, (NotificationScope)scope, operation, input.WebhookUrl, receipt, token);
             case ManagementMutation.DeleteNotification:
-                return client.DeleteNotificationAsync((NotificationScope)scope, receipt, token);
+                return client.Notifications.DeleteNotificationAsync((NotificationScope)scope, receipt, token);
             default:
                 throw new NativeCaseFailureException("missing-input");
         }
@@ -301,7 +301,7 @@ internal static class ManagementOperationEffects
     {
         using var configuration = new NotificationConfiguration(endpoint, [VaultNotificationEvent.SecretNewVersionCreated]);
         return operation == ManagementMutation.CreateOrUpdateNotification
-            ? await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt, token).ConfigureAwait(false)
-            : await client.UpdateNotificationAsync(scope, configuration, receipt, token).ConfigureAwait(false);
+            ? await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, receipt, token).ConfigureAwait(false)
+            : await client.Notifications.UpdateNotificationAsync(scope, configuration, receipt, token).ConfigureAwait(false);
     }
 }

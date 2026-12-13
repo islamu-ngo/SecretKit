@@ -681,7 +681,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalVaultsTask = call.Client.ListVaultsByResourceGroupAsync(originalScope, originalLimits, linked.Token).AsTask();
+            call.OriginalVaultsTask = call.Client.Vaults.ListVaultsByResourceGroupAsync(originalScope, originalLimits, linked.Token).AsTask();
             var result = await call.OriginalVaultsTask.ConfigureAwait(false);
             call.OriginalVaults = result;
             linked.Token.ThrowIfCancellationRequested();
@@ -766,7 +766,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalVaultsTask = originalClient.ListVaultsBySubscriptionAsync(originalSubscriptionScope, originalLimits, linked.Token).AsTask();
+            call.OriginalVaultsTask = originalClient.Vaults.ListVaultsBySubscriptionAsync(originalSubscriptionScope, originalLimits, linked.Token).AsTask();
             var result = await call.OriginalVaultsTask.ConfigureAwait(false);
             call.OriginalVaults = result;
             linked.Token.ThrowIfCancellationRequested();
@@ -850,7 +850,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalDeletedVaultsTask = originalClient.ListDeletedVaultsAsync(originalSubscriptionScope,
+            call.OriginalDeletedVaultsTask = originalClient.Vaults.ListDeletedVaultsAsync(originalSubscriptionScope,
                 originalLimits, linked.Token).AsTask();
             var result = await call.OriginalDeletedVaultsTask.ConfigureAwait(false);
             call.OriginalDeletedVaults = result;
@@ -1162,7 +1162,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalLinksTask = call.Client.ListPrivateLinkResourcesAsync(originalVaultScope,
+            call.OriginalLinksTask = call.Client.PrivateConnections.ListPrivateLinkResourcesAsync(originalVaultScope,
                 originalLimits, linked.Token).AsTask();
             var result = await call.OriginalLinksTask.ConfigureAwait(false);
             call.OriginalLinks = result;
@@ -1247,7 +1247,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalConnectionsTask = call.Client.ListPrivateConnectionsAsync(originalScope,
+            call.OriginalConnectionsTask = call.Client.PrivateConnections.ListPrivateConnectionsAsync(originalScope,
                 originalLimits, linked.Token).AsTask();
             var result = await call.OriginalConnectionsTask.ConfigureAwait(false);
             call.OriginalConnections = result;
@@ -1335,7 +1335,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalConnectionTask = call.Client.GetPrivateConnectionAsync(scope, linked.Token).AsTask();
+            call.OriginalConnectionTask = call.Client.PrivateConnections.GetPrivateConnectionAsync(scope, linked.Token).AsTask();
             var result = await call.OriginalConnectionTask.ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
             Require(call.Request is not null && call.Attempted && call.Sends == 1);
@@ -1416,7 +1416,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalTask = call.Client.GetVaultAsync((VaultScope)call.Scope, linked.Token).AsTask();
+            call.OriginalTask = call.Client.Vaults.GetVaultAsync((VaultScope)call.Scope, linked.Token).AsTask();
             var result = await call.OriginalTask.ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
             Require(call.Request is not null && call.Attempted && call.Sends == 1);
@@ -1488,7 +1488,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalDeletedTask = call.Client.GetDeletedVaultAsync(scope, linked.Token).AsTask();
+            call.OriginalDeletedTask = call.Client.Vaults.GetDeletedVaultAsync(scope, linked.Token).AsTask();
             var result = await call.OriginalDeletedTask.ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
             Require(call.Request is not null && call.Attempted && call.Sends == 1);
@@ -1564,7 +1564,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalNameTask = call.Client.CheckNameAvailabilityAsync(originalSubscription, vaultName, linked.Token).AsTask();
+            call.OriginalNameTask = call.Client.Vaults.CheckNameAvailabilityAsync(originalSubscription, vaultName, linked.Token).AsTask();
             var result = await call.OriginalNameTask.ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
             Require(call.Request is not null && call.Attempted && call.Sends == 1);

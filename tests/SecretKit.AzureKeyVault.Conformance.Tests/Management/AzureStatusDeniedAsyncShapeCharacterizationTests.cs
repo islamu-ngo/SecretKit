@@ -49,10 +49,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var receipt = client.PrepareReceipt(scope, Enum.Parse<ManagementMutation>(name));
         Task<SecretOutcome<ManagementOperation>> start = name switch
         {
-            "UpdatePrivateConnection" => client.UpdatePrivateConnectionAsync(
+            "UpdatePrivateConnection" => client.PrivateConnections.UpdatePrivateConnectionAsync(
                 (PrivateConnectionScope)scope, PrivateConnectionState.Approved, receipt).AsTask(),
-            "DeleteRoleAssignment" => client.DeleteRoleAssignmentAsync((RoleAssignmentScope)scope, receipt).AsTask(),
-            _ => client.DeleteVaultAsync(vault, receipt).AsTask()
+            "DeleteRoleAssignment" => client.Roles.DeleteRoleAssignmentAsync((RoleAssignmentScope)scope, receipt).AsTask(),
+            _ => client.Vaults.DeleteVaultAsync(vault, receipt).AsTask()
         };
         var result = await start;
         await Assert.That(start.IsCompletedSuccessfully).IsTrue();

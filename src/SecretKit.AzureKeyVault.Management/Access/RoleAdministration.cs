@@ -142,8 +142,12 @@ public sealed class RoleDefinitionObservation
     public override string ToString() => "[RoleDefinitionObservation]";
 }
 
-public sealed partial class VaultAdministration
+/// <summary>Reads role definitions and manages assignments at supported scopes.</summary>
+public sealed class RoleAdministration
 {
+    private readonly AdministrationContext _context;
+
+    internal RoleAdministration(AdministrationContext context) => _context = context;
 
     /// <summary>Reads one assignment and validates its parent, definition and principal coordinates.</summary>
     /// <param name="scope">The selected assignment at a supported parent scope.</param>
@@ -155,7 +159,7 @@ public sealed partial class VaultAdministration
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return Read(ArmCallTarget.At(ArmMethodContracts.RoleAssignmentGet, scope), async (client, token) => ObserveRoleAssignment(scope,
+        return _context.Read(ArmCallTarget.At(ArmMethodContracts.RoleAssignmentGet, scope), async (client, token) => ObserveRoleAssignment(scope,
             (await client.GetRoleAssignmentResource(new ResourceIdentifier(scope.ResourceId))
                 .GetAsync(cancellationToken: token).ConfigureAwait(false)).Value.Data),
             cancellationToken);
@@ -172,7 +176,7 @@ public sealed partial class VaultAdministration
         CollectionLimits limits, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return Collect(ArmCallTarget.Below(ArmMethodContracts.RoleAssignmentList, scope), limits,
+        return _context.Collect(ArmCallTarget.Below(ArmMethodContracts.RoleAssignmentList, scope), limits,
             (client, token) => client.GetRoleAssignments(new ResourceIdentifier(scope.ResourceId))
                 .GetAllAsync(filter: "atScope()", cancellationToken: token),
             resource =>
@@ -197,7 +201,7 @@ public sealed partial class VaultAdministration
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return Read(ArmCallTarget.At(ArmMethodContracts.RoleDefinitionGet, scope), async (client, token) => ObserveRoleDefinition(scope,
+        return _context.Read(ArmCallTarget.At(ArmMethodContracts.RoleDefinitionGet, scope), async (client, token) => ObserveRoleDefinition(scope,
             (await client.GetAuthorizationRoleDefinitionResource(new ResourceIdentifier(scope.ResourceId))
                 .GetAsync(token).ConfigureAwait(false)).Value.Data), cancellationToken);
     }
@@ -213,7 +217,7 @@ public sealed partial class VaultAdministration
         CollectionLimits limits, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return Collect(ArmCallTarget.Below(ArmMethodContracts.RoleDefinitionList, scope), limits,
+        return _context.Collect(ArmCallTarget.Below(ArmMethodContracts.RoleDefinitionList, scope), limits,
             (client, token) => client.GetAuthorizationRoleDefinitions(new ResourceIdentifier(scope.ResourceId))
                 .GetAllAsync(cancellationToken: token),
             resource =>
@@ -244,7 +248,7 @@ public sealed partial class VaultAdministration
             return ValueTask.FromResult(SecretOutcome<RoleAssignmentObservation>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
 
-        return Mutate(scope, ManagementMutation.CreateRoleAssignment, receipt, ArmCallTarget.At(ArmMethodContracts.RoleAssignmentCreate, scope), RequestMethod.Put,
+        return _context.Mutate(scope, ManagementMutation.CreateRoleAssignment, receipt, ArmCallTarget.At(ArmMethodContracts.RoleAssignmentCreate, scope), RequestMethod.Put,
             [200, 201], async (client, _, token) =>
             {
                 var operation = await client.GetRoleAssignments(new ResourceIdentifier(vault.ResourceId))
@@ -253,7 +257,7 @@ public sealed partial class VaultAdministration
                         token).ConfigureAwait(false);
                 if (!operation.HasValue) throw new ControlledTransport.BoundaryException();
                 var value = ObserveRoleAssignment(scope, operation.Value.Data);
-                if (value.PrincipalId != principalId || !Same(operation.Value.Data.RoleDefinitionId, definition.ResourceId))
+                if (value.PrincipalId != principalId || !AdministrationContext.Same(operation.Value.Data.RoleDefinitionId, definition.ResourceId))
                     throw new ControlledTransport.BoundaryException();
                 return value;
             }, cancellationToken);
@@ -273,11 +277,11 @@ public sealed partial class VaultAdministration
         if (scope.Parent is not VaultScope)
             return ValueTask.FromResult(SecretOutcome<ManagementOperation>.Failure(new SecretError(SecretErrorCode.Invalid)));
         var target = ArmCallTarget.At(ArmMethodContracts.RoleAssignmentDelete, scope);
-        return Mutate(scope, ManagementMutation.DeleteRoleAssignment, receipt, target, RequestMethod.Delete,
+        return _context.Mutate(scope, ManagementMutation.DeleteRoleAssignment, receipt, target, RequestMethod.Delete,
             [200, 204], async (client, transport, token) =>
             {
                 await new RoleDeletion(client, scope).SendAsync(target, token).ConfigureAwait(false);
-                return ManagementOperation.Completed(transport, _timeout, _time);
+                return ManagementOperation.Completed(transport, _context.Timeout, _context.Time);
             }, cancellationToken);
     }
 
@@ -290,7 +294,7 @@ public sealed partial class VaultAdministration
         {
             using var message = Pipeline.CreateMessage();
             message.Request.Method = RequestMethod.Delete;
-            message.Request.Uri.Reset(Cloud.Endpoint);
+            message.Request.Uri.Reset(AdministrationContext.Cloud.Endpoint);
             message.Request.Uri.AppendPath(target.Path, escape: false);
             message.Request.Uri.AppendQuery(name: "api-version", value: target.Contract.ApiVersion, escapeValue: true);
             await Pipeline.SendAsync(message, token).ConfigureAwait(false);
@@ -310,20 +314,20 @@ public sealed partial class VaultAdministration
 
     private static RoleAssignmentObservation ObserveRoleAssignment(RoleAssignmentScope scope, RoleAssignmentData data)
     {
-        if (!Same(data.Id, scope.ResourceId) ||
+        if (!AdministrationContext.Same(data.Id, scope.ResourceId) ||
             !string.Equals(data.Scope, scope.Parent.ResourceId, StringComparison.OrdinalIgnoreCase) ||
             data.RoleDefinitionId is null ||
             !Guid.TryParse(data.RoleDefinitionId.Name, out var id))
             throw new ControlledTransport.BoundaryException();
         var definition = new RoleDefinitionScope(scope.Subscription, id);
-        if (!Same(data.RoleDefinitionId, definition.ResourceId)) throw new ControlledTransport.BoundaryException();
+        if (!AdministrationContext.Same(data.RoleDefinitionId, definition.ResourceId)) throw new ControlledTransport.BoundaryException();
         return new(scope, definition, data);
     }
 
     private static RoleDefinitionObservation ObserveRoleDefinition(RoleDefinitionScope scope,
         AuthorizationRoleDefinitionData data)
     {
-        if (!Same(data.Id, scope.ResourceId)) throw new ControlledTransport.BoundaryException();
+        if (!AdministrationContext.Same(data.Id, scope.ResourceId)) throw new ControlledTransport.BoundaryException();
         return new(scope, data);
     }
 }

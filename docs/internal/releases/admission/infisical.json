@@ -1053,6 +1053,10 @@
       "sha256": "bb0d0b5443b03164f24420f424d94f37343daa0ddaa42bcc25a544bbbbd3cbeb"
     },
     {
+      "file": "src/Shared/SecretKit.Azure.Internal/AzureFailureClassification.cs",
+      "sha256": "d4557f7b40712e6b3969a771ed0bc52b3264893336c4325e09961a59643a4ab6"
+    },
+    {
       "file": "src/Shared/SecretKit.Http.Internal/AsyncOperationDrain.cs",
       "sha256": "c7ea8c0b40d61c317ead04a3ad4254309ad956334391f080232f49e862fa323f"
     },
@@ -1129,8 +1133,12 @@
       "sha256": "d14a6080cb446a8aa129d6ea9d53d7ffbc1a709dd1a7d4b80f1f7aa716b37ffc"
     },
     {
+      "file": "src/Shared/SecretKit.Telemetry.Internal/FatalException.cs",
+      "sha256": "61850c728f3f94fe68d6ecc0e54bb3ff3b8ca3336a7f021ca3b147fb323aa65b"
+    },
+    {
       "file": "src/Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs",
-      "sha256": "e6a6516e21ad30a8a927855335c8cd6ac931949843bd1b8e36ce7123a4c9887c"
+      "sha256": "593e997ceb8eeeb156001cd5e5c9b50c99a098fd52f5560ffdb8c104f6f89eaa"
     }
   ],
   "operations": [

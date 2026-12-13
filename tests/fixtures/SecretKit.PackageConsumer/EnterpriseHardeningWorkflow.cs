@@ -143,7 +143,7 @@ internal static class EnterpriseHardeningWorkflow
             var scope = new DeletedVaultScope(
                 new SubscriptionScope(Guid.Parse("11111111-1111-1111-1111-111111111111")), "eastus", "vault-canary");
             var purgeReceipt = administration.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
-            var started = await administration.PurgeDeletedVaultAsync(scope, purgeReceipt, deadline.Token);
+            var started = await administration.Vaults.PurgeDeletedVaultAsync(scope, purgeReceipt, deadline.Token);
             Require(started.IsSuccess);
             using var original = started.Value;
             var pending = await original.CheckStatusAsync(deadline.Token);
@@ -159,6 +159,9 @@ internal static class EnterpriseHardeningWorkflow
                 original.State == NativeProvisioningState.Succeeded && mutations == 1 &&
                 purgeReceipt.Evidence == DispatchEvidence.Pending);
             Observe("S06", "later-original-handle-terminal-evidence-without-new-mutation");
+            stage = "S06/purge-loss";
+            await VerifyPurgeLossAsync(azureWire, administration, scope.Subscription, deadline.Token);
+            Require(original.State == NativeProvisioningState.Succeeded && purgeReceipt.Evidence == DispatchEvidence.Pending);
             transport.Dispose();
             Require(!wire.Disposed);
             Console.WriteLine(JsonSerializer.Serialize(new
@@ -177,6 +180,38 @@ internal static class EnterpriseHardeningWorkflow
             Console.Error.WriteLine($"Enterprise hardening workflow failed at {stage}; protected diagnostics withheld.");
             return 1;
         }
+    }
+
+    private static async Task VerifyPurgeLossAsync(Wire wire, VaultAdministration owner, SubscriptionScope subscription,
+        CancellationToken token)
+    {
+        const string expected = "/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/deletedVaults/vault-lost/purge";
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int attempts = 0, present = 1;
+        wire.AsyncReply = async (request, cancellation) =>
+        {
+            Interlocked.Increment(ref attempts);
+            Require(request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == expected &&
+                request.Headers.Authorization is not null);
+            Require(Interlocked.Exchange(location1: ref present, value: 0) == 1);
+            changed.SetResult();
+            await finish.Task.WaitAsync(cancellation);
+            throw new HttpRequestException("controlled-response-loss");
+        };
+        var target = new DeletedVaultScope(subscription, "eastus", "vault-lost");
+        var receipt = owner.PrepareReceipt(target, ManagementMutation.PurgeDeletedVault);
+        var winner = owner.Vaults.PurgeDeletedVaultAsync(target, receipt, token).AsTask();
+        try
+        {
+            await changed.Task.WaitAsync(token);
+            Require((await owner.Vaults.PurgeDeletedVaultAsync(target, receipt, token)).Error?.Code == SecretErrorCode.Invalid);
+        }
+        finally { finish.SetResult(); }
+        Require((await winner).Error?.Category == SecretErrorCategory.Unknown);
+        Require((await owner.Vaults.PurgeDeletedVaultAsync(target, receipt, token)).Error?.Code == SecretErrorCode.Invalid);
+        Require(receipt.Evidence == DispatchEvidence.PossiblyDispatched && attempts == 1 && present == 0);
+        wire.AsyncReply = null;
     }
 
     private static void Require(bool condition)
@@ -202,6 +237,7 @@ internal static class EnterpriseHardeningWorkflow
         internal string? Advice { get; set; }
         internal bool LoseResponse { get; set; }
         internal bool Disposed { get; private set; }
+        internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? AsyncReply { get; set; }
         internal Func<HttpRequestMessage, HttpResponseMessage>? Reply { get; set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -215,6 +251,7 @@ internal static class EnterpriseHardeningWorkflow
                 return Task.FromResult(challenge);
             }
             if (LoseResponse) throw new HttpRequestException("controlled-response-loss");
+            if (AsyncReply is not null) return AsyncReply(request, token);
             if (Reply is not null) return Task.FromResult(Reply(request));
             var response = new HttpResponseMessage((HttpStatusCode)Status) { Content = new StringContent(Body) };
             if (Advice is not null) response.Headers.TryAddWithoutValidation("Retry-After", Advice);

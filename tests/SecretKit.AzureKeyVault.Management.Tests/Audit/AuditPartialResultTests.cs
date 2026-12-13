@@ -13,7 +13,7 @@ public sealed class AuditPartialResultTests
     public async Task EmptyAuditResultsCannotPublishAfterTheDeadline(bool expiresAtEof)
     {
         var clock = new CompletionClock();
-        byte[] body = System.Text.Encoding.UTF8.GetBytes(Rows(ScopeAuthorityTests.Id, count: 0));
+        byte[] body = System.Text.Encoding.UTF8.GetBytes(Rows(ScopeInputs.Id, count: 0));
         var backend = new WireBackend((_, _) => Task.FromResult(
             new HttpResponseMessage(System.Net.HttpStatusCode.OK)
             {
@@ -32,7 +32,7 @@ public sealed class AuditPartialResultTests
 
     private static readonly DateTimeOffset Start = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
     private static AuditQuery Query(Guid? workspace = null, int rows = 10) =>
-        new(ScopeAuthorityTests.Scope(), Start, end: Start.AddHours(1), rows, workspaceId: workspace);
+        new(ScopeInputs.Scope(), Start, end: Start.AddHours(1), rows, workspaceId: workspace);
 
     private static string Rows(string id, int count = 1, bool partial = false, bool extraColumn = false) =>
         JsonSerializer.Serialize(new
@@ -73,7 +73,7 @@ public sealed class AuditPartialResultTests
     [Arguments(4)]
     public async Task InvalidOverflowRowDiscardsTheWholeProjection(int fault)
     {
-        var body = System.Text.Json.Nodes.JsonNode.Parse(Rows(ScopeAuthorityTests.Id, 2))!;
+        var body = System.Text.Json.Nodes.JsonNode.Parse(Rows(ScopeInputs.Id, 2))!;
         var rows = body["tables"]![0]!["rows"]!.AsArray();
         var row = rows[1]!.AsArray();
         if (fault == -2) row.Clear();
@@ -93,7 +93,7 @@ public sealed class AuditPartialResultTests
     public async Task OnlyNamedOperationsAreRecognized(string name, AuditOperation expected)
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            Rows(ScopeAuthorityTests.Id).Replace(oldValue: "SecretGet", newValue: name, StringComparison.Ordinal))));
+            Rows(ScopeInputs.Id).Replace(oldValue: "SecretGet", newValue: name, StringComparison.Ordinal))));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query());
         await Assert.That(result.Events.Single().Operation).IsEqualTo(expected);
     }
@@ -131,12 +131,12 @@ public sealed class AuditPartialResultTests
             Transport = new WireBackend((request, _) =>
             {
                 directUri = request.RequestUri;
-                return Task.FromResult(WireBackend.Json(200, Rows(ScopeAuthorityTests.Id)));
+                return Task.FromResult(WireBackend.Json(200, Rows(ScopeInputs.Id)));
             })
         });
         var range = new LogsQueryTimeRange(Start, end: Start.AddHours(1));
         if (workspace) await directClient.QueryWorkspaceAsync(workspaceId: workspaceId.ToString("D"), query: "AzureDiagnostics", range);
-        else await directClient.QueryResourceAsync(new ResourceIdentifier(ScopeAuthorityTests.Id), "AzureDiagnostics", range);
+        else await directClient.QueryResourceAsync(new ResourceIdentifier(ScopeInputs.Id), "AzureDiagnostics", range);
         await Assert.That(directUri!.GetLeftPart(UriPartial.Authority)).IsEqualTo(directClient.Endpoint.GetLeftPart(UriPartial.Authority));
         await Assert.That(directCredential.Audiences.Single()).IsEqualTo(descriptor.ToString().TrimEnd('/') + "/.default");
         bool queryScoped = false;
@@ -144,18 +144,18 @@ public sealed class AuditPartialResultTests
         {
             if (request.RequestUri != directUri || request.Method != HttpMethod.Post ||
                 request.RequestUri!.AbsolutePath != (workspace ? $"/v1/workspaces/{workspaceId:D}/query" :
-                    $"/v1{ScopeAuthorityTests.Id}/query"))
+                    $"/v1{ScopeInputs.Id}/query"))
             {
                 throw new InvalidOperationException("Wrong monitoring route.");
             }
 
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             var text = body.RootElement.GetProperty("query").GetString()!;
-            queryScoped = (text.Contains($"_ResourceId =~ '{ScopeAuthorityTests.Id}'", StringComparison.Ordinal) ||
-                text.Contains($"_ResourceId =~ \"{ScopeAuthorityTests.Id}\"", StringComparison.Ordinal)) &&
+            queryScoped = (text.Contains($"_ResourceId =~ '{ScopeInputs.Id}'", StringComparison.Ordinal) ||
+                text.Contains($"_ResourceId =~ \"{ScopeInputs.Id}\"", StringComparison.Ordinal)) &&
                 text.Contains("| take 11", StringComparison.Ordinal) &&
                 !text.Contains("CallerIpAddress", StringComparison.Ordinal);
-            return WireBackend.Json(200, Rows(ScopeAuthorityTests.Id));
+            return WireBackend.Json(200, Rows(ScopeInputs.Id));
         });
         _ = new VaultAdministration(administrative, backend);
         var result = await new AuditDiagnostics(monitoring, backend, cloud: cloud).QueryAsync(Query(workspace ? workspaceId : null));
@@ -183,9 +183,9 @@ public sealed class AuditPartialResultTests
             {
                 entered.SetResult();
                 await release.Task.WaitAsync(token);
-                return WireBackend.Json(200, Rows(ScopeAuthorityTests.Id));
+                return WireBackend.Json(200, Rows(ScopeInputs.Id));
             }
-            if (request.RequestUri.AbsolutePath == $"/v1{ScopeAuthorityTests.Id}/query")
+            if (request.RequestUri.AbsolutePath == $"/v1{ScopeInputs.Id}/query")
                 return WireBackend.Json(403, """{"error":{"code":"Forbidden","message":"Denied"}}""");
             throw new InvalidOperationException("Unexpected audit route.");
         });
@@ -210,7 +210,7 @@ public sealed class AuditPartialResultTests
     [Arguments("group\nbroken")]
     public async Task InvalidResourceGroupCannotEnterAuditQuery(string group)
     {
-        var subscription = ScopeAuthorityTests.Scope().ResourceGroup.Subscription;
+        var subscription = ScopeInputs.Scope().ResourceGroup.Subscription;
         await Assert.That(() => new ResourceGroupScope(subscription, group)).Throws<ArgumentException>();
     }
 
@@ -228,7 +228,7 @@ public sealed class AuditPartialResultTests
     public async Task PartialErrorsPreserveUsefulRowsWithoutProviderErrorText()
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            Rows(ScopeAuthorityTests.Id, partial: true))));
+            Rows(ScopeInputs.Id, partial: true))));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query());
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Events.Count).IsEqualTo(1);
@@ -240,7 +240,7 @@ public sealed class AuditPartialResultTests
     [Test]
     public async Task ExtraRowsMarkTruncationRatherThanCompleteSuccess()
     {
-        var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200, Rows(ScopeAuthorityTests.Id, 3))));
+        var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200, Rows(ScopeInputs.Id, 3))));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query(rows: 2));
         await Assert.That(result.Events.Count).IsEqualTo(2);
         await Assert.That(result.Complete).IsFalse();
@@ -253,7 +253,7 @@ public sealed class AuditPartialResultTests
     public async Task SubstitutedScopesAndArbitrarySensitiveColumnsAreRejected(bool extraColumn)
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
-            Rows(extraColumn ? ScopeAuthorityTests.Id : ScopeAuthorityTests.Id.Replace(oldValue: "group-canary", newValue: "other-group"),
+            Rows(extraColumn ? ScopeInputs.Id : ScopeInputs.Id.Replace(oldValue: "group-canary", newValue: "other-group"),
                 extraColumn: extraColumn))));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query());
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
@@ -274,7 +274,7 @@ public sealed class AuditPartialResultTests
 
             return Task.FromResult(request.RequestUri.AbsolutePath.Contains(failedWorkspace.ToString("D"), StringComparison.Ordinal)
                 ? WireBackend.Json(403, """{"error":{"code":"Denied","message":"canary"}}""")
-                : WireBackend.Json(200, Rows(ScopeAuthorityTests.Id)));
+                : WireBackend.Json(200, Rows(ScopeInputs.Id)));
         });
         var progress = new AuditBatchProgress(3);
         await new AuditDiagnostics(new Credential(), backend).QueryBatchAsync(
@@ -294,7 +294,7 @@ public sealed class AuditPartialResultTests
             if (completed == 0)
             {
                 completed++;
-                return WireBackend.Json(200, Rows(ScopeAuthorityTests.Id));
+                return WireBackend.Json(200, Rows(ScopeInputs.Id));
             }
 
             inSecond.SetResult();

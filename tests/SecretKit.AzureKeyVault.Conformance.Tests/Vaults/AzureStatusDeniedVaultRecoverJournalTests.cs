@@ -35,6 +35,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
 
     [Test]
     [Arguments("selector")]
+    [Arguments("owner")]
+    [Arguments("stale-lease")]
+    [Arguments("duplicate-dispatch")]
     [Arguments("marker")]
     [Arguments("configuration")]
     [Arguments("payload")]
@@ -48,17 +51,38 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             var lease = await f.PrepareAndBaseline();
             await f.Start(lease);
-            _ = f.Native.Read();
+            var durable = f.Native.Read();
+            var directory = Path.GetDirectoryName(f.Native.JournalPath)!;
+            await Assert.That(new RoleFixtureJournal(directory).Read(Owner, f.Native.Selector).Revision)
+                .IsEqualTo(durable.Revision);
             byte[] original = await File.ReadAllBytesAsync(f.Native.JournalPath);
             int last = 0;
+            Guid setupDispatch = Guid.Empty;
             for (int position = 0; position < original.Length;)
             {
                 last = position;
-                position += BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: position, length: 4)) + 36;
+                int size = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: position, length: 4));
+                if (fault == "duplicate-dispatch")
+                {
+                    var state = JsonNode.Parse(original.AsSpan(start: position + 4, length: size))!["state"]!;
+                    var row = state["resources"]![0]!;
+                    if (row["selectedAttempted"]!.GetValue<bool>()) break;
+                    if (row["activeDispatch"]!.GetValue<Guid>() != Guid.Empty)
+                        setupDispatch = row["activeDispatch"]!.GetValue<Guid>();
+                }
+                position += size + 36;
             }
             int length = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(start: last, length: 4));
             var frame = JsonNode.Parse(original.AsSpan(start: last + 4, length))!;
             if (fault == "selector") frame["state"]!["selector"]!["case"] = "independent-effect";
+            else if (fault == "owner") frame["state"]!["owner"] = Owner + "-other";
+            else if (fault == "stale-lease") frame["state"]!["leaseId"] = Guid.NewGuid();
+            else if (fault == "duplicate-dispatch")
+            {
+                await Assert.That(setupDispatch).IsNotEqualTo(Guid.Empty);
+                frame["state"]!["recoverVault"]!["invocationDispatch"] = setupDispatch;
+                frame["state"]!["resources"]![0]!["activeDispatch"] = setupDispatch;
+            }
             else if (fault == "marker") frame["state"]!["recoverVault"]!["settledDispatch"] = Guid.NewGuid();
             else if (fault == "configuration") frame["state"]!["recoverVault"]!["baseline"]!["publicNetworkAccess"] = false;
             else if (fault == "payload") frame["state"]!["purgeDeletedVault"] =
@@ -74,6 +98,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             try
             {
                 await File.WriteAllBytesAsync(f.Native.JournalPath, corrupt);
+                if (fault is "owner" or "stale-lease" or "duplicate-dispatch")
+                    await Assert.That(() => new RoleFixtureJournal(directory).Read(Owner, f.Native.Selector))
+                        .Throws<InvalidOperationException>();
                 await Assert.That(() => f.Native.Read()).Throws<InvalidOperationException>();
             }
             finally { await File.WriteAllBytesAsync(f.Native.JournalPath, original); }

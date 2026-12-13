@@ -95,7 +95,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var scope = new NotificationScope(
             new VaultScope(new(new(Guid.Parse(Subscription)), "capture-group"), "capture-vault"), "capture-notification");
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
-        var start = client.DeleteNotificationAsync(scope, receipt).AsTask();
+        var start = client.Notifications.DeleteNotificationAsync(scope, receipt).AsTask();
         var result = await start;
         await Assert.That(start.IsCompletedSuccessfully).IsTrue();
         await Assert.That(result.IsSuccess).IsTrue();
@@ -165,7 +165,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var scope = new NotificationScope(
             new VaultScope(new(new(Guid.Parse(Subscription)), "capture-group"), "capture-vault"), "capture-notification");
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
-        var result = await client.DeleteNotificationAsync(scope, receipt);
+        var result = await client.Notifications.DeleteNotificationAsync(scope, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(transport.Requests.Count).IsEqualTo(1);
@@ -185,8 +185,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var configuration = new NotificationConfiguration(Material, [VaultNotificationEvent.SecretNewVersionCreated]);
         var receipt = client.PrepareReceipt(scope, Enum.Parse<ManagementMutation>(name));
         var result = name == "UpdateNotification"
-            ? await client.UpdateNotificationAsync(scope, configuration, receipt)
-            : await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
+            ? await client.Notifications.UpdateNotificationAsync(scope, configuration, receipt)
+            : await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(backend.Requests.Count).IsEqualTo(1);

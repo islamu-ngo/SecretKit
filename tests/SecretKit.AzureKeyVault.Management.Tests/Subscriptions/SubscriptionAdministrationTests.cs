@@ -24,6 +24,54 @@ public sealed class SubscriptionAdministrationTests
         new JsonObject { ["value"] = items, ["nextLink"] = next }.ToJsonString();
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CancelledInventoryCannotRetireAnOverlappingVaultRoute(bool separateRoot)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int deletes = 0, reads = 0;
+        var transport = new WireBackend(async (request, token) =>
+        {
+            if (request.Method == HttpMethod.Delete && request.RequestUri!.AbsolutePath == ScopeInputs.Id)
+            {
+                Interlocked.Increment(ref deletes);
+                entered.SetResult();
+                await release.Task.WaitAsync(token);
+                return WireBackend.Json(204, "");
+            }
+            if (request.Method != HttpMethod.Get || request.RequestUri!.AbsolutePath != "/subscriptions")
+                throw new InvalidOperationException();
+            Interlocked.Increment(ref reads);
+            cancellation.Cancel();
+            return WireBackend.Json(200, Page(new JsonArray(Subscription(First))));
+        });
+        var credential = new Credential();
+        var owner = new VaultAdministration(credential, transport);
+        var inventory = separateRoot ? new VaultAdministration(new Credential(), transport) : owner;
+        var subscriptions = inventory.Subscriptions;
+        await Assert.That(ReferenceEquals(inventory.Subscriptions, subscriptions)).IsTrue();
+        var scope = ScopeInputs.Scope();
+        var receipt = owner.PrepareReceipt(scope, ManagementMutation.DeleteVault);
+        await Assert.That(credential.Audiences.Count).IsEqualTo(0);
+        var pending = owner.Vaults.DeleteVaultAsync(scope, receipt).AsTask();
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.That(async () => await subscriptions.ListSubscriptionsAsync(cancellationToken: cancellation.Token))
+                .Throws<OperationCanceledException>();
+            await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+        }
+        finally { release.SetResult(); }
+        using var operation = (await pending).Value;
+        await Assert.That(operation.State).IsEqualTo(NativeProvisioningState.Succeeded);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
+        await Assert.That(deletes).IsEqualTo(1);
+        await Assert.That(reads).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task SubscriptionSupportDescriptorPreservesNativeRevisions()
     {
         var subscriptions = OperationSupport.Inventory.Single(o => o.Operation == ManagementOperationFamily.SubscriptionList);
@@ -49,7 +97,7 @@ public sealed class SubscriptionAdministrationTests
                     : Page(new JsonArray(Subscription(First)), Next)));
         });
 
-        var result = await new VaultAdministration(credential, backend).ListSubscriptionsAsync();
+        var result = await new VaultAdministration(credential, backend).Subscriptions.ListSubscriptionsAsync();
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsTrue();
@@ -79,7 +127,7 @@ public sealed class SubscriptionAdministrationTests
         });
         var limits = pageBudget ? new CollectionLimits(maximumPages: 1, maximumItems: 10) : new CollectionLimits(maximumPages: 4, maximumItems: 1);
 
-        var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync(limits);
+        var result = await new VaultAdministration(new Credential(), backend).Subscriptions.ListSubscriptionsAsync(limits);
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsFalse();
@@ -93,7 +141,7 @@ public sealed class SubscriptionAdministrationTests
             Page(new JsonArray(Subscription(First), Subscription(Second))))));
 
         var result = await new VaultAdministration(new Credential(), backend)
-            .ListSubscriptionsAsync(new CollectionLimits(maximumItems: 1));
+            .Subscriptions.ListSubscriptionsAsync(new CollectionLimits(maximumItems: 1));
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsFalse();
@@ -130,7 +178,7 @@ public sealed class SubscriptionAdministrationTests
         }
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200, Page(new JsonArray(item)))));
 
-        var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync();
+        var result = await new VaultAdministration(new Credential(), backend).Subscriptions.ListSubscriptionsAsync();
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Complete).IsFalse();
@@ -146,7 +194,7 @@ public sealed class SubscriptionAdministrationTests
             Page(new JsonArray(Subscription(First), invalid)))));
 
         var result = await new VaultAdministration(new Credential(), backend)
-            .ListSubscriptionsAsync(new CollectionLimits(maximumItems: 1));
+            .Subscriptions.ListSubscriptionsAsync(new CollectionLimits(maximumItems: 1));
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Complete).IsFalse();
@@ -161,7 +209,7 @@ public sealed class SubscriptionAdministrationTests
         item.Remove("state");
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200, Page(new JsonArray(item)))));
 
-        var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync();
+        var result = await new VaultAdministration(new Credential(), backend).Subscriptions.ListSubscriptionsAsync();
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Items.Single().TenantId).IsNull();
@@ -177,7 +225,7 @@ public sealed class SubscriptionAdministrationTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             Page(new JsonArray(Subscription(First)), next))));
 
-        var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync();
+        var result = await new VaultAdministration(new Credential(), backend).Subscriptions.ListSubscriptionsAsync();
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Complete).IsFalse();
@@ -195,7 +243,7 @@ public sealed class SubscriptionAdministrationTests
         });
 
         await Assert.That(async () => await new VaultAdministration(new Credential(), backend)
-            .ListSubscriptionsAsync(cancellationToken: cancellation.Token)).Throws<OperationCanceledException>();
+            .Subscriptions.ListSubscriptionsAsync(cancellationToken: cancellation.Token)).Throws<OperationCanceledException>();
     }
 
     [Test]
@@ -209,7 +257,7 @@ public sealed class SubscriptionAdministrationTests
         });
 
         var result = await new VaultAdministration(new Credential(), backend, timeProvider: time)
-            .ListSubscriptionsAsync(new CollectionLimits(timeout: TimeSpan.FromSeconds(1)));
+            .Subscriptions.ListSubscriptionsAsync(new CollectionLimits(timeout: TimeSpan.FromSeconds(1)));
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(result.Complete).IsFalse();
@@ -225,7 +273,7 @@ public sealed class SubscriptionAdministrationTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(status,
             """{"error":{"code":"Rejected","message":"provider-canary"}}""")));
 
-        var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync();
+        var result = await new VaultAdministration(new Credential(), backend).Subscriptions.ListSubscriptionsAsync();
 
         await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(result.Complete).IsFalse();

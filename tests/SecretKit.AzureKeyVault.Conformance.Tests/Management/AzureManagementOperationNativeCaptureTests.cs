@@ -90,7 +90,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         }
         var client = new VaultAdministration(f.Credential, f.Backend);
         var receipt = client.PrepareReceipt(f.Scope, ManagementMutation.DeletePrivateConnection);
-        var started = await client.DeletePrivateConnectionAsync((PrivateConnectionScope)f.Scope, receipt);
+        var started = await client.PrivateConnections.DeletePrivateConnectionAsync((PrivateConnectionScope)f.Scope, receipt);
         await Assert.That(started.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         var result = await started.Value!.CheckStatusAsync();
@@ -119,7 +119,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         });
         var client = new VaultAdministration(f.Credential, f.Backend);
         var receipt = client.PrepareReceipt(f.Scope, ManagementMutation.DeletePrivateConnection);
-        var started = await client.DeletePrivateConnectionAsync((PrivateConnectionScope)f.Scope, receipt);
+        var started = await client.PrivateConnections.DeletePrivateConnectionAsync((PrivateConnectionScope)f.Scope, receipt);
         await Assert.That(started.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That((await started.Value!.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);

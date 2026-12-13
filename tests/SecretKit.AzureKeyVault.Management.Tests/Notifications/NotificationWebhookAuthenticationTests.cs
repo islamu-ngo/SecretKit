@@ -8,8 +8,8 @@ public sealed class NotificationWebhookAuthenticationTests
 {
     private const string Tenant = "22222222-2222-2222-2222-222222222222";
     private const string Audience = "api://55555555-5555-5555-5555-555555555555";
-    private static NotificationScope Scope() => new(ScopeAuthorityTests.Scope(), "notification-canary");
-    private static string Path => ScopeAuthorityTests.Id + "/providers/Microsoft.EventGrid/eventSubscriptions/notification-canary";
+    private static NotificationScope Scope() => new(ScopeInputs.Scope(), "notification-canary");
+    private static string Path => ScopeInputs.Id + "/providers/Microsoft.EventGrid/eventSubscriptions/notification-canary";
 
     private static string Resource(string? tenant, string? audience)
     {
@@ -23,7 +23,7 @@ public sealed class NotificationWebhookAuthenticationTests
             ["type"] = "Microsoft.EventGrid/eventSubscriptions",
             ["properties"] = new JsonObject
             {
-                ["topic"] = ScopeAuthorityTests.Id,
+                ["topic"] = ScopeInputs.Id,
                 ["provisioningState"] = "Succeeded",
                 ["destination"] = new JsonObject { ["endpointType"] = "WebHook", ["properties"] = destination }
             }
@@ -44,7 +44,7 @@ public sealed class NotificationWebhookAuthenticationTests
     public async Task IncompleteOrInvalidServerAuthenticationCannotBecomeObservation(string? tenant, string? audience)
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200, Resource(tenant, audience))));
-        var result = await new VaultAdministration(new Credential(), backend).GetNotificationAsync(Scope());
+        var result = await new VaultAdministration(new Credential(), backend).Notifications.GetNotificationAsync(Scope());
 
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
@@ -116,7 +116,7 @@ public sealed class NotificationWebhookAuthenticationTests
         const string returnedAudience = "urn:returned:audience-canary";
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             absent ? Resource(tenant: null, audience: null) : Resource(Tenant, audience: returnedAudience))));
-        var result = await new VaultAdministration(new Credential(), backend).GetNotificationAsync(Scope());
+        var result = await new VaultAdministration(new Credential(), backend).Notifications.GetNotificationAsync(Scope());
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.WebhookAuthentication?.TenantId).IsEqualTo(absent ? (Guid?)null : Guid.Parse(Tenant));
@@ -155,8 +155,8 @@ public sealed class NotificationWebhookAuthenticationTests
                 ? new NotificationWebhookAuthentication(Guid.Parse(Tenant), Audience) : null);
         var receipt = client.PrepareReceipt(scope, patch ? ManagementMutation.UpdateNotification : ManagementMutation.CreateOrUpdateNotification);
 
-        var result = patch ? await client.UpdateNotificationAsync(scope, configuration, receipt) :
-            await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
+        var result = patch ? await client.Notifications.UpdateNotificationAsync(scope, configuration, receipt) :
+            await client.Notifications.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
         using var handle = result.Value;
 
         await Assert.That(result.IsSuccess).IsTrue();
