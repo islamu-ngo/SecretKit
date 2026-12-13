@@ -9,7 +9,13 @@ using SecretKit.Infisical;
 if (args is ["live-infisical"])
 {
     await LiveInfisical.RunAsync();
-    return;
+    return 0;
+}
+
+if (args.Length != 0)
+{
+    Console.Error.WriteLine("Usage: SecretKit.ConsumerBaseline [live-infisical]");
+    return 2;
 }
 
 const int warmups = 5;
@@ -128,6 +134,7 @@ Console.WriteLine(JsonSerializer.Serialize(new
     ThirdAdapterHours = (double?)null,
     ExternalMaintainerAdoption = "UNKNOWN"
 }, new JsonSerializerOptions { WriteIndented = true }));
+return 0;
 
 SafeResult Expected(IConsumerPath path, string workflow, string scenario)
 {
