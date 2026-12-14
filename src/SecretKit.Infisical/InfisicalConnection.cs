@@ -13,6 +13,8 @@ using SecretKit.Internal;
 namespace SecretKit.Infisical;
 
 /// <summary>Owns one local authority, transport and operation lifetime. The selected token source remains host-owned.</summary>
+/// <remarks>The Free preview targets direct raw shared reads, folder inventory and selected static writes.
+/// Additional native families are experimental. A connection grants no project access by itself.</remarks>
 public sealed class InfisicalConnection : IAsyncDisposable
 {
     private readonly IInfisicalTokenSource _tokens;

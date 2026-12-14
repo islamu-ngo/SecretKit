@@ -740,6 +740,7 @@ SecretKit.Infisical.InfisicalRuntimeOptions.AbsoluteLifetimeLimit.get -> System.
 SecretKit.Infisical.InfisicalRuntimeOptions.AbsoluteLifetimeLimit.init -> void
 SecretKit.Infisical.InfisicalRuntimeOptions.ClientId.get -> string!
 SecretKit.Infisical.InfisicalRuntimeOptions.ClientId.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.HasValidOpeningPolicy() -> bool
 SecretKit.Infisical.InfisicalRuntimeOptions.InfisicalRuntimeOptions() -> void
 SecretKit.Infisical.InfisicalRuntimeOptions.Lifetime.get -> SecretKit.Infisical.InfisicalTokenLifetime
 SecretKit.Infisical.InfisicalRuntimeOptions.Lifetime.init -> void
@@ -749,12 +750,8 @@ SecretKit.Infisical.InfisicalRuntimeOptions.OrganizationSlug.get -> string?
 SecretKit.Infisical.InfisicalRuntimeOptions.OrganizationSlug.init -> void
 SecretKit.Infisical.InfisicalRuntimeOptions.Origin.get -> System.Uri!
 SecretKit.Infisical.InfisicalRuntimeOptions.Origin.init -> void
-SecretKit.Infisical.InfisicalRuntimeOptions.OriginalIssuedAt.get -> System.DateTimeOffset?
-SecretKit.Infisical.InfisicalRuntimeOptions.OriginalIssuedAt.init -> void
 SecretKit.Infisical.InfisicalRuntimeOptions.Period.get -> System.TimeSpan?
 SecretKit.Infisical.InfisicalRuntimeOptions.Period.init -> void
-SecretKit.Infisical.InfisicalRuntimeOptions.ProjectId.get -> string!
-SecretKit.Infisical.InfisicalRuntimeOptions.ProjectId.init -> void
 SecretKit.Infisical.InfisicalRuntimeOptions.RenewBefore.get -> System.TimeSpan
 SecretKit.Infisical.InfisicalRuntimeOptions.RenewBefore.init -> void
 SecretKit.Infisical.InfisicalRuntimeOptions.RequestTimeout.get -> System.TimeSpan

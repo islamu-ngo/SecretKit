@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Internal.Authentication;
 using SecretKit.Infisical.Internal.Transport;
 using SecretKit.Internal;
 
@@ -16,19 +17,12 @@ public sealed class InfisicalRuntimeOptions
     [JsonIgnore]
     public string ClientId { get; init; } = string.Empty;
 
-    /// <summary>The selected project context; borrowed native clients still require explicit addresses.</summary>
-    [JsonIgnore]
-    public required string ProjectId { get; init; }
-
     /// <summary>The optional explicitly selected organization.</summary>
     [JsonIgnore]
     public string? OrganizationSlug { get; init; }
 
     /// <summary>Independently established policy for opening; a reported zero maximum does not establish periodicity.</summary>
     public InfisicalTokenLifetime Lifetime { get; init; }
-
-    /// <summary>Verified original issuance or an explicitly conservative lower bound; missing timing requires recovery.</summary>
-    public DateTimeOffset? OriginalIssuedAt { get; init; }
 
     /// <summary>Independently verified periodic interval when opening a periodic session.</summary>
     public TimeSpan? Period { get; init; }
@@ -49,6 +43,22 @@ public sealed class InfisicalRuntimeOptions
     /// <summary>Clock for admission, expiry and the original aggregate shutdown deadline.</summary>
     [JsonIgnore]
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    /// <summary>Checks the host's opening policy and any current periodic ceiling without acquiring credentials.</summary>
+    /// <remarks>Validate bootstrap context separately. Fresh lifetime starts at login dispatch.
+    /// Supplied tokens require their own original issuance evidence.</remarks>
+    public bool HasValidOpeningPolicy()
+    {
+        if (!HasValidRenewalMargin) return false;
+        if (Lifetime == InfisicalTokenLifetime.Finite) return Period is null && AbsoluteLifetimeLimit is null;
+        if (Lifetime != InfisicalTokenLifetime.Periodic || Period is not { } period ||
+            period <= RenewBefore || period > TimeSpan.FromDays(36500)) return false;
+        if (AbsoluteLifetimeLimit is not { } ceiling) return true;
+        try { return ceiling > TimeProvider.GetUtcNow(); }
+        catch (Exception error) when (SessionRetirement.Fatal(error) is null) { return false; }
+    }
+
+    private bool HasValidRenewalMargin => RenewBefore > TimeSpan.Zero && RenewBefore <= TimeSpan.FromDays(1);
 
     /// <summary>Validates bootstrap context, origin and budgets without acquiring credentials or performing I/O.</summary>
     /// <remarks>Opening still requires separately admitted lifetime evidence and provider authorization.</remarks>
@@ -85,10 +95,9 @@ public sealed class InfisicalRuntimeOptions
 
     private void ValidateContext()
     {
-        ValidateIdentifier(ProjectId);
         if (OrganizationSlug is { } organization &&
                 (organization.Length is < 1 or > 64 || organization.Any(char.IsControl)) ||
-            RenewBefore <= TimeSpan.Zero || RenewBefore > TimeSpan.FromDays(1) ||
+            !HasValidRenewalMargin ||
             !TransferLimits.IsValidTimeout(RequestTimeout) ||
             !TransferLimits.IsValidByteBudget(Network.MaximumResponseBytes) ||
             !TransferLimits.IsValidTimeout(Network.ShutdownTimeout))

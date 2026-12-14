@@ -10,6 +10,7 @@ namespace SecretKit.Infisical;
 /// Safe networking is the default; explicit host-controlled pipelines retain host policy.
 /// No automatic leases, cleanup requests, persistence, fallback or background work.
 /// </summary>
+/// <remarks>Experimental. This family is outside the Infisical Free preview qualification scope.</remarks>
 public sealed class InfisicalDynamicClient : IAsyncDisposable
 {
     private readonly DynamicClientState _state;

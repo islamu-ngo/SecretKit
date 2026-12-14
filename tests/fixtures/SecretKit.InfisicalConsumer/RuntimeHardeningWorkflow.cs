@@ -247,8 +247,8 @@ internal static class IntegrationQualityWorkflow
     };
     private static InfisicalRuntimeOptions Options(InfisicalNetworkOptions network, Clock clock) => new()
     {
-        Origin = new("https://controlled.invalid"), ClientId = "controlled-client", ProjectId = Project,
-        Lifetime = InfisicalTokenLifetime.Finite, OriginalIssuedAt = clock.GetUtcNow(),
+        Origin = new("https://controlled.invalid"), ClientId = "controlled-client",
+        Lifetime = InfisicalTokenLifetime.Finite,
         RenewBefore = TimeSpan.FromSeconds(10), RequestTimeout = TimeSpan.FromSeconds(1),
         Network = network, TimeProvider = clock
     };
@@ -572,8 +572,8 @@ internal static class RuntimeHardeningWorkflow
             var attempt = new InfisicalRuntimeOpenAttempt();
             var outcome = await wire.Exchange(() => InfisicalRuntimeSession.OpenUniversalAsync(new()
             {
-                Origin = wire.Origin, ClientId = "controlled-client", ProjectId = Project,
-                Lifetime = InfisicalTokenLifetime.Finite, OriginalIssuedAt = clock.GetUtcNow(),
+                Origin = wire.Origin, ClientId = "controlled-client",
+                Lifetime = InfisicalTokenLifetime.Finite,
                 RenewBefore = TimeSpan.FromSeconds(10), RequestTimeout = TimeSpan.FromSeconds(5),
                 Network = network, TimeProvider = clock
             }, credential, attempt, deadline.Token).AsTask(),
@@ -805,7 +805,7 @@ internal sealed class NativeRuntimeHardening
                 MaximumResponseBytes = 131072, ShutdownTimeout = TimeSpan.FromSeconds(2)
             };
             await using InfisicalRuntimeSession lossRuntime = InfisicalRuntimeSession.CreateFromToken(
-                Options(lossNetwork, login.RequestStartedAt), renewed.Material,
+                Options(lossNetwork), renewed.Material,
                 Evidence(login, renewed.ExpiresAt!.Value)).Value;
             InfisicalPeriodicTokenSession lossSession = lossRuntime.TokenSession;
             await runtime.StopAsync().WaitAsync(token);
@@ -945,18 +945,16 @@ internal sealed class NativeRuntimeHardening
         Period = _input.Period == 0 ? null : TimeSpan.FromSeconds(_input.Period),
         ReportedMaximumTtl = TimeSpan.FromSeconds(_input.MaximumTtl)
     };
-    private InfisicalRuntimeOptions Options(InfisicalNetworkOptions network, DateTimeOffset issued) => new()
+    private InfisicalRuntimeOptions Options(InfisicalNetworkOptions network) => new()
     {
         Origin = _input.Origin,
         ClientId = _input.Bootstrap.GetProperty("clientId").GetString()!,
-        ProjectId = _input.Reads[0].GetProperty("projectId").GetString()!,
         Lifetime = _input.Period == 0 ? InfisicalTokenLifetime.Finite : InfisicalTokenLifetime.Periodic,
-        OriginalIssuedAt = issued,
         Period = _input.Period == 0 ? null : TimeSpan.FromSeconds(_input.Period),
         RenewBefore = _input.RenewBefore, RequestTimeout = _input.RequestTimeout, Network = network
     };
     private InfisicalRuntimeSession FromLogin(InfisicalUniversalLogin login, InfisicalNetworkOptions network) =>
-        InfisicalRuntimeSession.CreateFromToken(Options(network, login.RequestStartedAt), login.Token.Material,
+        InfisicalRuntimeSession.CreateFromToken(Options(network), login.Token.Material,
             login.BindLifetimeEvidence(Evidence(login, login.Token.ExpiresAt!.Value))).Value;
     private static async Task RenewalWindow(InfisicalPeriodicTokenSession session, CancellationToken token)
     {

@@ -103,6 +103,20 @@ observation is available. See [dispatch tests](../../tests/SecretKit.AzureKeyVau
 
 ### Local Infisical recovery
 
+The host controls UTC and policy. A fresh request starts its own finite lifetime
+bound. Supplied credentials require independent original timing. A delayed
+bootstrap must recheck the absolute ceiling before sending. A consumed login
+may still be unusable, so retain dispatch evidence and prohibit automatic
+replacement. The [runtime regressions](../../tests/SecretKit.Infisical.Tests/Authentication/Sessions/RuntimeSessionTests.cs)
+exercise exact expiry, joined waiters, stopped children and reentrant shutdown.
+
+Project selection belongs to the resource address. A DI key selects a client
+whose authority owns its references. The provider enforces project access.
+[Keyed controls](../../tests/SecretKit.Hosting.Tests/HostingRegistrationTests.cs)
+use the same key name in separate projects, deny one actor, expire only that
+session and check diagnostics. Cached readiness cannot prove remote validity.
+Hosts must close admission on observed denial and supervise replacement.
+
 A stale installed-child checkpoint could grant cleanup for a different launch
 using the same key. The [supplied host](../../tests/SecretKit.Infisical.Conformance.Tests/Qualification/LocalProfileConformance.cs)
 checks the private ledger run before adopting any effect. The causal producer

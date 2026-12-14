@@ -22,10 +22,8 @@ internal sealed class InfisicalHttpPipeline : IDisposable
         {
             Origin = original.Origin,
             ClientId = original.ClientId,
-            ProjectId = original.ProjectId,
             OrganizationSlug = original.OrganizationSlug,
             Lifetime = original.Lifetime,
-            OriginalIssuedAt = original.OriginalIssuedAt,
             Period = original.Period,
             AbsoluteLifetimeLimit = original.AbsoluteLifetimeLimit,
             RenewBefore = original.RenewBefore,

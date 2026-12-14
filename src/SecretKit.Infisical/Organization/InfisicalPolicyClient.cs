@@ -5,6 +5,7 @@ using SecretKit.Infisical.Internal.Organization;
 namespace SecretKit.Infisical;
 
 /// <summary>Manages validation policies and organization resources under explicit authority.</summary>
+/// <remarks>Experimental. This family is outside the Infisical Free preview qualification scope.</remarks>
 public sealed partial class InfisicalPolicyClient
 {
     private readonly InfisicalOperationTiming _timing;

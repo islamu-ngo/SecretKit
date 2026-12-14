@@ -23,9 +23,7 @@ builder.Services.AddSecretKitInfisical(options =>
     {
         Origin = new Uri(origin!),
         ClientId = clientId!,
-        ProjectId = project!,
         Lifetime = InfisicalTokenLifetime.Finite,
-        OriginalIssuedAt = DateTimeOffset.UtcNow
     };
     // The host owns this ordinary input string and its lifetime.
     options.ClientSecret = _ => ValueTask.FromResult(SecretMaterial.FromText(clientSecret!));

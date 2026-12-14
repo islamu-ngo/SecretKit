@@ -6,6 +6,26 @@ namespace SecretKit.Infisical.Tests;
 public sealed class InfisicalSecretScopeTests
 {
     [Test]
+    public async Task SameAuthorityCanAddressDistinctProjectsAndFoldersWithoutChangingIdentity()
+    {
+        var reader = new Reader();
+        var inventory = new Inventory(reader.Authority);
+        foreach (var (project, folder) in new[] { ("first", "/a"), ("second", "/a"), ("first", "/b") })
+        {
+            var scope = new InfisicalSecretScope(reader.Authority, reader, inventory,
+                new(projectId: project, environment: "test", folder));
+            using var read = await scope.GetSecretAsync("same-key");
+            var reference = read.Observation.Reference;
+            var address = (InfisicalSecretAddress)reference.Address;
+            await Assert.That(reference.BelongsTo(reader.Authority)).IsTrue();
+            await Assert.That(address.ProjectId).IsEqualTo(project);
+            await Assert.That(address.Folder).IsEqualTo(folder);
+            await Assert.That(async () => await scope.ReadAsync("")).Throws<ArgumentException>();
+        }
+        await Assert.That(reader.Reads).IsEqualTo(3);
+    }
+
+    [Test]
     public async Task ScopeBindsCoordinatesAndPreservesOwnedReads()
     {
         var reader = new Reader();

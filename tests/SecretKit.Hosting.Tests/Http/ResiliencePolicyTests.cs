@@ -284,7 +284,6 @@ public sealed class ResiliencePolicyTests
         return InfisicalRuntimeSession.CreateFromToken(new()
         {
             Origin = new Uri("https://selected.invalid"),
-            ProjectId = "project",
             TimeProvider = clock,
             Network = new() { OperationTimeout = TimeSpan.FromSeconds(2), Transport = InfisicalTransportOptions.HostControlled(http) }
         }, material, new()
@@ -354,10 +353,8 @@ public sealed class ResiliencePolicyTests
                 options.Runtime = new()
                 {
                     Origin = new Uri(app.Urls.Single()),
-                    ProjectId = "project",
                     ClientId = key,
                     Lifetime = InfisicalTokenLifetime.Finite,
-                    OriginalIssuedAt = DateTimeOffset.UtcNow.AddSeconds(-1),
                     Network = new() { AllowLoopbackDevelopmentHttp = true }
                 };
                 options.ClientSecret = _ => ValueTask.FromResult(SecretMaterial.FromText("fixture"));
@@ -395,7 +392,6 @@ public sealed class ResiliencePolicyTests
             options.Runtime = new InfisicalRuntimeOptions
             {
                 Origin = new Uri("https://selected.invalid"),
-                ProjectId = "selected",
                 Network = new()
                 {
                     Transport = InfisicalTransportOptions.HostControlled(client),

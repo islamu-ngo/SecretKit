@@ -385,8 +385,6 @@ public sealed class HostingOptionsTests
                 _ => "https://canary-origin.invalid"
             }),
             ClientId = "selected-client",
-            ProjectId = "selected-project",
-            OriginalIssuedAt = time.GetUtcNow().AddSeconds(-1),
             TimeProvider = time,
             Lifetime = InfisicalTokenLifetime.Finite,
             Network = new()
@@ -432,9 +430,7 @@ public sealed class HostingOptionsTests
         {
             Origin = new Uri(insecureOrigin ? "http://canary-origin.invalid" : "https://canary-origin.invalid"),
             ClientId = "canary-client",
-            ProjectId = "canary-project",
             Lifetime = InfisicalTokenLifetime.Finite,
-            OriginalIssuedAt = (clock ?? TimeProvider.System).GetUtcNow().AddSeconds(-1),
             TimeProvider = clock ?? TimeProvider.System,
             Network = new()
             {

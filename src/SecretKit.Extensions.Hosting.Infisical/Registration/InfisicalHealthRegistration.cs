@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using SecretKit.Infisical;
+using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Extensions.Hosting.Infisical.Internal.Registration;
 
@@ -21,7 +22,14 @@ internal static class InfisicalHealthRegistration
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!runtime.IsAuthenticated) return Task.FromResult(HealthCheckResult.Unhealthy());
-            return Task.FromResult(runtime.TokenSession.State switch
+            InfisicalTokenSessionState state;
+            try { state = runtime.TokenSession.State; }
+            catch (Exception error) when (FatalException.Find(error) is null)
+            {
+                // HealthCheckService otherwise publishes exceptions from the host clock.
+                return Task.FromResult(HealthCheckResult.Unhealthy());
+            }
+            return Task.FromResult(state switch
             {
                 InfisicalTokenSessionState.Ready => HealthCheckResult.Healthy(),
                 InfisicalTokenSessionState.RenewalDue or InfisicalTokenSessionState.Renewing => HealthCheckResult.Degraded(),

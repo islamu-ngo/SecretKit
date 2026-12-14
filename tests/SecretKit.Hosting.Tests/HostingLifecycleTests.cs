@@ -12,6 +12,35 @@ namespace SecretKit.Hosting.Tests;
 public sealed class HostingLifecycleTests
 {
     [Test]
+    public async Task FaultDuringHealthClassificationCannotEscapeIntoDiagnostics()
+    {
+        var clock = new FailingClock();
+        using var wire = new HostingOptionsTests.Wire(HttpStatusCode.OK);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSecretKitInfisical(options => HostingOptionsTests.Configure(options, wire, clock: clock))
+            .WithStartupAdmission().WithHealthChecks();
+        using var host = builder.Build();
+        await host.StartAsync();
+        var checks = host.Services.GetRequiredService<HealthCheckService>();
+        clock.ReadsLeft = 1;
+        var report = await checks.CheckHealthAsync();
+        clock.ReadsLeft = int.MaxValue;
+        var entry = report.Entries.Single().Value;
+        await Assert.That(entry.Status).IsEqualTo(HealthStatus.Unhealthy);
+        await Assert.That(entry.Exception).IsNull();
+        await Assert.That(entry.Description).IsNull();
+        await Assert.That(wire.Requests).IsEqualTo(1);
+        await host.StopAsync();
+    }
+
+    private sealed class FailingClock : TimeProvider
+    {
+        internal int ReadsLeft { get; set; } = int.MaxValue;
+        public override DateTimeOffset GetUtcNow() => ReadsLeft-- > 0
+            ? DateTimeOffset.UnixEpoch : throw new InvalidOperationException("clock-canary");
+    }
+
+    [Test]
     public async Task OptionAndHealthNamesAreStableWithoutFormattingKeys()
     {
         using var wire = new HostingOptionsTests.Wire(HttpStatusCode.OK);

@@ -68,10 +68,27 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
     [JsonIgnore]
     public InfisicalRuntimeOpenAttempt OpeningAttempt { get; private set; } = new();
 
-    /// <summary>Reports whether authentication published a token session, without acquiring credentials.</summary>
-    public bool IsAuthenticated { get { lock (_gate) return _tokenSession is not null && _stopTask is null; } }
+    /// <summary>Reports current local usability without acquiring credentials, renewing or contacting the provider.</summary>
+    /// <remarks>This snapshot cannot establish remote authorization or guarantee later dispatch.</remarks>
+    public bool IsAuthenticated
+    {
+        get
+        {
+            InfisicalPeriodicTokenSession? session;
+            lock (_gate) session = _stopTask is null ? _tokenSession : null;
+            if (session is null) return false;
 
-    /// <summary>Joins the one authentication attempt without retrying login or changing principal.</summary>
+            // State samples the host clock, which can re-enter shutdown.
+            InfisicalTokenSessionState state;
+            try { state = session.State; }
+            catch (Exception error) when (SessionRetirement.Fatal(error) is null) { return false; }
+            if (state is not (InfisicalTokenSessionState.Ready or InfisicalTokenSessionState.RenewalDue or
+                InfisicalTokenSessionState.Renewing)) return false;
+            lock (_gate) return _stopTask is null && ReferenceEquals(session, _tokenSession);
+        }
+    }
+
+    /// <summary>Joins the one authentication attempt and checks local usability without retrying login or changing principal.</summary>
     /// <remarks>Cancellation ends this caller's wait. Runtime disposal cancels and drains the shared operation.
     /// A failed or canceled shared attempt remains latched; recovery requires an explicitly new runtime.</remarks>
     public async ValueTask<SecretOutcome<InfisicalRuntimeSession>> EnsureAuthenticatedAsync(
@@ -79,20 +96,29 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         TaskCompletionSource<SecretOutcome<InfisicalRuntimeSession>>? completion = null;
-        Task<SecretOutcome<InfisicalRuntimeSession>> pending;
+        Task<SecretOutcome<InfisicalRuntimeSession>>? pending = null;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_stopTask is not null, this);
-            if (_tokenSession is not null) return SecretOutcome<InfisicalRuntimeSession>.Success(this);
-            if (_authentication is null)
+            if (_tokenSession is null)
             {
-                completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                _authentication = completion.Task;
+                if (_authentication is null)
+                {
+                    completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _authentication = completion.Task;
+                }
+                pending = _authentication;
             }
-            pending = _authentication;
         }
         if (completion is not null) _ = AuthenticateAsync(completion);
-        return await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (pending is not null)
+        {
+            var result = await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!result.IsSuccess) return result;
+        }
+        return IsAuthenticated
+            ? SecretOutcome<InfisicalRuntimeSession>.Success(this)
+            : SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
     }
 
     private async Task AuthenticateAsync(TaskCompletionSource<SecretOutcome<InfisicalRuntimeSession>> completion)
@@ -146,7 +172,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         finally
         {
             if (candidate is not null &&
-                await RetireUnpublishedAsync(null, candidate).ConfigureAwait(false) is { } failure)
+                await SessionRetirement.DrainChildrenAsync(null, candidate).ConfigureAwait(false) is { } failure)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
     }
@@ -155,7 +181,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         InfisicalOperationBudget budget, DiagnosticPublication.Scope diagnostics)
     {
         budget.Check();
-        if (!AdmitsOpeningPolicy(_options))
+        if (!_options.HasValidOpeningPolicy())
             return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
         Func<CancellationToken, ValueTask<SecretMaterial>> bootstrap;
         lock (_gate)
@@ -167,6 +193,8 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         using var secret = await InfisicalDiagnostics.InvokeHostAsync(diagnostics,
             () => bootstrap(budget.Token)).ConfigureAwait(false);
         budget.Check();
+        if (!_options.HasValidOpeningPolicy())
+            return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
         if (!OpeningAttempt.TryBegin()) throw new InvalidOperationException();
         return await LoginOnceAsync(_options, secret, OpeningAttempt, diagnostics, budget.Token).ConfigureAwait(false);
     }
@@ -174,7 +202,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
     private static InfisicalTokenLifetimeEvidence BindLifetime(InfisicalRuntimeOptions options,
         InfisicalUniversalLogin login) => login.BindLifetimeEvidence(new()
         {
-            OriginalIssuedAt = options.OriginalIssuedAt!.Value,
+            OriginalIssuedAt = login.RequestStartedAt,
             ExpiresAt = login.Token.ExpiresAt!.Value,
             Lifetime = options.Lifetime,
             ReportedMaximumTtl = login.AccessTokenMaxTtl,
@@ -219,7 +247,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         InfisicalRuntimeSession? candidate = null;
         try
         {
-            if (!AdmitsOpeningPolicy(options))
+            if (!options.HasValidOpeningPolicy())
                 return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
             var authenticated = await LoginOnceAsync(options, clientSecret, attempt, diagnostics, cancellationToken)
                 .ConfigureAwait(false);
@@ -287,7 +315,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
                 options.Network, options.TimeProvider);
             if (session.State is InfisicalTokenSessionState.RecoveryRequired or InfisicalTokenSessionState.Expired)
             {
-                _ = RetireUnpublishedAsync(null, session);
+                _ = SessionRetirement.DrainChildrenAsync(null, session);
                 return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
             }
             var runtime = new InfisicalRuntimeSession(session, options);
@@ -296,7 +324,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         }
         catch (Exception error)
         {
-            _ = RetireUnpublishedAsync(connection, session);
+            _ = SessionRetirement.DrainChildrenAsync(connection, session);
             if (SessionRetirement.Fatal(error) is not null) throw;
             throw new InvalidOperationException("Runtime construction failed.");
         }
@@ -308,7 +336,8 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         DiagnosticPublication.Scope diagnostics, CancellationToken cancellationToken)
     {
         var authentication = new InfisicalUniversalAuthentication(
-            options.Origin, options.Network, options.TimeProvider);
+            options.Origin, options.Network, options.TimeProvider)
+        { DispatchBefore = options.AbsoluteLifetimeLimit };
         InfisicalUniversalLogin? unpublished = null;
         try
         {
@@ -330,20 +359,6 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
                 throw new InvalidOperationException("Runtime bootstrap cleanup failed.");
             }
         }
-    }
-
-    private static bool AdmitsOpeningPolicy(InfisicalRuntimeOptions options)
-    {
-        if (options.OriginalIssuedAt is not { } original || original > options.TimeProvider.GetUtcNow())
-            return false;
-        return options.Lifetime switch
-        {
-            InfisicalTokenLifetime.Finite => options.Period is null && options.AbsoluteLifetimeLimit is null,
-            InfisicalTokenLifetime.Periodic => options.Period is { } period && period > options.RenewBefore &&
-                period <= TimeSpan.FromDays(36500) &&
-                (options.AbsoluteLifetimeLimit is null || options.AbsoluteLifetimeLimit > options.TimeProvider.GetUtcNow()),
-            _ => false
-        };
     }
 
     /// <summary>Closes child admission and joins the single bounded retirement result.</summary>
@@ -369,7 +384,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
     private async Task<Exception?> RetireAsync()
     {
         // Close both children's admission before waiting on host-controlled bootstrap work.
-        Task<Exception?> children = RetireUnpublishedAsync(Connection, _tokenSession);
+        Task<Exception?> children = SessionRetirement.DrainChildrenAsync(Connection, _tokenSession);
         Exception? failure = await SessionRetirement.JoinAsync(_openingCancellation.CancelAsync()).ConfigureAwait(false);
         failure = await SessionRetirement.JoinAsync(_authentication, failure, allowCancellation: true).ConfigureAwait(false);
         if (await children.ConfigureAwait(false) is { } childFailure)
@@ -394,24 +409,6 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
                 ? await runtime.TokenSession.GetTokenAsync(cancellationToken).ConfigureAwait(false)
                 : outcome.ConvertFailure<InfisicalAccessToken>();
         }
-    }
-
-    private static async Task<Exception?> RetireUnpublishedAsync(
-        InfisicalConnection? connection, InfisicalPeriodicTokenSession? session, Exception? failure = null)
-    {
-        Task? connectionStop = null;
-        Task? sessionStop = null;
-        try { connectionStop = connection?.StopConnectionAsync().AsTask(); }
-        catch (Exception error) { failure = SessionRetirement.Combine(previous: failure, next: error); }
-        try { sessionStop = session?.StopAsync(); }
-        catch (Exception error) { failure = SessionRetirement.Combine(previous: failure, next: error); }
-        failure = await SessionRetirement.JoinAsync(connectionStop, failure).ConfigureAwait(false);
-        failure = await SessionRetirement.JoinAsync(sessionStop, failure).ConfigureAwait(false);
-        if (connection is not null && await connection.Retirement.ConfigureAwait(false) is { } connectionFailure)
-            failure = SessionRetirement.Combine(previous: failure, next: connectionFailure);
-        if (session is not null && await session.Retirement.ConfigureAwait(false) is { } sessionFailure)
-            failure = SessionRetirement.Combine(previous: failure, next: sessionFailure);
-        return failure;
     }
 
     /// <summary>Joins the original retirement result; timeout does not claim eventual cleanup has completed.</summary>

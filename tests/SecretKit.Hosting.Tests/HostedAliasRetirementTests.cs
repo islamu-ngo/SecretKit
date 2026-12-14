@@ -21,9 +21,7 @@ public sealed class HostedAliasRetirementTests
             {
                 Origin = new Uri("https://selected.invalid"),
                 ClientId = "client",
-                ProjectId = "project",
                 Lifetime = InfisicalTokenLifetime.Finite,
-                OriginalIssuedAt = time.GetUtcNow(),
                 TimeProvider = time,
                 Network = new() { Transport = InfisicalTransportOptions.HostControlled(wire), ShutdownTimeout = TimeSpan.FromSeconds(2) }
             };

@@ -15,6 +15,7 @@ namespace SecretKit.Infisical;
 /// HTTP, TLS, retries and logging policy is not enforced by the SDK.
 /// Construction performs no I/O. No polling, runtime refresh or consumer activation is performed.
 /// </summary>
+/// <remarks>Experimental. This family is outside the Infisical Free preview qualification scope.</remarks>
 public sealed class InfisicalRotationClient : IAsyncDisposable
 {
     private readonly InfisicalRequestChannel _transport;

@@ -496,7 +496,10 @@ public sealed class DiagnosticTimingTests
         else
         {
             var result = await runtime.EnsureAuthenticatedAsync();
-            await Assert.That(result.IsSuccess).IsTrue();
+            // Synchronous export retired the published owner before this waiter resumed.
+            await Assert.That(exported.Task.IsCompleted).IsTrue();
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+            await Assert.That(runtime.IsAuthenticated).IsFalse();
         }
         await exported.Task.WaitAsync(Bound);
         await Assert.That(callbackError).IsNull();
@@ -778,10 +781,8 @@ public sealed class DiagnosticTimingTests
     {
         Origin = new("https://api.test"),
         ClientId = "client-canary",
-        ProjectId = "project-canary",
         Lifetime = InfisicalTokenLifetime.Periodic,
         Period = TimeSpan.FromMinutes(2),
-        OriginalIssuedAt = clock.GetUtcNow(),
         RenewBefore = TimeSpan.FromSeconds(10),
         TimeProvider = clock,
         Network = new() { Transport = InfisicalTransportOptions.HostControlled(wire) }

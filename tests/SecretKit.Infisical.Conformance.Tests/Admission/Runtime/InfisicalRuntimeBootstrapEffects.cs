@@ -42,7 +42,6 @@ internal static class InfisicalRuntimeBootstrapEffects
         probe.Contract(input.Fixture is not null && !string.IsNullOrWhiteSpace(input.ClientId) &&
             !string.IsNullOrWhiteSpace(input.ClientSecret) && !string.IsNullOrWhiteSpace(input.DeniedClientSecret) &&
             input.ClientSecret != input.DeniedClientSecret &&
-            input.OriginalIssuedAt != default && input.OriginalIssuedAt <= time.GetUtcNow() &&
             input.Lifetime is InfisicalTokenLifetime.Finite or InfisicalTokenLifetime.Periodic &&
             (periodic ? input.Period is { } interval && interval > TimeSpan.FromSeconds(1) &&
                 interval.TotalSeconds == input.Fixture.ExpectedPeriod &&
@@ -72,10 +71,8 @@ internal static class InfisicalRuntimeBootstrapEffects
         {
             Origin = env.Origin,
             ClientId = input.ClientId,
-            ProjectId = input.Fixture!.ProjectId,
             OrganizationSlug = input.OrganizationSlug,
             Lifetime = input.Lifetime,
-            OriginalIssuedAt = input.OriginalIssuedAt,
             Period = input.Period,
             AbsoluteLifetimeLimit = input.AbsoluteLifetimeLimit,
             RenewBefore = TimeSpan.FromSeconds(1),
@@ -84,7 +81,8 @@ internal static class InfisicalRuntimeBootstrapEffects
         };
         options.ValidateForBootstrap();
         using var secret = SecretMaterial.FromText(denied ? input.DeniedClientSecret : input.ClientSecret);
-        await using var fixture = new AuthenticationFixture(env, input.Fixture, probe, row.Key.Scope);
+        var expected = input.Fixture!;
+        await using var fixture = new AuthenticationFixture(env, expected, probe, row.Key.Scope);
         await fixture.InitializeAsync(token);
 
         int acquired = 0;
@@ -101,6 +99,7 @@ internal static class InfisicalRuntimeBootstrapEffects
         var dispatch = await AuthenticationDispatch.InvokeAsync(env, row, probe, LoginPath, InvokeAsync, token,
             onInterruptedBoundary: () => interruptedReceipt = attempt.LoginReceipt);
         await using var opened = !deferred && dispatch.Outcome is { IsSuccess: true } success ? success.Value : null;
+        DateTimeOffset after = time.GetUtcNow();
         var receipt = attempt.LoginReceipt;
         if (dispatch.Interrupted)
         {
@@ -157,15 +156,19 @@ internal static class InfisicalRuntimeBootstrapEffects
         var tokenOutcome = await runtime.TokenSession.GetTokenAsync(token);
         probe.Contract(tokenOutcome.IsSuccess, NativeFailure.ContractMismatch);
         using var issued = tokenOutcome.Value;
-        DateTimeOffset after = time.GetUtcNow();
-        probe.Contract(issued.ExpiresAt >= before.AddSeconds(input.Fixture.ExpectedExpiresIn) &&
-            issued.ExpiresAt <= after.AddSeconds(input.Fixture.ExpectedExpiresIn), NativeFailure.ContractMismatch);
+        probe.Contract(issued.ExpiresAt is { } deadline && (deadline - before).TotalSeconds >= expected.ExpectedExpiresIn &&
+            (deadline - after).TotalSeconds <= expected.ExpectedExpiresIn, NativeFailure.ContractMismatch);
         await fixture.ObserveConsumerAsync(runtime.Connection, "universal-auth", token);
         var measured = await observer!.MeasureAsync(issued.Material, token);
-        probe.Effect(measured.OriginalIssuedAt == input.OriginalIssuedAt && measured.ExpiresAt == issued.ExpiresAt &&
+        var ttl = measured.ExpiresAt - measured.OriginalIssuedAt;
+        // The SDK starts its deadline before dispatch. Independent issuance can occur later.
+        probe.Effect(measured.OriginalIssuedAt >= before && measured.OriginalIssuedAt <= after &&
+            ttl.TotalSeconds == expected.ExpectedExpiresIn && issued.ExpiresAt <= measured.ExpiresAt &&
+            (periodic ? ttl <= measured.Period :
+                measured.ReportedMaximumTtl.TotalSeconds == expected.ExpectedMaximumTtl && ttl <= measured.ReportedMaximumTtl) &&
             measured.Lifetime == input.Lifetime && measured.Period == input.Period &&
             measured.AbsoluteLifetimeLimit == input.AbsoluteLifetimeLimit &&
-            measured.ReportedMaximumTtl == TimeSpan.FromSeconds(input.Fixture.ExpectedReportedMaximumTtl) &&
+            measured.ReportedMaximumTtl.TotalSeconds == expected.ExpectedReportedMaximumTtl &&
             measured.ReportedMaximumTtl == runtime.TokenSession.ReportedMaximumTtl &&
             runtime.TokenSession.LastRenewal is null ? NativeObservation.Matched : NativeObservation.Mismatched);
 
@@ -203,7 +206,7 @@ internal static class InfisicalRuntimeBootstrapEffects
 
     private sealed record BootstrapInput(AuthenticationFixtureInput Fixture, string ClientId, string ClientSecret,
         string DeniedClientSecret, string? OrganizationSlug, InfisicalTokenLifetime Lifetime,
-        DateTimeOffset OriginalIssuedAt, TimeSpan? Period = null, DateTimeOffset? AbsoluteLifetimeLimit = null)
+        TimeSpan? Period = null, DateTimeOffset? AbsoluteLifetimeLimit = null)
     {
         public override string ToString() => "[BootstrapInput]";
     }

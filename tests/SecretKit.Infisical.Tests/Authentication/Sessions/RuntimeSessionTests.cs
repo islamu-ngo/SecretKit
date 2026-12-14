@@ -10,6 +10,245 @@ public sealed class RuntimeSessionTests
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(5);
 
     [Test]
+    [Arguments(false, 600)]
+    [Arguments(true, 600)]
+    [Arguments(false, 3600)]
+    [Arguments(true, 3600)]
+    public async Task LoginLifetimeStartsAtSendAndIncludesResponseTime(bool deferred, int maximum)
+    {
+        var clock = new Clock();
+        using var wire = new Wire
+        {
+            MaximumTtl = maximum,
+            RenewalMaximum = maximum.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            AfterLoginBody = () => clock.Advance(TimeSpan.FromSeconds(2))
+        };
+        var options = Options(wire, clock);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        DateTimeOffset sent = clock.GetUtcNow();
+        using var material = SecretMaterial.FromText("selected");
+        await using var pending = deferred ? InfisicalRuntimeSession.CreateDeferred(options,
+            _ => ValueTask.FromResult(material.Copy())) : null;
+        var result = pending is null
+            ? await InfisicalRuntimeSession.OpenUniversalAsync(options, material, new())
+            : await pending.EnsureAuthenticatedAsync();
+        await Assert.That(result.IsSuccess).IsTrue();
+        await using var runtime = result.Value;
+        await Assert.That(runtime.OpeningAttempt.LoginReceipt!.Evidence).IsEqualTo(DispatchEvidence.Applied);
+        using var token = (await runtime.TokenSession.GetTokenAsync()).Value;
+        await Assert.That(token.ExpiresAt).IsEqualTo(sent.AddSeconds(600));
+        await Assert.That(token.Material.Reveal()).IsEqualTo("runtime-token");
+        await Assert.That((await runtime.TokenSession.RenewAsync()).IsSuccess).IsTrue();
+        using var renewed = (await runtime.TokenSession.GetTokenAsync()).Value;
+        await Assert.That(renewed.ExpiresAt).IsEqualTo(sent.AddSeconds(Math.Min(val1: maximum, val2: 602)));
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task LoginReplyCannotRestartAfterExpiryOrTransportLoss(bool lost)
+    {
+        var clock = new Clock();
+        using var wire = new Wire { LoseLogin = lost, AfterLoginBody = () => clock.JumpUtc(TimeSpan.FromMinutes(10)) };
+        await using var runtime = InfisicalRuntimeSession.CreateDeferred(Options(wire, clock),
+            _ => ValueTask.FromResult(SecretMaterial.FromText("selected")));
+        var first = await runtime.EnsureAuthenticatedAsync();
+        var second = await runtime.EnsureAuthenticatedAsync();
+        await Assert.That(first.Error?.Code).IsEqualTo(lost ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.RecoveryRequired);
+        await Assert.That(second.Error?.Code).IsEqualTo(first.Error?.Code);
+        await Assert.That(runtime.OpeningAttempt.LoginReceipt!.Evidence)
+            .IsEqualTo(lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
+        await Assert.That(runtime.IsAuthenticated).IsFalse();
+        await Assert.That(wire.Paths.ToArray()).IsEquivalentTo(["/api/v1/auth/universal-auth/login"]);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task JoinedAuthenticationRechecksUsabilityAfterPublication(bool expire)
+    {
+        var clock = new Clock();
+        using var wire = new Wire { HoldLogin = true };
+        await using var runtime = InfisicalRuntimeSession.CreateDeferred(Options(wire, clock),
+            _ => ValueTask.FromResult(SecretMaterial.FromText("selected")));
+        using var cancellation = new CancellationTokenSource();
+        // The outer deadline retires after admission. The next UTC observation belongs to a waiter.
+        if (expire) clock.NextTimerDisposed = () => clock.NextUtcRead = () => clock.JumpUtc(TimeSpan.FromMinutes(10));
+        var first = runtime.EnsureAuthenticatedAsync().AsTask();
+        await wire.LoginEntered.Task.WaitAsync(Bound);
+        var canceled = runtime.EnsureAuthenticatedAsync(cancellation.Token).AsTask();
+        var second = runtime.EnsureAuthenticatedAsync().AsTask();
+        cancellation.Cancel();
+        try
+        {
+            await Assert.That(async () => await canceled.WaitAsync(Bound)).Throws<OperationCanceledException>();
+        }
+        finally { wire.LoginRelease.TrySetResult(); }
+        foreach (var result in await Task.WhenAll(first, second).WaitAsync(Bound))
+        {
+            if (expire) await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+            else await Assert.That(result.Value).IsSameReferenceAs(runtime);
+        }
+        await Assert.That(runtime.OpeningAttempt.LoginReceipt!.Evidence).IsEqualTo(DispatchEvidence.Applied);
+        await Assert.That(wire.Paths.ToArray()).IsEquivalentTo(["/api/v1/auth/universal-auth/login"]);
+    }
+
+    [Test]
+    public async Task InjectedClockCanStopRuntimeWhileCheckingAuthentication()
+    {
+        var clock = new Clock();
+        using var wire = new Wire();
+        using var material = SecretMaterial.FromText("selected");
+        await using var runtime = (await InfisicalRuntimeSession.OpenUniversalAsync(Options(wire, clock), material, new())).Value;
+        Task? retirement = null;
+        clock.NextUtcRead = () => retirement = runtime.StopAsync();
+        await Assert.That((await runtime.EnsureAuthenticatedAsync()).Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        await retirement!.WaitAsync(Bound);
+        await Assert.That(runtime.IsAuthenticated).IsFalse();
+    }
+
+    [Test]
+    public async Task ClockFaultCannotDiscloseHostDetailsOrAdmitAuthentication()
+    {
+        var clock = new Clock();
+        using var wire = new Wire();
+        using var material = SecretMaterial.FromText("selected");
+        await using var runtime = (await InfisicalRuntimeSession.OpenUniversalAsync(Options(wire, clock), material, new())).Value;
+        clock.Fail = true;
+        try
+        {
+            await Assert.That(runtime.IsAuthenticated).IsFalse();
+            await Assert.That((await runtime.EnsureAuthenticatedAsync()).Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        }
+        finally { clock.Fail = false; }
+        await Assert.That(wire.Paths.ToArray()).IsEquivalentTo(["/api/v1/auth/universal-auth/login"]);
+    }
+
+    [Test]
+    public async Task UnknownPeriodicCeilingFailsClosedBeforeAcquiringBootstrap()
+    {
+        var clock = new Clock();
+        using var wire = new Wire();
+        var options = Options(wire, clock, InfisicalTokenLifetime.Periodic, ceiling: clock.GetUtcNow().AddHours(1));
+        bool acquired = false;
+        await using var runtime = InfisicalRuntimeSession.CreateDeferred(options, _ =>
+        {
+            acquired = true;
+            return ValueTask.FromResult(SecretMaterial.FromText("selected"));
+        });
+        clock.Fail = true;
+        try
+        {
+            await Assert.That(options.HasValidOpeningPolicy()).IsFalse();
+            await Assert.That((await runtime.EnsureAuthenticatedAsync()).Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        }
+        finally { clock.Fail = false; }
+        await Assert.That(acquired).IsFalse();
+        await Assert.That(runtime.OpeningAttempt.LoginReceipt).IsNull();
+        await Assert.That(wire.Paths.IsEmpty).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PeriodicCeilingAtDispatchDoesNotConsumeBootstrap(bool deferred)
+    {
+        var clock = new Clock();
+        using var wire = new Wire { MaximumTtl = 0 };
+        var options = Options(wire, clock, InfisicalTokenLifetime.Periodic, ceiling: clock.GetUtcNow().AddSeconds(1));
+        using var material = SecretMaterial.FromText("selected");
+        await using var runtime = deferred ? InfisicalRuntimeSession.CreateDeferred(options,
+            _ => ValueTask.FromResult(material.Copy())) : null;
+        var attempt = runtime?.OpeningAttempt ?? new InfisicalRuntimeOpenAttempt();
+
+        // The receipt marks the start of login, after bootstrap and opening-policy checks.
+        void ExpireDuringLogin()
+        {
+            if (attempt.LoginReceipt is null) clock.NextUtcRead = ExpireDuringLogin;
+            else clock.JumpUtc(TimeSpan.FromSeconds(1));
+        }
+        clock.NextUtcRead = ExpireDuringLogin;
+        var result = runtime is null
+            ? await InfisicalRuntimeSession.OpenUniversalAsync(options, material, attempt)
+            : await runtime.EnsureAuthenticatedAsync();
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        await Assert.That(attempt.LoginReceipt!.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+        await Assert.That(wire.Paths.IsEmpty).IsTrue();
+        await Assert.That(material.Reveal()).IsEqualTo("selected");
+    }
+
+    [Test]
+    public async Task DeferredBootstrapCannotOutlivePeriodicCeiling()
+    {
+        var clock = new Clock();
+        using var wire = new Wire();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = Options(wire, clock, InfisicalTokenLifetime.Periodic, ceiling: clock.GetUtcNow().AddSeconds(1));
+        await using var runtime = InfisicalRuntimeSession.CreateDeferred(options, async _ =>
+        {
+            entered.SetResult();
+            await release.Task;
+            return SecretMaterial.FromText("selected");
+        });
+        var pending = runtime.EnsureAuthenticatedAsync().AsTask();
+        try
+        {
+            await entered.Task.WaitAsync(Bound);
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        finally { release.TrySetResult(); }
+        await Assert.That((await pending.WaitAsync(Bound)).Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        await Assert.That(runtime.OpeningAttempt.LoginReceipt).IsNull();
+        await Assert.That(wire.Paths.IsEmpty).IsTrue();
+    }
+
+    [Test]
+    public async Task AuthenticationNeedsOnlyAnExplicitResourceScope()
+    {
+        var clock = new Clock();
+        using var wire = new Wire();
+        using var material = SecretMaterial.FromText("selected");
+        var opened = await InfisicalRuntimeSession.OpenUniversalAsync(Options(wire, clock), material, new());
+        await using var runtime = opened.GetValueOrThrow();
+        using var read = await runtime.Connection.CreateScope(projectId: "project", environment: "test").GetSecretAsync("key");
+        await Assert.That(read.Material.Reveal()).IsEqualTo("value");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task UnusableChildClosesAuthenticationWithoutReplay(bool stop)
+    {
+        var clock = new Clock();
+        using var wire = new Wire();
+        await using var runtime = InfisicalRuntimeSession.CreateDeferred(Options(wire, clock),
+            _ => ValueTask.FromResult(SecretMaterial.FromText("selected")));
+        await Assert.That((await runtime.EnsureAuthenticatedAsync()).IsSuccess).IsTrue();
+        var receipt = runtime.OpeningAttempt.LoginReceipt;
+        using var loan = (await runtime.TokenSession.GetTokenAsync()).Value;
+        clock.Advance(TimeSpan.FromMinutes(9));
+        await Assert.That(runtime.TokenSession.State).IsEqualTo(InfisicalTokenSessionState.RenewalDue);
+        await Assert.That(runtime.IsAuthenticated).IsTrue();
+        await Assert.That((await runtime.EnsureAuthenticatedAsync()).IsSuccess).IsTrue();
+        if (stop) await runtime.TokenSession.StopAsync();
+        else clock.Advance(TimeSpan.FromMinutes(1));
+        await Assert.That(runtime.IsAuthenticated).IsFalse();
+        await Assert.That((await runtime.EnsureAuthenticatedAsync()).Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Assert.That(runtime.IsAuthenticated).IsFalse();
+        clock.Advance(TimeSpan.FromMinutes(-2));
+        await Assert.That((await runtime.EnsureAuthenticatedAsync()).Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        var read = await new InfisicalSecretClient(runtime.Connection).ReadAsync(Reference(runtime.Connection));
+        await Assert.That(read.IsSuccess).IsFalse();
+        await Assert.That(runtime.OpeningAttempt.LoginReceipt!).IsSameReferenceAs(receipt!);
+        await Assert.That(wire.Paths.ToArray()).IsEquivalentTo(["/api/v1/auth/universal-auth/login"]);
+        await Assert.That(loan.Material.Reveal()).IsEqualTo("runtime-token");
+        await runtime.StopAsync();
+        await Assert.That(async () => await runtime.EnsureAuthenticatedAsync()).Throws<ObjectDisposedException>();
+    }
+
+    [Test]
     public async Task ExplicitOpenRetainsActualReceiptAndDoesNotStartMaintenance()
     {
         var clock = new Clock();
@@ -92,6 +331,19 @@ public sealed class RuntimeSessionTests
         await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(wire.Paths.IsEmpty).IsTrue();
         await Assert.That(supplied.Reveal()).IsEqualTo("supplied-token");
+    }
+
+    [Test]
+    public async Task FutureSuppliedIssuanceCannotUseFreshLoginTiming()
+    {
+        var clock = new Clock();
+        using var wire = new Wire();
+        using var supplied = SecretMaterial.FromText("supplied-token");
+        var evidence = Evidence(clock, InfisicalTokenLifetime.Finite, 3600);
+        clock.JumpUtc(TimeSpan.FromMinutes(-2));
+        var result = InfisicalRuntimeSession.CreateFromToken(Options(wire, clock), supplied, evidence);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        await Assert.That(wire.Paths.IsEmpty).IsTrue();
     }
 
     [Test]
@@ -222,9 +474,7 @@ public sealed class RuntimeSessionTests
         {
             Origin = new("https://selected.test"),
             ClientId = "client",
-            ProjectId = "project",
             Lifetime = InfisicalTokenLifetime.Finite,
-            OriginalIssuedAt = clock.GetUtcNow(),
             RenewBefore = TimeSpan.Zero,
             TimeProvider = clock,
             Network = new() { Transport = InfisicalTransportOptions.HostControlled(wire) }
@@ -375,7 +625,9 @@ public sealed class RuntimeSessionTests
     }
 
     [Test]
-    public async Task RenewalAfterTokenExpirationPreservesExpiredStateInsteadOfRecoveryRequired()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RenewalAfterTokenExpirationPreservesExpiredStateInsteadOfRecoveryRequired(bool timeOut)
     {
         var clock = new Clock();
         using var wire = new Wire { HoldRenewal = true };
@@ -386,13 +638,20 @@ public sealed class RuntimeSessionTests
 
         Task<SecretOutcome<InfisicalTokenRenewal>> renewTask = runtime.TokenSession.RenewAsync().AsTask();
         await wire.RenewalEntered.Task.WaitAsync(Bound);
-        // Advance clock past the 600s token lifetime while renewal response is still in flight.
-        clock.Advance(TimeSpan.FromSeconds(700));
-        wire.RenewalRelease.TrySetResult();
+        try
+        {
+            await Assert.That(runtime.TokenSession.State).IsEqualTo(InfisicalTokenSessionState.Renewing);
+            await Assert.That((await runtime.EnsureAuthenticatedAsync()).IsSuccess).IsTrue();
+            if (timeOut) clock.Advance(TimeSpan.FromSeconds(700));
+            else clock.JumpUtc(TimeSpan.FromSeconds(600));
+        }
+        finally { wire.RenewalRelease.TrySetResult(); }
 
         SecretOutcome<InfisicalTokenRenewal> renewal = await renewTask;
         await Assert.That(renewal.IsSuccess).IsFalse();
         await Assert.That(runtime.TokenSession.State).IsEqualTo(InfisicalTokenSessionState.Expired);
+        await Assert.That(runtime.IsAuthenticated).IsFalse();
+        await Assert.That((await runtime.EnsureAuthenticatedAsync()).Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
     }
 
     [Test]
@@ -478,6 +737,8 @@ public sealed class RuntimeSessionTests
         await using var runtime = InfisicalRuntimeSession.CreateFromToken(Options(wire, clock, lifetime), original,
             Evidence(clock, lifetime, selected)).Value;
         var result = await runtime.TokenSession.RenewAsync();
+        await Assert.That(runtime.IsAuthenticated).IsEqualTo(admitted);
+        await Assert.That((await runtime.EnsureAuthenticatedAsync()).IsSuccess).IsEqualTo(admitted);
         if (admitted)
         {
             await Assert.That(result.Value.Evidence).IsEqualTo(InfisicalRenewalEvidence.Applied);
@@ -648,13 +909,12 @@ public sealed class RuntimeSessionTests
 
     private static InfisicalRuntimeOptions Options(Wire wire, Clock clock,
         InfisicalTokenLifetime lifetime = InfisicalTokenLifetime.Finite, TimeSpan? period = null,
-        string clientId = "client") => new()
+        string clientId = "client", DateTimeOffset? ceiling = null) => new()
         {
             Origin = new("https://selected.test"),
             ClientId = clientId,
-            ProjectId = "project",
+            AbsoluteLifetimeLimit = ceiling,
             Lifetime = lifetime,
-            OriginalIssuedAt = clock.GetUtcNow(),
             Period = lifetime == InfisicalTokenLifetime.Periodic ? period ?? TimeSpan.FromMinutes(10) : null,
             RenewBefore = TimeSpan.FromMinutes(1),
             RequestTimeout = TimeSpan.FromSeconds(10),
@@ -691,6 +951,7 @@ public sealed class RuntimeSessionTests
         internal TaskCompletionSource RenewalRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource RenewalCancelEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool HoldLogin { get; init; }
+        internal bool LoseLogin { get; init; }
         internal bool HoldRead { get; init; }
         internal bool HoldRenewal { get; init; }
         internal Exception? RenewalFault { get; init; }
@@ -713,6 +974,7 @@ public sealed class RuntimeSessionTests
             {
                 LoginEntered.TrySetResult();
                 if (HoldLogin) await LoginRelease.Task;
+                if (LoseLogin) throw new HttpRequestException("synthetic transport loss");
                 return new(LoginStatus)
                 {
                     Content = new LoginContent(JsonSerializer.Serialize(new
@@ -750,7 +1012,11 @@ public sealed class RuntimeSessionTests
             return new(HttpStatusCode.OK)
             {
                 Content = new StringContent(
-                    """{"secret":{"secretKey":"key","secretValue":"value","secretValueHidden":false}}""")
+                    """
+                    {"secret":{"id":"resource","_id":"resource","workspace":"project","environment":"test","secretPath":"/",
+                      "type":"shared","version":1,"secretKey":"key","secretValueHidden":false,"secretValue":"value",
+                      "secretComment":"","createdAt":"2026-11-01T00:00:00Z","updatedAt":"2026-11-01T00:00:00Z"}}
+                    """)
             };
         }
 
@@ -783,11 +1049,21 @@ public sealed class RuntimeSessionTests
         internal bool Fail { get; set; }
         internal Exception? Fatal { get; set; }
         internal Exception? NextTimerDisposalFault;
+        internal Action? NextTimerDisposed;
+        internal Action? NextUtcRead;
         public override DateTimeOffset GetUtcNow()
         {
             if (Fatal is { } fault) throw fault;
             if (Fail) throw new InvalidOperationException("bootstrap-canary");
-            lock (_gate) return _now;
+            lock (_gate)
+            {
+                Interlocked.Exchange(location1: ref NextUtcRead, null)?.Invoke();
+                return _now;
+            }
+        }
+        internal void JumpUtc(TimeSpan elapsed)
+        {
+            lock (_gate) _now += elapsed;
         }
         internal Task WatchTimer(TimeSpan due)
         {
@@ -800,7 +1076,8 @@ public sealed class RuntimeSessionTests
         }
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            var timer = new ManualTimer(this, callback, state, Interlocked.Exchange(location1: ref NextTimerDisposalFault, null));
+            var timer = new ManualTimer(this, callback, state, Interlocked.Exchange(location1: ref NextTimerDisposalFault, null),
+                Interlocked.Exchange(location1: ref NextTimerDisposed, null));
             lock (_gate)
             {
                 _timers.Add(timer);
@@ -820,7 +1097,8 @@ public sealed class RuntimeSessionTests
             }
             foreach (var timer in due) timer.Fire();
         }
-        private sealed class ManualTimer(Clock owner, TimerCallback callback, object? state, Exception? disposalFault) : ITimer
+        private sealed class ManualTimer(Clock owner, TimerCallback callback, object? state, Exception? disposalFault,
+            Action? onDisposed) : ITimer
         {
             internal DateTimeOffset Due { get; set; }
             private bool _disposed;
@@ -843,6 +1121,7 @@ public sealed class RuntimeSessionTests
                     owner._timers.Remove(this);
                 }
                 if (disposalFault is not null) throw disposalFault;
+                onDisposed?.Invoke();
             }
             public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
         }

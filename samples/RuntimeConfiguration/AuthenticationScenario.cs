@@ -83,10 +83,8 @@ public static class AuthenticationScenario
         {
             Origin = origin,
             ClientId = selectedClientId,
-            ProjectId = "offline-selected-project",
             // Independent deployment policy; opening binds timing to the actual login.
             Lifetime = InfisicalTokenLifetime.Finite,
-            OriginalIssuedAt = DateTimeOffset.UtcNow,
             RenewBefore = TimeSpan.FromSeconds(10),
             RequestTimeout = TimeSpan.FromSeconds(5),
             Network = network

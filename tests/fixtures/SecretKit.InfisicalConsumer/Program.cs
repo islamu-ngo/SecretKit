@@ -93,9 +93,7 @@ internal static class InstalledWorkflow
             {
                 Origin = wire.Origin,
                 ClientId = "installed-client-canary",
-                ProjectId = Project,
                 Lifetime = InfisicalTokenLifetime.Finite,
-                OriginalIssuedAt = clock.GetUtcNow(),
                 RenewBefore = TimeSpan.FromSeconds(10),
                 RequestTimeout = TimeSpan.FromSeconds(5),
                 Network = network,

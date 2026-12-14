@@ -384,9 +384,7 @@ public sealed class HostingDiagnosticsTests
             {
                 Origin = new("https://origin-canary.test"),
                 ClientId = "identity-canary",
-                ProjectId = "project-canary",
                 Lifetime = InfisicalTokenLifetime.Finite,
-                OriginalIssuedAt = clock.GetUtcNow(),
                 RenewBefore = TimeSpan.FromSeconds(10),
                 TimeProvider = clock,
                 Network = new() { Transport = InfisicalTransportOptions.HostControlled(wire) }

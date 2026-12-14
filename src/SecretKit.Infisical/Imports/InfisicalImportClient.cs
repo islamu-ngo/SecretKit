@@ -4,6 +4,7 @@ using SecretKit.Infisical.Internal;
 namespace SecretKit.Infisical;
 
 /// <summary>Manages native imports and observes delivery through an explicit intended reader.</summary>
+/// <remarks>Experimental. This family is outside the Infisical Free preview qualification scope.</remarks>
 public sealed partial class InfisicalImportClient
 {
     private readonly InfisicalOperationTiming _timing;

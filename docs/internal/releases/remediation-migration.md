@@ -13,6 +13,17 @@ releases. This note does not establish publication or live-provider support.
 
 ## Breaking changes within the development preview
 
+Remove `InfisicalRuntimeOptions.OriginalIssuedAt` and `InfisicalRuntimeOptions.ProjectId`
+and rebuild every caller. Fresh logins use the actual request start. Keep the
+original issuance evidence for supplied tokens. Move project selection to
+`CreateScope`, `WithDefaultScope` or a native address. Verify provider grants
+for every project used by the identity. Both host samples require `SECRETKIT_KEY`.
+
+Treat `IsAuthenticated` and `EnsureAuthenticatedAsync` as checks of current
+local usability. Handle terminal loss by draining work and replacing the runtime
+under explicit new authority. Reusing the instance cannot replay login.
+See [authentication and hosting](../../public/authentication-and-hosting.md).
+
 Rebuild all consumers. Move the 31 Azure administration calls to
 [`admin.Subscriptions`, `admin.Roles`, `admin.Notifications`, `admin.PrivateConnections` or `admin.Vaults`](../../public/providers/management.md#azure-administration).
 For example, replace `admin.RecoverVaultAsync(...)` with

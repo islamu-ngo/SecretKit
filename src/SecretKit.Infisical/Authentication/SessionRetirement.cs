@@ -48,4 +48,23 @@ internal static class SessionRetirement
             catch (Exception error) { return Combine(previous, next: error); }
         return previous;
     }
+
+    internal static async Task<Exception?> DrainChildrenAsync(
+        InfisicalConnection? connection, InfisicalPeriodicTokenSession? session)
+    {
+        Exception? failure = null;
+        Task? connectionStop = null;
+        Task? sessionStop = null;
+        try { connectionStop = connection?.StopConnectionAsync().AsTask(); }
+        catch (Exception error) { failure = Combine(previous: failure, next: error); }
+        try { sessionStop = session?.StopAsync(); }
+        catch (Exception error) { failure = Combine(previous: failure, next: error); }
+        failure = await JoinAsync(connectionStop, failure).ConfigureAwait(false);
+        failure = await JoinAsync(sessionStop, failure).ConfigureAwait(false);
+        if (connection is not null && await connection.Retirement.ConfigureAwait(false) is { } connectionFailure)
+            failure = Combine(previous: failure, next: connectionFailure);
+        if (session is not null && await session.Retirement.ConfigureAwait(false) is { } sessionFailure)
+            failure = Combine(previous: failure, next: sessionFailure);
+        return failure;
+    }
 }

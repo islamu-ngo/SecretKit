@@ -10,8 +10,7 @@ public sealed class RuntimeTransportOwnershipTests
         var runtime = InfisicalRuntimeSession.CreateDeferred(new()
         {
             Origin = new("https://selected.test"),
-            ClientId = "client",
-            ProjectId = "project"
+            ClientId = "client"
         }, _ => throw new InvalidOperationException("Authentication must not start."), owner);
         owner.Runtime = runtime;
 

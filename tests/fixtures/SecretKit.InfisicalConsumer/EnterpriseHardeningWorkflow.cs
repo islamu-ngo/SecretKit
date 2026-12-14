@@ -162,8 +162,8 @@ internal static class EnterpriseHardeningWorkflow
             mutable.Runtime = new()
             {
                 Origin = new("https://replacement.invalid"), ClientId = "replacement-client",
-                ProjectId = Project, Lifetime = InfisicalTokenLifetime.Finite,
-                OriginalIssuedAt = clock.GetUtcNow(), TimeProvider = clock, Network = network
+                Lifetime = InfisicalTokenLifetime.Finite,
+                TimeProvider = clock, Network = network
             };
             Require((await original.EnsureAuthenticatedAsync(bound.Token)).IsSuccess &&
                 wire.LoginClient == "selected-client");
@@ -193,9 +193,7 @@ internal static class EnterpriseHardeningWorkflow
     {
         Origin = origin ?? new("https://selected.invalid"),
         ClientId = "selected-client",
-        ProjectId = Project,
         Lifetime = InfisicalTokenLifetime.Finite,
-        OriginalIssuedAt = clock.GetUtcNow(),
         RenewBefore = TimeSpan.FromSeconds(10),
         Network = network,
         TimeProvider = clock

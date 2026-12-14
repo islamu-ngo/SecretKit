@@ -69,7 +69,6 @@ internal static class WorkerDemoApplication
         SecretOutcome<InfisicalRuntimeSession> opened = InfisicalRuntimeSession.CreateFromToken(new()
         {
             Origin = connection.Origin,
-            ProjectId = connection.Project,
             RenewBefore = OperationTimeout,
             RequestTimeout = ShutdownTimeout,
             Network = network

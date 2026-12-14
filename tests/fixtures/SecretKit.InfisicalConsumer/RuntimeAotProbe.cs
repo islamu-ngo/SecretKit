@@ -15,8 +15,8 @@ var attempt = new InfisicalRuntimeOpenAttempt();
 using var bootstrap = SecretMaterial.FromText("synthetic-bootstrap");
 await using var session = (await InfisicalRuntimeSession.OpenUniversalAsync(new()
 {
-    Origin = new("https://aot.invalid"), ClientId = "client", ProjectId = "project",
-    Lifetime = InfisicalTokenLifetime.Finite, OriginalIssuedAt = clock.GetUtcNow(),
+    Origin = new("https://aot.invalid"), ClientId = "client",
+    Lifetime = InfisicalTokenLifetime.Finite,
     RenewBefore = TimeSpan.FromSeconds(10), RequestTimeout = TimeSpan.FromSeconds(5),
     Network = network, TimeProvider = clock
 }, bootstrap, attempt)).Value;

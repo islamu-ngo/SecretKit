@@ -978,6 +978,12 @@ public sealed class InfisicalAuthenticationFamilyTests
     [Arguments(true, "lifetime.finite", "lifetime-mismatch", "effect-mismatch")]
     [Arguments(true, "lifetime.finite", "login-maximum-mismatch", "effect-mismatch")]
     [Arguments(false, "lifetime.finite", "login-maximum-mismatch", "effect-mismatch")]
+    [Arguments(false, "lifetime.finite", "delayed-issuance", "observed")]
+    [Arguments(true, "deferred.single-admission", "delayed-issuance", "observed")]
+    [Arguments(false, "lifetime.finite", "early-witness", "effect-mismatch")]
+    [Arguments(true, "lifetime.finite", "late-witness", "effect-mismatch")]
+    [Arguments(true, "lifetime.finite", "maximum-mismatch", "effect-mismatch")]
+    [Arguments(false, "lifetime.finite", "inventory-maximum-mismatch", "effect-mismatch")]
     public async Task RuntimeBootstrapRetainsOneAttemptAndRequiresIndependentLifetime(
         bool deferred, string variant, string mode, string reason)
     {
@@ -1011,13 +1017,12 @@ public sealed class InfisicalAuthenticationFamilyTests
                 ExpectedPeriod = 60,
                 ExpectedExpiresIn = 60,
                 ExpectedReportedMaximumTtl = 0
-            } : Fixture(),
+            } : Fixture() with { ExpectedMaximumTtl = mode == "inventory-maximum-mismatch" ? 1201 : 1200 },
             clientId = mode == "lost-rejected" ? "wrong-client" : "client",
             clientSecret = "allowed",
             deniedClientSecret = "denied-proof",
             organizationSlug = slug,
             lifetime = periodic ? "Periodic" : "Finite",
-            originalIssuedAt = backend.SourceClock,
             period = periodic ? (TimeSpan?)TimeSpan.FromSeconds(60) : null
         };
         using var environment = Environment(backend.Origin, Family("runtime", definition, input));
@@ -1183,10 +1188,12 @@ public sealed class InfisicalAuthenticationFamilyTests
             cancellationToken.ThrowIfCancellationRequested();
             if (backend.IssuedExpiresAt == default || !token.Use(static material => material.SequenceEqual("issued")))
                 throw new NativeCaseFailureException("observer-unavailable");
-            return ValueTask.FromResult(new SessionLifetimeFacts(OriginalIssuedAt: backend.SourceClock,
-                ExpiresAt: mode == "lifetime-mismatch" ? backend.IssuedExpiresAt.AddSeconds(1) : backend.IssuedExpiresAt,
+            int skew = mode switch { "early-witness" => -1, "late-witness" => 1, _ => 0 };
+            return ValueTask.FromResult(new SessionLifetimeFacts(OriginalIssuedAt: backend.IssuedAt.AddSeconds(skew),
+                ExpiresAt: backend.IssuedExpiresAt.AddSeconds(mode == "lifetime-mismatch" ? 1 : skew),
                 periodic ? InfisicalTokenLifetime.Periodic : InfisicalTokenLifetime.Finite,
-                TimeSpan.FromSeconds(periodic ? 0 : 1200), periodic ? TimeSpan.FromSeconds(60) : null, null));
+                TimeSpan.FromSeconds(periodic ? 0 : mode == "maximum-mismatch" ? 1201 : 1200),
+                periodic ? TimeSpan.FromSeconds(60) : null, null));
         }
 
         public ValueTask ExpiredAsync(SecretMaterial token, InfisicalTokenLifetimeEvidence previous,
@@ -1463,6 +1470,7 @@ public sealed class InfisicalAuthenticationFamilyTests
         internal int IdentityReads { get; private set; }
         internal JsonElement? Proof { get; private set; }
         internal DateTimeOffset SourceClock { get; set; } = DateTimeOffset.UnixEpoch.AddDays(1);
+        internal DateTimeOffset IssuedAt { get; private set; }
         internal DateTimeOffset IssuedExpiresAt { get; private set; }
         internal string IssuedMethod => method;
         internal BootstrapRequest? Bootstrap { get; init; }
@@ -1646,7 +1654,9 @@ public sealed class InfisicalAuthenticationFamilyTests
                 }
                 issued = true;
                 method = path.Split('/')[4];
-                IssuedExpiresAt = SourceClock.AddSeconds(mode == "periodic" ? 60 : issuedSeconds);
+                if (mode == "delayed-issuance") SourceClock = SourceClock.AddSeconds(1);
+                IssuedAt = SourceClock;
+                IssuedExpiresAt = IssuedAt.AddSeconds(mode == "periodic" ? 60 : issuedSeconds);
                 return (200, new
                 {
                     accessToken = "issued",
@@ -1729,7 +1739,7 @@ public sealed class InfisicalAuthenticationFamilyTests
             createdAt = "2026-10-12T00:00:00Z",
             updatedAt = "2026-10-12T00:00:00Z",
             accessTokenTTL = mode == "bad-metadata" ? 1 : mode == "periodic" ? 10 : 600,
-            accessTokenMaxTTL = mode == "periodic" ? 20 : maximum,
+            accessTokenMaxTTL = mode == "periodic" ? 20 : mode == "inventory-maximum-mismatch" ? 1201 : maximum,
             accessTokenPeriod = mode == "periodic" ? 60 : 0,
             accessTokenNumUses = ExpiryFault == "use-exhaustion" && SourceClock >= IssuedExpiresAt ? 1 : 0,
             accessTokenNumUsesLimit = ExpiryFault == "use-exhaustion" && SourceClock >= IssuedExpiresAt ? 1 : 0,

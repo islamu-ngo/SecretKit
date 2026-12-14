@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
@@ -11,18 +12,160 @@ namespace SecretKit.Hosting.Tests;
 public sealed class HostingRegistrationTests
 {
     [Test]
-    [Arguments(InfisicalTokenLifetime.Unknown, 0, null, null, false)]
-    [Arguments(InfisicalTokenLifetime.Finite, null, null, null, false)]
-    [Arguments(InfisicalTokenLifetime.Finite, 1, null, null, false)]
-    [Arguments(InfisicalTokenLifetime.Finite, 0, 61, null, false)]
-    [Arguments(InfisicalTokenLifetime.Finite, 0, null, 1, false)]
-    [Arguments(InfisicalTokenLifetime.Periodic, 0, null, null, false)]
-    [Arguments(InfisicalTokenLifetime.Periodic, 0, 60, null, false)]
-    [Arguments(InfisicalTokenLifetime.Periodic, 0, 61, 0, false)]
-    [Arguments(InfisicalTokenLifetime.Periodic, 0, 61, 1, true)]
-    [Arguments(InfisicalTokenLifetime.Periodic, 0, 61, null, true)]
+    [NotInParallel]
+    [Arguments(false, 120)]
+    [Arguments(true, 120)]
+    [Arguments(false, 240)]
+    public async Task KeyedReadsUseOnlyTheirSelectedIdentityAndProject(bool allowFirst, int maximum)
+    {
+        var spans = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "SecretKit.Infisical",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => spans.Enqueue(activity.DisplayName + string.Join(";", activity.TagObjects))
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var first = new ProjectWire("first", allowFirst, maximum);
+        using var second = new ProjectWire("second", allowed: true, 120);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool admitting = false;
+        first.Register(services, async token =>
+        {
+            entered.SetResult();
+            if (!admitting) throw new InvalidOperationException("Unexpected credential acquisition.");
+            await resume.Task.WaitAsync(token);
+            return SecretMaterial.FromText("first-bootstrap");
+        });
+        second.Register(services, _ => ValueTask.FromResult(SecretMaterial.FromText("second-bootstrap")));
+        await using var provider = services.BuildServiceProvider();
+        var clientA = provider.GetRequiredKeyedService<InfisicalSecretClient>("first");
+        var clientB = provider.GetRequiredKeyedService<InfisicalSecretClient>("second");
+        var scopeA = provider.GetRequiredKeyedService<InfisicalSecretScope>("first");
+        var scopeB = provider.GetRequiredKeyedService<InfisicalSecretScope>("second");
+        var foreign = new SecretReference(clientB.Authority,
+            new InfisicalSecretAddress(projectId: "second-project", environment: "test", folder: "/", key: "shared-key"));
+        var refused = await clientA.ReadAsync(foreign);
+        await Assert.That(refused.Error?.Code).IsEqualTo(SecretErrorCode.AuthorityMismatch);
+        await Assert.That(entered.Task.IsCompleted).IsFalse();
+
+        admitting = true;
+        Task<SecretOutcome<SecretRead>> pending = scopeA.ReadAsync("shared-key").AsTask();
+        try
+        {
+            await Assert.That(await Task.WhenAny(task1: entered.Task, task2: pending)).IsSameReferenceAs(entered.Task);
+            first.Clock.Advance(TimeSpan.FromSeconds(1));
+            using var readB = await scopeB.GetSecretAsync("shared-key");
+            bool expected = readB.Material.UseUtf8(static value => value.SequenceEqual("second-canary"u8));
+            await Assert.That(expected).IsTrue();
+            await Assert.That(readB.Observation.Reference.BelongsTo(clientB.Authority)).IsTrue();
+        }
+        finally { resume.TrySetResult(); }
+
+        var outcome = await pending;
+        using var readA = outcome.TryGetValue(out var delivered) ? delivered : null;
+        if (allowFirst)
+        {
+            bool expected = readA?.Material.UseUtf8(static value => value.SequenceEqual("first-canary"u8)) == true;
+            await Assert.That(expected).IsTrue();
+            await Assert.That(readA!.Observation.Reference.BelongsTo(clientA.Authority)).IsTrue();
+        }
+        else
+        {
+            await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+            await Assert.That(readA).IsNull();
+        }
+        await Assert.That(first.Selected && second.Selected).IsTrue();
+
+        var runtimeA = provider.GetRequiredKeyedService<InfisicalRuntimeSession>("first");
+        var checks = provider.GetRequiredService<HealthCheckService>();
+        first.Clock.Advance(TimeSpan.FromSeconds(60));
+        var due = await checks.CheckHealthAsync();
+        await Assert.That(due.Entries["secretkit-infisical-1"].Status).IsEqualTo(HealthStatus.Degraded);
+        await Assert.That(due.Entries["secretkit-infisical-2"].Status).IsEqualTo(HealthStatus.Healthy);
+        await Assert.That((await runtimeA.EnsureAuthenticatedAsync()).IsSuccess).IsTrue();
+        first.Clock.Advance(TimeSpan.FromSeconds(60));
+        var health = await checks.CheckHealthAsync();
+        await Assert.That(health.Entries["secretkit-infisical-1"].Status).IsEqualTo(HealthStatus.Unhealthy);
+        await Assert.That(health.Entries["secretkit-infisical-2"].Status).IsEqualTo(HealthStatus.Healthy);
+        await Assert.That((await runtimeA.EnsureAuthenticatedAsync()).Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        await Assert.That(runtimeA.IsAuthenticated).IsFalse();
+        await Assert.That((await scopeA.ReadAsync("shared-key")).Error?.Code).IsEqualTo(SecretErrorCode.RecoveryRequired);
+        using var stillUsable = await scopeB.GetSecretAsync("shared-key");
+        bool unaffected = stillUsable.Material.UseUtf8(static value => value.SequenceEqual("second-canary"u8));
+        await Assert.That(unaffected).IsTrue();
+        await Assert.That(first.Reads).IsEqualTo(1);
+        await Assert.That(second.Reads).IsEqualTo(2);
+        await Assert.That(spans.IsEmpty).IsFalse();
+        string[] markers = ["first-", "second-", "shared-key", "vault.invalid"];
+        await Assert.That(spans.Any(span => markers.Any(marker => span.Contains(marker, StringComparison.Ordinal)))).IsFalse();
+    }
+
+    private sealed class ProjectWire(string id, bool allowed, int maximum) : HttpMessageHandler
+    {
+        internal TokenMaintenanceTests.ManualTime Clock { get; } = new(DateTimeOffset.UnixEpoch);
+        internal bool Selected { get; private set; }
+        internal int Reads { get; private set; }
+
+        internal void Register(IServiceCollection services, Func<CancellationToken, ValueTask<SecretMaterial>> bootstrap)
+        {
+            services.AddKeyedSecretKitInfisical(id, options =>
+            {
+                options.ClientSecret = bootstrap;
+                options.Runtime = new()
+                {
+                    Origin = new Uri("https://vault.invalid"),
+                    ClientId = id + "-client",
+                    TimeProvider = Clock,
+                    Lifetime = InfisicalTokenLifetime.Finite,
+                    Network = new() { Transport = InfisicalTransportOptions.HostControlled(this) }
+                };
+            }).WithDefaultScope(projectId: id + "-project", environment: "test").WithHealthChecks();
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/api/v1/auth/universal-auth/login")
+            {
+                using var body = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(cancellationToken));
+                if (body.RootElement.GetProperty("clientId").GetString() != id + "-client" ||
+                    body.RootElement.GetProperty("clientSecret").GetString() != id + "-bootstrap")
+                    return new(System.Net.HttpStatusCode.BadRequest);
+                return new(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent($$"""{"accessToken":"{{id}}-token","expiresIn":120,"accessTokenMaxTTL":{{maximum}},"tokenType":"Bearer"}""")
+                };
+            }
+            Reads++;
+            var uri = request.RequestUri!;
+            var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+            Selected = request.Method == HttpMethod.Get && uri.AbsolutePath == "/api/v4/secrets/shared-key" &&
+                request.Headers.Authorization?.Parameter == id + "-token" &&
+                query["projectId"] == id + "-project" && query["environment"] == "test" && query["secretPath"] == "/";
+            if (!Selected) return new(System.Net.HttpStatusCode.BadRequest);
+            if (!allowed) return new(System.Net.HttpStatusCode.Forbidden);
+            return new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent($$$"""{"secret":{"id":"resource","_id":"resource","workspace":"{{{id}}}-project","environment":"test","secretPath":"/","type":"shared","version":1,"secretKey":"shared-key","secretValueHidden":false,"secretValue":"{{{id}}}-canary","secretComment":"","createdAt":"2026-11-01T00:00:00Z","updatedAt":"2026-11-01T00:00:00Z"}}""")
+            };
+        }
+    }
+
+    [Test]
+    [Arguments(InfisicalTokenLifetime.Unknown, null, null, false)]
+    [Arguments(InfisicalTokenLifetime.Finite, null, null, true)]
+    [Arguments(InfisicalTokenLifetime.Finite, 61, null, false)]
+    [Arguments(InfisicalTokenLifetime.Finite, null, 1, false)]
+    [Arguments(InfisicalTokenLifetime.Periodic, null, null, false)]
+    [Arguments(InfisicalTokenLifetime.Periodic, 60, null, false)]
+    [Arguments(InfisicalTokenLifetime.Periodic, 61, 0, false)]
+    [Arguments(InfisicalTokenLifetime.Periodic, 61, 1, true)]
+    [Arguments(InfisicalTokenLifetime.Periodic, 61, null, true)]
     public async Task StartupChecksLifetimeEvidenceBeforeAcquiringCredentials(InfisicalTokenLifetime lifetime,
-        int? issuedOffset, int? periodSeconds, int? ceilingOffset, bool admitted)
+        int? periodSeconds, int? ceilingOffset, bool admitted)
     {
         var clock = new TokenMaintenanceTests.ManualTime(DateTimeOffset.UnixEpoch);
         using var wire = new HostingOptionsTests.Wire(System.Net.HttpStatusCode.OK);
@@ -34,11 +177,9 @@ public sealed class HostingRegistrationTests
             {
                 Origin = new Uri("https://lifetime.invalid"),
                 ClientId = "selected-client",
-                ProjectId = "selected-project",
                 Network = new() { Transport = InfisicalTransportOptions.HostControlled(wire) },
                 TimeProvider = clock,
                 Lifetime = lifetime,
-                OriginalIssuedAt = issuedOffset is { } issued ? clock.GetUtcNow().AddSeconds(issued) : null,
                 RenewBefore = TimeSpan.FromMinutes(1),
                 Period = periodSeconds is { } period ? TimeSpan.FromSeconds(period) : null,
                 AbsoluteLifetimeLimit = ceilingOffset is { } limit ? clock.GetUtcNow().AddSeconds(limit) : null
@@ -296,7 +437,6 @@ public sealed class HostingRegistrationTests
         var options = new InfisicalRuntimeOptions
         {
             Origin = new Uri("https://vault.invalid"),
-            ProjectId = "selected-project",
             Lifetime = InfisicalTokenLifetime.Finite,
             RenewBefore = TimeSpan.FromSeconds(10),
             RequestTimeout = TimeSpan.FromSeconds(5),

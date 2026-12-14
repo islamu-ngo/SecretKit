@@ -20,9 +20,7 @@ builder.Services.AddSecretKitInfisical(options =>
     {
         Origin = new Uri(origin!),
         ClientId = clientId!,
-        ProjectId = project!,
         Lifetime = InfisicalTokenLifetime.Finite,
-        OriginalIssuedAt = DateTimeOffset.UtcNow
     };
     // Environment variables and this string are host-owned plaintext; SDK disposal cannot erase them.
     options.ClientSecret = _ => ValueTask.FromResult(SecretMaterial.FromText(clientSecret!));

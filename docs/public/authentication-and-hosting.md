@@ -219,17 +219,38 @@ Create and retain an `InfisicalRuntimeOpenAttempt` before calling it; its actual
 single-use, not a retry token. The runtime never retains bootstrap material for
 re-login and never starts maintenance during construction or a read.
 
+For fresh Universal Auth, choose the verified deployment policy. The SDK
+measures lifetime from the start of that login request, so time spent preparing
+options or waiting for the credential factory cannot shorten the maximum TTL.
+Network time still consumes the returned lifetime. An expired reply can have
+an `Applied` receipt and still require recovery. `HasValidOpeningPolicy()`
+checks the policy locally, including a periodic ceiling. Opening checks it
+again after a deferred factory returns.
+
 `CreateFromToken` accepts an already supplied token with independently admitted
 lifetime evidence and performs no exchange. Missing or unusable timing requires
 recovery, not an invented expiry. Token-only consumers without that evidence
 can keep the direct token-source/client path.
 
 Token handoff does not require a Universal Auth `ClientId` or new bootstrap
-input. That identity is required only by `OpenUniversalAsync`; the supplied token's
-independent lifetime evidence governs `CreateFromToken`.
+input. Both direct and deferred bootstrap require this identity. Keep
+`InfisicalTokenLifetimeEvidence.OriginalIssuedAt` with the supplied token.
+Setting it to the handoff time could extend a finite lifetime incorrectly.
 
-The runtime owns its `Client` and `TokenSession`; those properties are borrowed
-advanced access, not separate disposal ownership. Dispose the runtime after its
+Select a project on `CreateScope`, `WithDefaultScope` or a native address.
+The same identity may have grants in several projects. Resolve each keyed
+client and scope under its own key. A reference created by a different
+authority fails locally even when all coordinates match.
+
+`IsAuthenticated` and a successful `EnsureAuthenticatedAsync` indicate local
+usability at the instant checked. Ready, renewal due and an in-flight renewal
+can all be usable. Expiry, recovery or a stopped child closes admission.
+An expired session remains closed even if the clock moves back. Retain the
+receipt, obtain fresh authorization and replace the runtime explicitly. A
+new ensure after aggregate shutdown throws `ObjectDisposedException`.
+
+The runtime owns its `Connection` and `TokenSession`. Treat both as borrowed.
+Disposing the connection retires the runtime. Dispose the runtime after its
 application work and any selected maintenance have stopped. Retirement closes
 child admission together and retains one bounded result with eventual cleanup;
 timeout does not imply forced termination of arbitrary callbacks or completed
@@ -237,6 +258,16 @@ cleanup. Borrowed transports, bootstrap inputs and prior material copies remain
 with their original owners.
 
 ### Register without acquisition
+
+`WithStartupAdmission()` authenticates the selected identity. The
+[worker](../../samples/Worker/) and [web host](../../samples/AspNetCore/)
+also require `SECRETKIT_KEY` and validate delivery under a startup deadline.
+Failure aborts startup before work or HTTP traffic. Once serving, `/live`
+reports process liveness and `/ready` also requires the successful read and
+locally usable session. Neither endpoint contacts Infisical. Remote revocation
+can remain invisible until the next provider operation. Close readiness on
+observed loss and drain the old instance before retiring its dependencies.
+Start a replacement only under fresh authority and repeat the delivery check.
 
 In the conventional `Microsoft.Extensions.DependencyInjection` namespace,
 `services.AddInfisicalRuntime(runtime)` registers an application-owned runtime

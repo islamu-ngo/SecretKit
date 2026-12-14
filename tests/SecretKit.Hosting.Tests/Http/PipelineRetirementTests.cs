@@ -85,9 +85,7 @@ public sealed class PipelineRetirementTests
             return InfisicalRuntimeSession.CreateDeferred(new()
             {
                 Origin = new Uri("https://selected.invalid"),
-                ProjectId = "project",
                 ClientId = "client",
-                OriginalIssuedAt = clock.GetUtcNow(),
                 Lifetime = InfisicalTokenLifetime.Finite,
                 TimeProvider = clock,
                 Network = new()
@@ -147,7 +145,6 @@ public sealed class PipelineRetirementTests
             await Assert.That(() => InfisicalRuntimeSession.CreateDeferred(new()
             {
                 Origin = new Uri("https://selected.invalid"),
-                ProjectId = "project",
                 ClientId = string.Empty,
                 Network = new() { Transport = InfisicalTransportOptions.HostControlled(pipeline.BorrowHandler()) }
             }, _ => throw new InvalidOperationException(), pipeline)).Throws<ArgumentException>();
@@ -169,9 +166,7 @@ public sealed class PipelineRetirementTests
         var runtime = InfisicalRuntimeSession.CreateDeferred(new()
         {
             Origin = new Uri("https://selected.invalid"),
-            ProjectId = "project",
             ClientId = "client",
-            OriginalIssuedAt = DateTimeOffset.UtcNow.AddSeconds(-1),
             Lifetime = InfisicalTokenLifetime.Finite,
             Network = new() { Transport = InfisicalTransportOptions.HostControlled(pipeline.BorrowHandler()) }
         }, _ => throw opening, pipeline);

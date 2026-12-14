@@ -23,6 +23,7 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
     private readonly TimeSpan _operationTimeout;
     private readonly Uri _origin;
     private readonly InfisicalAuthTransportLease _lease;
+    internal DateTimeOffset? DispatchBefore { get; init; }
 
     /// <summary>Creates a fixed-origin bootstrap client without logging in; selected borrowed transports remain host-owned.</summary>
     public InfisicalUniversalAuthentication(Uri origin, InfisicalNetworkOptions? network = null,
@@ -143,6 +144,8 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
         operationToken.ThrowIfCancellationRequested();
         DateTimeOffset sentAt = _time.GetUtcNow();
         budget.Check();
+        if (DispatchBefore is { } ceiling && sentAt >= ceiling)
+            return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
         HttpOperationMetadata.MarkMutation(request);
         if (!receipt.TryBeginDispatch())
             return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.Invalid));
