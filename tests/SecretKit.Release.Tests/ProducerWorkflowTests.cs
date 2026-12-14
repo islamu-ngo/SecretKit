@@ -18,6 +18,44 @@ public sealed class ProducerWorkflowTests
         WorkflowPolicy.ValidateProducer(File.ReadAllBytes(Workflow()));
 
     [Test]
+    public async Task NativeCredentialsAreConfinedToTheSelectedHost()
+    {
+        JsonNode jobs = WorkflowTests.ReadWorkflow(File.ReadAllBytes(Workflow()))["jobs"]!;
+        JsonNode native = jobs["native"]!;
+        JsonNode execution = Step(native, "harness");
+        string command = execution["run"]!.GetValue<string>();
+        await Assert.That(command.Contains("dotnet restore", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(command.Contains("dotnet build", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(command.Contains("candidate-measure", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(command.Contains("/*/*/NativeInfrastructureTests/InstalledNativeCasesRequireOwnedGateInputs",
+            StringComparison.Ordinal)).IsTrue();
+        foreach (string step in new[] { "build", "measure" })
+            await Assert.That(Step(native, step)["env"]).IsNull();
+    }
+
+    [Test]
+    [Arguments("prerequisites", "bootstrap", "candidate-policy inputs")]
+    [Arguments("archive_evidence", "measure", "candidate-policy inputs")]
+    [Arguments("compatibility", "measured_install", "candidate-policy inputs")]
+    [Arguments("native", "build", "candidate-policy inputs")]
+    [Arguments("native", "build", "PrepareInstalledConsumerWithoutCredentials")]
+    [Arguments("native", "harness", "SECRETKIT_NATIVE_CONSUMER_SHA256")]
+    [Arguments("native", "harness", "--treenode-filter")]
+    [Arguments("native", "harness", "--zero-tests-policy strict")]
+    [Arguments("candidate", "collect", "candidate-policy inputs")]
+    [Arguments("candidate", "collect", "infisical-free-preview.json")]
+    [Arguments("candidate", "collect", "azure-key-vault.json")]
+    public async Task OnlyVerifiedPolicyMaySelectTheNativeHostAndIndependentInputs(string job, string step, string required)
+    {
+        JsonNode root = WorkflowTests.ReadWorkflow(File.ReadAllBytes(Workflow()));
+        JsonNode invocation = Step(root["jobs"]![job]!, step);
+        invocation["run"] = invocation["run"]!.GetValue<string>()
+            .Replace(oldValue: required, newValue: "untrusted", StringComparison.Ordinal);
+        await Assert.That(() => WorkflowPolicy.ValidateProducer(JsonSerializer.SerializeToUtf8Bytes(root)))
+            .Throws<ReleaseException>();
+    }
+
+    [Test]
     [Arguments("missing", "workflow-step-order")]
     [Arguments("before-content", "workflow-step-order")]
     [Arguments("after-upload", "workflow-step-order")]
@@ -83,16 +121,18 @@ public sealed class ProducerWorkflowTests
     }
 
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task RequiredWindowsDemoOutcomeControlsActualCandidateAssembly(bool windowsPassed)
+    [Arguments(true, ReleaseProfile.Complete, 9)]
+    [Arguments(false, ReleaseProfile.Complete, 9)]
+    [Arguments(true, ReleaseProfile.Preview, 5)]
+    [Arguments(false, ReleaseProfile.Preview, 5)]
+    public async Task RequiredWindowsDemoOutcomeControlsActualCandidateAssembly(bool windowsPassed, string policy, int count)
     {
         JsonNode workflow = WorkflowTests.ReadWorkflow(File.ReadAllBytes(Workflow()));
-        using var bundle = new TestBundle();
+        using var bundle = new TestBundle(policy);
         DateTimeOffset now = TestBundle.RunStart.AddMinutes(11);
         bundle.WriteRun(status: "in_progress", null);
         File.Delete(Path.Combine(bundle.OracleRoot, "artifact-metadata.json"));
-        bundle.Write("candidate-inputs.json", new CandidateInputs(1, "candidate-inputs-not-approved", 1,
+        bundle.Write("candidate-inputs.json", new CandidateInputs(2, "candidate-inputs-not-approved", 1,
             bundle.Data with { Gates = [] }));
         File.Copy(sourceFileName: Path.Combine(bundle.OracleRoot, "THIRD-PARTY-NOTICES.md"),
             destFileName: Path.Combine(bundle.Root, "THIRD-PARTY-NOTICES.md"));
@@ -127,7 +167,7 @@ public sealed class ProducerWorkflowTests
         if (windowsPassed)
         {
             Manifest.CheckCandidate(candidate, new IndependentEvidence(bundle.OracleRoot));
-            await Assert.That(Directory.GetFiles(path: candidate, searchPattern: "*.nupkg").Length).IsEqualTo(9);
+            await Assert.That(Directory.GetFiles(path: candidate, searchPattern: "*.nupkg").Length).IsEqualTo(count);
         }
     }
 
@@ -136,7 +176,7 @@ public sealed class ProducerWorkflowTests
     {
         string workflow = Workflow();
         JsonNode root = WorkflowTests.ReadWorkflow(File.ReadAllBytes(workflow));
-        string script = Step(root["jobs"]!["native"]!, "harness")["run"]!.GetValue<string>();
+        string script = Step(root["jobs"]!["native"]!, "build")["run"]!.GetValue<string>();
         string[] files = script.Split('\n')
             .Where(line => line.StartsWith("test -f tests/", StringComparison.Ordinal))
             .Select(line => line.Split(' ')[2]).ToArray();
@@ -163,6 +203,15 @@ public sealed class ProducerWorkflowTests
     [Arguments("report-name")]
     [Arguments("unchecked-upload")]
     [Arguments("routine-secret")]
+    [Arguments("build-secret")]
+    [Arguments("measurement-secret")]
+    [Arguments("shared-settings")]
+    [Arguments("development-request")]
+    [Arguments("invalid-time-budget")]
+    [Arguments("unreviewed-policy")]
+    [Arguments("unprotected-collector")]
+    [Arguments("ordinary-windows-runner")]
+    [Arguments("other-linux-runner")]
     public async Task UnsafeProducerBranchesAreRejected(string fault)
     {
         JsonNode root = WorkflowTests.ReadWorkflow(File.ReadAllBytes(Workflow()));
@@ -170,6 +219,33 @@ public sealed class ProducerWorkflowTests
         JsonNode candidate = jobs["candidate"]!;
         switch (fault)
         {
+            case "unreviewed-policy":
+                jobs["prerequisites"]!["outputs"] = new JsonObject { ["policy"] = ReleaseProfile.Complete };
+                break;
+            case "unprotected-collector":
+                jobs["native"]!["runs-on"] = "${{ matrix.runner }}";
+                break;
+            case "ordinary-windows-runner":
+                jobs["native"]!["strategy"]!["matrix"]!["include"]![1]!["previewRunner"] = "windows-2025";
+                break;
+            case "other-linux-runner":
+                jobs["native"]!["strategy"]!["matrix"]!["include"]![0]!["previewRunner"] = "self-hosted";
+                break;
+            case "build-secret":
+                Step(jobs["native"]!, "build")["env"] = Step(jobs["native"]!, "harness")["env"]!.DeepClone();
+                break;
+            case "measurement-secret":
+                Step(jobs["native"]!, "measure")["env"] = Step(jobs["native"]!, "harness")["env"]!.DeepClone();
+                break;
+            case "shared-settings":
+                Step(jobs["native"]!, "harness")["env"]!["SECRETKIT_NATIVE_SETTINGS"] = "${{ secrets.SECRETKIT_NATIVE_SETTINGS }}";
+                break;
+            case "development-request":
+                jobs["native"]!["env"]!["SECRETKIT_NATIVE_REQUEST"] = "dev";
+                break;
+            case "invalid-time-budget":
+                jobs["native"]!["timeout-minutes"] = 15;
+                break;
             case "dispatch": root["on"]!["workflow_dispatch"] = new JsonObject(); break;
             case "pr": candidate["if"] = "${{ github.event_name == 'pull_request' }}"; break;
             case "permission": jobs["native"]!["permissions"]!["id-token"] = "write"; break;

@@ -345,6 +345,57 @@ public sealed class WorkflowTests
     }
 
     [Test]
+    [Arguments("observe", "artifact_metadata", "SOURCE_COMMIT")]
+    [Arguments("publish_one", "artifact_metadata", "SOURCE_COMMIT")]
+    [Arguments("observe", "artifact_metadata", "EVIDENCE_INDEX")]
+    [Arguments("publish_one", "artifact_metadata", "ARTIFACT")]
+    [Arguments("observe", "producer_job", "SOURCE_RUN")]
+    [Arguments("publish_one", "producer_job", "SOURCE_COMMIT")]
+    public async Task IndependentCollectorCannotSelectUnapprovedSources(string job, string step, string binding)
+    {
+        JsonNode root = ReadWorkflow(await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "publish.yml")));
+        JsonNode collector = root["jobs"]![job]!["steps"]!.AsArray()
+            .Single(s => s?["id"]?.GetValue<string>() == step)!;
+        collector["env"]![binding] = "unverified";
+        await Assert.That(() => WorkflowPolicy.Validate(JsonSerializer.SerializeToUtf8Bytes(root)))
+            .Throws<ReleaseException>().WithMessage("workflow-independent-source");
+    }
+
+    [Test]
+    [Arguments("observe", "infisical-free-preview")]
+    [Arguments("publish_one", "infisical-free-preview")]
+    [Arguments("observe", "azure-key-vault")]
+    [Arguments("publish_one", "azure-key-vault")]
+    public async Task IndependentInventoryCannotBeReplacedInEitherProtectedJob(string job, string inventory)
+    {
+        JsonNode root = ReadWorkflow(await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "publish.yml")));
+        JsonNode collector = root["jobs"]![job]!["steps"]!.AsArray()
+            .Single(s => s?["id"]?.GetValue<string>() == "artifact_metadata")!;
+        collector["run"] = collector["run"]!.GetValue<string>()
+            .Replace(oldValue: inventory, newValue: "supplied", StringComparison.Ordinal);
+        await Assert.That(() => WorkflowPolicy.Validate(JsonSerializer.SerializeToUtf8Bytes(root)))
+            .Throws<ReleaseException>().WithMessage("workflow-required-hash-program");
+    }
+
+    [Test]
+    [Arguments("program")]
+    [Arguments("runner-hash")]
+    [Arguments("runner-source")]
+    public async Task OnlyTheVerifiedRunnerCanReachProtectedJobs(string fault)
+    {
+        JsonNode root = ReadWorkflow(await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "publish.yml")));
+        JsonNode verify = root["jobs"]!["verify"]!;
+        switch (fault)
+        {
+            case "program": verify["steps"]![3]!["run"] = "true"; break;
+            case "runner-hash": verify["outputs"]!["runner_sha256"] = "unverified"; break;
+            case "runner-source": verify["steps"]![4]!["run"] += "\nprintf substituted"; break;
+        }
+        await Assert.That(() => WorkflowPolicy.Validate(JsonSerializer.SerializeToUtf8Bytes(root)))
+            .Throws<ReleaseException>();
+    }
+
+    [Test]
     [Arguments("original_admission", 0)]
     [Arguments("runner_integrity", 0)]
     [Arguments("artifact_metadata", 0)]

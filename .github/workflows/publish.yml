@@ -75,16 +75,17 @@ jobs:
 
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
-          dotnet-version: '10.0.404'
+          global-json-file: global.json
 
-      - name: Locked restore and focused build
+      - id: runner_build
         run: |-
-          dotnet restore tests/SecretKit.Release.Tests/SecretKit.Release.Tests.csproj --locked-mode
-          dotnet build tests/SecretKit.Release.Tests/SecretKit.Release.Tests.csproj --configuration Release --no-restore
+          bash eng/check-projects.sh
+          dotnet restore SecretKit.slnx --locked-mode
+          dotnet build SecretKit.slnx --configuration Release --no-restore
 
-      - name: Test and validate actual workflow machine values
+      - id: runner_tests
         run: |-
-          dotnet tests/SecretKit.Release.Tests/bin/Release/net10.0/SecretKit.Release.Tests.dll --minimum-expected-tests 1
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification release-source
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll workflow-check .github/workflows/publish.yml
           dotnet format tools/SecretKit.Release/SecretKit.Release.csproj --verify-no-changes --no-restore --verbosity quiet
           dotnet format tests/SecretKit.Release.Tests/SecretKit.Release.Tests.csproj --verify-no-changes --no-restore --verbosity quiet
@@ -102,6 +103,7 @@ jobs:
           name: 'release-runner-${{ github.run_id }}-${{ github.run_attempt }}'
           path: runner.tar
           if-no-files-found: error
+          retention-days: 1
     defaults:
       run:
         shell: bash
@@ -211,7 +213,13 @@ jobs:
           [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
           gh api "repos/islamu-ngo/SecretKit/actions/artifacts/$ARTIFACT" > independent-evidence/artifact-metadata.json
           gh api "repos/islamu-ngo/SecretKit/actions/runs/$SOURCE_RUN/attempts/$attempt" > independent-evidence/run-metadata.json
-          for inventory in infisical azure-key-vault; do
+          policy=$(jq -er '.policy' "$SECRETKIT_ORIGINAL_ADMISSION_FILE")
+          case "$policy" in
+            infisical-free-preview) secondary=infisical-free-preview ;;
+            complete-live) secondary=azure-key-vault ;;
+            *) exit 1 ;;
+          esac
+          for inventory in infisical "$secondary"; do
             gh api -H "Accept: application/vnd.github.raw+json" "repos/islamu-ngo/SecretKit/contents/docs/internal/releases/admission/$inventory.json?ref=$SOURCE_COMMIT" > "independent-evidence/$inventory.json"
           done
           gh api -H "Accept: application/vnd.github.raw+json" "repos/islamu-ngo/SecretKit/contents/THIRD-PARTY-NOTICES.md?ref=$SOURCE_COMMIT" > independent-evidence/THIRD-PARTY-NOTICES.md
@@ -409,7 +417,13 @@ jobs:
           [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
           gh api "repos/islamu-ngo/SecretKit/actions/artifacts/$ARTIFACT" > independent-evidence/artifact-metadata.json
           gh api "repos/islamu-ngo/SecretKit/actions/runs/$SOURCE_RUN/attempts/$attempt" > independent-evidence/run-metadata.json
-          for inventory in infisical azure-key-vault; do
+          policy=$(jq -er '.policy' "$SECRETKIT_ORIGINAL_ADMISSION_FILE")
+          case "$policy" in
+            infisical-free-preview) secondary=infisical-free-preview ;;
+            complete-live) secondary=azure-key-vault ;;
+            *) exit 1 ;;
+          esac
+          for inventory in infisical "$secondary"; do
             gh api -H "Accept: application/vnd.github.raw+json" "repos/islamu-ngo/SecretKit/contents/docs/internal/releases/admission/$inventory.json?ref=$SOURCE_COMMIT" > "independent-evidence/$inventory.json"
           done
           gh api -H "Accept: application/vnd.github.raw+json" "repos/islamu-ngo/SecretKit/contents/THIRD-PARTY-NOTICES.md?ref=$SOURCE_COMMIT" > independent-evidence/THIRD-PARTY-NOTICES.md

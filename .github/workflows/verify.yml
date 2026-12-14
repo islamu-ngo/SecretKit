@@ -366,6 +366,8 @@ jobs:
           retention-days: 14
 
   prerequisites:
+    outputs:
+      policy: '${{ steps.bootstrap.outputs.policy }}'
     needs:
       - offline
     if: '${{ needs.offline.outputs.candidate == ''true'' && github.event_name == ''push'' && github.repository == ''islamu-ngo/SecretKit'' && github.ref == ''refs/heads/main'' && github.ref_protected }}'
@@ -394,6 +396,9 @@ jobs:
         run: |-
           dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
           dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+          policy=$(dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs)
+          [[ "$policy" == infisical-free-preview || "$policy" == complete-live ]]
+          printf 'policy=%s\n' "$policy" >> "$GITHUB_OUTPUT"
 
       - id: preparation
         env:
@@ -413,8 +418,8 @@ jobs:
     needs:
       - offline
       - prerequisites
-    if: '${{ needs.offline.outputs.candidate == ''true'' && github.event_name == ''push'' && github.repository == ''islamu-ngo/SecretKit'' && github.ref == ''refs/heads/main'' && github.ref_protected }}'
-    runs-on: '${{ matrix.runner }}'
+    if: '${{ needs.offline.outputs.candidate == ''true'' && github.event_name == ''push'' && github.repository == ''islamu-ngo/SecretKit'' && github.ref == ''refs/heads/main'' && github.ref_protected && (needs.prerequisites.outputs.policy == ''infisical-free-preview'' || needs.prerequisites.outputs.policy == ''complete-live'') }}'
+    runs-on: "${{ needs.prerequisites.outputs.policy == 'infisical-free-preview' && matrix.previewRunner || matrix.runner }}"
     timeout-minutes: 45
     environment: release-evidence
     permissions:
@@ -432,8 +437,10 @@ jobs:
         include:
           - platform: linux-x64-net10.0
             runner: ubuntu-24.04
+            previewRunner: secretkit-free-linux-x64
           - platform: windows-x64-net10.0
             runner: windows-2025
+            previewRunner: secretkit-free-windows-x64
         platform:
           - linux-x64-net10.0
           - windows-x64-net10.0
@@ -443,8 +450,13 @@ jobs:
       SECRETKIT_NATIVE_INPUTS: '${{ github.workspace }}/inputs/candidate-inputs.json'
       SECRETKIT_NATIVE_KIND: '${{ matrix.kind }}'
       SECRETKIT_NATIVE_PLATFORM: '${{ matrix.platform }}'
+      RELEASE_POLICY: '${{ needs.prerequisites.outputs.policy }}'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
         with:
           ref: '${{ github.sha }}'
           persist-credentials: false
@@ -473,25 +485,50 @@ jobs:
           printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
           printf 'SECRETKIT_REPORT_JOB_ID=%s\n' "$id" >> "$GITHUB_ENV"
 
-      - id: harness
-        env:
-          SECRETKIT_NATIVE_SETTINGS: '${{ secrets.SECRETKIT_NATIVE_SETTINGS }}'
+      - id: build
         run: |-
-          test -n "$SECRETKIT_NATIVE_SETTINGS"
           test -f tests/fixtures/SecretKit.TestHarness/NativeObservationReport.cs || { printf 'native-harness-unavailable\n' >&2; exit 1; }
-          for provider in Infisical AzureKeyVault; do
-            project="tests/SecretKit.$provider.Conformance.Tests/SecretKit.$provider.Conformance.Tests.csproj"
+          dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
+          dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+          policy=$(dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs)
+          policy=${policy%$'\r'}
+          test "$policy" = "$RELEASE_POLICY"
+          case "$policy" in
+            infisical-free-preview) providers=(Infisical) ;;
+            complete-live) providers=(Infisical AzureKeyVault) ;;
+            *) exit 1 ;;
+          esac
+          for provider in "${providers[@]}"; do
+            host="SecretKit.$provider.Conformance.Tests"
+            project="tests/$host/$host.csproj"
             test -f "$project" || { printf 'native-host-unavailable\n' >&2; exit 1; }
             dotnet restore "$project" --locked-mode
             dotnet build "$project" --configuration Release --no-restore
+            MSYS2_ARG_CONV_EXCL='/*' dotnet "tests/$host/bin/Release/net10.0/$host.dll" --no-banner --list-tests json --treenode-filter '/*/*/NativeInfrastructureTests/InstalledNativeCasesRequireOwnedGateInputs' > discovery.json
+            jq -e --arg host "$host" '.schemaVersion == 1 and (.tests | length == 1) and (.tests[0].type | .namespace == $host and (.assemblyFullName | split(",")[0]) == $host and .typeName == "NativeInfrastructureTests" and .methodName == "InstalledNativeCasesRequireOwnedGateInputs")' discovery.json > /dev/null
           done
-          dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
-          dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
-          mkdir -p observations
-          for provider in Infisical AzureKeyVault; do
+          MSYS2_ARG_CONV_EXCL='/*' dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/NativeInfrastructureTests/PrepareInstalledConsumerWithoutCredentials' --minimum-expected-tests 1 --zero-tests-policy strict
+
+      - id: harness
+        env:
+          SECRETKIT_NATIVE_SETTINGS: "${{ secrets[needs.prerequisites.outputs.policy == 'complete-live' && 'SECRETKIT_NATIVE_SETTINGS' || format('SECRETKIT_NATIVE_SETTINGS_{0}_{1}', matrix.kind == 'native-operations' && 'OPERATIONS' || 'CONFORMANCE', matrix.platform == 'linux-x64-net10.0' && 'LINUX' || 'WINDOWS')] }}"
+        run: |-
+          test -n "$SECRETKIT_NATIVE_SETTINGS"
+          test -n "$SECRETKIT_NATIVE_CONSUMER_SHA256"
+          test -z "${SECRETKIT_NATIVE_REQUEST+x}"
+          case "$RELEASE_POLICY" in
+            infisical-free-preview) providers=(Infisical) ;;
+            complete-live) providers=(Infisical AzureKeyVault) ;;
+            *) exit 1 ;;
+          esac
+          mkdir observations
+          for provider in "${providers[@]}"; do
             export SECRETKIT_NATIVE_REPORT="$GITHUB_WORKSPACE/observations/$provider.json"
-            dotnet "tests/SecretKit.$provider.Conformance.Tests/bin/Release/net10.0/SecretKit.$provider.Conformance.Tests.dll" --minimum-expected-tests 1 --zero-tests-policy strict
+            MSYS2_ARG_CONV_EXCL='/*' dotnet "tests/SecretKit.$provider.Conformance.Tests/bin/Release/net10.0/SecretKit.$provider.Conformance.Tests.dll" --treenode-filter '/*/*/NativeInfrastructureTests/InstalledNativeCasesRequireOwnedGateInputs' --minimum-expected-tests 1 --zero-tests-policy strict > /dev/null 2>&1 || { printf 'native-execution-failed\n' >&2; exit 1; }
           done
+
+      - id: measure
+        run: |-
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs "$SECRETKIT_NATIVE_KIND" "$SECRETKIT_NATIVE_PLATFORM" observations report
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -529,6 +566,10 @@ jobs:
       SECRETKIT_PLATFORM_OBSERVATION: '${{ github.workspace }}/observations/installation.json'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
         with:
           ref: '${{ github.sha }}'
           persist-credentials: false
@@ -556,6 +597,7 @@ jobs:
         run: |-
           dotnet restore tests/SecretKit.Package.Tests/SecretKit.Package.Tests.csproj --locked-mode
           dotnet build tests/SecretKit.Package.Tests/SecretKit.Package.Tests.csproj --configuration Release --no-restore
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification public-install
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs compatibility-install "${{ matrix.platform }}" observations report
 
@@ -614,6 +656,7 @@ jobs:
         run: |-
           dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
           dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs
           dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs "${{ matrix.kind }}" none . report
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -683,7 +726,13 @@ jobs:
           printf '%s  independent/evidence-index.json\n' "$SECRETKIT_REVIEWED_EVIDENCE_SHA256" | sha256sum --check --status
           jq -e --arg source "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '.sourceCommit == $source and .runId == $run and .runAttempt == $attempt and (.reports | length == 8) and (.attestations | length == 4)' independent/evidence-index.json > /dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" > independent/run-metadata.json
-          for file in infisical.json azure-key-vault.json; do
+          policy=$(dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs)
+          case "$policy" in
+            infisical-free-preview) secondary=infisical-free-preview.json ;;
+            complete-live) secondary=azure-key-vault.json ;;
+            *) exit 1 ;;
+          esac
+          for file in infisical.json "$secondary"; do
             gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/docs/internal/releases/admission/$file?ref=$GITHUB_SHA" > "independent/$file"
           done
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/THIRD-PARTY-NOTICES.md?ref=$GITHUB_SHA" > independent/THIRD-PARTY-NOTICES.md

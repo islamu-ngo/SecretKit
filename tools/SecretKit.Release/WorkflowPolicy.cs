@@ -14,7 +14,7 @@ public static class WorkflowPolicy
         ("input_gate", "637051ad6e9998b6f16c76dce7ec805d89814349beb176fbe49e1b7304e131fc"),
         ("original_admission", "c6f054b013b05c0d78fa361270648f1043b4044473e21023d055ec663cef68f8"),
         ("runner_integrity", "27cb71471abd78ad36af657ce7f032a6f206d2dfc5057f7b8c21885be2faebf2"),
-        ("artifact_metadata", "2122ba66de9838b2f4d220d9991d304b560bd6dc9f2a80ec05a25cadfc08135e"),
+        ("artifact_metadata", "e6c2c443781fc0bccd6a1c266180751587fd210413cc44ae897c4ce7c722bd26"),
         ("producer_job", "4f564472949aedb72d3b1747db37113093807d3f42d84c97c202d3bd46f43cf7"),
         ("journal_metadata", "1c8b4a359e4328b9a4c6cc185e825ef2d2e6fecb3cbc4e4bf44e995333961cf0"),
         ("action_authorization", "2d6417ff1f4b169c617a57e183b9601f180d6d86af90f1946ca3799e37338adc"),
@@ -218,16 +218,20 @@ public static class WorkflowPolicy
                 "producer-attestation-step");
         }
         ValidateExecutableSteps(root, ["prerequisites", "native", "compatibility", "archive_evidence", "candidate"]);
-        const string guard = "${{ needs.offline.outputs.candidate == 'true' && github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected }}";
+        const string guard = "${{ needs.offline.outputs.candidate == 'true' && github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected";
+        const string nativeGuard = guard + " && (needs.prerequisites.outputs.policy == 'infisical-free-preview' || needs.prerequisites.outputs.policy == 'complete-live') }}";
+        const string nativeRunner = "${{ needs.prerequisites.outputs.policy == 'infisical-free-preview' && matrix.previewRunner || matrix.runner }}";
+        Guard.Require(jobs.GetProperty("prerequisites").GetProperty("outputs").GetProperty("policy").GetString() ==
+            "${{ steps.bootstrap.outputs.policy }}", "producer-runner-policy");
         foreach (string name in new[] { "prerequisites", "native", "compatibility", "archive_evidence", "candidate" })
         {
             JsonElement job = jobs.GetProperty(name);
-            Guard.Require(job.GetProperty("if").GetString() == guard &&
+            Guard.Require(job.GetProperty("if").GetString() == (name == "native" ? nativeGuard : guard + " }}") &&
                 !job.TryGetProperty("continue-on-error", out _) &&
                 job.GetProperty("timeout-minutes").GetInt32() is > 0 and <= 45 &&
                 job.GetProperty("defaults").GetProperty("run").GetProperty("shell").GetString() == "bash" &&
                 job.GetProperty("runs-on").GetString() ==
-                    (name is "native" or "compatibility" ? "${{ matrix.runner }}" : "ubuntu-24.04"),
+                    (name switch { "native" => nativeRunner, "compatibility" => "${{ matrix.runner }}", _ => "ubuntu-24.04" }),
                 "producer-job-guard");
             if (name is "prerequisites" or "native" or "candidate")
                 Guard.Require(job.GetProperty("environment").GetString() ==
@@ -257,7 +261,7 @@ public static class WorkflowPolicy
                 Guard.Require(!raw.Contains("NUGET_API_KEY", StringComparison.Ordinal) &&
                     !raw.Contains("id-token", StringComparison.Ordinal) &&
                     !raw.Contains("NuGet/login", StringComparison.Ordinal), "producer-no-publication-or-repack");
-                if (raw.Contains("secrets.", StringComparison.Ordinal))
+                if (raw.Contains("secrets.", StringComparison.Ordinal) || raw.Contains("secrets[", StringComparison.Ordinal))
                 {
                     string id = step.GetProperty("id").GetString()!;
                     string[] expectedSecrets = (name, id) switch
@@ -269,9 +273,6 @@ public static class WorkflowPolicy
                     };
                     Manifest.ExactSet(step.GetProperty("env").EnumerateObject().Select(p => p.Name),
                         expectedSecrets, "producer-secret-inventory");
-                    foreach (string secret in expectedSecrets.Where(s => s != "GH_TOKEN"))
-                        Guard.Require(step.GetProperty("env").GetProperty(secret).GetString() ==
-                            $"${{{{ secrets.{secret} }}}}", "producer-reviewed-input");
                 }
                 if (!step.TryGetProperty("uses", out JsonElement uses))
                     continue;
@@ -324,7 +325,16 @@ public static class WorkflowPolicy
                 ["ubuntu-24.04/linux-x64-net10.0", "windows-2025/windows-x64-net10.0"], "producer-platforms");
         }
         JsonElement native = jobs.GetProperty("native");
-        Guard.Require(native.GetProperty("name").GetString() == "${{ matrix.kind }}-${{ matrix.platform }}",
+        foreach (JsonElement entry in native.GetProperty("strategy").GetProperty("matrix").GetProperty("include").EnumerateArray())
+        {
+            Manifest.ExactSet(entry.EnumerateObject().Select(p => p.Name),
+                ["platform", "runner", "previewRunner"], "producer-runner-shape");
+            Guard.Require(entry.GetProperty("previewRunner").GetString() ==
+                (entry.GetProperty("platform").GetString() == "linux-x64-net10.0"
+                    ? "secretkit-free-linux-x64" : "secretkit-free-windows-x64"), "producer-preview-runner");
+        }
+        Guard.Require(native.GetProperty("timeout-minutes").GetInt32() == 45 &&
+            native.GetProperty("name").GetString() == "${{ matrix.kind }}-${{ matrix.platform }}",
             "producer-native-job-name");
         Manifest.ExactSet(native.GetProperty("strategy").GetProperty("matrix").GetProperty("kind")
             .EnumerateArray().Select(k => k.GetString()!), ["native-operations", "live-conformance"], "producer-native-kinds");
@@ -670,6 +680,9 @@ public static class WorkflowPolicy
         ["prerequisites/bootstrap"] = """
             dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
             dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+            policy=$(dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs)
+            [[ "$policy" == infisical-free-preview || "$policy" == complete-live ]]
+            printf 'policy=%s\n' "$policy" >> "$GITHUB_OUTPUT"
             """,
         ["prerequisites/preparation"] = """
             dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-preparation inputs preparation
@@ -680,23 +693,62 @@ public static class WorkflowPolicy
             printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
             printf 'SECRETKIT_REPORT_JOB_ID=%s\n' "$id" >> "$GITHUB_ENV"
             """,
-        ["native/harness"] = """
-            test -n "$SECRETKIT_NATIVE_SETTINGS"
+        ["native/build"] = """
             test -f tests/fixtures/SecretKit.TestHarness/NativeObservationReport.cs || { printf 'native-harness-unavailable\n' >&2; exit 1; }
-            for provider in Infisical AzureKeyVault; do
-              project="tests/SecretKit.$provider.Conformance.Tests/SecretKit.$provider.Conformance.Tests.csproj"
+            dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
+            dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+            policy=$(dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs)
+            policy=${policy%$'\r'}
+            test "$policy" = "$RELEASE_POLICY"
+            case "$policy" in
+              infisical-free-preview) providers=(Infisical) ;;
+              complete-live) providers=(Infisical AzureKeyVault) ;;
+              *) exit 1 ;;
+            esac
+            for provider in "${providers[@]}"; do
+              host="SecretKit.$provider.Conformance.Tests"
+              project="tests/$host/$host.csproj"
               test -f "$project" || { printf 'native-host-unavailable\n' >&2; exit 1; }
               dotnet restore "$project" --locked-mode
               dotnet build "$project" --configuration Release --no-restore
+              MSYS2_ARG_CONV_EXCL='/*' dotnet "tests/$host/bin/Release/net10.0/$host.dll" --no-banner --list-tests json --treenode-filter '/*/*/NativeInfrastructureTests/InstalledNativeCasesRequireOwnedGateInputs' > discovery.json
+              jq -e --arg host "$host" '.schemaVersion == 1 and (.tests | length == 1) and (.tests[0].type | .namespace == $host and (.assemblyFullName | split(",")[0]) == $host and .typeName == "NativeInfrastructureTests" and .methodName == "InstalledNativeCasesRequireOwnedGateInputs")' discovery.json > /dev/null
             done
-            dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
-            dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
-            mkdir -p observations
-            for provider in Infisical AzureKeyVault; do
+            MSYS2_ARG_CONV_EXCL='/*' dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/NativeInfrastructureTests/PrepareInstalledConsumerWithoutCredentials' --minimum-expected-tests 1 --zero-tests-policy strict
+            """,
+        ["native/harness"] = """
+            test -n "$SECRETKIT_NATIVE_SETTINGS"
+            test -n "$SECRETKIT_NATIVE_CONSUMER_SHA256"
+            test -z "${SECRETKIT_NATIVE_REQUEST+x}"
+            case "$RELEASE_POLICY" in
+              infisical-free-preview) providers=(Infisical) ;;
+              complete-live) providers=(Infisical AzureKeyVault) ;;
+              *) exit 1 ;;
+            esac
+            mkdir observations
+            for provider in "${providers[@]}"; do
               export SECRETKIT_NATIVE_REPORT="$GITHUB_WORKSPACE/observations/$provider.json"
-              dotnet "tests/SecretKit.$provider.Conformance.Tests/bin/Release/net10.0/SecretKit.$provider.Conformance.Tests.dll" --minimum-expected-tests 1 --zero-tests-policy strict
+              MSYS2_ARG_CONV_EXCL='/*' dotnet "tests/SecretKit.$provider.Conformance.Tests/bin/Release/net10.0/SecretKit.$provider.Conformance.Tests.dll" --treenode-filter '/*/*/NativeInfrastructureTests/InstalledNativeCasesRequireOwnedGateInputs' --minimum-expected-tests 1 --zero-tests-policy strict > /dev/null 2>&1 || { printf 'native-execution-failed\n' >&2; exit 1; }
             done
+            """,
+        ["native/measure"] = """
             dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs "$SECRETKIT_NATIVE_KIND" "$SECRETKIT_NATIVE_PLATFORM" observations report
+            """,
+        ["verify/runner_build"] = """
+            bash eng/check-projects.sh
+            dotnet restore SecretKit.slnx --locked-mode
+            dotnet build SecretKit.slnx --configuration Release --no-restore
+            """,
+        ["verify/runner_tests"] = """
+            dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification release-source
+            dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll workflow-check .github/workflows/publish.yml
+            dotnet format tools/SecretKit.Release/SecretKit.Release.csproj --verify-no-changes --no-restore --verbosity quiet
+            dotnet format tests/SecretKit.Release.Tests/SecretKit.Release.Tests.csproj --verify-no-changes --no-restore --verbosity quiet
+            """,
+        ["verify/runner_hash"] = """
+            tar -C tools/SecretKit.Release/bin/Release/net10.0 -cf runner.tar .
+            read -r digest _ < <(sha256sum runner.tar)
+            printf "sha256=%s\n" "$digest" >> "$GITHUB_OUTPUT"
             """,
         ["compatibility/job"] = """
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
@@ -707,6 +759,7 @@ public static class WorkflowPolicy
         ["compatibility/measured_install"] = """
             dotnet restore tests/SecretKit.Package.Tests/SecretKit.Package.Tests.csproj --locked-mode
             dotnet build tests/SecretKit.Package.Tests/SecretKit.Package.Tests.csproj --configuration Release --no-restore
+            dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs
             dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification public-install
             dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs compatibility-install "${{ matrix.platform }}" observations report
             """,
@@ -719,6 +772,7 @@ public static class WorkflowPolicy
         ["archive_evidence/measure"] = """
             dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
             dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+            dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs
             dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs "${{ matrix.kind }}" none . report
             """,
         ["candidate/runner"] = """
@@ -733,7 +787,13 @@ public static class WorkflowPolicy
             printf '%s  independent/evidence-index.json\n' "$SECRETKIT_REVIEWED_EVIDENCE_SHA256" | sha256sum --check --status
             jq -e --arg source "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '.sourceCommit == $source and .runId == $run and .runAttempt == $attempt and (.reports | length == 8) and (.attestations | length == 4)' independent/evidence-index.json > /dev/null
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" > independent/run-metadata.json
-            for file in infisical.json azure-key-vault.json; do
+            policy=$(dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-policy inputs)
+            case "$policy" in
+              infisical-free-preview) secondary=infisical-free-preview.json ;;
+              complete-live) secondary=azure-key-vault.json ;;
+              *) exit 1 ;;
+            esac
+            for file in infisical.json "$secondary"; do
               gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/docs/internal/releases/admission/$file?ref=$GITHUB_SHA" > "independent/$file"
             done
             gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/THIRD-PARTY-NOTICES.md?ref=$GITHUB_SHA" > independent/THIRD-PARTY-NOTICES.md
@@ -760,10 +820,18 @@ public static class WorkflowPolicy
         ["install"] = ["checkout", "sdk", "download/artifacts/local-cohort", "run/restore", "run/build", "run/test", "run/dependency_audit_installed", "upload/offline-install-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}"],
         ["demos"] = ["checkout", "sdk", "download/artifacts/local-cohort", "run/build", "run/check", "run/test", "run/dependency_audit_installed", "upload/demo-observations-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}"],
         ["prerequisites"] = ["checkout", "sdk", "download/inputs", "run/bootstrap", "run/preparation", "upload/candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}"],
-        ["native"] = ["checkout", "sdk", "download/inputs", "download/preparation", "run/job", "run/harness", "upload/secretkit-report-${{ steps.job.outputs.id }}"],
+        ["native"] = ["checkout", "sdk", "download/inputs", "download/preparation", "run/job", "run/build", "run/harness", "run/measure", "upload/secretkit-report-${{ steps.job.outputs.id }}"],
+        ["verify"] = ["checkout", "sdk", "run/runner_build", "run/runner_tests", "run/runner_hash", "upload/release-runner-${{ github.run_id }}-${{ github.run_attempt }}"],
         ["compatibility"] = ["checkout", "sdk", "download/inputs", "run/job", "run/measured_install", "upload/secretkit-report-${{ steps.job.outputs.id }}"],
         ["archive_evidence"] = ["checkout", "sdk", "download/inputs", "run/job", "run/measure", "upload/secretkit-report-${{ steps.job.outputs.id }}"],
         ["candidate"] = ["checkout", "sdk", "download/inputs", "download/preparation", "run/runner", "run/collect", "run/content", "attest/packages", "upload/candidate-independent-evidence-${{ github.run_id }}-${{ github.run_attempt }}", "upload/secretkit-candidate-${{ github.run_id }}-${{ github.run_attempt }}"],
+    };
+
+    private static readonly IReadOnlyDictionary<string, string> ExactCheckout = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["GIT_CONFIG_COUNT"] = "1",
+        ["GIT_CONFIG_KEY_0"] = "core.autocrlf",
+        ["GIT_CONFIG_VALUE_0"] = "false",
     };
 
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Environments =
@@ -779,12 +847,7 @@ public static class WorkflowPolicy
                 ["SECRETKIT_CANDIDATE_DIRECTORY"] = "${{ github.workspace }}/artifacts/packages",
                 ["SECRETKIT_TEST_HOSTS"] = "SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests SecretKit.Architecture.Tests SecretKit.CodeStyle.Analyzers.Tests",
             },
-            ["offline/checkout"] = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["GIT_CONFIG_COUNT"] = "1",
-                ["GIT_CONFIG_KEY_0"] = "core.autocrlf",
-                ["GIT_CONFIG_VALUE_0"] = "false",
-            },
+            ["offline/checkout"] = ExactCheckout,
             ["offline/proposal"] = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["QUALIFYING_SOURCE"] = "${{ github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected }}",
@@ -799,18 +862,10 @@ public static class WorkflowPolicy
                 ["TEST_RESULT"] = "${{ steps.tests.outcome }}",
                 ["SAMPLE_RESULT"] = "${{ steps.tests.outcome }}",
             },
-            ["install/checkout"] = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["GIT_CONFIG_COUNT"] = "1",
-                ["GIT_CONFIG_KEY_0"] = "core.autocrlf",
-                ["GIT_CONFIG_VALUE_0"] = "false",
-            },
-            ["demos/checkout"] = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["GIT_CONFIG_COUNT"] = "1",
-                ["GIT_CONFIG_KEY_0"] = "core.autocrlf",
-                ["GIT_CONFIG_VALUE_0"] = "false",
-            },
+            ["install/checkout"] = ExactCheckout,
+            ["demos/checkout"] = ExactCheckout,
+            ["native/checkout"] = ExactCheckout,
+            ["compatibility/checkout"] = ExactCheckout,
             ["prerequisites/preparation"] = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["SECRETKIT_REVIEWED_PREPARATION"] = "${{ secrets.SECRETKIT_REVIEWED_PREPARATION }}",
@@ -822,6 +877,7 @@ public static class WorkflowPolicy
                 ["SECRETKIT_NATIVE_INPUTS"] = "${{ github.workspace }}/inputs/candidate-inputs.json",
                 ["SECRETKIT_NATIVE_KIND"] = "${{ matrix.kind }}",
                 ["SECRETKIT_NATIVE_PLATFORM"] = "${{ matrix.platform }}",
+                ["RELEASE_POLICY"] = "${{ needs.prerequisites.outputs.policy }}",
             },
             ["native/job"] = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -830,7 +886,7 @@ public static class WorkflowPolicy
             },
             ["native/harness"] = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["SECRETKIT_NATIVE_SETTINGS"] = "${{ secrets.SECRETKIT_NATIVE_SETTINGS }}",
+                ["SECRETKIT_NATIVE_SETTINGS"] = "${{ secrets[needs.prerequisites.outputs.policy == 'complete-live' && 'SECRETKIT_NATIVE_SETTINGS' || format('SECRETKIT_NATIVE_SETTINGS_{0}_{1}', matrix.kind == 'native-operations' && 'OPERATIONS' || 'CONFORMANCE', matrix.platform == 'linux-x64-net10.0' && 'LINUX' || 'WINDOWS')] }}",
             },
             ["compatibility"] = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -889,6 +945,15 @@ public static class WorkflowPolicy
         JsonElement verify = jobs.GetProperty("verify");
         Guard.Require(!verify.TryGetProperty("environment", out _) && !verify.TryGetProperty("permissions", out _) &&
             !verify.TryGetProperty("env", out _), "workflow-verify-authority");
+        ValidateExecutableSteps(root, ["verify"]);
+        JsonElement runnerOutputs = verify.GetProperty("outputs");
+        JsonElement uploadRunner = verify.GetProperty("steps")[5];
+        Guard.Require(runnerOutputs.GetProperty("runner_artifact_id").GetString() == "${{ steps.runner_upload.outputs.artifact-id }}" &&
+            runnerOutputs.GetProperty("runner_sha256").GetString() == "${{ steps.runner_hash.outputs.sha256 }}" &&
+            uploadRunner.GetProperty("id").GetString() == "runner_upload" &&
+            uploadRunner.GetProperty("with").GetProperty("path").GetString() == "runner.tar" &&
+            uploadRunner.GetProperty("with").GetProperty("if-no-files-found").GetString() == "error",
+            "workflow-verifier-binding");
         const string canonical = "github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected";
         var pins = new Dictionary<string, string>
         {
@@ -1061,7 +1126,18 @@ public static class WorkflowPolicy
                     "${{ needs.verify.outputs.runner_sha256 }}" &&
                 Script("runner_integrity").Contains("sha256sum --check --status", StringComparison.Ordinal), "workflow-runner-integrity");
             string collector = Script("artifact_metadata");
+            foreach (string step in new[] { "artifact_metadata", "producer_job" })
+            {
+                JsonElement bindings = Step(step).GetProperty("env");
+                Guard.Require(bindings.GetProperty("GH_TOKEN").GetString() == "${{ github.token }}" &&
+                    bindings.GetProperty("SOURCE_RUN").GetString() == "${{ inputs.source_run_id }}" &&
+                    bindings.GetProperty("SOURCE_COMMIT").GetString() == "${{ vars.SECRETKIT_APPROVED_SOURCE_COMMIT }}" &&
+                    (step != "artifact_metadata" || bindings.GetProperty("ARTIFACT").GetString() == "${{ inputs.artifact_id }}" &&
+                        bindings.GetProperty("EVIDENCE_INDEX").GetString() == "${{ vars.SECRETKIT_APPROVED_EVIDENCE_INDEX }}"),
+                    "workflow-independent-source");
+            }
             foreach (string required in new[] { "sha256sum --check --status", "/attempts/$attempt", "?ref=$SOURCE_COMMIT",
+                "infisical-free-preview) secondary=infisical-free-preview", "complete-live) secondary=azure-key-vault",
                 "actions/jobs/$job", "actions/artifacts/$artifact/zip", "extract-report report-archives", "done < report-archives/fetch.tsv" })
                 Guard.Require(collector.Contains(required, StringComparison.Ordinal), "workflow-independent-evidence");
             foreach (string required in new[] { "/attempts/$attempt/jobs", ".name == \"candidate\"", ".run_attempt == $attempt",
