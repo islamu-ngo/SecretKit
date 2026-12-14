@@ -1,16 +1,29 @@
 # AspNetCore
 
-Run `dotnet run --project samples/AspNetCore --configuration Release`. Without
-configuration it prints setup instructions and exits without network I/O.
+Run `dotnet run --project samples/AspNetCore --configuration Release`. The app
+prints its dynamically assigned loopback URL after successful startup.
 
-For an owned Infisical environment, inject `SECRETKIT_ORIGIN` (HTTPS),
-`SECRETKIT_CLIENT_ID`, `SECRETKIT_CLIENT_SECRET`, `SECRETKIT_PROJECT_ID` and
-`SECRETKIT_ENVIRONMENT` through your host or development secret injection tool.
-Do not commit credentials or paste them into command history. This sample selects
-a finite Universal Auth lifetime; adapt that policy only with verified provider
-evidence. It authenticates before listening on `http://127.0.0.1:5080`.
+For an authorized Infisical environment, inject `SECRETKIT_ORIGIN` (HTTPS),
+`SECRETKIT_CLIENT_ID`, `SECRETKIT_CLIENT_SECRET`, `SECRETKIT_PROJECT_ID`,
+`SECRETKIT_ENVIRONMENT` and `SECRETKIT_KEY` through your host. Never commit
+credentials or paste them into shell history. Environment strings remain
+host-owned plaintext. Use a finite Universal Auth identity with a known policy.
 
-The root endpoint reports startup only and does not return secret material or
-claim downstream readiness. Stop with Ctrl+C. Environment strings remain
-host-owned plaintext. Live execution requires your own selected identity and
-permissions; the offline startup path does not establish provider conformance.
+Startup explicitly authenticates and reads the required key at the root of
+the selected scope within a shared 30-second budget. Validate the borrowed
+material inside the callback. Missing inputs, authentication failure, denial,
+ambiguous absence or unusable delivery exit nonzero before the app listens.
+There is no HTTP response from an aborted startup.
+
+- `GET /live` reports process liveness.
+- `GET /ready` returns 200 after delivery while this instance has usable local
+  authentication, and 503 on observed expiry or shutdown while still serving.
+  Neither probe calls Infisical. Unobserved remote revocation or rotation
+  cannot be detected by these probes.
+
+This sample calls `RequiredSecret.ValidateAsync` at startup. If you call it
+again, a failed check permanently closes readiness for this instance. A late
+success cannot reopen it. The check never retains the secret.
+To recover, have a supervisor start a separately authorized replacement,
+check its readiness and drain the old instance. Stop with Ctrl+C. There is
+no background renewal, credential fallback or automatic login replay.

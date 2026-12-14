@@ -147,6 +147,15 @@ not itself cancel reader I/O or dispose supplied readers/transports.
 
 ## Pin one generation, then release each owner
 
+Use separate loaders for independent feature groups. Within a group a
+failed required read or an ambiguous optional 404 prevents the entire refresh.
+Keep an old generation only within your freshness policy. When replacing
+an expired runtime, authenticate the new owner and validate every required
+selection before directing work to it. Stop accepting results from retired
+owners, drain pinned handles and then dispose the old dependencies. Explicit
+configuration export creates ordinary plaintext strings that can outlive
+these owners.
+
 `Acquire()` pins the current generation. `handle.Read(consumerKey)` returns a
 `SecretRead` with an independent `SecretMaterial` copy and the actual
 `SecretObservation`; dispose every returned read. A key not selected in that
