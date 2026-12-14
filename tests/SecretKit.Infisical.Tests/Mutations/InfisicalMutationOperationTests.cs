@@ -1,11 +1,49 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using SecretKit.Core;
 
 namespace SecretKit.Infisical.Tests;
 
 public sealed class InfisicalMutationOperationTests
 {
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CancellationKeepsTheOriginalReceiptAcrossALateCommit(bool update)
+    {
+        using var wire = new Wire { Hold = true };
+        await using var connection = new InfisicalConnection(new("https://service.test"), new Tokens(), new(), null, wire);
+        var client = new InfisicalSecretClient(connection);
+        var target = new SecretReference(connection.Authority,
+            new InfisicalSecretAddress(projectId: "p", environment: "e", folder: "/", key: "k"));
+        using var value = SecretMaterial.FromText("value-canary");
+        var operation = update ? client.PrepareUpdateValue(target, value) : client.PrepareCreate(target, value);
+        var receipt = operation.Receipt;
+        await Assert.That(async () => await operation.ExecuteAsync(new CancellationToken(canceled: true)))
+            .Throws<OperationCanceledException>();
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+        await Assert.That(wire.Requests).IsEqualTo(0);
+
+        using var cancellation = new CancellationTokenSource();
+        var pending = operation.ExecuteAsync(cancellation.Token).AsTask();
+        try
+        {
+            await wire.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await cancellation.CancelAsync();
+            await Assert.That(async () => await pending).Throws<OperationCanceledException>();
+            await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+            await Assert.That(async () => await operation.ExecuteAsync()).Throws<InvalidOperationException>();
+            await Assert.That(wire.Committed.Task.IsCompleted).IsFalse();
+        }
+        finally { wire.Release.TrySetResult(); }
+        await Assert.That(await wire.Committed.Task).IsEqualTo("value-canary");
+        await Assert.That(async () => await operation.ExecuteAsync()).Throws<InvalidOperationException>();
+        await Assert.That(operation.Receipt).IsSameReferenceAs(receipt);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+        await Assert.That(wire.Requests).IsEqualTo(1);
+    }
+
     [Test]
     public async Task PredispatchRecoveryRetainsReceiptAndDispatchedWritesCannotReplay()
     {
@@ -64,16 +102,26 @@ public sealed class InfisicalMutationOperationTests
         public bool Hold { get; init; }
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<string?> Committed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref requests);
-            Entered.TrySetResult();
             if (Hold)
             {
+                // A server can apply an accepted request after the caller stops waiting.
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(CancellationToken.None));
+                _ = CommitAsync(body.RootElement.GetProperty("secretValue").GetString());
+                Entered.TrySetResult();
                 await Release.Task.WaitAsync(cancellationToken);
                 throw new HttpRequestException("Lost response.");
             }
             return new(HttpStatusCode.OK) { Content = new StringContent("{\"secret\":{\"secretKey\":\"k\",\"workspace\":\"p\",\"environment\":\"e\",\"version\":1}}", Encoding.UTF8, "application/json") };
+        }
+
+        private async Task CommitAsync(string? value)
+        {
+            await Release.Task;
+            Committed.SetResult(value);
         }
     }
 }
