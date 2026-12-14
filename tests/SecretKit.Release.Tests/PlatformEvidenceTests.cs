@@ -4,6 +4,24 @@ namespace SecretKit.Release.Tests;
 
 public sealed class PlatformEvidenceTests
 {
+    [Test]
+    public async Task FivePackageObservationWithoutInstalledApplicationsCannotQualify()
+    {
+        string[] ids = ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Configuration",
+            "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"];
+        var scope = Scope() with { Policy = "infisical-free-preview", PackageIds = ids };
+        var observed = Observation() with { Packages = Observation().Packages.Where(p => ids.Contains(p.Id)).ToArray() };
+        await Assert.That(() => PlatformEvidence.Validate(observed, scope)).Throws<ReleaseException>();
+        var complete = observed with { Applications = ["Worker", "AspNetCore", "SecretKit.InfisicalConsumer"] };
+        _ = PlatformEvidence.Validate(complete, scope);
+        await Assert.That(() => PlatformEvidence.Validate(complete with
+        {
+            Applications = ["Worker", "Worker", "SecretKit.InfisicalConsumer"]
+        }, scope)).Throws<ReleaseException>();
+        await Assert.That(() => PlatformEvidence.Validate(complete, scope with { Policy = "complete-live" }))
+            .Throws<ReleaseException>();
+    }
+
     private static ReleaseScope Scope() => new(Version: "0.1.0-preview.1", SourceCommit: new string('a', 40),
         Manifest.PackageIds.ToArray(), [], ["linux-x64-net10.0", "windows-x64-net10.0"],
         [], "complete-live", []);

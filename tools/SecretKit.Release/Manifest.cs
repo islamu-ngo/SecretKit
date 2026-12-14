@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -25,13 +26,26 @@ public sealed record GateEvidence(string Kind, string Status, string Version, st
     string ScopeSha256, string[] PackageIds, string[] Checks, FileDigest Record);
 public sealed record ReleaseManifest(int SchemaVersion, string Family, string Version, string SourceCommit,
     string Repository, long SourceRunId, string Publisher, string Owner, string Prefix,
-    string Environment, string NoticesSha256, FileDigest Scope, PackageRecord[] Packages, GateRecord[] Gates);
+    string Environment, string NoticesSha256, FileDigest Scope, PackageRecord[] Packages, GateRecord[] Gates, string Policy);
 public sealed record Approval(string ManifestSha256, string SourceCommit, string Version, long SourceRunId,
     long ArtifactId, string ArtifactDigest, string ScopeSha256, string Publisher, string Owner,
     string RepositoryCertificateSha256, string JournalHead, string EvidenceSha256);
 
-public sealed record VerifiedRelease(ReleaseManifest Manifest, string ManifestSha256,
-    IReadOnlyDictionary<string, byte[]> Packages);
+public sealed class VerifiedRelease
+{
+    internal VerifiedRelease(ReleaseManifest manifest, string manifestSha256, IReadOnlyDictionary<string, byte[]> packages)
+    {
+        Manifest = manifest;
+        ManifestSha256 = manifestSha256;
+        Packages = packages;
+        Originals = manifest.Packages.ToFrozenDictionary(p => p.Id, StringComparer.Ordinal);
+    }
+
+    public ReleaseManifest Manifest { get; }
+    public string ManifestSha256 { get; }
+    public IReadOnlyDictionary<string, byte[]> Packages { get; }
+    internal IReadOnlyDictionary<string, PackageRecord> Originals { get; }
+}
 
 public static partial class Manifest
 {
@@ -82,7 +96,7 @@ public static partial class Manifest
     {
         byte[] manifestBytes = ReadFile(directory, "manifest.json", 4 * 1024 * 1024);
         ReleaseManifest manifest = Parse<ReleaseManifest>(manifestBytes);
-        Guard.Require(manifest.SchemaVersion == 2, "release-schema");
+        Guard.Require(manifest.SchemaVersion == 3, "release-schema");
         Guard.Require(IsHash(approval.ManifestSha256) && Hash(manifestBytes) == approval.ManifestSha256,
             "manifest-approval");
         Guard.Require(manifest.Version == approval.Version, "family-version");
@@ -106,25 +120,23 @@ public static partial class Manifest
         _ = VerifyContent(directory, manifest, independent, candidate: true);
     }
 
-    private static IReadOnlyDictionary<string, byte[]> VerifyContent(string directory, ReleaseManifest manifest,
-        IndependentEvidence independent, bool candidate)
+    internal static ReleaseScope ReadScope(string directory, ReleaseManifest manifest)
     {
-        Guard.Require(manifest.SchemaVersion == 2, "release-schema");
-        Guard.Require(manifest.Family == "SecretKit" && VersionPattern().IsMatch(manifest.Version), "family-version");
+        Guard.Require(manifest.SchemaVersion == 3, "release-schema");
+        Guard.Require(manifest.Family == "SecretKit" && ValidVersion(manifest.Policy, manifest.Version), "family-version");
         Guard.Require(CommitPattern().IsMatch(manifest.SourceCommit) && manifest.Repository == Repository &&
             manifest.SourceRunId > 0, "source-binding");
         Guard.Require(manifest.Environment == PublicationEnvironment && manifest.Prefix == "SecretKit." &&
             SafeIdentity(manifest.Publisher) && SafeIdentity(manifest.Owner) &&
             IsHash(manifest.NoticesSha256), "publisher-binding");
-        Guard.Require(Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) !=
-            Path.GetFullPath(independent.Directory).TrimEnd(Path.DirectorySeparatorChar), "independent-evidence-directory");
-        ExactSet(manifest.Packages.Select(p => p.Id), PackageIds, "package-family");
-        ExactSet(manifest.Gates.Select(g => g.Kind), GateKinds, "gate-coverage");
+        IReadOnlyList<string> packageIds = ReleaseProfile.PackageIds(manifest.Policy);
+        ExactSet(manifest.Packages.Select(p => p.Id), packageIds, "package-family");
         ReleaseScope scope = Parse<ReleaseScope>(ReadDigest(directory, manifest.Scope));
-        Guard.Require(scope.Version == manifest.Version && scope.SourceCommit == manifest.SourceCommit, "scope-binding");
-        ExactSet(scope.PackageIds, PackageIds, "scope-family");
+        Guard.Require(scope.Version == manifest.Version && scope.SourceCommit == manifest.SourceCommit &&
+            scope.Policy == manifest.Policy, "scope-binding");
+        ExactSet(scope.PackageIds, packageIds, "scope-family");
         ExactSet(scope.Platforms, GateSemantics.Platforms, "platform-coverage");
-        Guard.Require(scope.Policy == "complete-live" && scope.ProviderScopes.Length is > 0 and <= 64 &&
+        Guard.Require(scope.ProviderScopes.Length is > 0 and <= 64 &&
             scope.ProviderScopes.All(s => SafeLabel(s.Label) && s.Provider is "Infisical" or "AzureKeyVault" &&
                 SafeLabel(s.Deployment) && SafeLabel(s.ApiVersion) && ValidScopeIdentities(s)) &&
             scope.ProviderScopes.Select(s => s.Label).Distinct().Count() == scope.ProviderScopes.Length, "provider-scope");
@@ -134,39 +146,49 @@ public static partial class Manifest
             "native-scope");
         ExactSet(scope.ProviderScopes.Select(s => s.Label),
             scope.NativeOperations.Select(o => o.Scope).Distinct(), "unused-provider-scope");
-        ExactSet(scope.Inventories.Select(r => r.File), ["infisical.json", "azure-key-vault.json"], "inventory-coverage");
-        DateTimeOffset runCreatedAt = independent.Validate(manifest, scope, candidate);
-        var inventories = new List<AdmissionInventory>();
-        foreach (FileDigest inventoryFile in scope.Inventories)
+        return scope;
+    }
+
+    internal static bool ValidVersion(string policy, string version) =>
+        VersionPattern().IsMatch(version) && (policy != ReleaseProfile.Preview || version.Contains('-'));
+
+    internal static AdmissionInventory[] ValidateSelection(string directory, ReleaseScope scope)
+    {
+        AdmissionInventory[] inventories = ReleaseProfile.ReadInventories(directory, scope);
+        foreach (AdmissionInventory inventory in inventories)
         {
-            // Independent source-fetched bytes define admission, never the bundle.
-            _ = ReadDigest(directory, inventoryFile);
-            AdmissionInventory inventory = Parse<AdmissionInventory>(ReadDigest(independent.Directory, inventoryFile));
-            Admission.Validate(inventory, inventory.Operations.Select(o => o.Member).ToArray());
-            Guard.Require(inventory.Provider == (inventoryFile.File == "infisical.json" ? "Infisical" : "AzureKeyVault") &&
-                inventory.Operations.All(o => o.Contract == "implemented-subset" &&
-                    o.RequiredCases.Distinct().Count() == o.RequiredCases.Length &&
-                    o.Prerequisites.Distinct().Count() == o.Prerequisites.Length), "inventory-incomplete");
             foreach (ProviderScope providerScope in scope.ProviderScopes.Where(s => s.Provider == inventory.Provider))
                 ExactSet(scope.NativeOperations.Where(o => o.Scope == providerScope.Label).Select(o => o.Key),
                     inventory.Operations.SelectMany(o => o.Variants.Select(v =>
                         new NativeOperation(inventory.Provider, o.Id, v, providerScope.Label, "complete").Key)),
                     "inventory-scope");
-            Guard.Require(scope.ProviderScopes.Any(s => s.Provider == inventory.Provider), "inventory-provider");
-            inventories.Add(inventory);
         }
+        return inventories;
+    }
+
+    private static IReadOnlyDictionary<string, byte[]> VerifyContent(string directory, ReleaseManifest manifest,
+        IndependentEvidence independent, bool candidate)
+    {
+        Guard.Require(Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) !=
+            Path.GetFullPath(independent.Directory).TrimEnd(Path.DirectorySeparatorChar), "independent-evidence-directory");
+        ExactSet(manifest.Gates.Select(g => g.Kind), GateKinds, "gate-coverage");
+        ReleaseScope scope = ReadScope(directory, manifest);
+        DateTimeOffset runCreatedAt = independent.Validate(manifest, scope, candidate);
+        // Only independently fetched source defines the allowed native operations.
+        AdmissionInventory[] inventories = ValidateSelection(independent.Directory, scope);
+        foreach (FileDigest file in scope.Inventories) _ = ReadDigest(directory, file);
         foreach (GateRecord gate in manifest.Gates)
         {
             GateEvidence evidence = Parse<GateEvidence>(ReadDigest(directory, new(gate.File, gate.Sha256)));
             Guard.Require(evidence.Kind == gate.Kind && evidence.Status == "passed" &&
                 evidence.SourceCommit == manifest.SourceCommit && evidence.Version == manifest.Version &&
                 evidence.ScopeSha256 == manifest.Scope.Sha256, "gate-binding");
-            ExactSet(evidence.PackageIds, PackageIds, "gate-family");
+            ExactSet(evidence.PackageIds, scope.PackageIds, "gate-family");
             IEnumerable<string> expected = gate.Kind switch
             {
                 "native-operations" or "live-conformance" => scope.NativeOperations.Select(o => o.Key),
                 "compatibility-install" => scope.Platforms,
-                "namespace-rights" => [.. PackageIds, manifest.Prefix],
+                "namespace-rights" => [.. scope.PackageIds, manifest.Prefix],
                 "publisher-rights" => [$"publisher:{manifest.Publisher}", $"owner:{manifest.Owner}"],
                 "oidc-registration" => [$"{RepositoryName}/publish.yml/{PublicationEnvironment}", "https://www.nuget.org"],
                 "protected-environment" => [PublicationEnvironment, "required-reviewers", "prevent-self-review", "main-only"],
@@ -238,7 +260,7 @@ public static partial class Manifest
             values.Order(StringComparer.Ordinal).SequenceEqual(wanted.Order(StringComparer.Ordinal)), code);
     }
 
-    private static void VerifyMetadata(ArchiveContent archive, string id, ReleaseManifest manifest)
+    internal static void VerifyMetadata(ArchiveContent archive, string id, ReleaseManifest manifest)
     {
         Guard.Require(archive.Files.ContainsKey(id + ".nuspec") &&
             archive.Files.Keys.Count(key => key.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase)) == 1,
@@ -301,14 +323,14 @@ public static partial class Manifest
 
     internal static bool SafeLabel(string value) => value.Length is > 0 and <= 200 &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or ':');
-    [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9a-f]{64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex HashPattern();
-    [GeneratedRegex("^[0-9a-f]{40}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9a-f]{40}\z", RegexOptions.CultureInvariant)]
     private static partial Regex CommitPattern();
-    [GeneratedRegex(@"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-z][a-z0-9-]*(\.(0|[1-9][0-9]*|[a-z][a-z0-9-]*))*)?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-z][a-z0-9-]*(\.(0|[1-9][0-9]*|[a-z][a-z0-9-]*))*)?\z", RegexOptions.CultureInvariant)]
     private static partial Regex VersionPattern();
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,180}\z", RegexOptions.CultureInvariant)]
     private static partial Regex FilePattern();
-    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_-]{0,80}\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdentityPattern();
 }

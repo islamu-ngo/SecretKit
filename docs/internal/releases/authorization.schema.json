@@ -5,9 +5,10 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schemaVersion", "manifestSha256", "evidenceSha256", "artifactId", "artifactDigest", "admittedAt", "producerCompletedAt"],
+      "required": ["schemaVersion", "policy", "manifestSha256", "evidenceSha256", "artifactId", "artifactDigest", "admittedAt", "producerCompletedAt"],
       "properties": {
-        "schemaVersion": { "const": 1 },
+        "schemaVersion": { "const": 2 },
+        "policy": { "enum": ["complete-live", "infisical-free-preview"] },
         "manifestSha256": { "$ref": "#/$defs/hash" },
         "evidenceSha256": { "$ref": "#/$defs/hash" },
         "artifactId": { "type": "integer", "minimum": 1 },
@@ -19,9 +20,16 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schemaVersion", "kind", "manifestSha256", "journalHead", "approvedAt", "reviewer", "rightsConfirmed", "environmentConfirmed", "revoked", "packageId", "packageSha256", "executionAttempt", "workflowCommit"],
+      "required": ["schemaVersion", "policy", "kind", "manifestSha256", "journalHead", "approvedAt", "reviewer", "rightsConfirmed", "environmentConfirmed", "revoked", "packageId", "packageSha256", "executionAttempt", "workflowCommit"],
+      "if": { "properties": { "policy": { "const": "infisical-free-preview" } } },
+      "then": {
+        "properties": {
+          "packageId": { "enum": ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"] }
+        }
+      },
       "properties": {
-        "schemaVersion": { "const": 1 },
+        "schemaVersion": { "const": 2 },
+        "policy": { "enum": ["complete-live", "infisical-free-preview"] },
         "kind": { "const": "protected-mutation-action" },
         "manifestSha256": { "$ref": "#/$defs/hash" },
         "journalHead": { "$ref": "#/$defs/hash" },

@@ -5,21 +5,94 @@ namespace SecretKit.Release.Tests;
 public sealed class PublicationTests
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SubstitutionAfterVerificationCannotReachFeed(bool changeRecord)
+    {
+        using var bundle = new TestBundle();
+        VerifiedRelease release = bundle.Verify();
+        using var journal = new Journal(bundle.JournalPath, release, "new");
+        var feed = new TestFeed();
+        var publication = new Publication(release, journal, feed);
+        string id = release.Manifest.Packages[0].Id;
+        publication.Prepare(id, attempt: "1-1");
+        if (changeRecord)
+            release.Manifest.Packages[0] = release.Manifest.Packages[1];
+        else
+            release.Packages[id][0] ^= 1;
+        await Assert.That(() => publication.DispatchAsync(id, attempt: "1-1", CancellationToken.None))
+            .Throws<ReleaseException>();
+        await Assert.That(feed.Downloaded.Count).IsEqualTo(0);
+        await Assert.That(feed.Published.Count).IsEqualTo(0);
+        await Assert.That(journal.Head.Packages[0].State).IsEqualTo("unknown");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PreviewRestartObservesOnlySelectedOriginalsAndNeverReplays(bool lostReply)
+    {
+        using var bundle = new TestBundle(policy: ReleaseProfile.Preview);
+        VerifiedRelease release = bundle.Verify();
+        const string id = "SecretKit.Core";
+        const string foreign = "SecretKit.AzureKeyVault";
+        var feed = new TestFeed { LoseAcknowledgement = true };
+        string head;
+        using (var journal = new Journal(bundle.JournalPath, release, "new"))
+        {
+            var publication = new Publication(release, journal, feed);
+            await Assert.That(() => publication.Prepare(id: foreign, attempt: "1-1")).Throws<ReleaseException>();
+            await Assert.That(() => publication.DispatchAsync(id: foreign, attempt: "1-1", CancellationToken.None))
+                .Throws<ReleaseException>();
+            await Assert.That(() => journal.MarkDispatchStarted(id: foreign, attempt: "1-1")).Throws<ReleaseException>();
+            await Assert.That(() => journal.Set(journal.Head.Packages[0] with { Id = foreign })).Throws<ReleaseException>();
+            await Assert.That(feed.Downloaded.Count).IsEqualTo(0);
+            await Assert.That(publication.Prepare(id, attempt: "1-1")).IsTrue();
+            head = journal.HeadSha256;
+            if (lostReply)
+                await Assert.That(() => publication.DispatchAsync(id, attempt: "1-1", CancellationToken.None))
+                    .Throws<IOException>();
+        }
+
+        using var reopened = new Journal(bundle.JournalPath, bundle.Verify(), head);
+        var recovery = new Publication(release, reopened, feed);
+        await Assert.That(() => recovery.Prepare(id, attempt: "1-2")).Throws<ReleaseException>();
+        await Assert.That(() => recovery.DispatchAsync(id, attempt: "1-1", CancellationToken.None))
+            .Throws<ReleaseException>().WithMessage("recovery-dispatch-forbidden");
+        await Assert.That(() => recovery.DispatchAsync(id, attempt: "1-2", CancellationToken.None)).Throws<ReleaseException>();
+        feed.Downloaded.Clear();
+        await recovery.ReconcileAsync(CancellationToken.None);
+        await Assert.That(feed.Downloaded.Order()).IsEquivalentTo(ReleaseProfile.PackageIds(ReleaseProfile.Preview).Order());
+        var state = reopened.Head.Packages.Single(p => p.Id == id);
+        await Assert.That(state.State).IsEqualTo(lostReply ? "accepted" : "unknown");
+        await Assert.That(state.Available).IsEqualTo(lostReply);
+        if (!lostReply)
+            await Assert.That(() => recovery.DispatchAsync(id, attempt: "1-1", CancellationToken.None))
+                .Throws<ReleaseException>().WithMessage("recovery-dispatch-forbidden");
+        await Assert.That(recovery.Complete).IsFalse();
+        await Assert.That(feed.Published.Count).IsEqualTo(lostReply ? 1 : 0);
+    }
+
+    [Test]
     [Arguments("valid")]
     [Arguments("missing-journal")]
     [Arguments("missing-predecessor")]
     [Arguments("expired-original")]
     [Arguments("wrong-head")]
     [Arguments("wrong-original-hash")]
+    [Arguments("wrong-policy")]
+    [Arguments("preview-recovery")]
+    [Arguments("preview-dispatch")]
     [Arguments("initial-short-retention")]
     [Arguments("initial-short-final-report")]
     [Arguments("initial-exact-retention")]
     [Arguments("initial-valid")]
     public async Task RecoveryCliVerifiesOriginalUnknownHistoryWithoutCredentials(string fault)
     {
-        using var bundle = new TestBundle();
+        string policy = fault.StartsWith("preview-", StringComparison.Ordinal) ? ReleaseProfile.Preview : ReleaseProfile.Complete;
+        using var bundle = new TestBundle(policy);
         bool initial = fault.StartsWith("initial-", StringComparison.Ordinal);
-        bool valid = fault is "valid" or "initial-valid" or "initial-exact-retention";
+        bool valid = fault is "valid" or "initial-valid" or "initial-exact-retention" or "preview-recovery";
         DateTimeOffset produced = initial
             ? DateTimeOffset.UtcNow.AddMinutes(-30)
             : DateTimeOffset.UtcNow.AddDays(fault == "expired-original" ? -100 : -30);
@@ -35,7 +108,8 @@ public sealed class PublicationTests
         }
         if (fault == "missing-predecessor")
             File.Delete(Path.Combine(bundle.JournalPath, "000001.json"));
-        var original = new OriginalAdmission(1, bundle.Approval.ManifestSha256,
+        var original = new OriginalAdmission(2, Policy: fault == "wrong-policy" ? ReleaseProfile.Preview : policy,
+            bundle.Approval.ManifestSha256,
             bundle.Approval.EvidenceSha256, bundle.Approval.ArtifactId, bundle.Approval.ArtifactDigest,
             AdmittedAt: bundle.Index.ReviewedAt, ProducerCompletedAt: produced);
         FileDigest originalFile = bundle.WriteOracle("original-admission.json", original);
@@ -99,10 +173,15 @@ public sealed class PublicationTests
         start.ArgumentList.Add("--depsfile");
         start.ArgumentList.Add(Path.ChangeExtension(path: testAssembly, extension: ".deps.json"));
         start.ArgumentList.Add(typeof(Program).Assembly.Location);
-        start.ArgumentList.Add("verify");
+        start.ArgumentList.Add(fault == "preview-dispatch" ? "dispatch" : "verify");
         start.ArgumentList.Add(bundle.Root);
         if (!initial)
             start.ArgumentList.Add(fault == "missing-journal" ? Path.Combine(bundle.Root, "absent") : bundle.JournalPath);
+        if (fault == "preview-dispatch")
+        {
+            start.ArgumentList.Add("SecretKit.Core");
+            start.ArgumentList.Add("--execute");
+        }
         start.Environment.Clear();
         start.Environment["PATH"] = Environment.GetEnvironmentVariable("PATH");
         var inputs = new Dictionary<string, string>
@@ -146,12 +225,14 @@ public sealed class PublicationTests
             : "original-artifacts-and-history-verified")).IsEqualTo(valid);
         string expectedError = fault switch
         {
-            "valid" or "initial-valid" or "initial-exact-retention" => "",
+            "valid" or "initial-valid" or "initial-exact-retention" or "preview-recovery" => "",
+            "preview-dispatch" => "preview-publication-on-hold",
             "missing-journal" => "existing-journal-required",
             "missing-predecessor" => "journal-sequence",
             "expired-original" => "recovery-window-expired",
             "wrong-head" => "journal-approval",
             "wrong-original-hash" => "protected-authorization-hash",
+            "wrong-policy" => "original-admission-policy",
             "initial-short-retention" => "candidate-retention-window",
             "initial-short-final-report" => "evidence-retention-window",
             _ => throw new InvalidOperationException()
@@ -324,6 +405,7 @@ public sealed class PublicationTests
 
     private sealed class TestFeed : IPackageFeed
     {
+        public List<string> Downloaded { get; } = [];
         public Dictionary<string, byte[]> Stored { get; } = new();
         public List<string> Published { get; } = [];
         public bool LoseAcknowledgement { get; init; }
@@ -332,8 +414,11 @@ public sealed class PublicationTests
         public bool HoldAcknowledgement { get; init; }
         public TaskCompletionSource Committed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource acknowledgment = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<byte[]?> DownloadAsync(string id, string version, CancellationToken cancellationToken) =>
-            Task.FromResult(HideDownloads ? null : Stored.GetValueOrDefault(id));
+        public Task<byte[]?> DownloadAsync(string id, string version, CancellationToken cancellationToken)
+        {
+            Downloaded.Add(id);
+            return Task.FromResult(HideDownloads ? null : Stored.GetValueOrDefault(id));
+        }
         public Task VerifySignatureAsync(byte[] package, CancellationToken cancellationToken)
         {
             Guard.Require(SignatureTrusted, "test-untrusted-signature");

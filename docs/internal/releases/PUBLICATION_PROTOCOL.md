@@ -15,14 +15,69 @@ Scope note (2026-10-12): the
 [accepted catalog-removal decision](../../public/connector-scope-decision.md)
 supersedes the earlier comprehensive Infisical admission goal. The frozen
 `infisical-operations.json` is `ContractResearchOnly`, not current product
-admission. Semantic release schema **2** uses only the source-owned current
-inventories in `docs/internal/releases/admission/{infisical,azure-key-vault}.json`.
-Schema 1 and hash-only records are rejected. Current-admission schema 1 is a
-different document contract, not legacy release schema 1. No publication is
-authorized.
+admission. Manifest schema **3** and proposal, candidate input and authorization
+schemas **2** require explicit policy binding. Older approvals cannot authorize
+new writes. Preserve historical records and their verifier for investigation.
+The complete admission inventories remain at schema 1.
+
+## Public policies
+
+The [Free exception](../adr/ADR-010-infisical-free-preview.md) permits a
+prerelease proposal under `infisical-free-preview`. **Publication remains
+on hold**. The command rejects preview mutation preparation and dispatch.
+Independent security review and a separate release decision are required
+before removing that guard.
+
+| Policy | Original packages | Independently fetched selection at the approved SHA |
+| --- | --- | --- |
+| `complete-live` | All nine listed below | `infisical.json` and `azure-key-vault.json` |
+| `infisical-free-preview` | Core, Infisical, Extensions.Configuration, Extensions.Hosting, Extensions.Hosting.Infisical, each prefixed with `SecretKit.` | `infisical.json` and [the reviewed overlay](admission/infisical-free-preview.json) |
+
+The trusted verifier also embeds the approved overlay. Compare both independent
+inputs with their scope hashes and rederive every tuple. Require 14 compiled
+signatures, 33 exact variants, eight prerequisite keys per scope and 152
+case keys per scope per native report. A controlled cancellation or local
+refusal cannot replace a required live effect. Retain the matching live baseline
+and independent observer record for each claim. Unknown or unobservable
+effects block qualification.
+
+The two native gates each run on Linux and Windows x64 under .NET 10. Assign
+a separate owned fixture to each job and scope, and a distinct witness digest
+to every result. An independent reviewer binds the ordered witness records
+to the job using `GateSemantics.WitnessDigest` and supplies `witnessesSha256`
+in each native report origin. Derive this commitment from authenticated
+observer records. Copying it from producer output defeats the independent
+check. Other origins require an explicit null. Keep two additional installation
+observations tied to the same originals. All nine gate kinds remain mandatory.
+
+On preview compatibility reports, `installation.applications` must include
+exactly `SecretKit.InfisicalConsumer`, `Worker` and `AspNetCore`. Exercise
+the installed hosts on allowed and denied reads. Run the packed console
+example independently. For other installation records use an explicit null
+application list. The public installation selection requires the checked-out
+proposal and the current producer inputs. Never supply local cohort paths.
+
+Before any native preview run the release owner must provision dedicated
+ephemeral Linux and Windows x64 runners with labels `secretkit-free-linux-x64`
+and `secretkit-free-windows-x64`. Restrict access to protected workflows
+in a dedicated managed runner group and prevent label collisions. Validate
+the actual runner assignment against the independent job record. Each job
+needs a private mount connected to the [external fixture owner](../LIVE_INFISICAL_PROVISIONING.md)
+with durable exclusive creation, atomic handoff, filesystem events and a
+separate signing service. Store no private keys or credentials in images.
+The owner supplies a signed grant for the exact run, attempt, job, scope
+and targets. Retain the claim after a crash. Never reset a shared fixture
+or reuse it when an effect or cleanup remains uncertain. Missing runner,
+grant, witness, timing evidence or cleanup blocks qualification.
+
+Before creating a proposal confirm that each selected ID permits unsigned
+producer archives. If any ID requires author signing, stop. A feed acknowledgment
+alone cannot complete publication. Require repository signer verification and
+the reconstructed original hash. Preserve unknown checkpoints across restart.
+An unresolved attempt permits investigation and read-only reconciliation only.
 
 The publication commands of the .NET 10 tool in `tools/SecretKit.Release`
-publish only the nine exact IDs below, at one approved normalized version. They do not build packages,
+enforce the selected IDs at one approved normalized version. They do not build packages,
 infer credentials, register publishers, claim live conformance, overwrite a
 version, or retry a mutation. `publish.yml` is manual and independent of ordinary
 verification. Routine `verify.yml` output is offline diagnosis, not release
@@ -95,15 +150,16 @@ verification. Publication must never sign, repack or otherwise change the
 approved archive. A changed byte requires a new candidate and new evidence.
 
 A successful trusted `verify.yml` push run on protected `main` must produce one
-immutable GitHub artifact containing the nine unsigned `.nupkg` files and:
+immutable GitHub artifact containing the selected unsigned `.nupkg` files and
+the records below.
 
 | File | Required content |
 | --- | --- |
-| `manifest.json` | Exact version, source commit/repository, producer run ID, publisher/owner, `SecretKit.` prefix, `nuget-release` environment, notices hash, scope file/hash, nine package IDs/filenames/SHA-256 hashes, all nine gate files/hashes |
-| The scope file | `version`, `sourceCommit`, `packageIds`, exact `platforms`, `nativeOperations`, `inventories`, `policy: complete-live`, and `providerScopes` |
+| `manifest.json` | Policy, exact version, source commit/repository, producer run ID, publisher/owner, `SecretKit.` prefix, `nuget-release` environment, notices hash, scope file/hash, selected package IDs/filenames/SHA-256 hashes, all nine gate files/hashes |
+| The scope file | `version`, `sourceCommit`, `packageIds`, exact `platforms`, `nativeOperations`, `inventories`, matching `policy`, and `providerScopes` |
 | Each gate file | `kind`, `status: passed`, matching `version`, `sourceCommit`, `scopeSha256`, exact `packageIds`, exact `checks`, and a `record` with its filename and SHA-256 |
 | Each referenced record | `SemanticGateRecord`: `schemaVersion: 2`, `reports`, and nullable `attestation`; automated facts and accountable rights attestations are distinct |
-| Both current inventories | Flat bundle names `infisical.json` and `azure-key-vault.json`, hashed in scope; every retained operation/variant and required case is mandatory |
+| Selection files | Both flat filenames for the policy, hashed in scope. Every selected variant and required case is mandatory |
 
 All referenced filenames are flat, relative ASCII filenames. Symlinks, traversal,
 duplicate JSON properties, unknown typed fields, wrong hashes, missing gates,
@@ -132,7 +188,7 @@ distinct within each scope. No role is inferred, defaulted or aliased.
 These are reviewed opaque
 labels, never secret values, real hostnames, vault/project paths, credentials or
 raw exceptions. All reports bind exactly the same labels, inventory hashes,
-source commit, version, run/attempt, scope hash and original nine package hashes.
+source commit, version, run/attempt, scope hash and selected original package hashes.
 Source/member inventory coverage is a separate prerequisite owned by admission
 tests; the release verifier does not inspect provider assemblies.
 
@@ -143,9 +199,9 @@ Gate `checks` have these machine values:
 | `native-operations` | All scope operation keys, including declared depth |
 | `live-conformance` | The same complete set; offline fixtures are not evidence |
 | `compatibility-install` | Every declared platform label |
-| `provenance` | The source commit and each of the nine original package hashes |
+| `provenance` | The source commit and every selected original package hash |
 | `notices` | The notices SHA-256, also checked against every package's embedded notices |
-| `namespace-rights` | All nine exact IDs plus `SecretKit.` |
+| `namespace-rights` | Every selected ID plus `SecretKit.` |
 | `publisher-rights` | `publisher:<username>` and `owner:<owner>` |
 | `oidc-registration` | `islamu-ngo/SecretKit/publish.yml/nuget-release` and `https://www.nuget.org` |
 | `protected-environment` | `nuget-release`, `required-reviewers`, `prevent-self-review`, `main-only` |
@@ -176,7 +232,7 @@ The external directory must contain:
 | `evidence-index.json` | Protected independent review, never promoted automatically from the bundle |
 | `run-metadata.json` | Exact original GitHub run-attempt API, including `run_attempt` and `created_at`; never the latest rerun |
 | `artifact-metadata.json` | Final candidate artifact API, mandatory for post-run verification only |
-| `infisical.json`, `azure-key-vault.json` | Current admission paths fetched at the exact approved source SHA |
+| Two policy selection files | Current admission paths fetched at the exact approved source SHA |
 | `THIRD-PARTY-NOTICES.md` | Repository root file fetched at that same SHA |
 | `<jobId>-job.json` | Exact GitHub job API record with source/run/attempt/name/status/timestamps |
 | `<artifactId>-artifact.json` | Exact GitHub report artifact API record with digest/run/source/name/creation time and unexpired status |
@@ -211,12 +267,16 @@ job ID in a bundled report does not establish this mapping.
 
 The native producer host reads `SECRETKIT_NATIVE_INPUTS` as the original
 `candidate-inputs.json`, verifies its scope digest, and binds the gate kind,
-platform and actual report job ID from the producer environment. It builds the
-isolated installed consumer before reading `SECRETKIT_NATIVE_SETTINGS`. That
-protected secret is a JSON object with explicit `Infisical` and `AzureKeyVault`
-settings, each containing its own five role credentials and typed family
-inputs. Only the selected provider settings enter the child over redirected
-stdin; build and child process environments do not inherit the protected secret.
+platform and actual report job ID from the producer environment. A separate
+step without native settings builds the isolated installed consumer and records
+a SHA-256 digest of its runtime files, job ID and candidate inputs. The execution
+step requires that digest and rechecks the installed assemblies against the
+originals. It cannot restore or rebuild a missing or substituted consumer.
+Only that step receives `SECRETKIT_NATIVE_SETTINGS`. Complete-live settings
+include both providers with their separate roles and typed family inputs.
+The [Free preview](../LIVE_INFISICAL_PROVISIONING.md#protected-infisical-free-preview)
+accepts only Infisical settings and passes each child its selected stage over
+redirected stdin. Build and consumer environments exclude the protected secret.
 
 For a local development observation, explicitly supply
 `SECRETKIT_NATIVE_REQUEST` as an absolute path to a `NativeHostInputs` file and
@@ -3731,16 +3791,16 @@ protected-main **push** with a source-owned
 absence means ordinary verification, not a failed or approved release. A
 requested candidate with invalid inputs or missing evidence fails.
 
-The proposal is a `CandidateProposal` JSON object with `schemaVersion: 1`,
+The proposal is a `CandidateProposal` JSON object with `schemaVersion: 2`, `policy`,
 normalized `version`, `publisher`, `owner`, and the reviewed `providerScopes`
 defined above. No real proposal is supplied by this change. The producer binds
 the actual run SHA, run ID and attempt; the proposal cannot supply them. It
-derives the entire operation/variant scope from both current source inventories,
-checks their source hashes, and rejects every remaining `contract-gap`.
+derives the operation/variant scope from the policy files, checks source hashes
+and rejects any selected `contract-gap`.
 Changing scope to fit available observations is not supported.
 
 The offline build makes one fresh original family at the proposal version.
-`candidate-prepare` copies those exact nine originals, both inventories,
+`candidate-prepare` validates all nine and copies the selected originals, both policy files,
 notices and scope into a nonauthoritative input artifact. Symbol packages never
 enter it. All subsequent jobs download that current run/attempt input; none
 rebuilds, signs or repacks a package. Building the nonpackable runner/test hosts
@@ -3781,10 +3841,11 @@ Its `CandidatePreparation` JSON contains:
   test. Owners must retain those underlying material-free proofs for the same
   recovery period.
 
-Native jobs additionally require protected `SECRETKIT_NATIVE_SETTINGS` and
-source-owned native hosts. The future harness must explicitly consume that
-owned-settings contract; this workflow does not reinterpret a generic token as
-every required identity. It must emit `Infisical.json` and `AzureKeyVault.json`
+Native jobs build without credentials. Only the exact installed native test
+receives protected settings. For preview, provision a separate
+`SECRETKIT_NATIVE_SETTINGS_{OPERATIONS,CONFORMANCE}_{LINUX,WINDOWS}` secret for
+each matrix entry. The full route uses `SECRETKIT_NATIVE_SETTINGS`.
+Each selected provider must emit its own report (`Infisical.json` and, for full, `AzureKeyVault.json`)
 at each supplied absolute `SECRETKIT_NATIVE_REPORT` path. The files are
 `MachineReport` values: each contains its provider's measured checks, cases and
 prerequisites, with all common scope/package/source/job bindings. The host
@@ -3792,8 +3853,8 @@ receives `SECRETKIT_NATIVE_INPUTS`, `SECRETKIT_NATIVE_KIND`,
 `SECRETKIT_NATIVE_PLATFORM` and `SECRETKIT_REPORT_JOB_ID`. The collector
 combines only these actual facts and rejects omissions, failed/skipped cases,
 wrong identities and missing effects. A positive TUnit count alone creates
-no report. Missing `NativeObservationReport.cs`, either native project, owned
-settings or either report is a hard failure. Native projects run separately
+no report. Missing `NativeObservationReport.cs`, a selected native project, owned
+settings or a required report is a hard failure. Native projects run separately
 from the offline solution.
 
 After all eight report jobs finish, an independent reviewer inspects their
@@ -3927,10 +3988,12 @@ original recovery horizon rather than renewing it at each action. The requested
 Dispatch inputs name `mode` (`initial-admission`, `read-only-recovery`, or
 `publish-one`), the exact producer run/artifact, reviewed manifest hash, and
 the journal run/artifact for recovery or publication. `package_id` selects one
-of the nine exact IDs; it has effect only in `publish-one`. `execute` defaults
+of the approved IDs and has effect only in `publish-one`. `execute` defaults
 to false and is additionally required for mutation. The read-only `verify` job
 performs locked restore, scoped build/tests/format and workflow checks for the
-release runner. Its frozen binary archive is transferred by immutable artifact
+release runner. The `verification release-source` command selects the source
+tests from the release host. Archive and installed observations still run
+in the producer's post-pack lane. The frozen verifier transfers by immutable artifact
 ID and separately checked against that job's SHA-256 output before execution.
 
 The protected `observe` job independently collects the source/evidence and
@@ -4017,7 +4080,7 @@ Result checkpoints are uploaded after each attempted package and at final
 handoff, including failure paths. If the runner is killed or a result upload
 fails, the already-uploaded unknown checkpoint remains the recovery anchor.
 Successful publication of some packages does not imply an atomic family release.
-Final reconciliation succeeds only when all nine approved packages are verified
+Final reconciliation succeeds only when all approved packages are verified
 available. An unresolved `unknown` fails closed; otherwise an incomplete
 reconciliation returns exit 2. Indexing delay does not permit republishing.
 
@@ -4082,9 +4145,9 @@ signer configuration or proof of publisher namespace rights.
 Run from the SecretKit repository:
 
 ```sh
-dotnet restore tests/SecretKit.Release.Tests/SecretKit.Release.Tests.csproj --locked-mode
-dotnet build tests/SecretKit.Release.Tests/SecretKit.Release.Tests.csproj --configuration Release --no-restore
-dotnet tests/SecretKit.Release.Tests/bin/Release/net10.0/SecretKit.Release.Tests.dll --minimum-expected-tests 1
+dotnet restore SecretKit.slnx --locked-mode
+dotnet build SecretKit.slnx --configuration Release --no-restore
+dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification release-source
 dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll workflow-check .github/workflows/publish.yml
 dotnet format tools/SecretKit.Release/SecretKit.Release.csproj --verify-no-changes --no-restore --verbosity quiet
 dotnet format tests/SecretKit.Release.Tests/SecretKit.Release.Tests.csproj --verify-no-changes --no-restore --verbosity quiet

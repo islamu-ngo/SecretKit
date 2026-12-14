@@ -6,10 +6,16 @@ public sealed record PlatformObservation(int SchemaVersion, string Purpose,
     string Version, string SourceCommit, string OperatingSystem, string Architecture,
     string Framework, string RuntimeVersion, string SdkVersion,
     int ProcessExitCode, int ProjectReferences, bool IsolatedCache,
-    string PackageSource, PackageRecord[] Packages, DateTimeOffset StartedAt, DateTimeOffset CompletedAt);
+    string PackageSource, PackageRecord[] Packages, DateTimeOffset StartedAt, DateTimeOffset CompletedAt)
+{
+    public string[] Applications { get; init; } = [];
+}
 
 public static class PlatformEvidence
 {
+    internal static IReadOnlyList<string> PreviewApplications { get; } =
+        ["SecretKit.InfisicalConsumer", "Worker", "AspNetCore"];
+
     public static string CurrentPlatform
     {
         get
@@ -36,13 +42,19 @@ public static class PlatformEvidence
         Guard.Require(observation.ProcessExitCode == 0 && observation.ProjectReferences == 0 &&
             observation.IsolatedCache && observation.PackageSource == "candidate-only",
             "platform-observation-install");
-        Manifest.ExactSet(observation.Packages.Select(p => p.Id), scope.PackageIds, "platform-observation-family");
+        IReadOnlyList<string> expected = scope.Policy == "controlled-installed-offline"
+            ? Manifest.PackageIds : ReleaseProfile.PackageIds(scope.Policy);
+        Manifest.ExactSet(scope.PackageIds, expected, "platform-scope-family");
+        Manifest.ExactSet(observation.Packages.Select(p => p.Id), expected, "platform-observation-family");
+        Manifest.ExactSet(observation.Applications, scope.Policy == ReleaseProfile.Preview
+            ? PreviewApplications : [], "platform-observation-applications");
         Guard.Require(observation.Packages.All(p =>
             p.File == $"{p.Id}.{scope.Version}.nupkg" && Manifest.IsHash(p.Sha256)),
             "platform-observation-bytes");
         return new(observation.OperatingSystem, observation.Architecture, observation.Framework,
             observation.ProcessExitCode, observation.ProjectReferences, observation.IsolatedCache,
-            observation.PackageSource);
+            observation.PackageSource)
+        { Applications = scope.Policy == ReleaseProfile.Preview ? observation.Applications : null };
     }
 
     public static void MatchOriginals(PlatformObservation observation, IReadOnlyCollection<PackageRecord> originals)

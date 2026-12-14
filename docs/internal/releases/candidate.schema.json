@@ -3,9 +3,27 @@
   "title": "Source-owned SecretKit candidate proposal",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "version", "publisher", "owner", "providerScopes"],
+  "required": ["schemaVersion", "policy", "version", "publisher", "owner", "providerScopes"],
+  "if": { "properties": { "policy": { "const": "infisical-free-preview" } } },
+  "then": {
+    "properties": {
+      "version": { "pattern": "-" },
+      "providerScopes": { "items": { "properties": { "provider": { "const": "Infisical" } } } }
+    }
+  },
+  "else": {
+    "properties": {
+      "providerScopes": {
+        "allOf": [
+          { "contains": { "properties": { "provider": { "const": "Infisical" } } } },
+          { "contains": { "properties": { "provider": { "const": "AzureKeyVault" } } } }
+        ]
+      }
+    }
+  },
   "properties": {
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "const": 2 },
+    "policy": { "enum": ["complete-live", "infisical-free-preview"] },
     "version": {
       "type": "string",
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[a-z][a-z0-9-]*(\\.(0|[1-9][0-9]*|[a-z][a-z0-9-]*))*)?$"

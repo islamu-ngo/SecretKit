@@ -1,20 +1,25 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 
 namespace SecretKit.Release;
 
 public sealed record PackageState(string Id, string Sha256, string State, bool Available, string Attempt);
-public sealed record Checkpoint(int Sequence, string PreviousSha256, string ManifestSha256, PackageState[] Packages);
+public sealed record Checkpoint(int Sequence, string PreviousSha256, string ManifestSha256, ImmutableArray<PackageState> Packages);
 
 public sealed class Journal : IDisposable
 {
     private readonly string directory;
     private readonly FileStream lease;
+    private readonly VerifiedRelease release;
+    private readonly string? recoveredUnknown;
     public Checkpoint Head { get; private set; }
     public Checkpoint? Previous { get; private set; }
     public string HeadSha256 { get; private set; }
 
     public Journal(string directory, VerifiedRelease release, string? approvedHead = null)
     {
+        ReleaseAuthorization.ValidateFamily(release);
+        this.release = release;
         this.directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(this.directory);
         Guard.Require((File.GetAttributes(this.directory) & FileAttributes.ReparsePoint) == 0, "journal-link");
@@ -38,8 +43,12 @@ public sealed class Journal : IDisposable
 
             Guard.Require(approvedHead is null || approvedHead == previousHash, "journal-approval");
             Head = previous ?? new(0, "new", release.ManifestSha256,
-                release.Manifest.Packages.Select(p => new PackageState(p.Id, p.Sha256, "pending", false, "")).ToArray());
+                [.. ReleaseProfile.PackageIds(release.Manifest.Policy).Select(id =>
+                    new PackageState(id, release.Originals[id].Sha256, "pending", false, ""))]);
             HeadSha256 = previousHash;
+            // Reopening an approved recovery head grants observation only, even without the local marker.
+            if (approvedHead is not null)
+                recoveredUnknown = Head.Packages.SingleOrDefault(p => p.State == "unknown")?.Id;
         }
         catch
         {
@@ -48,10 +57,11 @@ public sealed class Journal : IDisposable
         }
     }
 
-    public void Save(PackageState[] packages)
+    public void Save(IEnumerable<PackageState> packages)
     {
-        var next = new Checkpoint(Head.Sequence + 1, HeadSha256, Head.ManifestSha256, packages);
-        ValidateTransition(Head.Packages, packages);
+        EnsureBound(release);
+        var next = new Checkpoint(Head.Sequence + 1, HeadSha256, Head.ManifestSha256, [.. packages]);
+        Validate(next, Head, HeadSha256, release);
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, Manifest.JsonOptions);
         using (var output = new FileStream(Path.Combine(directory, $"{next.Sequence:D6}.json"),
             FileMode.CreateNew, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough))
@@ -65,12 +75,24 @@ public sealed class Journal : IDisposable
         HeadSha256 = Manifest.Hash(bytes);
     }
 
-    public void Set(PackageState state) => Save(Head.Packages.Select(p => p.Id == state.Id ? state : p).ToArray());
+    internal void EnsureBound(VerifiedRelease selected)
+    {
+        Guard.Require(lease.CanWrite && selected.ManifestSha256 == Head.ManifestSha256, "journal-binding");
+        ReleaseAuthorization.ValidateFamily(selected);
+    }
+
+    public void Set(PackageState state)
+    {
+        Guard.Require(release.Originals.ContainsKey(state.Id), "journal-family");
+        Save(Head.Packages.Select(p => p.Id == state.Id ? state : p));
+    }
 
     public void MarkDispatchStarted(string id, string attempt)
     {
-        Guard.Require(Manifest.PackageIds.Contains(id) && attempt.Length > 0 &&
-            attempt.All(c => char.IsAsciiDigit(c) || c == '-'), "dispatch-attempt");
+        EnsureBound(release);
+        Guard.Require(recoveredUnknown != id, "recovery-dispatch-forbidden");
+        Guard.Require(Head.Packages.Any(p => p.Id == id && p.State == "unknown" &&
+            p.Attempt == attempt), "dispatch-attempt");
         using var marker = new FileStream(Path.Combine(directory, $"{id}.{attempt}.started"),
             FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1, FileOptions.WriteThrough);
         marker.WriteByte(1);
@@ -83,14 +105,15 @@ public sealed class Journal : IDisposable
     {
         Guard.Require(checkpoint.Sequence == (previous?.Sequence ?? 0) + 1 &&
             checkpoint.PreviousSha256 == previousHash && checkpoint.ManifestSha256 == release.ManifestSha256, "journal-chain");
-        Manifest.ExactSet(checkpoint.Packages.Select(p => p.Id), Manifest.PackageIds, "journal-family");
+        Manifest.ExactSet(checkpoint.Packages.Select(p => p.Id), release.Originals.Keys, "journal-family");
+        Guard.Require(checkpoint.Packages.Count(p => p.State == "unknown") <= 1, "journal-uncertainty");
         foreach (PackageState state in checkpoint.Packages)
         {
-            Guard.Require(state.Sha256 == release.Manifest.Packages.Single(p => p.Id == state.Id).Sha256 &&
+            Guard.Require(state.Sha256 == release.Originals[state.Id].Sha256 &&
                 state.State is "pending" or "accepted" or "unknown" &&
                 (!state.Available || state.State == "accepted") &&
                 (state.State != "pending" || state.Attempt == "") &&
-                state.Attempt.Length <= 60 && state.Attempt.All(c => char.IsAsciiDigit(c) || c == '-'), "journal-state");
+                (state.Attempt == "" ? state.State != "unknown" : ValidAttempt(state.Attempt)), "journal-state");
         }
 
         if (previous is not null)
@@ -99,7 +122,12 @@ public sealed class Journal : IDisposable
         }
     }
 
-    private static void ValidateTransition(PackageState[] previous, PackageState[] next)
+    private static bool ValidAttempt(string attempt) =>
+        attempt.Length <= 60 && attempt.Split('-') is [var run, var number] &&
+        run.Length > 0 && run[0] != '0' && run.All(char.IsAsciiDigit) &&
+        number.Length > 0 && number[0] != '0' && number.All(char.IsAsciiDigit);
+
+    private static void ValidateTransition(ImmutableArray<PackageState> previous, ImmutableArray<PackageState> next)
     {
         Manifest.ExactSet(next.Select(p => p.Id), previous.Select(p => p.Id), "journal-transition-family");
         foreach (PackageState state in next)

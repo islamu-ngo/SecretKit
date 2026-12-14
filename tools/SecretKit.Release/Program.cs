@@ -24,7 +24,7 @@ public static class Program
 
             if (args is ["verification", "ordinary", "--coverage"])
                 return await Verification.RunAsync(Directory.GetCurrentDirectory(), "ordinary", collectCoverage: true);
-            if (args is ["verification", "ordinary" or "offline-conformance" or "public-install"])
+            if (args is ["verification", "ordinary" or "offline-conformance" or "public-install" or "release-source"])
                 return await Verification.RunAsync(Directory.GetCurrentDirectory(), args[1]);
 
             if (args.Length is 4 or 5 && args[0] == "enterprise-hardening-check")
@@ -123,7 +123,7 @@ public static class Program
                 return 0;
             }
 
-            if (args.Length > 0 && args[0] is "candidate-prepare" or "candidate-measure" or
+            if (args.Length > 0 && args[0] is "candidate-prepare" or "candidate-measure" or "candidate-policy" or
                 "candidate-preparation" or "candidate-assemble")
             {
                 Candidate.ValidateProducerContext(Required("GITHUB_REPOSITORY"), Required("GITHUB_EVENT_NAME"),
@@ -135,6 +135,12 @@ public static class Program
                     Guard.Require(current.Manifest.SourceCommit == Required("GITHUB_SHA") &&
                         current.Manifest.SourceRunId == Number("GITHUB_RUN_ID") &&
                         current.RunAttempt == Number("GITHUB_RUN_ATTEMPT"), "candidate-current-run");
+                    Candidate.ValidateInputs(Directory.GetCurrentDirectory(), args[1], current);
+                    if (args is ["candidate-policy", _])
+                    {
+                        Console.WriteLine(current.Manifest.Policy);
+                        return 0;
+                    }
                 }
                 if (args is ["candidate-prepare", string source, string originals, string prepared])
                     Candidate.Prepare(source, originals, prepared, Required("GITHUB_SHA"),
@@ -183,6 +189,7 @@ public static class Program
             VerifiedRelease release = Manifest.Verify(bundle, approval, independent);
             OriginalAdmission original = ReadAuthorization<OriginalAdmission>("SECRETKIT_ORIGINAL_ADMISSION_FILE",
                 "SECRETKIT_APPROVED_ORIGINAL_ADMISSION_SHA256");
+            Guard.Require(original.Policy == release.Manifest.Policy, "original-admission-policy");
             ReleaseAuthorization.BindOriginal(original, independent);
             AuthorizationPurpose purpose = command switch
             {
@@ -208,6 +215,9 @@ public static class Program
                 return 0;
             }
 
+            // Preview writes stay disabled pending independent review of the protected path.
+            Guard.Require(purpose != AuthorizationPurpose.MutationAction || release.Manifest.Policy == ReleaseProfile.Complete,
+                "preview-publication-on-hold");
             Guard.Require(args.Length >= 3, "arguments");
             Guard.Require(command == "initialize" || Directory.Exists(args[2]) &&
                 Directory.GetFiles(args[2], "*.json").Length > 0, "existing-journal-required");
@@ -220,10 +230,10 @@ public static class Program
                 Console.WriteLine("original-artifacts-and-history-verified");
                 return 0;
             }
-            Action? authorizePush = null;
+            Action<string>? authorizePush = null;
             if (purpose == AuthorizationPurpose.MutationAction)
             {
-                Guard.Require(args.Length is 4 or 5 && Manifest.PackageIds.Contains(args[3]), "arguments");
+                Guard.Require(args.Length is 4 or 5 && release.Originals.ContainsKey(args[3]), "arguments");
                 ActionAuthorization action = ReadAuthorization<ActionAuthorization>("SECRETKIT_ACTION_AUTHORIZATION_FILE",
                     "SECRETKIT_APPROVED_ACTION_AUTHORIZATION_SHA256");
                 ReleaseAuthorization.Validate(purpose, original, approval, release.ManifestSha256,
@@ -233,8 +243,9 @@ public static class Program
                     ReadExecutionContext(), Required("GITHUB_SHA"), command == "dispatch");
                 if (command == "dispatch")
                 {
-                    authorizePush = () =>
+                    authorizePush = id =>
                     {
+                        Guard.Require(id == args[3], "action-transaction-binding");
                         ActionAuthorization current = ReadAuthorization<ActionAuthorization>("SECRETKIT_ACTION_AUTHORIZATION_FILE",
                             "SECRETKIT_APPROVED_ACTION_AUTHORIZATION_SHA256");
                         ReleaseAuthorization.Validate(purpose, original, approval, release.ManifestSha256,
@@ -247,7 +258,7 @@ public static class Program
             string? apiKey = command == "dispatch" ? Environment.GetEnvironmentVariable("NUGET_API_KEY") : null;
             Environment.SetEnvironmentVariable("NUGET_API_KEY", null);
             var publication = new Publication(release, journal,
-                new NativeFeed(approval.RepositoryCertificateSha256, approval.Owner, apiKey)
+                new NativeFeed(release, approval.RepositoryCertificateSha256, approval.Owner, apiKey)
                 {
                     AuthorizePush = authorizePush
                 });
@@ -262,7 +273,7 @@ public static class Program
                 return command == "reconcile" && !publication.Complete ? 2 : 0;
             }
 
-            Guard.Require(args.Length is 4 or 5 && Manifest.PackageIds.Contains(args[3]), "arguments");
+            Guard.Require(args.Length is 4 or 5 && release.Originals.ContainsKey(args[3]), "arguments");
             string attempt = ReadExecutionContext();
             if (command == "prepare")
             {

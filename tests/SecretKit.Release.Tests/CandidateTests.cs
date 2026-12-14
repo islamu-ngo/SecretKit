@@ -6,9 +6,56 @@ namespace SecretKit.Release.Tests;
 public sealed class CandidateTests
 {
     [Test]
-    public async Task SerializedInputsAssembleContentWithoutPostUploadAuthority()
+    [Arguments("infisical-free-preview")]
+    [Arguments("complete-live")]
+    public async Task ProposalRequiresAnExactPolicyAndProviderSet(string policy)
     {
         using var fixture = new ProducerFixture();
+        ReleaseScope scope = Manifest.Parse<ReleaseScope>(File.ReadAllBytes(Path.Combine(fixture.Bundle.Root, "scope.json")));
+        bool preview = policy == "infisical-free-preview";
+        JsonObject proposal = JsonSerializer.SerializeToNode(new
+        {
+            schemaVersion = 2,
+            policy,
+            version = TestBundle.Version,
+            publisher = "publisher",
+            owner = "owner",
+            providerScopes = preview ? scope.ProviderScopes[..1] : scope.ProviderScopes
+        }, Manifest.JsonOptions)!.AsObject();
+        string directory = Directory.CreateDirectory(Path.Combine(fixture.Observations, "docs/internal/releases")).FullName;
+        CandidateProposal Read(JsonObject value)
+        {
+            File.WriteAllText(path: Path.Combine(directory, "candidate.json"), contents: value.ToJsonString());
+            return Candidate.ReadProposal(fixture.Observations);
+        }
+
+        await Assert.That(Read(proposal).ProviderScopes.Length).IsEqualTo(preview ? 1 : 2);
+        foreach (string change in new[] { "missing", "unknown", "old-schema", "swapped", "case", "version", "publisher" })
+        {
+            JsonObject invalid = proposal.DeepClone().AsObject();
+            switch (change)
+            {
+                case "missing": invalid.Remove("policy"); break;
+                case "unknown": invalid["policy"] = "local"; break;
+                case "old-schema": invalid["schemaVersion"] = 1; break;
+                case "swapped": invalid["policy"] = preview ? "complete-live" : "infisical-free-preview"; break;
+                case "case": invalid["policy"] = policy.ToUpperInvariant(); break;
+                case "version": invalid["version"] = TestBundle.Version + "\n"; break;
+                case "publisher": invalid["publisher"] = "publisher\n"; break;
+            }
+            await Assert.That(() => Read(invalid)).Throws<ReleaseException>();
+        }
+        proposal["version"] = "1.0.0";
+        if (preview) await Assert.That(() => Read(proposal)).Throws<ReleaseException>();
+        else await Assert.That(Read(proposal).Version).IsEqualTo("1.0.0");
+    }
+
+    [Test]
+    [Arguments(ReleaseProfile.Complete, 9)]
+    [Arguments(ReleaseProfile.Preview, 5)]
+    public async Task SerializedInputsAssembleContentWithoutPostUploadAuthority(string policy, int count)
+    {
+        using var fixture = new ProducerFixture(policy);
         fixture.Bundle.WriteRun(status: "in_progress", null);
         File.Delete(Path.Combine(fixture.Bundle.OracleRoot, "artifact-metadata.json"));
         Candidate.Assemble(inputsDirectory: fixture.Bundle.Root, independentDirectory: fixture.Bundle.OracleRoot, fixture.PreparationDirectory,
@@ -17,7 +64,8 @@ public sealed class CandidateTests
         ReleaseManifest manifest = Manifest.Parse<ReleaseManifest>(
             File.ReadAllBytes(Path.Combine(fixture.Output, "manifest.json")));
         await Assert.That(manifest.Packages).IsEquivalentTo(fixture.Bundle.Data.Packages);
-        await Assert.That(Directory.GetFiles(path: fixture.Output, searchPattern: "*.nupkg").Length).IsEqualTo(9);
+        await Assert.That(manifest.Policy).IsEqualTo(policy);
+        await Assert.That(Directory.GetFiles(path: fixture.Output, searchPattern: "*.nupkg").Length).IsEqualTo(count);
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "artifact-metadata.json"))).IsFalse();
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "evidence-index.json"))).IsFalse();
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "candidate-inputs.json"))).IsFalse();
@@ -27,6 +75,22 @@ public sealed class CandidateTests
         };
         await Assert.That(() => Manifest.Verify(fixture.Output, approval,
             new IndependentEvidence(fixture.Bundle.OracleRoot))).Throws<ReleaseException>();
+    }
+
+    [Test]
+    public async Task PreviewReportsRequireTheReviewedObservationForEachCase()
+    {
+        using var fixture = new ProducerFixture(ReleaseProfile.Preview);
+        fixture.WriteNativeObservations();
+        MachineReport Measure() => Candidate.Measure(directory: fixture.Bundle.Root, kind: "native-operations",
+            platform: "linux-x64-net10.0", 900, fixture.Observations);
+        MachineReport report = Measure();
+        await Assert.That(report.NativeCases.Length).IsEqualTo(152);
+        await Assert.That(report.Prerequisites.Length).IsEqualTo(8);
+        var index = Array.FindIndex(report.NativeCases, c => c.ObservationKind == "real-provider");
+        report.NativeCases[index] = report.NativeCases[index] with { ObservationKind = "controlled-fault" };
+        fixture.WriteObservation("Infisical.json", report);
+        await Assert.That(Measure).Throws<ReleaseException>();
     }
 
     [Test]
@@ -102,6 +166,26 @@ public sealed class CandidateTests
     }
 
     [Test]
+    public async Task PreviewInstallationPreservesEveryVerifiedApplication()
+    {
+        using var fixture = new ProducerFixture(ReleaseProfile.Preview);
+        var observed = new PlatformObservation(1, Purpose: "installed-platform-observation", TestBundle.Version,
+            SourceCommit: TestBundle.Commit, OperatingSystem: "linux", Architecture: "x64", Framework: "net10.0",
+            RuntimeVersion: "10.0.0", SdkVersion: "10.0.404", ProcessExitCode: 0, ProjectReferences: 0,
+            IsolatedCache: true, "candidate-only", fixture.Bundle.Data.Packages, StartedAt: TestBundle.RunStart,
+            CompletedAt: TestBundle.RunStart.AddMinutes(1))
+        {
+            Applications = ["SecretKit.InfisicalConsumer", "Worker", "AspNetCore"]
+        };
+        MachineReport Measure() => Candidate.Measure(directory: fixture.Bundle.Root, kind: "compatibility-install",
+            platform: "linux-x64-net10.0", 900, fixture.Observations);
+        fixture.WriteObservation("installation.json", observed);
+        await Assert.That(Measure().Installation!.Applications).IsEquivalentTo(observed.Applications);
+        fixture.WriteObservation("installation.json", observed with { Applications = observed.Applications[..^1] });
+        await Assert.That(Measure).Throws<ReleaseException>();
+    }
+
+    [Test]
     public async Task InstalledReportUsesTheMeasuredProcessAndOriginalHashes()
     {
         using var fixture = new ProducerFixture();
@@ -141,6 +225,7 @@ public sealed class CandidateTests
     [Arguments("swapped-identities")]
     [Arguments("missing-identity")]
     [Arguments("missing-prerequisite")]
+    [Arguments("preview-case")]
     public async Task NativeReportsRequireActualCompleteCaseFacts(string fault)
     {
         using var fixture = new ProducerFixture();
@@ -221,6 +306,10 @@ public sealed class CandidateTests
             case "missing-prerequisite":
                 fixture.WriteObservation("Infisical.json", raw with { Prerequisites = raw.Prerequisites[..^1] });
                 break;
+            case "preview-case":
+                raw.NativeCases[0] = raw.NativeCases[0] with { ObservationKind = "real-provider" };
+                fixture.WriteObservation("Infisical.json", raw);
+                break;
         }
         if (fault == "none")
         {
@@ -261,7 +350,7 @@ public sealed class CandidateTests
         ReleaseScope scope = Manifest.Parse<ReleaseScope>(
             File.ReadAllBytes(Path.Combine(fixture.Bundle.Root, "scope.json")));
         JsonNode proposal = JsonSerializer.SerializeToNode(
-            new CandidateProposal(1, TestBundle.Version, Publisher: "publisher", Owner: "owner", scope.ProviderScopes),
+            new CandidateProposal(2, TestBundle.Version, Publisher: "publisher", Owner: "owner", scope.ProviderScopes, ReleaseProfile.Complete),
             Manifest.JsonOptions)!;
         string path = Path.Combine(proposalDirectory, "candidate.json");
         void Save() => File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(proposal, Manifest.JsonOptions));
@@ -290,6 +379,54 @@ public sealed class CandidateTests
             .Throws<ReleaseException>();
 
     [Test]
+    public async Task PreviewProjectsOnlyTheFiveOriginalsFromOneCompleteBuild()
+    {
+        using var fixture = new ProducerFixture();
+        using var selected = new TestBundle(ReleaseProfile.Preview);
+        string source = fixture.Observations;
+        string proposal = Path.Combine(source, "docs/internal/releases");
+        string admission = Directory.CreateDirectory(Path.Combine(proposal, "admission")).FullName;
+        var scope = Manifest.Parse<ReleaseScope>(Manifest.ReadDigest(selected.Root, selected.Data.Scope));
+        Candidate.Write(directory: proposal, file: "candidate.json", new CandidateProposal(2, TestBundle.Version,
+            Publisher: "publisher", Owner: "owner", scope.ProviderScopes, ReleaseProfile.Preview));
+        foreach (var assembly in new[]
+        {
+            typeof(Infisical.InfisicalConnection).Assembly,
+            typeof(Infisical.Management.ManagementClient).Assembly
+        })
+        {
+            string owner = assembly.GetName().Name!;
+            string destination = Directory.CreateDirectory(Path.Combine(source, "src", owner, "bin", "Release", "net10.0")).FullName;
+            File.Copy(sourceFileName: assembly.Location, destFileName: Path.Combine(destination, owner + ".dll"));
+        }
+        File.Copy(sourceFileName: Path.Combine(selected.Root, ReleaseProfile.OverlayFile),
+            destFileName: Path.Combine(admission, ReleaseProfile.OverlayFile));
+        var inventory = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(Path.Combine(selected.Root, "infisical.json")));
+        byte[] controlled = "// fixture"u8.ToArray();
+        foreach (FileDigest input in inventory.Sources)
+        {
+            string path = Path.Combine(source, input.File);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, controlled);
+        }
+        Candidate.Write(directory: admission, file: "infisical.json", inventory with
+        {
+            Sources = inventory.Sources.Select(f => f with { Sha256 = Manifest.Hash(controlled) }).ToArray()
+        });
+        File.Copy(sourceFileName: Path.Combine(fixture.Bundle.Root, "THIRD-PARTY-NOTICES.md"),
+            destFileName: Path.Combine(source, "THIRD-PARTY-NOTICES.md"));
+        Candidate.Prepare(source, packages: fixture.Bundle.Root, fixture.Output, TestBundle.Commit, 12, 1);
+        CandidateInputs inputs = Candidate.ReadInputs(fixture.Output);
+        ReleaseScope Validate() => Candidate.ValidateInputs(source, directory: fixture.Output, inputs);
+        await Assert.That(Validate().NativeOperations.Length).IsEqualTo(33);
+        await Assert.That(inputs.Manifest.Packages).IsEquivalentTo(fixture.Bundle.Data.Packages
+            .Where(p => selected.Data.Packages.Any(wanted => wanted.Id == p.Id)).ToArray());
+        string extra = fixture.Bundle.Data.Packages.Single(p => p.Id == "SecretKit.AzureKeyVault").File;
+        File.Copy(sourceFileName: Path.Combine(fixture.Bundle.Root, extra), destFileName: Path.Combine(fixture.Output, extra));
+        await Assert.That(Validate).Throws<ReleaseException>().WithMessage("candidate-original-family");
+    }
+
+    [Test]
     public async Task SourceProposalWithRetainedGapCannotPrepare()
     {
         using var fixture = new ProducerFixture();
@@ -297,17 +434,19 @@ public sealed class CandidateTests
         Directory.CreateDirectory(Path.Combine(proposalDirectory, "admission"));
         ReleaseScope scope = Manifest.Parse<ReleaseScope>(File.ReadAllBytes(Path.Combine(fixture.Bundle.Root, "scope.json")));
         File.WriteAllBytes(Path.Combine(proposalDirectory, "candidate.json"),
-            JsonSerializer.SerializeToUtf8Bytes(new CandidateProposal(1, TestBundle.Version, Publisher: "publisher", Owner: "owner",
-                scope.ProviderScopes), Manifest.JsonOptions));
+            JsonSerializer.SerializeToUtf8Bytes(new CandidateProposal(2, TestBundle.Version, Publisher: "publisher", Owner: "owner",
+                scope.ProviderScopes, ReleaseProfile.Complete), Manifest.JsonOptions));
         AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(
             File.ReadAllBytes(Path.Combine(fixture.Bundle.Root, "infisical.json")));
+        File.Copy(sourceFileName: Path.Combine(fixture.Bundle.Root, "azure-key-vault.json"),
+            destFileName: Path.Combine(proposalDirectory, "admission/azure-key-vault.json"));
         File.WriteAllBytes(Path.Combine(proposalDirectory, "admission/infisical.json"),
             JsonSerializer.SerializeToUtf8Bytes(inventory with
             {
                 Operations = inventory.Operations.Select(o => o with { Contract = "contract-gap" }).ToArray()
             }, Manifest.JsonOptions));
         await Assert.That(() => Candidate.Prepare(source: fixture.Observations, packages: fixture.Bundle.Root, fixture.Output,
-            TestBundle.Commit, 12, 1)).Throws<ReleaseException>();
+            TestBundle.Commit, 12, 1)).Throws<ReleaseException>().WithMessage("inventory-incomplete");
         await Assert.That(Directory.Exists(fixture.Output)).IsFalse();
     }
 
@@ -327,8 +466,8 @@ public sealed class CandidateTests
         Directory.CreateDirectory(Path.Combine(proposalDirectory, "admission"));
         ReleaseScope scope = Manifest.Parse<ReleaseScope>(File.ReadAllBytes(Path.Combine(fixture.Bundle.Root, "scope.json")));
         File.WriteAllBytes(Path.Combine(proposalDirectory, "candidate.json"),
-            JsonSerializer.SerializeToUtf8Bytes(new CandidateProposal(1, TestBundle.Version, Publisher: "publisher", Owner: "owner",
-                scope.ProviderScopes), Manifest.JsonOptions));
+            JsonSerializer.SerializeToUtf8Bytes(new CandidateProposal(2, TestBundle.Version, Publisher: "publisher", Owner: "owner",
+                scope.ProviderScopes, ReleaseProfile.Complete), Manifest.JsonOptions));
         foreach (string file in new[] { "infisical.json", "azure-key-vault.json" })
         {
             AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(
@@ -367,18 +506,19 @@ public sealed class CandidateTests
 
     private sealed class ProducerFixture : IDisposable
     {
-        public TestBundle Bundle { get; } = new();
+        public TestBundle Bundle { get; }
         public string PreparationDirectory => Bundle.Root + "-preparation";
         public string Observations => Bundle.Root + "-observations";
         public string Output => Bundle.Root + "-output";
         public DateTimeOffset Now => TestBundle.RunStart.AddMinutes(11);
         public CandidatePreparation Preparation { get; }
 
-        public ProducerFixture()
+        public ProducerFixture(string policy = ReleaseProfile.Complete)
         {
+            Bundle = new(policy);
             Directory.CreateDirectory(PreparationDirectory);
             Directory.CreateDirectory(Observations);
-            Bundle.Write("candidate-inputs.json", new CandidateInputs(1, "candidate-inputs-not-approved", 1,
+            Bundle.Write("candidate-inputs.json", new CandidateInputs(2, "candidate-inputs-not-approved", 1,
                 Bundle.Data with { Gates = [] }));
             File.Copy(sourceFileName: Path.Combine(Bundle.OracleRoot, "THIRD-PARTY-NOTICES.md"),
                 destFileName: Path.Combine(Bundle.Root, "THIRD-PARTY-NOTICES.md"));
@@ -412,7 +552,7 @@ public sealed class CandidateTests
             ReportOrigin origin = Bundle.Index.Reports.First(r => r.Kind == "native-operations");
             MachineReport raw = Manifest.Parse<MachineReport>(
                 File.ReadAllBytes(Path.Combine(Bundle.OracleRoot, origin.Report.File)));
-            foreach (string provider in new[] { "Infisical", "AzureKeyVault" })
+            foreach (string provider in ReleaseProfile.Providers(Bundle.Data.Policy))
             {
                 NativeCaseObservation[] cases = raw.NativeCases.Where(c => c.Provider == provider).ToArray();
                 WriteObservation(provider + ".json", raw with

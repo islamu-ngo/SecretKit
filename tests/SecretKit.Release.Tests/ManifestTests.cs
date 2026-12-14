@@ -5,6 +5,43 @@ namespace SecretKit.Release.Tests;
 public sealed class ManifestTests
 {
     [Test]
+    [Arguments("stale")]
+    [Arguments("wrong-policy")]
+    [Arguments("extra-package")]
+    [Arguments("substitute-scope")]
+    [Arguments("dropped-variant")]
+    [Arguments("overlay")]
+    [Arguments("witness")]
+    public async Task PreviewRequiresTheExactReviewedScopeAndIndependentEvidence(string change)
+    {
+        using var bundle = new TestBundle(ReleaseProfile.Preview);
+        VerifiedRelease verified = bundle.Verify();
+        await Assert.That(verified.Packages.Count).IsEqualTo(5);
+        await Assert.That(verified.Manifest.Gates.Length).IsEqualTo(9);
+        ReleaseScope scope = Manifest.Parse<ReleaseScope>(Manifest.ReadDigest(bundle.Root, bundle.Data.Scope));
+        switch (change)
+        {
+            case "stale": bundle.Data = bundle.Data with { SchemaVersion = 2 }; break;
+            case "wrong-policy": bundle.Data = bundle.Data with { Policy = ReleaseProfile.Complete }; break;
+            case "extra-package":
+                bundle.Data = bundle.Data with
+                {
+                    Packages = [.. bundle.Data.Packages, bundle.Data.Packages[0] with { Id = "SecretKit.AzureKeyVault" }]
+                };
+                break;
+            case "substitute-scope": bundle.ReviewScope(scope with { Policy = ReleaseProfile.Complete }); break;
+            case "dropped-variant": bundle.ReviewScope(scope with { NativeOperations = scope.NativeOperations[..^1] }); break;
+            case "overlay": File.AppendAllText(path: Path.Combine(bundle.OracleRoot, ReleaseProfile.OverlayFile), contents: " "); break;
+            case "witness":
+                bundle.Index.Reports[0] = bundle.Index.Reports[0] with { WitnessesSha256 = new string('0', 64) };
+                bundle.SaveIndex();
+                break;
+        }
+        bundle.Save();
+        await Assert.That(bundle.Verify).Throws<ReleaseException>();
+    }
+
+    [Test]
     public async Task SupplementalDebuggingCannotExtendHistoricalQualificationSchema()
     {
         using var fixture = new LocalQualificationTests.LocalFixture();

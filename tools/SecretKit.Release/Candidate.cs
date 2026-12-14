@@ -1,12 +1,10 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Xml;
-using System.Xml.Linq;
 
 namespace SecretKit.Release;
 
 public sealed record CandidateProposal(int SchemaVersion, string Version, string Publisher,
-    string Owner, ProviderScope[] ProviderScopes);
+    string Owner, ProviderScope[] ProviderScopes, string Policy);
 public sealed record CandidateInputs(int SchemaVersion, string Purpose, int RunAttempt, ReleaseManifest Manifest);
 public sealed record CandidatePreparation(int SchemaVersion, string SourceCommit, long RunId, int RunAttempt,
     string ScopeSha256, string Issuer, string Reviewer, DateTimeOffset ObservedAt, DateTimeOffset RetainUntil,
@@ -20,7 +18,7 @@ public static partial class Candidate
     {
         CandidateProposal proposal = Manifest.Parse<CandidateProposal>(
             Manifest.ReadFile(Path.Combine(source, "docs/internal/releases"), "candidate.json", 1024 * 1024));
-        Guard.Require(proposal.SchemaVersion == 1 && VersionPattern().IsMatch(proposal.Version) &&
+        Guard.Require(proposal.SchemaVersion == 2 && Manifest.ValidVersion(proposal.Policy, proposal.Version) &&
             Manifest.SafeIdentity(proposal.Publisher) && Manifest.SafeIdentity(proposal.Owner),
             "candidate-proposal");
         Guard.Require(proposal.ProviderScopes.Length is > 0 and <= 64 &&
@@ -30,7 +28,7 @@ public static partial class Candidate
             proposal.ProviderScopes.Select(s => s.Label).Distinct().Count() == proposal.ProviderScopes.Length,
             "candidate-provider-scopes");
         Manifest.ExactSet(proposal.ProviderScopes.Select(s => s.Provider).Distinct(),
-            ["Infisical", "AzureKeyVault"], "candidate-providers");
+            ReleaseProfile.Providers(proposal.Policy), "candidate-providers");
         return proposal;
     }
 
@@ -38,32 +36,38 @@ public static partial class Candidate
     {
         CandidateProposal proposal = ReadProposal(source);
         Guard.Require(CommitPattern().IsMatch(commit) && run > 0 && attempt > 0, "candidate-source");
-        var inventories = new List<(FileDigest File, byte[] Bytes, AdmissionInventory Inventory)>();
-        foreach (string file in new[] { "infisical.json", "azure-key-vault.json" })
+        string policy = proposal.Policy;
+        var files = ReleaseProfile.InventoryFiles(policy).ToDictionary(file => file, file =>
+            Manifest.ReadFile(Path.Combine(source, "docs/internal/releases/admission"), file, 4 * 1024 * 1024));
+        var inventories = new List<AdmissionInventory>();
+        foreach (var (file, bytes) in files.Where(p => p.Key != ReleaseProfile.OverlayFile))
         {
-            byte[] bytes = Manifest.ReadFile(Path.Combine(source, "docs/internal/releases/admission"),
-                file, 4 * 1024 * 1024);
             AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(bytes);
-            Admission.Validate(inventory, inventory.Operations.Select(o => o.Member).ToArray());
-            Guard.Require(inventory.Provider == (file == "infisical.json" ? "Infisical" : "AzureKeyVault") &&
-                inventory.Operations.All(o => o.Contract == "implemented-subset"), "candidate-contract-gaps");
+            Guard.Require(inventory.Provider == (file == "infisical.json" ? "Infisical" : "AzureKeyVault"),
+                "candidate-contract-provider");
+            if (policy == ReleaseProfile.Preview)
+            {
+                string[] owners = ["SecretKit.Infisical", "SecretKit.Infisical.Management"];
+                Admission.Validate(inventory, owners.SelectMany(owner => Admission.PublicRemoteMembers(
+                    Path.Combine(source, "src", owner, "bin", "Release", "net10.0", owner + ".dll"))).ToArray());
+            }
+            inventories.Add(ReleaseProfile.Select(policy, inventory, files.GetValueOrDefault(ReleaseProfile.OverlayFile)));
             foreach (FileDigest input in inventory.Sources)
             {
                 string path = Path.Combine(source, input.File);
                 Guard.Require(Manifest.Hash(Manifest.ReadFile(Path.GetDirectoryName(path)!,
                     Path.GetFileName(path), 4 * 1024 * 1024)) == input.Sha256, "candidate-admission-source");
             }
-            inventories.Add((new(file, Manifest.Hash(bytes)), bytes, inventory));
         }
 
-        var scope = new ReleaseScope(proposal.Version, commit, Manifest.PackageIds.ToArray(),
-            proposal.ProviderScopes.SelectMany(s => inventories.Single(i => i.Inventory.Provider == s.Provider)
-                .Inventory.Operations.SelectMany(o => o.Variants.Select(v =>
+        var scope = new ReleaseScope(proposal.Version, commit, ReleaseProfile.PackageIds(policy).ToArray(),
+            proposal.ProviderScopes.SelectMany(s => inventories.Single(i => i.Provider == s.Provider)
+                .Operations.SelectMany(o => o.Variants.Select(v =>
                     new NativeOperation(s.Provider, o.Id, v, s.Label, "complete")))).ToArray(),
-            GateSemantics.Platforms.ToArray(), inventories.Select(i => i.File).ToArray(), "complete-live",
+            GateSemantics.Platforms.ToArray(), files.Select(p => new FileDigest(p.Key, Manifest.Hash(p.Value))).ToArray(), policy,
             proposal.ProviderScopes);
         byte[] notices = Manifest.ReadFile(source, "THIRD-PARTY-NOTICES.md", 1024 * 1024);
-        Manifest.ExactSet(Directory.EnumerateFiles(packages, "*.nupkg").Select(Path.GetFileName).Select(p => p!),
+        Manifest.ExactSet(Archives(packages, includeSymbols: false),
             Manifest.PackageIds.Select(id => $"{id}.{proposal.Version}.nupkg"), "candidate-original-family");
         PackageRecord[] originals = Manifest.PackageIds.Select(id =>
         {
@@ -71,28 +75,46 @@ public static partial class Candidate
             return new PackageRecord(id, file, Manifest.Hash(Manifest.ReadFile(packages, file, PackageArchive.MaximumBytes)));
         }).ToArray();
         byte[] scopeBytes = JsonSerializer.SerializeToUtf8Bytes(scope, Manifest.JsonOptions);
-        var manifest = new ReleaseManifest(2, "SecretKit", proposal.Version, commit, Manifest.Repository, run,
+        var manifest = new ReleaseManifest(3, "SecretKit", proposal.Version, commit, Manifest.Repository, run,
             proposal.Publisher, proposal.Owner, "SecretKit.", Manifest.PublicationEnvironment, Manifest.Hash(notices),
-            new("scope.json", Manifest.Hash(scopeBytes)), originals, []);
-        InspectOriginals(packages, manifest);
+            new("scope.json", Manifest.Hash(scopeBytes)), originals.Where(p => scope.PackageIds.Contains(p.Id)).ToArray(), [], policy);
+        foreach (PackageRecord original in originals) InspectOriginal(packages, manifest, original);
         NewDirectory(output);
-        foreach (PackageRecord original in originals)
+        foreach (PackageRecord original in manifest.Packages)
             WriteBytes(output, original.File, Manifest.ReadDigest(packages, new(original.File, original.Sha256)));
-        foreach (var inventory in inventories)
-            WriteBytes(output, inventory.File.File, inventory.Bytes);
+        foreach (var (file, bytes) in files) WriteBytes(output, file, bytes);
         WriteBytes(output, "scope.json", scopeBytes);
         WriteBytes(output, "THIRD-PARTY-NOTICES.md", notices);
-        Write(output, "candidate-inputs.json", new CandidateInputs(1, "candidate-inputs-not-approved", attempt, manifest));
+        Write(output, "candidate-inputs.json", new CandidateInputs(2, "candidate-inputs-not-approved", attempt, manifest));
+        ValidateInputs(source, output, ReadInputs(output));
     }
 
     public static CandidateInputs ReadInputs(string directory)
     {
         CandidateInputs inputs = Manifest.Parse<CandidateInputs>(
             Manifest.ReadFile(directory, "candidate-inputs.json", 4 * 1024 * 1024));
-        Guard.Require(inputs.SchemaVersion == 1 && inputs.Purpose == "candidate-inputs-not-approved" &&
-            inputs.RunAttempt > 0 && inputs.Manifest.SchemaVersion == 2 && inputs.Manifest.Gates.Length == 0,
+        Guard.Require(inputs.SchemaVersion == 2 && inputs.Purpose == "candidate-inputs-not-approved" &&
+            inputs.RunAttempt > 0 && inputs.Manifest.SchemaVersion == 3 && inputs.Manifest.Gates.Length == 0,
             "candidate-inputs");
+        Manifest.ExactSet(inputs.Manifest.Packages.Select(p => p.Id),
+            ReleaseProfile.PackageIds(inputs.Manifest.Policy), "candidate-original-family");
         return inputs;
+    }
+
+    public static ReleaseScope ValidateInputs(string source, string directory, CandidateInputs inputs)
+    {
+        CandidateProposal proposal = ReadProposal(source);
+        ReleaseManifest manifest = inputs.Manifest;
+        ReleaseScope scope = Manifest.ReadScope(directory, manifest);
+        Guard.Require(proposal.Policy == scope.Policy && proposal.Version == scope.Version &&
+            proposal.Owner == manifest.Owner && proposal.Publisher == manifest.Publisher &&
+            proposal.ProviderScopes.SequenceEqual(scope.ProviderScopes) &&
+            Manifest.Hash(Manifest.ReadFile(source, "THIRD-PARTY-NOTICES.md", 1024 * 1024)) == manifest.NoticesSha256,
+            "candidate-source-policy");
+        _ = Manifest.ValidateSelection(Path.Combine(source, "docs/internal/releases/admission"), scope);
+        foreach (FileDigest file in scope.Inventories) _ = Manifest.ReadDigest(directory, file);
+        InspectOriginals(directory, manifest);
+        return scope;
     }
 
     public static void ValidatePreparation(string inputsDirectory, CandidatePreparation preparation,
@@ -100,14 +122,14 @@ public static partial class Candidate
     {
         CandidateInputs inputs = ReadInputs(inputsDirectory);
         ReleaseManifest manifest = inputs.Manifest;
-        ReleaseScope scope = Scope(inputsDirectory, manifest);
+        ReleaseScope scope = Manifest.ReadScope(inputsDirectory, manifest);
         Guard.Require(preparation.SchemaVersion == 1 && preparation.SourceCommit == manifest.SourceCommit &&
             preparation.RunId == manifest.SourceRunId && preparation.RunAttempt == inputs.RunAttempt &&
             preparation.ScopeSha256 == manifest.Scope.Sha256 && Manifest.SafeIdentity(preparation.Issuer) &&
             Manifest.SafeIdentity(preparation.Reviewer) && preparation.Reviewer != preparation.Issuer &&
             preparation.Reviewer != manifest.Owner && preparation.Reviewer != manifest.Publisher &&
             preparation.ObservedAt <= now && preparation.RetainUntil >= now.AddDays(90), "candidate-preparation");
-        ValidatePrerequisites(inputsDirectory, scope, preparation.Prerequisites);
+        ValidatePrerequisites(Manifest.ValidateSelection(inputsDirectory, scope), scope.ProviderScopes, preparation.Prerequisites);
         Manifest.ExactSet(preparation.Attestations.Select(a => a.Kind),
             Manifest.GateKinds.Except(GateSemantics.AutomatedKinds), "candidate-authority-coverage");
         foreach (AuthorityAttestation attestation in preparation.Attestations)
@@ -127,7 +149,8 @@ public static partial class Candidate
     {
         CandidateInputs inputs = ReadInputs(directory);
         ReleaseManifest manifest = inputs.Manifest;
-        ReleaseScope scope = Scope(directory, manifest);
+        ReleaseScope scope = Manifest.ReadScope(directory, manifest);
+        AdmissionInventory[] inventories = Manifest.ValidateSelection(directory, scope);
         Guard.Require(GateSemantics.AutomatedKinds.Contains(kind) &&
             GateSemantics.ReportPlatforms(kind).Contains(platform) && jobId > 0, "candidate-report-kind");
         DateTimeOffset started = DateTimeOffset.UtcNow;
@@ -140,9 +163,7 @@ public static partial class Candidate
         if (kind is "native-operations" or "live-conformance")
         {
             var raw = new List<MachineReport>();
-            var inventories = scope.Inventories.Select(i =>
-                Manifest.Parse<AdmissionInventory>(Manifest.ReadDigest(directory, i))).ToArray();
-            foreach (string provider in new[] { "Infisical", "AzureKeyVault" })
+            foreach (string provider in ReleaseProfile.Providers(scope.Policy))
             {
                 Guard.Require(File.Exists(Path.Combine(observations, provider + ".json")),
                     "native-harness-report-missing");
@@ -156,8 +177,7 @@ public static partial class Candidate
                 GateSemantics.ValidateChecks(report.Checks,
                     scope.NativeOperations.Where(o => o.Provider == provider).Select(o => o.Key),
                     "candidate-check-coverage", "candidate-check-failed");
-                ValidatePrerequisites(directory,
-                    scope with { ProviderScopes = scope.ProviderScopes.Where(s => s.Provider == provider).ToArray() },
+                ValidatePrerequisites(inventories, scope.ProviderScopes.Where(s => s.Provider == provider),
                     report.Prerequisites);
                 Manifest.ExactSet(report.NativeCases.Select(GateSemantics.CaseKey),
                     scope.NativeOperations.Where(o => o.Provider == provider).SelectMany(o =>
@@ -166,6 +186,7 @@ public static partial class Candidate
                     "candidate-native-coverage");
                 Guard.Require(report.NativeCases.All(c => c.Passed && c.EffectObserved && c.ReasonCode == "observed"),
                     "candidate-native-effect");
+                GateSemantics.ValidateCasePolicy(report, scope, inventories);
                 raw.Add(report);
             }
             // Only measured facts are combined. Positive TRX test counts cannot
@@ -218,7 +239,7 @@ public static partial class Candidate
         Manifest.ExactSet(independent.Index.Attestations.Select(a => JsonSerializer.Serialize(a, Manifest.JsonOptions)),
             preparation.Attestations.Select(a => JsonSerializer.Serialize(a, Manifest.JsonOptions)), "candidate-reviewed-authority");
         ReleaseManifest manifest = inputs.Manifest;
-        ReleaseScope scope = Scope(inputsDirectory, manifest);
+        ReleaseScope scope = Manifest.ReadScope(inputsDirectory, manifest);
         independent.Validate(manifest, scope, candidate: true);
         foreach (ReportOrigin origin in independent.Index.Reports)
         {
@@ -243,7 +264,7 @@ public static partial class Candidate
             AuthorityAttestation? attestation = independent.Index.Attestations.SingleOrDefault(a => a.Kind == kind);
             FileDigest record = Write(output, kind + "-record.json", new SemanticGateRecord(2, reports, attestation));
             FileDigest gate = Write(output, kind + ".json", new GateEvidence(kind, "passed", manifest.Version,
-                manifest.SourceCommit, manifest.Scope.Sha256, Manifest.PackageIds.ToArray(),
+                manifest.SourceCommit, manifest.Scope.Sha256, scope.PackageIds,
                 Checks(kind, manifest, scope), record));
             gates.Add(new(kind, gate.File, gate.Sha256));
         }
@@ -278,9 +299,6 @@ public static partial class Candidate
         Directory.CreateDirectory(directory);
     }
 
-    private static ReleaseScope Scope(string directory, ReleaseManifest manifest) =>
-        Manifest.Parse<ReleaseScope>(Manifest.ReadDigest(directory, manifest.Scope));
-
     private static void ValidateBinding(MachineReport report, CandidateInputs inputs, ReleaseScope scope,
         string kind, string platform, long jobId)
     {
@@ -300,15 +318,14 @@ public static partial class Candidate
             manifest.Packages.Select(p => $"{p.Id}/{p.File}/{p.Sha256}"), "candidate-report-originals");
         Manifest.ExactSet(report.ProviderScopes.Select(s => JsonSerializer.Serialize(s, Manifest.JsonOptions)),
             scope.ProviderScopes.Select(s => JsonSerializer.Serialize(s, Manifest.JsonOptions)), "candidate-report-scopes");
-        GateSemantics.ValidateInstallation(report);
+        GateSemantics.ValidateInstallation(report, scope);
     }
 
-    private static void ValidatePrerequisites(string directory, ReleaseScope scope, PrerequisiteObservation[] observed)
+    private static void ValidatePrerequisites(AdmissionInventory[] inventories,
+        IEnumerable<ProviderScope> scopes, PrerequisiteObservation[] observed)
     {
-        AdmissionInventory[] inventories = scope.Inventories.Select(i =>
-            Manifest.Parse<AdmissionInventory>(Manifest.ReadDigest(directory, i))).ToArray();
         Manifest.ExactSet(observed.Select(p => $"{p.Provider}/{p.Scope}/{p.Prerequisite}"),
-            scope.ProviderScopes.SelectMany(s => inventories.Single(i => i.Provider == s.Provider)
+            scopes.SelectMany(s => inventories.Single(i => i.Provider == s.Provider)
                 .Operations.SelectMany(o => o.Prerequisites).Distinct()
                 .Select(p => $"{s.Provider}/{s.Label}/{p}")), "candidate-prerequisite-coverage");
         Guard.Require(observed.All(p => p.Confirmed), "candidate-prerequisite-unconfirmed");
@@ -320,46 +337,34 @@ public static partial class Candidate
         "compatibility-install" => scope.Platforms,
         "provenance" => [manifest.SourceCommit, .. manifest.Packages.Select(p => p.Sha256)],
         "notices" => [manifest.NoticesSha256],
-        "namespace-rights" => [.. Manifest.PackageIds, manifest.Prefix],
+        "namespace-rights" => [.. scope.PackageIds, manifest.Prefix],
         "publisher-rights" => [$"publisher:{manifest.Publisher}", $"owner:{manifest.Owner}"],
         "oidc-registration" => [$"{Manifest.RepositoryName}/publish.yml/{Manifest.PublicationEnvironment}", "https://www.nuget.org"],
         "protected-environment" => [Manifest.PublicationEnvironment, "required-reviewers", "prevent-self-review", "main-only"],
         _ => throw new ReleaseException("candidate-gate-kind")
     };
 
+    private static IEnumerable<string> Archives(string directory, bool includeSymbols) =>
+        Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+            .Where(file => file.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase) ||
+                includeSymbols && file.EndsWith(".snupkg", StringComparison.OrdinalIgnoreCase))
+            .Select(file => Path.GetRelativePath(directory, file));
+
     private static void InspectOriginals(string directory, ReleaseManifest manifest)
     {
-        Manifest.ExactSet(manifest.Packages.Select(p => p.Id), Manifest.PackageIds, "candidate-original-family");
-        foreach (PackageRecord package in manifest.Packages)
-        {
-            Guard.Require(package.File == $"{package.Id}.{manifest.Version}.nupkg", "candidate-original-name");
-            ArchiveContent archive = PackageArchive.Read(Manifest.ReadDigest(directory, new(package.File, package.Sha256)));
-            Guard.Require(!archive.HasSignature && archive.Files.ContainsKey(package.Id + ".nuspec") &&
-                archive.Files.ContainsKey("THIRD-PARTY-NOTICES.md") &&
-                Manifest.Hash(archive.Files["THIRD-PARTY-NOTICES.md"]) == manifest.NoticesSha256,
-                "candidate-original-notices");
-            using var stream = new MemoryStream(archive.Files[package.Id + ".nuspec"]);
-            using XmlReader reader = XmlReader.Create(stream, new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null,
-                MaxCharactersInDocument = 1024 * 1024
-            });
-            XElement document = XDocument.Load(reader).Root ?? throw new ReleaseException("candidate-nuspec");
-            XNamespace ns = document.Name.Namespace;
-            XElement metadata = document.Elements(ns + "metadata").Single();
-            Guard.Require(metadata.Elements(ns + "id").Single().Value == package.Id &&
-                metadata.Elements(ns + "version").Single().Value == manifest.Version &&
-                metadata.Elements(ns + "repository").Single().Attribute("commit")?.Value == manifest.SourceCommit &&
-                metadata.Elements(ns + "repository").Single().Attribute("url")?.Value == Manifest.Repository &&
-                metadata.Elements(ns + "repository").Single().Attribute("type")?.Value == "git",
-                "candidate-original-source");
-            SbomManifest.Verify(archive, package.Id, manifest.Version);
-        }
+        Manifest.ExactSet(Archives(directory, includeSymbols: true),
+            manifest.Packages.Select(p => p.File), "candidate-original-family");
+        foreach (PackageRecord package in manifest.Packages) InspectOriginal(directory, manifest, package);
     }
 
-    [GeneratedRegex(@"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-z][a-z0-9-]*(\.(0|[1-9][0-9]*|[a-z][a-z0-9-]*))*)?$", RegexOptions.CultureInvariant)]
-    private static partial Regex VersionPattern();
-    [GeneratedRegex("^[0-9a-f]{40}$", RegexOptions.CultureInvariant)]
+    private static void InspectOriginal(string directory, ReleaseManifest manifest, PackageRecord package)
+    {
+        Guard.Require(package.File == $"{package.Id}.{manifest.Version}.nupkg", "candidate-original-name");
+        ArchiveContent archive = PackageArchive.Read(Manifest.ReadDigest(directory, new(package.File, package.Sha256)));
+        Guard.Require(!archive.HasSignature, "local-package-must-be-unsigned");
+        Manifest.VerifyMetadata(archive, package.Id, manifest);
+    }
+
+    [GeneratedRegex(@"^[0-9a-f]{40}\z", RegexOptions.CultureInvariant)]
     private static partial Regex CommitPattern();
 }

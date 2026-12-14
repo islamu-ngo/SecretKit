@@ -18,13 +18,14 @@ internal sealed class TestBundle : IDisposable
     public static string Commit => new('a', 40);
     public static DateTimeOffset RunStart => new(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
 
-    public TestBundle()
+    public TestBundle(string policy = ReleaseProfile.Complete)
     {
         Directory.CreateDirectory(Root);
         Directory.CreateDirectory(OracleRoot);
         const string notices = "Controlled fixture notices: not release evidence";
         File.WriteAllText(path: Path.Combine(OracleRoot, "THIRD-PARTY-NOTICES.md"), contents: notices);
-        PackageRecord[] packages = Manifest.PackageIds.Select(id =>
+        string[] ids = ReleaseProfile.PackageIds(policy).ToArray();
+        PackageRecord[] packages = ids.Select(id =>
         {
             string nuspec = $"""
                 <package><metadata><id>{id}</id><version>{Version}</version>
@@ -52,12 +53,23 @@ internal sealed class TestBundle : IDisposable
                     Contract: "implemented-subset", Effect: "Independently witnessed selected read outcome.",
                     RequiredCases: ["selected-contract", "denied-authority", "cancellation-boundary", "independent-effect"], Prerequisites: ["owned-environment", "runtime-identity", "observer-identity"])],
                 ["Fixture denominator only; never production admission."])).ToArray();
+        bool preview = policy == ReleaseProfile.Preview;
+        if (preview)
+            inventories = [Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(AdmissionFile("infisical.json")))];
         FileDigest[] inventoryFiles = inventories.Select(i =>
         {
             string file = i.Provider == "Infisical" ? "infisical.json" : "azure-key-vault.json";
             WriteOracle(file, i);
             return Write(file, i);
         }).ToArray();
+        if (preview)
+        {
+            byte[] overlay = File.ReadAllBytes(AdmissionFile(ReleaseProfile.OverlayFile));
+            File.WriteAllBytes(Path.Combine(Root, ReleaseProfile.OverlayFile), overlay);
+            File.WriteAllBytes(Path.Combine(OracleRoot, ReleaseProfile.OverlayFile), overlay);
+            inventoryFiles = [.. inventoryFiles, new(File: ReleaseProfile.OverlayFile, Sha256: Manifest.Hash(overlay))];
+            inventories = [ReleaseProfile.Select(policy, inventories.Single(), overlay)];
+        }
         ProviderScope[] providerScopes =
         [
             new(Label: "test-scope", Provider: "Infisical", Deployment: "deployment-a", ApiVersion: "api-v1", RuntimeIdentity: "runtime-a", ObserverIdentity: "observer-a",
@@ -65,10 +77,11 @@ internal sealed class TestBundle : IDisposable
             new(Label: "test-vault", Provider: "AzureKeyVault", Deployment: "deployment-b", ApiVersion: "api-v1", RuntimeIdentity: "runtime-b", ObserverIdentity: "observer-b",
                 SetupIdentity: "setup-b", DeniedIdentity: "denied-b", AdministrativeIdentity: "administrative-b")
         ];
-        var scope = new ReleaseScope(Version, SourceCommit: Commit, Manifest.PackageIds.ToArray(),
+        if (preview) providerScopes = providerScopes[..1];
+        var scope = new ReleaseScope(Version, SourceCommit: Commit, ids,
             providerScopes.SelectMany(s => inventories.Single(i => i.Provider == s.Provider).Operations
                 .SelectMany(o => o.Variants.Select(v => new NativeOperation(s.Provider, Operation: o.Id, Variant: v, Scope: s.Label, Depth: "complete")))).ToArray(),
-            ["linux-x64-net10.0", "windows-x64-net10.0"], inventoryFiles, "complete-live", providerScopes);
+            ["linux-x64-net10.0", "windows-x64-net10.0"], inventoryFiles, policy, providerScopes);
         FileDigest scopeFile = Write("scope.json", scope);
         string noticesHash = Manifest.Hash(Encoding.UTF8.GetBytes(notices));
         var origins = new List<ReportOrigin>();
@@ -79,7 +92,7 @@ internal sealed class TestBundle : IDisposable
             {
                 "native-operations" or "live-conformance" => scope.NativeOperations.Select(o => o.Key).ToArray(),
                 "compatibility-install" => scope.Platforms,
-                "namespace-rights" => [.. Manifest.PackageIds, "SecretKit."],
+                "namespace-rights" => [.. ids, "SecretKit."],
                 "publisher-rights" => ["publisher:test-user", "owner:test-owner"],
                 "oidc-registration" => [$"{Manifest.RepositoryName}/publish.yml/nuget-release", "https://www.nuget.org"],
                 "protected-environment" => ["nuget-release", "required-reviewers", "prevent-self-review", "main-only"],
@@ -98,22 +111,27 @@ internal sealed class TestBundle : IDisposable
                     bool native = kind is "native-operations" or "live-conformance";
                     string environment = native ? "release-evidence" : "none";
                     NativeCaseObservation[] cases = native ? scope.NativeOperations.SelectMany(o =>
-                        new[] { "selected-contract", "denied-authority", "cancellation-boundary", "independent-effect" }.Select(c =>
-                            new NativeCaseObservation(o.Provider, o.Operation, o.Variant, o.Scope, Case: c, Passed: true, EffectObserved: true, "observed")))
-                        .ToArray() : [];
+                        inventories.Single(i => i.Provider == o.Provider).Operations.Single(item => item.Id == o.Operation)
+                            .RequiredCases.Select(c => Observation(o, c, jobId, preview))).ToArray() : [];
                     CheckObservation[] results = (kind == "compatibility-install" ? [platform] : checks)
                         .Select(c => new CheckObservation(c, Passed: true, "observed")).ToArray();
                     PrerequisiteObservation[] prerequisites = native ? providerScopes.SelectMany(s =>
-                        new[] { "owned-environment", "runtime-identity", "observer-identity" }
+                        inventories.Single(i => i.Provider == s.Provider).Operations.SelectMany(o => o.Prerequisites).Distinct()
                             .Select(p => new PrerequisiteObservation(s.Provider, Scope: s.Label, Prerequisite: p, Confirmed: true))).ToArray() : [];
                     var report = new MachineReport(2, Purpose: "release-observation", kind, Version, SourceCommit: Commit, 12, 1, jobId,
                         platform, environment, ScopeSha256: scopeFile.Sha256, inventoryFiles, packages, providerScopes,
                         StartedAt: RunStart.AddMinutes(1), CompletedAt: RunStart.AddMinutes(2), Discovered: native ? cases.Length : results.Length, Failed: 0, Skipped: 0, ExitCode: 0,
                         results, cases, prerequisites, native || kind == "compatibility-install"
-                            ? new(OperatingSystem: platform.Split('-')[0], Architecture: "x64", Framework: "net10.0", ProcessExitCode: 0, ProjectReferences: 0, IsolatedCache: true, "candidate-only") : null);
+                            ? new(OperatingSystem: platform.Split('-')[0], Architecture: "x64", Framework: "net10.0", ProcessExitCode: 0, ProjectReferences: 0, IsolatedCache: true, "candidate-only")
+                            {
+                                Applications = preview && !native ? ["SecretKit.InfisicalConsumer", "Worker", "AspNetCore"] : null
+                            } : null);
                     FileDigest rawFile = WriteOracle($"{artifactId}-report.json", report);
-                    string digest = new('d', 64);
-                    origins.Add(new(kind, platform, jobId, artifactId, digest, rawFile, environment, EnvironmentEvidence: "reviewed-job-deployment"));
+                    string digest = preview ? Hash($"artifact-{artifactId}") : new('d', 64);
+                    origins.Add(new(kind, platform, jobId, artifactId, digest, rawFile, environment, EnvironmentEvidence: "reviewed-job-deployment")
+                    {
+                        WitnessesSha256 = preview && native ? GateSemantics.WitnessDigest(report) : null
+                    });
                     WriteOracle($"{jobId}-job.json", new
                     {
                         id = jobId,
@@ -121,6 +139,7 @@ internal sealed class TestBundle : IDisposable
                         run_attempt = 1,
                         head_sha = Commit,
                         name = $"{kind}-{platform}",
+                        labels = preview && native ? new[] { $"secretkit-free-{platform.Split('-')[0]}-x64" } : [],
                         status = "completed",
                         conclusion = "success",
                         started_at = RunStart,
@@ -148,11 +167,11 @@ internal sealed class TestBundle : IDisposable
             }
             FileDigest record = Write(kind + "-record.json", new SemanticGateRecord(2, reports.ToArray(), attestation));
             FileDigest file = Write(kind + ".json", new GateEvidence(kind, Status: "passed", Version, SourceCommit: Commit, ScopeSha256: scopeFile.Sha256,
-                PackageIds: Manifest.PackageIds.ToArray(), checks, record));
+                PackageIds: ids, checks, record));
             return new GateRecord(kind, file.File, file.Sha256);
         }).ToArray();
-        Data = new(2, Family: "SecretKit", Version, SourceCommit: Commit, Manifest.Repository, 12, Publisher: "test-user", Owner: "test-owner",
-            Prefix: "SecretKit.", Environment: "nuget-release", NoticesSha256: noticesHash, scopeFile, packages, gates);
+        Data = new(3, Family: "SecretKit", Version, SourceCommit: Commit, Manifest.Repository, 12, Publisher: "test-user", Owner: "test-owner",
+            Prefix: "SecretKit.", Environment: "nuget-release", NoticesSha256: noticesHash, scopeFile, packages, gates, policy);
         Index = new(1, Kind: "independent-release-evidence", Repository: Manifest.RepositoryName, SourceCommit: Commit, Version, 12, 1,
             RunStart.AddMinutes(10), inventoryFiles, origins.ToArray(), attestations.ToArray());
         Approval = new(ManifestSha256: "", SourceCommit: Commit, Version, SourceRunId: 12, ArtifactId: 34, ArtifactDigest: new string('b', 64), ScopeSha256: scopeFile.Sha256,
@@ -168,6 +187,23 @@ internal sealed class TestBundle : IDisposable
         WriteRun();
         SaveIndex();
         Save();
+    }
+
+    private static string AdmissionFile(string name) =>
+        Path.Combine(AdmissionTests.RepositoryRoot(), "docs/internal/releases/admission", name);
+
+    private static string Hash(string value) => Manifest.Hash(Encoding.UTF8.GetBytes(value));
+
+    private static NativeCaseObservation Observation(NativeOperation operation, string name, long jobId, bool preview)
+    {
+        var observation = new NativeCaseObservation(operation.Provider, operation.Operation, operation.Variant,
+            operation.Scope, Case: name, Passed: true, EffectObserved: true, "observed");
+        return preview ? observation with
+        {
+            ObservationKind = ReleaseProfile.ObservationKind(operation: operation.Operation, operation.Variant, @case: name),
+            FixtureSha256 = Hash($"fixture-{jobId}-{operation.Scope}"),
+            WitnessSha256 = Hash($"witness-{jobId}-{operation.Key}-{name}")
+        } : observation;
     }
 
     public void WriteRun(string status = "completed", string? conclusion = "success") =>

@@ -15,8 +15,8 @@ public sealed class ReleaseAuthorizationTests
     private static readonly string Head = new('b', 64);
     private static Approval Approval() => new(ManifestSha256: Hash, SourceCommit: new string('c', 40), Version: "0.1.0-preview.1",
         SourceRunId: 12, ArtifactId: 34, ArtifactDigest: Hash, ScopeSha256: Hash, Publisher: "publisher", Owner: "owner", RepositoryCertificateSha256: Hash, JournalHead: Head, EvidenceSha256: Hash);
-    private static OriginalAdmission Original(TimeSpan age) => new(1, ManifestSha256: Hash, EvidenceSha256: Hash, 34, Hash, AdmittedAt: Now - age, ProducerCompletedAt: Now - age);
-    private static ActionAuthorization Action(TimeSpan age) => new(1, Kind: "protected-mutation-action",
+    private static OriginalAdmission Original(TimeSpan age) => new(2, Policy: ReleaseProfile.Complete, ManifestSha256: Hash, EvidenceSha256: Hash, 34, Hash, AdmittedAt: Now - age, ProducerCompletedAt: Now - age);
+    private static ActionAuthorization Action(TimeSpan age) => new(2, Policy: ReleaseProfile.Complete, Kind: "protected-mutation-action",
         ManifestSha256: Hash, JournalHead: Head, Now - age, "independent-reviewer", RightsConfirmed: true, EnvironmentConfirmed: true, Revoked: false,
         PackageId: Manifest.PackageIds[0], PackageSha256: Hash, ExecutionAttempt: "12-1", WorkflowCommit: new string('c', 40));
 
@@ -25,7 +25,7 @@ public sealed class ReleaseAuthorizationTests
     {
         using var bundle = new TestBundle();
         var independent = new IndependentEvidence(bundle.OracleRoot);
-        OriginalAdmission original = new(1, bundle.Approval.ManifestSha256,
+        OriginalAdmission original = new(2, Policy: ReleaseProfile.Complete, bundle.Approval.ManifestSha256,
             EvidenceSha256: independent.IndexSha256, bundle.Approval.ArtifactId, bundle.Approval.ArtifactDigest,
             AdmittedAt: independent.Index.ReviewedAt, ProducerCompletedAt: TestBundle.RunStart.AddMinutes(6));
         bundle.WriteOracle("producer-job.json", new
@@ -57,7 +57,7 @@ public sealed class ReleaseAuthorizationTests
     {
         using var bundle = new TestBundle();
         var independent = new IndependentEvidence(bundle.OracleRoot);
-        OriginalAdmission original = new(1, bundle.Approval.ManifestSha256,
+        OriginalAdmission original = new(2, Policy: ReleaseProfile.Complete, bundle.Approval.ManifestSha256,
             EvidenceSha256: independent.IndexSha256, bundle.Approval.ArtifactId, bundle.Approval.ArtifactDigest,
             AdmittedAt: independent.Index.ReviewedAt, ProducerCompletedAt: TestBundle.RunStart.AddMinutes(6));
         DateTimeOffset horizon = original.ProducerCompletedAt.AddDays(90);
@@ -144,6 +144,34 @@ public sealed class ReleaseAuthorizationTests
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.InitialAdmission,
             original, Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, null, new Clock()))
             .Throws<ReleaseException>().WithMessage("original-admission-binding");
+    }
+
+    [Test]
+    [Arguments(ReleaseProfile.Complete)]
+    [Arguments(ReleaseProfile.Preview)]
+    public async Task TransactionBindsPolicyManifestAndExactPackage(string policy)
+    {
+        using var bundle = new TestBundle(policy);
+        VerifiedRelease release = bundle.Verify();
+        using var journal = new Journal(bundle.JournalPath, release);
+        journal.Save(journal.Head.Packages);
+        var action = Action(TimeSpan.Zero) with
+        {
+            Policy = policy,
+            ManifestSha256 = release.ManifestSha256,
+            JournalHead = journal.HeadSha256,
+            PackageSha256 = release.Originals["SecretKit.Core"].Sha256,
+            WorkflowCommit = TestBundle.Commit
+        };
+        void Check(ActionAuthorization proposed) =>
+            ReleaseAuthorization.ValidateTransaction(proposed, journal, release, packageId: proposed.PackageId,
+                attempt: "12-1", workflowCommit: TestBundle.Commit, dispatch: false);
+        Check(action);
+        string other = policy == ReleaseProfile.Preview ? ReleaseProfile.Complete : ReleaseProfile.Preview;
+        await Assert.That(() => Check(action with { Policy = other })).Throws<ReleaseException>();
+        await Assert.That(() => Check(action with { ManifestSha256 = Hash })).Throws<ReleaseException>();
+        await Assert.That(() => Check(action with { PackageSha256 = Hash })).Throws<ReleaseException>();
+        await Assert.That(() => Check(action with { PackageId = "SecretKit.AzureKeyVault" })).Throws<ReleaseException>();
     }
 
     [Test]
@@ -337,6 +365,8 @@ public sealed class ReleaseAuthorizationTests
     [Arguments("head")]
     [Arguments("self-review")]
     [Arguments("owner-review")]
+    [Arguments("policy")]
+    [Arguments("old-schema")]
     public async Task OlderOriginalNeverRenewsMissingOrInvalidActionAuthority(string fault)
     {
         ActionAuthorization? action = Action(TimeSpan.FromHours(1));
@@ -352,6 +382,8 @@ public sealed class ReleaseAuthorizationTests
             "head" => action with { JournalHead = new string('d', 64) },
             "self-review" => action with { Reviewer = "publisher" },
             "owner-review" => action with { Reviewer = "owner" },
+            "policy" => action with { Policy = ReleaseProfile.Preview },
+            "old-schema" => action with { SchemaVersion = 1 },
             _ => throw new InvalidOperationException()
         };
         string reason = fault == "absent" ? "mutation-authorization-required" : "mutation-authorization-invalid";
@@ -366,6 +398,8 @@ public sealed class ReleaseAuthorizationTests
     [Arguments("different-original")]
     [Arguments("different-evidence")]
     [Arguments("recovery-with-action")]
+    [Arguments("policy")]
+    [Arguments("old-schema")]
     public async Task RecoveryCannotResetOrSubstituteOriginalHistory(string fault)
     {
         OriginalAdmission original = Original(TimeSpan.FromDays(30));
@@ -374,6 +408,8 @@ public sealed class ReleaseAuthorizationTests
             "future-original" => original with { AdmittedAt = Now.AddTicks(1) },
             "different-original" => original with { ManifestSha256 = new string('d', 64) },
             "different-evidence" => original with { EvidenceSha256 = new string('d', 64) },
+            "policy" => original with { Policy = "other" },
+            "old-schema" => original with { SchemaVersion = 1 },
             _ => original
         };
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.ReadOnlyRecovery,

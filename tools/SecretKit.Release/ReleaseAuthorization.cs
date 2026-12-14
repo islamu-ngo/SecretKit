@@ -7,16 +7,31 @@ public enum AuthorizationPurpose
     MutationAction
 }
 
-public sealed record OriginalAdmission(int SchemaVersion, string ManifestSha256,
+public sealed record OriginalAdmission(int SchemaVersion, string Policy, string ManifestSha256,
     string EvidenceSha256, long ArtifactId, string ArtifactDigest, DateTimeOffset AdmittedAt,
     DateTimeOffset ProducerCompletedAt);
-public sealed record ActionAuthorization(int SchemaVersion, string Kind, string ManifestSha256,
+public sealed record ActionAuthorization(int SchemaVersion, string Policy, string Kind, string ManifestSha256,
     string JournalHead, DateTimeOffset ApprovedAt, string Reviewer, bool RightsConfirmed,
     bool EnvironmentConfirmed, bool Revoked, string PackageId, string PackageSha256,
     string ExecutionAttempt, string WorkflowCommit);
 
 public static class ReleaseAuthorization
 {
+    internal static void ValidateFamily(VerifiedRelease release)
+    {
+        Manifest.ExactSet(release.Manifest.Packages.Select(p => p.Id),
+            ReleaseProfile.PackageIds(release.Manifest.Policy), "publication-family");
+        Guard.Require(release.Manifest.Packages.All(p => release.Originals.TryGetValue(p.Id, out var original) &&
+            p == original), "publication-original");
+    }
+
+    internal static void ValidatePackage(VerifiedRelease release, string id, byte[] package)
+    {
+        ValidateFamily(release);
+        Guard.Require(release.Originals.TryGetValue(id, out var original) &&
+            package.Length <= PackageArchive.MaximumBytes && Manifest.Hash(package) == original.Sha256, "push-package");
+    }
+
     public static void BindOriginal(OriginalAdmission original, IndependentEvidence independent)
     {
         Guard.Require(original.EvidenceSha256 == independent.IndexSha256 &&
@@ -52,7 +67,8 @@ public static class ReleaseAuthorization
         ActionAuthorization? action, TimeProvider clock)
     {
         DateTimeOffset now = clock.GetUtcNow();
-        Guard.Require(original.SchemaVersion == 1 && Manifest.IsHash(original.ManifestSha256) &&
+        Guard.Require(original.SchemaVersion == 2 && original.Policy is ReleaseProfile.Preview or ReleaseProfile.Complete &&
+            Manifest.IsHash(original.ManifestSha256) &&
             Manifest.IsHash(original.EvidenceSha256) && original.ArtifactId > 0 &&
             Manifest.IsHash(original.ArtifactDigest) && original.AdmittedAt.Offset == TimeSpan.Zero &&
             original.ProducerCompletedAt.Offset == TimeSpan.Zero &&
@@ -80,7 +96,8 @@ public static class ReleaseAuthorization
 
         Guard.Require(purpose == AuthorizationPurpose.MutationAction && action is not null,
             "mutation-authorization-required");
-        Guard.Require(action!.SchemaVersion == 1 && action.Kind == "protected-mutation-action" &&
+        Guard.Require(action!.SchemaVersion == 2 && action.Policy == original.Policy &&
+            action.Kind == "protected-mutation-action" &&
             action.ManifestSha256 == original.ManifestSha256 &&
             Manifest.IsHash(journalHead) && action.JournalHead == journalHead &&
             action.JournalHead == approval.JournalHead &&
@@ -95,8 +112,11 @@ public static class ReleaseAuthorization
     public static void ValidateTransaction(ActionAuthorization action, Journal journal,
         VerifiedRelease release, string packageId, string attempt, string workflowCommit, bool dispatch)
     {
-        Guard.Require(Manifest.PackageIds.Contains(packageId) && action.PackageId == packageId &&
-            action.PackageSha256 == release.Manifest.Packages.Single(p => p.Id == packageId).Sha256 &&
+        journal.EnsureBound(release);
+        Guard.Require(action.SchemaVersion == 2 && action.Policy == release.Manifest.Policy &&
+            action.ManifestSha256 == release.ManifestSha256 &&
+            release.Originals.TryGetValue(packageId, out var original) && action.PackageId == packageId &&
+            action.PackageSha256 == original.Sha256 &&
             action.ExecutionAttempt == attempt && Manifest.IsHash(action.PackageSha256) &&
             workflowCommit.Length == 40 && workflowCommit.All(char.IsAsciiHexDigitLower) &&
             action.WorkflowCommit == workflowCommit, "action-transaction-binding");

@@ -9,6 +9,7 @@ public sealed class NativeFeedTests
     [Arguments("action-expired", "mutation-authorization-invalid")]
     [Arguments("original-expired", "recovery-window-expired")]
     [Arguments("rights-revoked", "mutation-authorization-invalid")]
+    [Arguments("bytes-substituted", "push-package")]
     public async Task AuthorityLostDuringNativeObservationCannotReachPut(string fault, string reason)
     {
         using var bundle = new TestBundle();
@@ -20,9 +21,9 @@ public sealed class NativeFeedTests
         Approval approval = bundle.Approval with { JournalHead = journal.HeadSha256 };
         DateTimeOffset produced = now - (fault == "original-expired" ? TimeSpan.FromDays(90) : TimeSpan.FromDays(30))
             + TimeSpan.FromTicks(1);
-        var original = new OriginalAdmission(1, approval.ManifestSha256, approval.EvidenceSha256,
+        var original = new OriginalAdmission(2, Policy: ReleaseProfile.Complete, approval.ManifestSha256, approval.EvidenceSha256,
             approval.ArtifactId, approval.ArtifactDigest, AdmittedAt: produced, ProducerCompletedAt: produced);
-        var action = new ActionAuthorization(1, Kind: "protected-mutation-action", release.ManifestSha256,
+        var action = new ActionAuthorization(2, Policy: ReleaseProfile.Complete, Kind: "protected-mutation-action", release.ManifestSha256,
             JournalHead: journal.HeadSha256, now - (fault == "action-expired" ? TimeSpan.FromHours(24) : TimeSpan.FromHours(1))
                 + TimeSpan.FromTicks(1), "independent-reviewer", RightsConfirmed: true, EnvironmentConfirmed: true, Revoked: false,
             PackageId: Manifest.PackageIds[0], PackageSha256: release.Manifest.Packages[0].Sha256, ExecutionAttempt: "12-1", WorkflowCommit: TestBundle.Commit);
@@ -40,10 +41,10 @@ public sealed class NativeFeedTests
             puts++;
             return new HttpResponseMessage(HttpStatusCode.Created);
         });
-        NativeFeed feed = new(certificateSha256: new string('a', 64), owner: "test-owner", apiKey: "synthetic-test-key")
+        NativeFeed feed = new(release, certificateSha256: new string('a', 64), owner: "test-owner", apiKey: "synthetic-test-key")
         {
             ClientFactory = () => new HttpClient(transport, disposeHandler: false),
-            AuthorizePush = () => ReleaseAuthorization.Validate(AuthorizationPurpose.MutationAction,
+            AuthorizePush = _ => ReleaseAuthorization.Validate(AuthorizationPurpose.MutationAction,
                 original, approval, release.ManifestSha256, action.JournalHead, artifactAvailable: true, action, clock)
         };
         var publication = new Publication(release, journal, feed);
@@ -55,6 +56,8 @@ public sealed class NativeFeedTests
         await observed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         if (fault == "rights-revoked")
             action = action with { Revoked = true };
+        else if (fault == "bytes-substituted")
+            release.Packages[Manifest.PackageIds[0]][0] ^= 1;
         else
             clock.Now = now.AddTicks(2);
         resume.TrySetResult();
@@ -74,25 +77,29 @@ public sealed class NativeFeedTests
     [Test]
     public async Task PublishingKeyWithoutActionValidationCannotSend()
     {
+        using var bundle = new TestBundle();
+        VerifiedRelease release = bundle.Verify();
         int requests = 0;
         using var transport = new Transport((_, _) =>
         {
             requests++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created));
         });
-        NativeFeed feed = new(certificateSha256: new string('a', 64), owner: "test-owner", apiKey: "synthetic-test-key")
+        NativeFeed feed = new(release, certificateSha256: new string('a', 64), owner: "test-owner", apiKey: "synthetic-test-key")
         {
             ClientFactory = () => new HttpClient(transport, disposeHandler: false)
         };
-        await Assert.That(() => feed.PushAsync(Manifest.PackageIds[0], [1], CancellationToken.None))
-            .Throws<ReleaseException>();
+        await Assert.That(() => feed.PushAsync(Manifest.PackageIds[0], release.Packages[Manifest.PackageIds[0]], CancellationToken.None))
+            .Throws<ReleaseException>().WithMessage("mutation-authorization-required");
         await Assert.That(requests).IsEqualTo(0);
     }
 
     [Test]
     public async Task NativePutCarriesExactlyTheVerifiedArchiveAndRequiredProtocol()
     {
-        byte[] package = ArchiveTests.Zip(("a", "test"));
+        using var bundle = new TestBundle();
+        VerifiedRelease release = bundle.Verify();
+        byte[] package = release.Packages[Manifest.PackageIds[0]];
         using var transport = new Transport(async (request, token) =>
         {
             await Assert.That(request.Method).IsEqualTo(HttpMethod.Put);
@@ -106,7 +113,7 @@ public sealed class NativeFeedTests
             await Assert.That((await body.Single().ReadAsByteArrayAsync(token)).SequenceEqual(package)).IsTrue();
             return new HttpResponseMessage(HttpStatusCode.Created);
         });
-        NativeFeed feed = Feed(transport);
+        NativeFeed feed = Feed(transport, release);
         await Assert.That(await feed.PushAsync(Manifest.PackageIds[0], package, CancellationToken.None)).IsTrue();
     }
 
@@ -117,19 +124,24 @@ public sealed class NativeFeedTests
     [Arguments(302)]
     public async Task FailureOrRedirectIsNotReplayed(int status)
     {
+        using var bundle = new TestBundle();
+        VerifiedRelease release = bundle.Verify();
         int received = 0;
         using var transport = new Transport((_, _) =>
         {
             received++;
             return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status));
         });
-        await Assert.That(await Feed(transport).PushAsync(Manifest.PackageIds[0], [1], CancellationToken.None)).IsFalse();
+        await Assert.That(await Feed(transport, release).PushAsync(Manifest.PackageIds[0],
+            release.Packages[Manifest.PackageIds[0]], CancellationToken.None)).IsFalse();
         await Assert.That(received).IsEqualTo(1);
     }
 
     [Test]
     public async Task NativeReadDoesNotSendPublishingAuthorityAndOnly404MeansAbsent()
     {
+        using var bundle = new TestBundle();
+        VerifiedRelease release = bundle.Verify();
         using var transport = new Transport(async (request, _) =>
         {
             await Assert.That(request.Headers.Contains("X-NuGet-ApiKey")).IsFalse();
@@ -137,34 +149,57 @@ public sealed class NativeFeedTests
                 "https://api.nuget.org/v3-flatcontainer/secretkit.core/0.1.0-preview.1/secretkit.core.0.1.0-preview.1.nupkg");
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
-        await Assert.That(await Feed(transport).DownloadAsync(id: Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
+        await Assert.That(await Feed(transport, release).DownloadAsync(id: Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
             .IsNull();
         using var denied = new Transport((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)));
-        await Assert.That(() => Feed(denied).DownloadAsync(id: Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
+        await Assert.That(() => Feed(denied, release).DownloadAsync(id: Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
             .Throws<ReleaseException>();
     }
 
     [Test]
     public async Task ExcessiveResponseAndTransportFailureFailClosed()
     {
+        using var bundle = new TestBundle();
+        VerifiedRelease release = bundle.Verify();
         using var transport = new Transport((_, _) =>
         {
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1]) };
             response.Content.Headers.ContentLength = PackageArchive.MaximumBytes + 1;
             return Task.FromResult(response);
         });
-        await Assert.That(() => Feed(transport).DownloadAsync(id: Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
+        await Assert.That(() => Feed(transport, release).DownloadAsync(id: Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
             .Throws<ReleaseException>();
         using var broken = new Transport((_, _) => throw new HttpRequestException("synthetic wire failure"));
-        await Assert.That(() => Feed(broken).PushAsync(Manifest.PackageIds[0], [1], CancellationToken.None))
+        await Assert.That(() => Feed(broken, release).PushAsync(Manifest.PackageIds[0],
+            release.Packages[Manifest.PackageIds[0]], CancellationToken.None))
             .Throws<HttpRequestException>();
     }
 
-    private static NativeFeed Feed(HttpMessageHandler handler) => new(certificateSha256: new string('a', 64), owner: "test-owner", apiKey: "synthetic-test-key")
+    [Test]
+    public async Task PreviewFeedRejectsForeignIdVersionAndBytesBeforeContact()
     {
-        ClientFactory = () => new HttpClient(handler, disposeHandler: false),
-        AuthorizePush = () => { } // Transport-only fixture; the authority-loss cases use the real validator.
-    };
+        using var bundle = new TestBundle(policy: ReleaseProfile.Preview);
+        VerifiedRelease release = bundle.Verify();
+        using var transport = new Transport((_, _) => throw new InvalidOperationException("Unexpected network access."));
+        NativeFeed feed = Feed(transport, release);
+        const string foreign = "SecretKit.AzureKeyVault";
+        const string selected = "SecretKit.Core";
+        await Assert.That(() => feed.DownloadAsync(id: foreign, version: TestBundle.Version, CancellationToken.None))
+            .Throws<ReleaseException>().WithMessage("feed-package");
+        await Assert.That(() => feed.DownloadAsync(id: selected, version: "0.1.0", CancellationToken.None))
+            .Throws<ReleaseException>().WithMessage("feed-package");
+        await Assert.That(() => feed.PushAsync(foreign, release.Packages[selected], CancellationToken.None))
+            .Throws<ReleaseException>().WithMessage("push-package");
+        await Assert.That(() => feed.PushAsync(selected, release.Packages["SecretKit.Infisical"], CancellationToken.None))
+            .Throws<ReleaseException>().WithMessage("push-package");
+    }
+
+    private static NativeFeed Feed(HttpMessageHandler handler, VerifiedRelease release) =>
+        new(release, certificateSha256: new string('a', 64), owner: "test-owner", apiKey: "synthetic-test-key")
+        {
+            ClientFactory = () => new HttpClient(handler, disposeHandler: false),
+            AuthorizePush = _ => { } // Transport-only fixture; the authority-loss cases use the real validator.
+        };
 
     private sealed class Transport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
         : HttpMessageHandler

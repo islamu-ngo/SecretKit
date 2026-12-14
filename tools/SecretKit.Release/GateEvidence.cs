@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace SecretKit.Release;
 
@@ -10,10 +11,21 @@ public static class EvidenceLimits
 
 public sealed record CheckObservation(string Key, bool Passed, string ReasonCode);
 public sealed record NativeCaseObservation(string Provider, string Operation, string Variant, string Scope,
-    string Case, bool Passed, bool EffectObserved, string ReasonCode);
+    string Case, bool Passed, bool EffectObserved, string ReasonCode)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ObservationKind { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FixtureSha256 { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WitnessSha256 { get; init; }
+}
 public sealed record PrerequisiteObservation(string Provider, string Scope, string Prerequisite, bool Confirmed);
 public sealed record InstallationObservation(string OperatingSystem, string Architecture, string Framework,
-    int ProcessExitCode, int ProjectReferences, bool IsolatedCache, string PackageSource);
+    int ProcessExitCode, int ProjectReferences, bool IsolatedCache, string PackageSource)
+{
+    [JsonRequired] public string[]? Applications { get; init; }
+}
 public sealed record MachineReport(int SchemaVersion, string Purpose, string Kind, string Version,
     string SourceCommit, long RunId, int RunAttempt, long JobId, string Platform, string Environment,
     string ScopeSha256, FileDigest[] Inventories, PackageRecord[] Packages, ProviderScope[] ProviderScopes,
@@ -24,7 +36,10 @@ public sealed record AuthorityAttestation(string Kind, string Subject, string Is
     DateTimeOffset ObservedAt, string EvidenceLocator, string EvidenceSha256, CheckObservation[] Checks);
 public sealed record SemanticGateRecord(int SchemaVersion, MachineReport[] Reports, AuthorityAttestation? Attestation);
 public sealed record ReportOrigin(string Kind, string Platform, long JobId, long ArtifactId,
-    string ArtifactDigest, FileDigest Report, string Environment, string EnvironmentEvidence);
+    string ArtifactDigest, FileDigest Report, string Environment, string EnvironmentEvidence)
+{
+    [JsonRequired] public string? WitnessesSha256 { get; init; }
+}
 public sealed record EvidenceIndex(int SchemaVersion, string Kind, string Repository, string SourceCommit,
     string Version, long RunId, int RunAttempt, DateTimeOffset ReviewedAt, FileDigest[] Inventories,
     ReportOrigin[] Reports, AuthorityAttestation[] Attestations);
@@ -35,7 +50,7 @@ public sealed record EvidenceIndex(int SchemaVersion, string Kind, string Reposi
 public sealed class IndependentEvidence
 {
     public string Directory { get; }
-    public EvidenceIndex Index { get; }
+    internal EvidenceIndex Index { get; }
     public string IndexSha256 { get; }
 
     public IndependentEvidence(string directory)
@@ -81,6 +96,10 @@ public sealed class IndependentEvidence
             Index.Reports.Select(r => r.ArtifactId).Distinct().Count() == Index.Reports.Length &&
             Index.Reports.Select(r => r.Report.File).Distinct().Count() == Index.Reports.Length,
             "independent-report-origin");
+        if (scope.Policy == ReleaseProfile.Preview)
+            ValidateWitnesses(scope);
+        else
+            Guard.Require(Index.Reports.All(r => r.WitnessesSha256 is null), "unexpected-preview-witnesses");
         Manifest.ExactSet(Index.Attestations.Select(a => a.Kind),
             Manifest.GateKinds.Except(GateSemantics.AutomatedKinds), "independent-attestation-coverage");
         foreach (AuthorityAttestation attestation in Index.Attestations)
@@ -93,6 +112,27 @@ public sealed class IndependentEvidence
                 Manifest.IsHash(attestation.EvidenceSha256), "authority-attestation");
         }
         return created;
+    }
+
+    private void ValidateWitnesses(ReleaseScope scope)
+    {
+        Guard.Require(Index.Reports.Select(r => r.JobId).Distinct().Count() == Index.Reports.Length &&
+            Index.Reports.Select(r => r.ArtifactDigest).Distinct().Count() == Index.Reports.Length,
+            "preview-origin-reuse");
+        var fixtures = new HashSet<string>(StringComparer.Ordinal);
+        var witnesses = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ReportOrigin origin in Index.Reports)
+        {
+            if (origin.Kind is not ("live-conformance" or "native-operations"))
+            {
+                Guard.Require(origin.WitnessesSha256 is null, "unexpected-preview-witnesses");
+                continue;
+            }
+            MachineReport report = Manifest.Parse<MachineReport>(Manifest.ReadDigest(Directory, origin.Report),
+                EvidenceLimits.ReportBytes);
+            Guard.Require(origin.WitnessesSha256 == GateSemantics.WitnessDigest(report), "preview-witness-binding");
+            GateSemantics.ValidatePreviewCases(report, scope, fixtures, witnesses);
+        }
     }
 
     internal MachineReport ReadReport(ReportOrigin origin, MachineReport assertion, DateTimeOffset runCreatedAt)
@@ -114,6 +154,10 @@ public sealed class IndependentEvidence
             job.GetProperty("name").GetString() == $"{origin.Kind}-{origin.Platform}" &&
             job.GetProperty("status").GetString() == "completed" &&
             job.GetProperty("conclusion").GetString() == "success", "report-job-origin");
+        if (origin.WitnessesSha256 is not null)
+            Guard.Require(job.TryGetProperty("labels", out JsonElement labels) && labels.ValueKind == JsonValueKind.Array &&
+                labels.GetArrayLength() == 1 && labels[0].ValueKind == JsonValueKind.String &&
+                labels[0].GetString() == $"secretkit-free-{origin.Platform.Split('-')[0]}-x64", "preview-runner");
         Guard.Require(artifact.GetProperty("id").GetInt64() == origin.ArtifactId &&
             !artifact.GetProperty("expired").GetBoolean() &&
             artifact.GetProperty("digest").GetString() == "sha256:" + origin.ArtifactDigest &&
@@ -148,7 +192,7 @@ public static class GateSemantics
     internal static void SameFiles(IEnumerable<FileDigest> actual, IEnumerable<FileDigest> expected, string code) =>
         Manifest.ExactSet(actual.Select(f => $"{f.File}/{f.Sha256}"), expected.Select(f => $"{f.File}/{f.Sha256}"), code);
 
-    internal static void ValidateInstallation(MachineReport report)
+    internal static void ValidateInstallation(MachineReport report, ReleaseScope scope)
     {
         if (report.Kind is "native-operations" or "live-conformance" or "compatibility-install")
         {
@@ -158,6 +202,10 @@ public static class GateSemantics
                 installed.PackageSource == "candidate-only" && installed.Architecture == "x64" &&
                 installed.Framework == "net10.0" && Platforms.Contains(report.Platform) &&
                 $"{installed.OperatingSystem}-x64-net10.0" == report.Platform, "installed-process");
+            if (scope.Policy == ReleaseProfile.Preview && report.Kind == "compatibility-install")
+                Manifest.ExactSet(installed!.Applications ?? [], PlatformEvidence.PreviewApplications, "installed-applications");
+            else
+                Guard.Require(installed!.Applications is null, "unexpected-installed-applications");
         }
         else
             Guard.Require(report.Installation is null, "unexpected-installation");
@@ -204,7 +252,7 @@ public static class GateSemantics
                     ? report.NativeCases.Length : report.Checks.Length), "report-discovery");
             ValidateChecks(report.Checks, evidence.Kind == "compatibility-install" ? [report.Platform] : evidence.Checks,
                 "observed-checks", "observed-check-result");
-            ValidateInstallation(report);
+            ValidateInstallation(report, scope);
             if (evidence.Kind is not ("native-operations" or "live-conformance"))
             {
                 Guard.Require(report.NativeCases.Length == 0 && report.Prerequisites.Length == 0, "unexpected-native-cases");
@@ -224,6 +272,63 @@ public static class GateSemantics
                 expected, "native-case-coverage");
             Guard.Require(report.NativeCases.All(c => c.Passed && c.EffectObserved && c.ReasonCode == "observed"),
                 "native-case-effect");
+            ValidateCasePolicy(report, scope, inventories);
+        }
+    }
+
+    internal static void ValidateCasePolicy(MachineReport report, ReleaseScope scope,
+        IReadOnlyList<AdmissionInventory> inventories)
+    {
+        if (scope.Policy == ReleaseProfile.Preview)
+        {
+            var operations = inventories.Single().Operations;
+            var ordered = scope.ProviderScopes.SelectMany(s => operations.SelectMany(o => o.Variants.SelectMany(v =>
+                o.RequiredCases.Select(c => CaseKey(s.Provider, operation: o.Id, variant: v, scope: s.Label, @case: c)))));
+            Guard.Require(report.NativeCases.Select(CaseKey).SequenceEqual(ordered), "preview-case-order");
+            ValidatePreviewCases(report, scope);
+        }
+        else
+            Guard.Require(report.NativeCases.All(c => c.ObservationKind is null && c.FixtureSha256 is null &&
+                c.WitnessSha256 is null), "unexpected-preview-case");
+    }
+
+    // The protected index commits to the independent observer's ordered receipts for this job.
+    public static string WitnessDigest(MachineReport report) =>
+        Manifest.Hash(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            report.SourceCommit,
+            report.Version,
+            report.ScopeSha256,
+            report.RunId,
+            report.RunAttempt,
+            report.JobId,
+            report.Kind,
+            report.Platform,
+            Cases = report.NativeCases.Select(c => new
+            {
+                Key = CaseKey(c),
+                c.ObservationKind,
+                c.FixtureSha256,
+                c.WitnessSha256
+            })
+        }, Manifest.JsonOptions));
+
+    internal static void ValidatePreviewCases(MachineReport report, ReleaseScope scope,
+        HashSet<string>? fixtures = null, HashSet<string>? witnesses = null)
+    {
+        fixtures ??= new(StringComparer.Ordinal);
+        witnesses ??= new(StringComparer.Ordinal);
+        Guard.Require(scope.Policy == ReleaseProfile.Preview && report.NativeCases.Length > 0 &&
+            report.NativeCases.All(c => c.Provider == "Infisical" &&
+                c.ObservationKind == ReleaseProfile.ObservationKind(c.Operation, c.Variant, c.Case) &&
+                c.FixtureSha256 is not null && Manifest.IsHash(c.FixtureSha256) &&
+                c.WitnessSha256 is not null && Manifest.IsHash(c.WitnessSha256) && witnesses.Add(c.WitnessSha256)),
+            "preview-case-observation");
+        foreach (var group in report.NativeCases.GroupBy(c => c.Scope))
+        {
+            string fixture = group.First().FixtureSha256!;
+            Guard.Require(fixtures.Add(fixture) && group.All(c => c.FixtureSha256 == fixture),
+                "preview-fixture-binding");
         }
     }
 

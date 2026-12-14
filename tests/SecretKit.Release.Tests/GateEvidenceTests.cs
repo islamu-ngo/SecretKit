@@ -6,6 +6,85 @@ namespace SecretKit.Release.Tests;
 public sealed class GateEvidenceTests
 {
     [Test]
+    [Arguments("missing")]
+    [Arguments("swapped")]
+    [Arguments("ambiguous")]
+    public async Task PreviewRequiresTheProtectedRunnerForTheObservedPlatform(string change)
+    {
+        using var bundle = new TestBundle(ReleaseProfile.Preview);
+        ReportOrigin linux = bundle.Index.Reports.Single(r => r.Kind == "live-conformance" && r.Platform == "linux-x64-net10.0");
+        string file = $"{linux.JobId}-job.json";
+        var job = JsonNode.Parse(File.ReadAllBytes(Path.Combine(bundle.OracleRoot, file)))!.AsObject();
+        if (change == "missing") job.Remove("labels");
+        if (change == "swapped") job["labels"] = new JsonArray("secretkit-free-windows-x64");
+        if (change == "ambiguous") job["labels"] = new JsonArray("secretkit-free-linux-x64", "secretkit-free-windows-x64");
+        bundle.WriteOracle(file, job);
+        await Assert.That(bundle.Verify).Throws<ReleaseException>().WithMessage("preview-runner");
+    }
+
+    [Test]
+    [Arguments("complete-live")]
+    [Arguments("infisical-free-preview")]
+    public async Task RehashedInstallReportCannotBorrowAnotherProfilesApplications(string policy)
+    {
+        using var bundle = new TestBundle(policy);
+        ChangeReportAndOracle(bundle, "compatibility-install", r => r with
+        {
+            Installation = r.Installation! with
+            {
+                Applications = policy == ReleaseProfile.Preview ? null : ["SecretKit.InfisicalConsumer", "Worker", "AspNetCore"]
+            }
+        });
+        await Assert.That(bundle.Verify).Throws<ReleaseException>();
+    }
+
+    [Test]
+    [Arguments("kind")]
+    [Arguments("witness")]
+    [Arguments("duplicate")]
+    [Arguments("order")]
+    [Arguments("stale-witness")]
+    [Arguments("fixture")]
+    [Arguments("observer")]
+    public async Task PreviewCannotReassignIndependentlyWitnessedCases(string change)
+    {
+        using var bundle = new TestBundle(policy: ReleaseProfile.Preview);
+        const string kind = "native-operations";
+        ReportOrigin first = bundle.Index.Reports.First(r => r.Kind == kind);
+        ReportOrigin other = bundle.Index.Reports.Last(r => r.Kind == "live-conformance");
+        MachineReport donor = Manifest.Parse<MachineReport>(File.ReadAllBytes(Path.Combine(bundle.OracleRoot, other.Report.File)));
+        ChangeReportAndOracle(bundle, kind, report =>
+        {
+            NativeCaseObservation[] rows = report.NativeCases;
+            if (change == "kind")
+            {
+                int index = Array.FindIndex(rows, c => c.ObservationKind == "controlled-fault");
+                rows[index] = rows[index] with { ObservationKind = "real-provider" };
+            }
+            if (change == "witness") rows[0] = rows[0] with { WitnessSha256 = donor.NativeCases[0].WitnessSha256 };
+            if (change == "duplicate") rows[0] = rows[0] with { WitnessSha256 = rows[1].WitnessSha256 };
+            if (change == "order") (rows[0], rows[1]) = (rows[1], rows[0]);
+            if (change == "stale-witness") rows[0] = rows[0] with { WitnessSha256 = new('c', 64) };
+            if (change == "fixture")
+                rows = rows.Select(c => c with { FixtureSha256 = donor.NativeCases[0].FixtureSha256 }).ToArray();
+            return report with { NativeCases = rows };
+        });
+        if (change != "stale-witness")
+        {
+            // Even a freshly reviewed digest cannot legitimize misclassified cases or shared allocations.
+            MachineReport edited = Manifest.Parse<MachineReport>(File.ReadAllBytes(Path.Combine(bundle.OracleRoot, first.Report.File)));
+            bundle.Index = bundle.Index with
+            {
+                Reports = bundle.Index.Reports.Select(r => r.JobId == first.JobId
+                    ? r with { WitnessesSha256 = change == "observer" ? null : GateSemantics.WitnessDigest(edited) }
+                    : r).ToArray()
+            };
+            bundle.SaveIndex();
+        }
+        await Assert.That(bundle.Verify).Throws<ReleaseException>();
+    }
+
+    [Test]
     public async Task CompleteCurrentCaseMatrixFitsOnlyTheBoundedReportContract()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);

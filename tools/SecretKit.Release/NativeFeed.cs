@@ -5,14 +5,15 @@ using System.Xml.Linq;
 
 namespace SecretKit.Release;
 
-public sealed class NativeFeed(string certificateSha256, string owner, string? apiKey = null) : IPackageFeed
+public sealed class NativeFeed(VerifiedRelease release, string certificateSha256, string owner, string? apiKey = null) : IPackageFeed
 {
     internal Func<HttpClient> ClientFactory { get; init; } = CreateClient;
-    internal Action? AuthorizePush { get; init; }
+    internal Action<string>? AuthorizePush { get; init; }
 
     public async Task<byte[]?> DownloadAsync(string id, string version, CancellationToken cancellationToken)
     {
-        Guard.Require(Manifest.PackageIds.Contains(id), "feed-package");
+        ReleaseAuthorization.ValidateFamily(release);
+        Guard.Require(release.Originals.ContainsKey(id) && version == release.Manifest.Version, "feed-package");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
         using HttpClient client = ClientFactory();
@@ -47,7 +48,9 @@ public sealed class NativeFeed(string certificateSha256, string owner, string? a
 
     public async Task<bool> PushAsync(string id, byte[] package, CancellationToken cancellationToken)
     {
-        Guard.Require(Manifest.PackageIds.Contains(id) && package.Length <= PackageArchive.MaximumBytes, "push-package");
+        Guard.Require(package.Length <= PackageArchive.MaximumBytes, "push-package");
+        byte[] original = package.ToArray();
+        ReleaseAuthorization.ValidatePackage(release, id, original);
         Guard.Require(apiKey is { Length: > 0 and <= 4096 } && !apiKey.Any(char.IsControl), "publish-credential");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
@@ -63,12 +66,13 @@ public sealed class NativeFeed(string certificateSha256, string owner, string? a
         request.Headers.Add("X-NuGet-ApiKey", apiKey);
         request.Headers.Add("X-NuGet-Protocol-Version", "4.1.0");
         using var body = new MultipartFormDataContent();
-        using var content = new ByteArrayContent(package);
+        using var content = new ByteArrayContent(original);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         body.Add(content, "package", id + ".nupkg");
         request.Content = body;
         Guard.Require(AuthorizePush is not null, "mutation-authorization-required");
-        AuthorizePush!();
+        AuthorizePush!(id);
+        ReleaseAuthorization.ValidatePackage(release, id, original);
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         return response.StatusCode is HttpStatusCode.Created or HttpStatusCode.Accepted;
     }

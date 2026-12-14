@@ -16,6 +16,7 @@ public sealed class Publication(VerifiedRelease release, Journal journal, IPacka
         var next = journal.Head.Packages.ToArray();
         for (int i = 0; i < next.Length; i++)
         {
+            journal.EnsureBound(release);
             PackageState state = next[i];
             byte[]? remote = await feed.DownloadAsync(state.Id, release.Manifest.Version, cancellationToken);
             if (remote is null)
@@ -36,6 +37,8 @@ public sealed class Publication(VerifiedRelease release, Journal journal, IPacka
 
     public bool Prepare(string id, string attempt)
     {
+        journal.EnsureBound(release);
+        Guard.Require(release.Originals.ContainsKey(id), "publication-package");
         Guard.Require(journal.Head.Packages.All(p => p.State != "unknown"), "unresolved-dispatch");
         PackageState state = journal.Head.Packages.Single(p => p.Id == id);
         if (state.State == "accepted")
@@ -50,8 +53,11 @@ public sealed class Publication(VerifiedRelease release, Journal journal, IPacka
 
     public async Task DispatchAsync(string id, string attempt, CancellationToken cancellationToken)
     {
+        journal.EnsureBound(release);
+        Guard.Require(release.Originals.ContainsKey(id), "publication-package");
         PackageState state = journal.Head.Packages.Single(p => p.Id == id);
         Guard.Require(state.State == "unknown" && state.Attempt == attempt, "dispatch-not-prepared");
+        ReleaseAuthorization.ValidatePackage(release, id, release.Packages[id]);
         // A durable write-ahead checkpoint must have been uploaded before entry.
         // A second invocation in the same attempt fails at CreateNew; a rerun has
         // a different attempt and cannot reuse this uncertain dispatch.
@@ -68,7 +74,12 @@ public sealed class Publication(VerifiedRelease release, Journal journal, IPacka
 
         // All possible-dispatch failures retain unknown, including cancellation,
         // rejected/conflict responses and a server commit followed by lost ack.
-        bool accepted = await feed.PushAsync(id, release.Packages[id], cancellationToken);
+        // The feed read yielded control. Freeze and verify the bytes at handoff.
+        journal.EnsureBound(release);
+        Guard.Require(journal.Head.Packages.Contains(state), "dispatch-state");
+        byte[] package = release.Packages[id].ToArray();
+        ReleaseAuthorization.ValidatePackage(release, id, package);
+        bool accepted = await feed.PushAsync(id, package, cancellationToken);
         if (accepted)
         {
             journal.Set(state with { State = "accepted" });
