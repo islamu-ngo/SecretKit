@@ -16,7 +16,7 @@ public sealed class AdmissionTests
         typeof(SecretKit.AzureKeyVault.Management.VaultAdministration).Assembly
     ];
 
-    private static string RepositoryRoot()
+    internal static string RepositoryRoot()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "SecretKit.slnx")))
@@ -34,6 +34,115 @@ public sealed class AdmissionTests
     private static string[] Members(string provider) => NativeAssemblies()
         .Where(a => a.GetName().Name!.StartsWith("SecretKit." + provider, StringComparison.Ordinal))
         .SelectMany(a => Admission.PublicRemoteMembers(a.Location)).ToArray();
+
+    private static byte[] Overlay() => File.ReadAllBytes(Path.Combine(RepositoryRoot(),
+        "docs", "internal", "releases", "admission", ReleaseProfile.OverlayFile));
+
+    [Test]
+    public async Task FreeSelectionPreservesOnlyReviewedCasesAndPrerequisites()
+    {
+        AdmissionInventory inventory = Inventory("Infisical");
+        Admission.Validate(inventory, Members("Infisical"));
+        AdmissionInventory selected = ReleaseProfile.Select(ReleaseProfile.Preview, inventory, Overlay());
+        await Assert.That(selected.Operations.Length).IsEqualTo(14);
+        await Assert.That(selected.Operations.Sum(o => o.Variants.Length)).IsEqualTo(33);
+        Manifest.ExactSet(actual: selected.Operations.SelectMany(o => o.Prerequisites).Distinct(),
+            expected: ["owned-origin-api-revision", "selected-runtime-identity", "separate-observer-identity",
+                "approved-sandbox-cleanup", "auth-mechanism-authority", "auth-mechanism-entitlement",
+                "intended-token-consumer", "independent-token-lifetime-evidence"], "wrong-prerequisites");
+        var observed = new List<string>();
+        foreach (AdmissionOperation operation in selected.Operations)
+        {
+            foreach (string variant in operation.Variants)
+            {
+                foreach (string required in operation.RequiredCases)
+                {
+                    string kind = ReleaseProfile.ObservationKind(operation: operation.Id, variant, @case: required);
+                    string expected = variant switch
+                    {
+                        "lifetime.Unknown.recovery-required" or "session.expired" or "session.recovery-required" or
+                            "pre-dispatch-recovery" or "dispatched-no-replay" => "local-refusal",
+                        _ when required is "cancellation-boundary" or "lost-response-no-replay" or
+                            "missing-provenance" => "controlled-fault",
+                        _ => "real-provider"
+                    };
+                    await Assert.That(kind).IsEqualTo(expected);
+                    observed.Add(kind);
+                }
+            }
+        }
+        await Assert.That(observed.Count).IsEqualTo(152);
+        await Assert.That(observed.Count(k => k == "real-provider")).IsEqualTo(77);
+        await Assert.That(observed.Count(k => k == "controlled-fault")).IsEqualTo(38);
+        await Assert.That(observed.Count(k => k == "local-refusal")).IsEqualTo(37);
+        await Assert.That(() => ReleaseProfile.ObservationKind(operation: "i.runtime.InfisicalClient.ReadAsync",
+            variant: "latest.Raw.imports", @case: "selected-contract")).Throws<ReleaseException>();
+    }
+
+    [Test]
+    public async Task FreeSelectionBindsEachStableIdToItsExactCompiledMember()
+    {
+        AdmissionInventory inventory = Inventory("Infisical");
+        string[] members = Members("Infisical");
+        Admission.Validate(inventory, members);
+        int read = Array.FindIndex(inventory.Operations, o => o.Id == "i.runtime.InfisicalClient.ReadAsync");
+        int native = Array.FindIndex(inventory.Operations, o => o.Id == "i.runtime.InfisicalClient.ReadNativeAsync");
+        AdmissionOperation first = inventory.Operations[read];
+        AdmissionOperation second = inventory.Operations[native];
+        inventory.Operations[read] = first with { Member = second.Member };
+        inventory.Operations[native] = second with { Member = first.Member };
+        Admission.Validate(inventory, members);
+        await Assert.That(() => ReleaseProfile.Select(ReleaseProfile.Preview, inventory, Overlay()))
+            .Throws<ReleaseException>();
+    }
+
+    [Test]
+    [Arguments("variant")]
+    [Arguments("contract")]
+    [Arguments("case")]
+    [Arguments("prerequisite")]
+    public async Task FreeSelectionRejectsChangedSourceObligations(string change)
+    {
+        AdmissionInventory inventory = Inventory("Infisical");
+        int index = Array.FindIndex(inventory.Operations, o => o.Id == "i.runtime.InfisicalClient.CreateAsync");
+        AdmissionOperation operation = inventory.Operations[index];
+        inventory.Operations[index] = change switch
+        {
+            "variant" => operation with { Variants = ["shared.raw.unversioned.SubmittedForApproval"] },
+            "contract" => operation with { Contract = "contract-gap" },
+            "case" => operation with { RequiredCases = operation.RequiredCases[..^1] },
+            "prerequisite" => operation with { Prerequisites = operation.Prerequisites[..^1] },
+            _ => throw new InvalidOperationException()
+        };
+        Admission.Validate(inventory, Members("Infisical"));
+        await Assert.That(() => ReleaseProfile.Select(ReleaseProfile.Preview, inventory, Overlay()))
+            .Throws<ReleaseException>();
+    }
+
+    [Test]
+    [Arguments("variant")]
+    [Arguments("case")]
+    [Arguments("member")]
+    [Arguments("extra")]
+    [Arguments("missing")]
+    public async Task FreeSelectionRejectsRehashedPolicySubstitution(string change)
+    {
+        JsonNode policy = JsonNode.Parse(Overlay())!;
+        JsonNode operation = policy["operations"]![0]!;
+        JsonNode group = operation["groups"]![0]!;
+        switch (change)
+        {
+            case "variant": group["variants"]![0] = "latest.Raw.imports"; break;
+            case "case": group["cases"]!["selected-contract"] = "controlled-fault"; break;
+            case "member": operation["member"] = policy["operations"]![1]!["member"]!.DeepClone(); break;
+            case "extra": operation["allowMissing"] = true; break;
+            case "missing": policy["operations"]!.AsArray().RemoveAt(0); break;
+            default: throw new InvalidOperationException();
+        }
+        byte[] replacement = JsonSerializer.SerializeToUtf8Bytes(policy);
+        await Assert.That(() => ReleaseProfile.Select(ReleaseProfile.Preview, Inventory("Infisical"), replacement))
+            .Throws<ReleaseException>();
+    }
 
     [Test]
     [Arguments("eng/openapi/templates/Client.Class.liquid", true)]

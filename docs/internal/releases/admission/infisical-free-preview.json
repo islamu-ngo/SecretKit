@@ -1,0 +1,405 @@
+{
+  "schemaVersion": 1,
+  "policy": "infisical-free-preview",
+  "operations": [
+    {
+      "id": "i.runtime.InfisicalClient.ReadAsync",
+      "member": "SecretKit.Infisical.InfisicalSecretClient.ReadAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "latest.Raw.direct",
+            "version.Raw.direct"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalClient.ReadNativeAsync",
+      "member": "SecretKit.Infisical.InfisicalSecretClient.ReadNativeAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "latest.Raw.direct",
+            "version.Raw.direct"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider",
+            "resource-recreation": "real-provider",
+            "missing-provenance": "controlled-fault"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalClient.InspectAsync",
+      "member": "SecretKit.Infisical.InfisicalInventoryClient.InspectAsync(SecretKit.Core.SecretInventoryScope,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "direct-folder.metadata.complete",
+            "direct-folder.metadata.item-budget"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalClient.CreateAsync",
+      "member": "SecretKit.Infisical.InfisicalSecretClient.CreateAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "shared.raw.unversioned.Applied"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider",
+            "lost-response-no-replay": "controlled-fault"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalClient.UpdateValueAsync",
+      "member": "SecretKit.Infisical.InfisicalSecretClient.UpdateValueAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "shared.raw.unversioned.Applied"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider",
+            "lost-response-no-replay": "controlled-fault"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalUniversalAuthentication.LoginAsync",
+      "member": "SecretKit.Infisical.InfisicalUniversalAuthentication.LoginAsync(System.String,SecretKit.Core.SecretMaterial,SecretKit.Infisical.InfisicalUniversalLoginReceipt,System.String,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup",
+        "auth-mechanism-authority",
+        "auth-mechanism-entitlement",
+        "intended-token-consumer"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "organizationSlug.omitted"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider",
+            "lost-response-no-replay": "controlled-fault"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalPeriodicTokenSession.GetTokenAsync",
+      "member": "SecretKit.Infisical.InfisicalPeriodicTokenSession.GetTokenAsync(System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup",
+        "auth-mechanism-authority",
+        "auth-mechanism-entitlement",
+        "intended-token-consumer"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "selector.exact",
+            "lifetime.Finite"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider"
+          }
+        },
+        {
+          "variants": [
+            "lifetime.Unknown.recovery-required",
+            "session.expired",
+            "session.recovery-required"
+          ],
+          "cases": {
+            "selected-contract": "local-refusal",
+            "denied-authority": "local-refusal",
+            "cancellation-boundary": "local-refusal",
+            "independent-effect": "local-refusal"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalPeriodicTokenSession.RenewAsync",
+      "member": "SecretKit.Infisical.InfisicalPeriodicTokenSession.RenewAsync(System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup",
+        "auth-mechanism-authority",
+        "auth-mechanism-entitlement",
+        "intended-token-consumer"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "lifetime.Finite"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider",
+            "lost-response-no-replay": "controlled-fault"
+          }
+        },
+        {
+          "variants": [
+            "lifetime.Unknown.recovery-required",
+            "session.expired",
+            "session.recovery-required"
+          ],
+          "cases": {
+            "selected-contract": "local-refusal",
+            "denied-authority": "local-refusal",
+            "cancellation-boundary": "local-refusal",
+            "independent-effect": "local-refusal",
+            "lost-response-no-replay": "local-refusal"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalRuntimeSession.OpenUniversalAsync",
+      "member": "SecretKit.Infisical.InfisicalRuntimeSession.OpenUniversalAsync(SecretKit.Infisical.InfisicalRuntimeOptions,SecretKit.Core.SecretMaterial,SecretKit.Infisical.InfisicalRuntimeOpenAttempt,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup",
+        "auth-mechanism-authority",
+        "auth-mechanism-entitlement",
+        "intended-token-consumer",
+        "independent-token-lifetime-evidence"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "organizationSlug.omitted",
+            "lifetime.finite"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider",
+            "lost-response-no-replay": "controlled-fault"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalRuntimeSession.EnsureAuthenticatedAsync",
+      "member": "SecretKit.Infisical.InfisicalRuntimeSession.EnsureAuthenticatedAsync(System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup",
+        "auth-mechanism-authority",
+        "auth-mechanism-entitlement",
+        "intended-token-consumer",
+        "independent-token-lifetime-evidence"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "organizationSlug.omitted",
+            "lifetime.finite",
+            "deferred.single-admission"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider",
+            "lost-response-no-replay": "controlled-fault"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalSecretScope.ReadAsync",
+      "member": "SecretKit.Infisical.InfisicalSecretScope.ReadAsync(System.String,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "latest.Raw.direct.scoped-key",
+            "latest.Raw.direct.optional-secret",
+            "latest.Raw.direct.absent"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalSecretScope.GetSecretAsync",
+      "member": "SecretKit.Infisical.InfisicalSecretScope.GetSecretAsync(System.String,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "latest.Raw.direct.required-secret"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalSecretScope.InspectAsync",
+      "member": "SecretKit.Infisical.InfisicalSecretScope.InspectAsync(System.String,System.Int32,System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "direct-folder.metadata.selected-key",
+            "direct-folder.metadata.incomplete-missing-unknown"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "i.runtime.InfisicalMutationOperation.ExecuteAsync",
+      "member": "SecretKit.Infisical.InfisicalMutationOperation.ExecuteAsync(System.Threading.CancellationToken)",
+      "prerequisites": [
+        "owned-origin-api-revision",
+        "selected-runtime-identity",
+        "separate-observer-identity",
+        "approved-sandbox-cleanup"
+      ],
+      "groups": [
+        {
+          "variants": [
+            "create.shared.raw.unversioned",
+            "update.shared.raw.unversioned"
+          ],
+          "cases": {
+            "selected-contract": "real-provider",
+            "denied-authority": "real-provider",
+            "cancellation-boundary": "controlled-fault",
+            "independent-effect": "real-provider",
+            "lost-response-no-replay": "controlled-fault"
+          }
+        },
+        {
+          "variants": [
+            "pre-dispatch-recovery",
+            "dispatched-no-replay"
+          ],
+          "cases": {
+            "selected-contract": "local-refusal",
+            "denied-authority": "local-refusal",
+            "cancellation-boundary": "local-refusal",
+            "independent-effect": "local-refusal",
+            "lost-response-no-replay": "local-refusal"
+          }
+        }
+      ]
+    }
+  ]
+}
