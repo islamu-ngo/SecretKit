@@ -322,8 +322,8 @@ or interpret approval submission as an active credential.
 | Application acceptance | Only the application's tested integration and deployment |
 | Public publication approval | A separate release decision; never implied by the rows above |
 
-The repository-wide public publisher currently requires nine packages and both
-providers under `complete-live`. That remains a separate, stricter protocol, not
-the acceptance denominator for the new local goal. No public publishing phase
-or Event repository work is part of this local-readiness workstream.
+Public qualification uses either the nine-package `complete-live` policy or
+the [five-package Free prerelease](provider-support.md#infisical-free-prerelease-scope).
+Both require an independent protected producer and exact original bytes.
+Even when the package names match, this local workflow cannot authorize a release.
 

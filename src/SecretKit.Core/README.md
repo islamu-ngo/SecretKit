@@ -3,6 +3,8 @@
 BCL-only contracts for provider-selected reads, metadata inventory, bounded
 outcomes, disposable material and mutation dispatch evidence. This development
 preview makes no provider connection and discovers no credentials by itself.
+Install `SecretKit.Infisical` for direct Infisical reads. It includes Core.
+Choose Core alone for a library that accepts a host-provided reader.
 
 ## Consume a read
 
@@ -44,6 +46,6 @@ dispatch or settle its receipts. This is local misuse protection, not provider
 authorization or a sandbox against hostile host-process code. Retry timing and
 transient status alone never authorize replay after a possible remote effect.
 
-See the [Core guide](../../docs/public/core-api.md),
-[security and ownership](../../docs/public/security-and-ownership.md), and
-[current preview](../../docs/public/current-preview.md).
+See the [Core guide](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/core-api.md),
+[security and ownership](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/security-and-ownership.md), and
+[current preview](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/current-preview.md).

@@ -90,7 +90,11 @@ release matrix, downstream application compatibility, or Azure trimming.
 The Azure packages retain their documented limits.
 See [provider support](provider-support.md).
 
-The five-package local profile and nine-package release family remain distinct.
+The [Free prerelease](provider-support.md#infisical-free-prerelease-scope)
+requires four independently witnessed native reports and two installed checks
+on the same originals across Linux and Windows x64. No such approval is recorded.
+Each ID also requires verified publication rights and a compatible signing policy.
+The local profile and full nine-package release retain separate gates.
 The local 17-case functional, 21-case native and supplemental hardening
 denominators retain their meanings; the selected family counts above do not
 replace them. Exact source, original archive hashes, candidate/tag provenance,

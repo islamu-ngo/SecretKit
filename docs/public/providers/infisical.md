@@ -20,6 +20,10 @@ several backend, issuer and observer requirements remain open. SecretKit support
 only the latest provider release; the recorded v0.167.12 results are dated
 evidence, not a permanent version pin or backward-compatibility promise.
 
+Review the [Free prerelease scope](../provider-support.md#infisical-free-prerelease-scope)
+before selecting a family. Only the listed operations are targeted for that
+qualification. The broader API reference below includes experimental features.
+
 ## Why use `SecretKit.Infisical` instead of `Infisical.Sdk`
 
 SecretKit uses internal generated operation factories and source-generated JSON

@@ -1,25 +1,98 @@
 # SecretKit.Infisical
 
-Infisical runtime access, authentication and typed native secret lifecycle for
-.NET 10. Core is included as a dependency; administration and hosting are optional.
-This is an unpublished development preview. See [current support](../../docs/public/provider-support.md)
-for implemented subsets and live-verification limits.
+Install **SecretKit.Infisical** for a .NET 10 application that reads secrets.
+It brings in SecretKit.Core. Add SecretKit.Extensions.Hosting.Infisical only
+for host integration or SecretKit.Extensions.Configuration for configuration
+export. Neither is required for a console application.
+
+This unpublished development preview has controlled offline tests. The proposed
+Infisical Free scope covers finite Universal Auth, direct raw reads, native
+revision evidence, direct inventory, create and value update. Live qualification
+is pending. Other callable families, including periodic sessions, imports,
+approval workflows, rotations and dynamic secrets, are experimental.
 
 ## Read one key
 
-Integration fragment: `client` is your authorized `InfisicalConnection`; all coordinates
-and cancellation come from your host.
+Create a .NET 10 console project with implicit usings enabled. Keep the
+[verified local bundle](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/local-packages.md)
+intact next to your project directory as `bundle`. Add the following reference
+inside an ItemGroup in the project file. Replace VERSION with the exact
+bundle version, keeping the brackets.
 
-```csharp
-using SecretKit.Infisical;
-
-var scope = client.CreateScope(projectId, environment, folder);
-using var read = await scope.GetSecretAsync(key, cancellationToken);
-int length = read.Material.Use(static characters => characters.Length);
+```xml
+<PackageReference Include="SecretKit.Infisical" Version="[VERSION]" />
 ```
 
-Use `ReadAsync` instead of the removed `TryGetSecretAsync` helper. A resource
-404 remains `Unknown` / `NotFoundOrInaccessible`, not `Absent`. Use
+Replace Program.cs with the example below. Run these commands from the new
+project directory using a fresh package cache. The in-memory handler uses
+synthetic data. The last command demonstrates denial after successful login.
+
+```sh
+dotnet restore --configfile ../bundle/NuGet.Config --packages ../example-cache
+dotnet run --no-restore
+dotnet run --no-build -- --denied
+```
+
+<!-- secretkit-console -->
+```csharp
+using System.Net;
+using SecretKit.Core;
+using SecretKit.Infisical;
+
+using var wire = new OfflineHandler(args.Contains("--denied"));
+using var bootstrap = SecretMaterial.FromText("offline-only");
+var options = new InfisicalRuntimeOptions
+{
+    Origin = new Uri("https://example.invalid"),
+    ClientId = "demo-app",
+    Lifetime = InfisicalTokenLifetime.Finite,
+    Network = new() { Transport = InfisicalTransportOptions.HostControlled(wire) }
+};
+var attempt = new InfisicalRuntimeOpenAttempt();
+var opened = await InfisicalRuntimeSession.OpenUniversalAsync(options, bootstrap, attempt);
+if (!opened.IsSuccess) return 1;
+await using var runtime = opened.Value;
+var scope = runtime.Connection.CreateScope("demo", "dev", "/");
+var result = await scope.ReadAsync("API_KEY");
+if (!result.IsSuccess) return 2;
+using var read = result.Value;
+if (!read.Material.Use(static value => !value.IsEmpty)) return 3;
+Console.WriteLine("Required secret available.");
+return 0;
+
+sealed class OfflineHandler(bool denied) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request.Method == HttpMethod.Get && denied)
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+        string payload = request.Method == HttpMethod.Post
+            ? """{"accessToken":"demo","tokenType":"Bearer","expiresIn":300,"accessTokenMaxTTL":300}"""
+            : """
+              {"secret":{"id":"example","_id":"example","workspace":"demo","environment":"dev","secretPath":"/",
+               "type":"shared","secretKey":"API_KEY","secretValue":"synthetic",
+               "secretComment":"","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
+               "secretValueHidden":false,"version":1}}
+              """;
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+        });
+    }
+}
+```
+
+Exit codes 1, 2 and 3 indicate failed login, failed read and empty material.
+Success prints only a fixed message. For real use remove the handler and the
+`Network` override to retain the SDK's default TLS checks. Supply an authorized
+origin, identity, protected bootstrap material and independently verified
+lifetime policy. Select the project at the scope, pass your cancellation token
+to both calls and consume material inside the callback. Never retry an
+uncertain login automatically.
+
+A resource 404 remains `Unknown` / `NotFoundOrInaccessible`. Use
 `GetSecretAsync` when any failed outcome should throw.
 `InspectAsync` remains metadata-only. A scope fixes coordinates;
 it does not grant additional permissions or select another identity.
@@ -36,7 +109,8 @@ dynamic profiles are in `SecretKit.Infisical.Dynamic`.
 caller-owned bootstrap material and a caller-created single-use
 `InfisicalRuntimeOpenAttempt`. Retain the attempt: its actual `LoginReceipt`
 survives failure or cancellation and never grants automatic retry authority.
-Opening binds independent finite/periodic lifetime policy to the returned login;
+Opening uses the login request start as the conservative issuance bound.
+Supply original issuance evidence separately only for an existing token.
 `TokenSession.ReportedMaximumTtl` exposes the bound report for comparison with
 independent evidence. It does not prove remote expiry or periodic renewal.
 
@@ -45,16 +119,16 @@ lifetime evidence, with no authentication dispatch or bootstrap `ClientId`.
 Missing/unusable timing returns `RecoveryRequired`; token-only clients without
 such evidence can retain the direct token-source/client path.
 
-The aggregate owns its `Client` and `TokenSession`; these properties are borrowed
-advanced access. `StopAsync` shares the original `Network.ShutdownTimeout` result,
+The aggregate owns its `Connection` and `TokenSession`. Borrow both from the
+runtime and dispose the runtime. `StopAsync` shares the original `Network.ShutdownTimeout` result,
 starts both child retirements before awaiting either, and retains eventual cleanup
 after timeout. Borrowed transports and independent material copies remain
 host-owned. No bootstrap is retained, no relogin or maintenance starts implicitly.
 
 Hosting's optional registration borrows this already opened owner. See
-[authentication and hosting](../../docs/public/authentication-and-hosting.md).
+[authentication and hosting](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/authentication-and-hosting.md).
 
-The immediate priority is [Infisical-first local-package readiness](../../docs/public/local-packages.md):
+The immediate priority is [Infisical-first local-package readiness](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/local-packages.md):
 selected reads, native revision/provenance, explicit authentication lifetime,
 selected mutations and reusable .NET composition. Qualified native revision
 reads are implemented and offline-tested; local-profile evidence remains
@@ -62,7 +136,7 @@ separate from deployment qualification.
 Azure, management and every native family below are not prerequisites for that
 local goal. No Event-specific models or compatibility interfaces are introduced.
 
-The existing native organization/import and lifecycle preview follows.
+## Experimental native families
 
 Bulk mutations now require `InfisicalBulkReceipt(client, target, inputs,
 operation, mode)`, constructed before awaiting. Its ordered immutable `Items`
@@ -72,7 +146,7 @@ Contradictory later rows never erase earlier known observations. Pending
 approval is not Applied, and an empty collection is not AllApplied.
 The receipt binds client/target/method/mode/nonmaterial selectors, stores no
 values or value hashes, and cannot be replayed after admission. See
-[bulk evidence](../../docs/internal/NATIVE_VALIDATION_BULK.md).
+[bulk evidence](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/internal/NATIVE_VALIDATION_BULK.md).
 
 This is an implemented, offline-exercised subset, not full Infisical support
 or remote conformance. All 163 selected Runtime operations use internal generated
@@ -82,7 +156,7 @@ Runtime depends on Core without an external request-builder or serialization
 package. Metadata observations distinguish missing evidence from contradictory
 scope; mutation acknowledgements distinguish applied effects from approval.
 
-[Current support](../../docs/public/provider-support.md) separates current
+[Current support](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/provider-support.md) separates current
 offline evidence from the dated native narratives and historical counts below.
 
 ## R6 authentication and definition inputs
@@ -222,7 +296,7 @@ ambiguous deletion/rename blocks use, and stale name-addressed handles fail
 before credentials after a local rename. Receipts remain bound to the exact
 reference passed to the operation. Each wrapper/copy owns its own buffers;
 disposing one does not revoke remotely or erase an exported string.
-See [SQL credential ownership](../../docs/public/database-credentials.md).
+See [SQL credential ownership](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/database-credentials.md).
 
 `OperationTimeout` defaults to 30 seconds and accepts positive durations up to
 one minute. It covers credential acquisition, request construction, send, parse
@@ -295,11 +369,11 @@ applied. Batch subsets leave missing rows uncertain, not failed or rolled back.
 ## Exact operation status
 
 The historical research snapshot is
-[`docs/internal/providers/infisical-operations.json`](../../docs/internal/providers/infisical-operations.json),
+[`docs/internal/providers/infisical-operations.json`](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/internal/providers/infisical-operations.json),
 observed 2026-10-09, method/path snapshot
 `ae441902d9e0c8a32c4032ea0ef71422cd4aa681ced65dc9ee62c511018b8183`.
 It is `ContractResearchOnly`, not current admission. The current retained
-inventory is [infisical.json](../../docs/internal/releases/admission/infisical.json).
+inventory is [infisical.json](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/internal/releases/admission/infisical.json).
 The table exhaustively maps the 44 historical Phase 5 routes, not all researched routes.
 Every row below is implemented as a typed, bounded native subset with offline
 wire-seam tests; **none is live verified or claimed fully supported**.
@@ -445,7 +519,7 @@ Official factual sources consulted in addition to the independently authored reg
 - [Folder identity observation](https://infisical.com/docs/api-reference/endpoints/folders/get-by-id)
 
 Generated request construction follows the
-[checked contract selection and generator workflow](../../eng/openapi/README.md).
+[checked contract selection and generator workflow](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/eng/openapi/README.md).
 The owning generator preserves declared source schemas while operation-local
 projections retain the evidence contracts described here.
 `Internal/NativeWireBindings.cs`, `Internal/InfisicalDispatch.cs` and

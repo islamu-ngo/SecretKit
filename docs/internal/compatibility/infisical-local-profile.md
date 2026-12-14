@@ -111,6 +111,39 @@ injected. The minimal fixture references no management, Azure or database
 package; setup stays in the existing nonpackable conformance host. The host
 retains existing full-family release contracts.
 
+## Separate public preview read checks
+
+The `infisical-free-preview` build of the
+[installed consumer](../../../tests/fixtures/SecretKit.InfisicalConsumer/SecretKit.InfisicalConsumer.csproj)
+uses the five preview packages and the shared native protocol. It excludes the
+local provisioner and accelerated lifetime trials. Neither local qualification
+nor an offline result can supply a public provider observation.
+
+The `offline` command uses only synthetic inputs. It checks a 30-day finite
+token, request order, exact keyed coordinates, denial, raw Unicode and multiline
+material, incomplete inventory, retained configuration and rejected input.
+The only success output is `PREVIEW_CONSUMER_OK`.
+
+The [read-only smoke command](../../../tests/fixtures/SecretKit.InfisicalConsumer/FreeReadSmoke.cs)
+requires explicit authorization. Launch `smoke` separately for each actor in
+a clean child environment. Supply one private UTF-8 JSON object on standard
+input, close the pipe and retain only the exit status and `PREVIEW_SMOKE_OK`.
+The 64 KiB limit includes whitespace. The input must contain exactly these fields.
+
+| Fields | Required source and meaning |
+| --- | --- |
+| `origin`, `clientId`, `clientSecret` | Approved HTTPS origin and one Universal Auth identity. One login can consume the credential. |
+| `projectId`, `environment`, `folder`, `key`, `missingKey` | A populated nested folder with at least two visible keys for the allowed actor. The missing key must be distinct. For the denied actor use a separately verified populated foreign project. |
+| `version`, `expectedSha256` | Independent positive version of the latest raw shared value and lowercase SHA-256 of its exact UTF-8 bytes. Use a high-entropy synthetic canary containing a newline and non-ASCII text. Keep its digest private. |
+| `maximumTtlSeconds`, `availableUses` | Independently verified finite maximum and remaining access-token use budget as positive integers. Allow at least ten GET requests for delivery or one for denial. |
+| `denied` | Boolean. A denial check requires a successful login followed by an explicit access denial. Ambiguous absence fails this check. |
+
+This command never attempts renewal, setup, writes or a second login. The
+allowed actor reads the same version by scope and native reference, inspects
+metadata, and checks that an optional 404 cannot replace required configuration.
+The process result cannot prove the identity, deployment, fixture ownership or
+authority of the observer. Those require independent evidence before release.
+
 ## Live host environment
 
 All paths below must be absolute. No credential belongs in these variables.

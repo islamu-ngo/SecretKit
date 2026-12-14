@@ -9,7 +9,8 @@ Core defines common reads, inventory, references, outcomes, and disposable mater
 The immediate 2026-10-23 priority is
 [Infisical-first local-package readiness](docs/internal/INFISICAL_LOCAL_READINESS.md).
 The five-package local profile is separate from the existing
-nine-package public release family. Azure and management completion are not
+nine-package public release family and the [Free prerelease policy](docs/internal/adr/ADR-010-infisical-free-preview.md).
+Azure and management completion are not
 prerequisites for that local goal; their existing regression protection remains.
 No Event or Configurator repository implementation belongs in this workstream.
 
@@ -77,7 +78,7 @@ ProviderAssessment or Infisical.OperatorWorkflow to exercise the other offline e
 [AspNetCore](samples/AspNetCore/) and [Worker](samples/Worker/) require an authorized
 Infisical instance. Supply `SECRETKIT_ORIGIN`, `SECRETKIT_CLIENT_ID`,
 `SECRETKIT_PROJECT_ID`, `SECRETKIT_ENVIRONMENT` and `SECRETKIT_CLIENT_SECRET`
-through the host. Worker also requires `SECRETKIT_KEY`. Never check these inputs in.
+through the host. Both samples require `SECRETKIT_KEY`. Never check these inputs in.
 
 - [LiveProvisioner](tools/SecretKit.LiveProvisioner/): nonpackable host for
   private clone-root configuration, SDK-backed fixture provisioning and explicit

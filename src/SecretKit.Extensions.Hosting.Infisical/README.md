@@ -3,14 +3,16 @@
 Optional .NET hosting integration with explicit options, keyed runtime registrations,
 startup admission and material-free health classifications. This development preview
 preserves host-selected authority and requires separate live-provider qualification.
+Install this package for dependency injection. It includes the provider, Core
+and neutral Hosting. For a direct read use `SecretKit.Infisical` alone.
 
 ## Register a runtime
 
 Integration fragment: `services` is the host's `IServiceCollection`; `runtimeOptions`
-is an immutable `InfisicalRuntimeOptions` with explicit origin, identity, project and
+is an immutable `InfisicalRuntimeOptions` with explicit origin, identity and
 verified lifetime policy. `loadBootstrapMaterialAsync` is a host-supplied
 `Func<CancellationToken, ValueTask<SecretMaterial>>` returning fresh owned material.
-The host also supplies the scope coordinates.
+Select the project, environment and folder only in the scope.
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
@@ -49,7 +51,10 @@ Separately supplied clients and handlers remain borrowed.
 rejects unusable configuration without including protected coordinates in diagnostics.
 The bootstrap factory transfers ownership of its returned material and is consumed
 once. Registration performs no network I/O. `WithStartupAdmission` uses the host's
-starting lifecycle to authenticate before services start; failures prevent startup.
+starting lifecycle to authenticate before services start. Failures prevent startup.
+Check your required key separately with a bounded read before accepting work.
+Keep process liveness separate from readiness. A local authentication check
+cannot detect an unobserved remote revocation.
 Without admission, authentication is deferred to explicit `EnsureAuthenticatedAsync`
 or reader use. Failed bootstrap does not silently replay or select another principal.
 
@@ -59,12 +64,12 @@ token health alone does not establish application readiness. Diagnostics expose
 bounded classifications, not origins, keys, tokens or provider exception text.
 
 This package is optional in the
-[Infisical-first local adoption profile](../../docs/public/local-packages.md).
+[Infisical-first local adoption profile](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/local-packages.md).
 Lifecycle composition preserves explicit startup, selected-principal recovery
 and the no-replay/no-implicit-login boundary. It does not create an application
 readiness engine or fleet scheduler.
 
-See [current support](../../docs/public/provider-support.md) for current
+See [current support](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/provider-support.md) for current
 offline evidence and the separate native renewal/entitlement limits.
 
 This package references Core, neutral Hosting and the native Infisical provider
@@ -87,8 +92,8 @@ services.AddInfisicalAuthenticationMaintenance(runtime, TimeSpan.FromSeconds(10)
 ```
 
 Registration/resolution performs no login, read or worker startup. The runtime,
-native client, reader/inventory and token-source/session aliases are borrowed
-implementation instances; container disposal does not take ownership of them.
+its `Connection`, native clients and reader/inventory views are borrowed
+implementation instances. No token source or token session alias is registered.
 The application retires the runtime after host shutdown. Identical repeat
 registration is idempotent; another owner or maintenance budget conflicts.
 
@@ -190,7 +195,7 @@ there is no bootstrap callback, token persistence or automatic recovery.
 
 For an explicit fresh Universal Auth login, call
 `login.BindLifetimeEvidence(verifiedEvidence)` and construct
-`InfisicalPeriodicTokenSession(login, boundEvidence, renewBefore, requestTimeout)`.
+`InfisicalPeriodicTokenSession.FromLogin(login, boundEvidence, renewBefore, requestTimeout)`.
 The bound handoff rejects evidence associated with another login and preserves
 the original expiry and timing. `RequestStartedAt` is a conservative
 caller-observed lower bound for a fresh login, not server issuance evidence.
@@ -202,7 +207,7 @@ The RuntimeConfiguration sample demonstrates explicit startup, renewal,
 uncertain-response recovery and separately authorized replacement under the
 same selected principal. No automatic recovery callback is installed.
 
-The package-only [Generic Host worker](../../tests/PackageQualification/Infisical.WorkerDemo/)
+The package-only [Generic Host worker](https://github.com/islamu-ngo/SecretKit/tree/d465100b03841ac7e10f0dfa3d0df4374f464b61/tests/PackageQualification/Infisical.WorkerDemo/)
 awaits a required selected read before constructing/starting its actual host,
 registers pre-created application-owned instances, and opts into this helper
 only with `run --maintain`. Its worker performs selected reads, exposes bounded

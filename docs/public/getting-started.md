@@ -65,6 +65,12 @@ Inventory success does not prove that a consumer can read or use a value.
 
 ## 4. Install a provider in your application
 
+For a single Infisical read start with `SecretKit.Infisical`. Its
+[package example](../../src/SecretKit.Infisical/README.md) runs offline with
+synthetic material and includes a denied-read path. Use the same exact local
+version for any optional packages. The [Free preview](provider-support.md#infisical-free-prerelease-scope)
+still requires live qualification.
+
 For Infisical, select `SecretKit.Infisical` and its `SecretKit.Core` dependency.
 Configuration and hosting are optional. For direct Azure access, select
 `SecretKit.AzureKeyVault` instead; Infisical is not required.

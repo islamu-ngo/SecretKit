@@ -2,7 +2,10 @@
 
 This optional package builds provider-neutral HTTP pipelines. It registers no provider,
 performs no login and starts no maintenance. For Infisical runtime registration,
-install `SecretKit.Extensions.Hosting.Infisical`.
+install `SecretKit.Extensions.Hosting.Infisical`, which includes this package.
+For a direct read use `SecretKit.Infisical` alone. See the
+[local package guide](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/local-packages.md)
+for the development preview and its limits.
 
 `SecretKitHttpPipeline` owns an isolated named pipeline and its new primary
 handler. Retire it after all borrowers drain. Alternatively, use

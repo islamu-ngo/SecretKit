@@ -113,6 +113,10 @@ Package installation and recovery harnesses live under [tests/PackageQualificati
 
 ### Packages
 
+For the [Infisical Free preview](docs/public/provider-support.md#infisical-free-prerelease-scope),
+start with the [offline console example](src/SecretKit.Infisical/README.md).
+The five-package prerelease remains unpublished pending independent qualification.
+
 Nine packages, separately selected. There is no umbrella dependency, and a package reference grants no provider authority.
 
 | Package | Use it for | Depends on |

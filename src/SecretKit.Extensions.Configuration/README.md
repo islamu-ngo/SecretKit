@@ -3,6 +3,8 @@
 Prepare complete local generations, pin them for a logical operation, and opt into
 ordinary-string configuration export only where required. This development preview
 does not provide a remote snapshot transaction or an automatic refresh worker.
+Install this alongside your chosen provider only when you need these features.
+For a direct Infisical read, `SecretKit.Infisical` alone is enough.
 
 ## Publish configuration
 
@@ -40,7 +42,7 @@ Pass immutable `SecretCollectionOptions` as the coordinator's final
 payload size and collection timeout. The same selection validates constructor
 mappings and governs every Enable/Check again collection. Null selects the
 loader defaults: one concurrent read, 1000 selections, 16 MiB and one minute.
-The supported bounds are described under [bounded collection](#bounded-collection).
+The supported bounds are described under “Bounded collection” below.
 
 `EnableAsync` collects and validates a candidate. `Acquire` returns a
 `SecretGenerationLease<TClient>` when the current generation is usable, or `null`.
@@ -54,7 +56,7 @@ retires the active client. Choose `FailClosed` or explicitly bounded `BoundedLas
 policy; provider expiry still limits usability. Client activation and string export
 are separate operations, with no joint atomic commit.
 
-For [Infisical-first local adoption](../../docs/public/local-packages.md), this
+For [Infisical-first local adoption](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/local-packages.md), this
 package is optional. Selections default to required; mark an explicitly optional
 selection with `SecretPresencePolicy.Optional`. Application key naming, tenant bindings, cache/refresh
 policy and Data Protection admission remain application choices.
@@ -63,7 +65,7 @@ library. The RuntimeConfiguration sample composes separate required and
 optional groups; capability checks and explicit client activation remain
 application-owned decisions.
 
-See [current support](../../docs/public/provider-support.md) for package
+See [current support](https://github.com/islamu-ngo/SecretKit/blob/d465100b03841ac7e10f0dfa3d0df4374f464b61/docs/public/provider-support.md) for package
 boundaries and observed offline evidence.
 
 This optional package references Core and Microsoft.Extensions.Configuration.

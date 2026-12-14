@@ -19,6 +19,23 @@ policies. Each operation names the SDK member, effect, prerequisites and require
 cases. These are [qualification requirements](../internal/DELIVERY_AND_MAINTENANCE.md#admission-policy-is-not-a-populated-registry).
 Only a recorded run can establish which cases passed.
 
+## Infisical Free prerelease scope
+
+The [reviewed selection](../internal/releases/admission/infisical-free-preview.json)
+defines the planned support boundary. Public qualification is **on hold**.
+
+| Area | In scope for qualification | Experimental or outside this preview |
+| --- | --- | --- |
+| Authentication | Universal Auth without an organization override, direct and deferred finite sessions, explicit renewal and recovery | Periodic policy, other login methods and organization overrides |
+| Reads | Direct raw shared values, latest and pinned versions, native revision evidence, scoped reads and folder metadata | Imports, expansion and dynamic leases |
+| Changes | Create and update a shared raw value with a retained receipt and independent readback | Bulk operations, approval workflows, deletion and rotation |
+| Integration | Keyed hosting, required delivery, readiness and optional configuration | Management packages, Azure and application deployment orchestration |
+
+Unqualified methods remain callable. A missing or concealed key can yield
+`NotFoundOrInaccessible`. Treat that outcome as unknown, including for optional
+selections. After an uncertain mutation, preserve its receipt and reconcile
+with a separately authorized reader before deciding what to do next.
+
 SecretKit targets only the latest releases of its providers, including
 Infisical. Operators are responsible for keeping deployments current; SecretKit
 does not maintain compatibility with older provider releases. This policy

@@ -8,6 +8,11 @@
 > [local profile](../internal/local/infisical-runtime.json),
 > [project map](../../PROJECTS.md), [support reference](provider-support.md)
 
+The [Infisical Free prerelease scope](provider-support.md#infisical-free-prerelease-scope)
+has a separate release policy. No package is approved for publication.
+Rebuild callers after removing project and issuance fields from runtime
+options. See the [migration guide](../internal/releases/remediation-migration.md).
+
 The separate [runtime-hardening evidence profile](../internal/compatibility/runtime-hardening-profile.md)
 covers explicit safe/host-controlled transport, acquired generations, renewal
 and bounded shutdown from original packages. Its controlled installed results
