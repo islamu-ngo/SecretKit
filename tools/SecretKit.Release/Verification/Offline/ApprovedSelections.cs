@@ -21,6 +21,10 @@ internal static class ApprovedSelections
             "0b6c2b99d0c752911f86deceaece2159ef2fb2d9300cbf799e55f6ccb3a96a94",
         ["SecretKit.Infisical.Conformance.Tests:/*/*/LocalNativeProofTests/*:105"] =
             "dd81525f076ce051079896aecf38d7423dc9b210e33b4c5545accee28def31ea",
+        ["SecretKit.Infisical.Conformance.Tests:/*/*/FreePreviewProofTests/*:64"] =
+            "f2f59dfdf50f69c9ef60e3afee6872cd8b8165e0b6d93e1e7ec3120cf52b8202",
+        ["SecretKit.Infisical.Conformance.Tests:/*/*/InfisicalAuthenticationFamilyTests/RuntimeBootstrapRetainsOneAttemptAndRequiresIndependentLifetime:25"] =
+            "3e43f287173b6919074881e35a0ebe8aeec3f014e2ca27e37de577e44da2d168",
         ["SecretKit.Infisical.Conformance.Tests:/*/*/LocalProfileFunctionalAdmissionTests/*:96"] =
             "b574c97bc89efc5dcf9f344bd7d24f121bf5488d668c21c4cb0ddecda9516ac0",
         ["SecretKit.Infisical.Conformance.Tests:/*/*/LocalProfileUpdateWitnessTests/*:3"] =

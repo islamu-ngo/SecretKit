@@ -48,6 +48,19 @@ public static class Verification
     public const string PublicInstallFilter =
         "/*/*/(PackageInstallTests|PackageSelectionTests|PlatformInstallTests|ArchitectureBoundaryTests)/*";
 
+    internal static IReadOnlyList<VerificationHost> PublicInstallHosts(string policy) => policy switch
+    {
+        ReleaseProfile.Complete => [Hosts.Single(host => host.Lane == "public-install")],
+        ReleaseProfile.Preview =>
+        [
+            new("SecretKit.Package.Tests", "public-install", "/*/*/PackedReadmeTests/*"),
+            new("SecretKit.Package.Tests", "public-install",
+                "/*/*/PackageInstallTests/MinimalFamilyInstallsAndRunsWithoutProjectReferencesOrApplicationFrameworks"),
+            new("SecretKit.Package.Tests", "public-install", "/*/*/(PreviewInputTests|PlatformInstallTests)/*", 16)
+        ],
+        _ => throw new ReleaseException("verification-public-install-policy")
+    };
+
     public static IReadOnlyList<VerificationHost> Hosts { get; } = Array.AsReadOnly<VerificationHost>(
     [
         new("SecretKit.Core.Tests", "ordinary"),
@@ -100,8 +113,14 @@ public static class Verification
     {
         source = Path.GetFullPath(source);
         Guard.Require(!collectCoverage || lane == "ordinary", "verification-coverage-lane");
-        Guard.Require(lane is "ordinary" or "post-pack" or "offline-conformance" or "public-install", "verification-lane");
+        Guard.Require(lane is "ordinary" or "post-pack" or "offline-conformance" or "public-install" or "release-source", "verification-lane");
         Guard.Require(lane != "post-pack" || inputs is not null, "verification-post-pack-inputs");
+        IEnumerable<VerificationHost> selectedHosts = Hosts.Where(host => host.Lane == lane);
+        if (lane == "release-source")
+        {
+            Guard.Require(inputs is null, "verification-release-inputs");
+            selectedHosts = [Hosts.Single(host => host.Lane == "ordinary" && host.Name == "SecretKit.Release.Tests")];
+        }
         if (lane == "public-install")
         {
             string[] selectors = ["SECRETKIT_CANDIDATE_DIRECTORY", "SECRETKIT_CANDIDATE_VERSION",
@@ -117,7 +136,10 @@ public static class Verification
             Guard.Require(Path.IsPathFullyQualified(selected[selectors[0]]) &&
                 Path.IsPathFullyQualified(selected[selectors[2]]), "verification-public-install-paths");
             CandidateInputs candidate = Candidate.ReadInputs(selected[selectors[0]]);
+            ReleaseScope scope = Candidate.ValidateInputs(source, selected[selectors[0]], candidate);
             Guard.Require(candidate.Manifest.Version == selected[selectors[1]], "verification-public-install-version");
+            selectedHosts = PublicInstallHosts(scope.Policy);
+            selected.Add("SECRETKIT_PUBLIC_INSTALL_POLICY", scope.Policy);
             inputs = selected;
         }
         Guard.Require(lane != "offline-conformance" || inputs is null, "verification-offline-inputs");
@@ -148,7 +170,7 @@ public static class Verification
         }
         CodeCoverage? coverage = collectCoverage ? new CodeCoverage(source) : null;
         bool failed = false;
-        foreach (VerificationHost host in Hosts.Where(host => host.Lane == lane))
+        foreach (VerificationHost host in selectedHosts)
         {
             string executable = Path.Combine(source, "tests", host.Name, "bin", "Release", "net10.0", host.Name + ".dll");
             if (!File.Exists(executable))

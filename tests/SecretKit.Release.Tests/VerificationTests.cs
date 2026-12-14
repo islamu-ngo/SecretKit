@@ -41,6 +41,8 @@ public sealed class VerificationTests
     [Arguments("/*/*/InfisicalProjectFamilyTests/OrganizationGroupOwnershipTemporalProfileMustBeExplicit", 2)]
     [Arguments("/*/*/InfisicalProjectFamilyTests/OrganizationGroupOwnershipNativeOwnerAssignmentCannotBeUnlinked", 1)]
     [Arguments("/*/*/InfisicalProjectFamilyTests/ProjectFixtureRequiresCreatorAuthorityAndExplicitObserverMembership", 1)]
+    [Arguments("/*/*/FreePreviewProofTests/*", 64)]
+    [Arguments("/*/*/InfisicalAuthenticationFamilyTests/RuntimeBootstrapRetainsOneAttemptAndRequiresIndependentLifetime", 25)]
     public async Task RecoveryAndOwnershipRequireExactOfflineCases(string filter, int minimum)
     {
         using var fixture = new Repository();
@@ -105,6 +107,23 @@ public sealed class VerificationTests
         {
             if (!process.HasExited) process.Kill(entireProcessTree: true);
         }
+    }
+
+    [Test]
+    public async Task PublicInstallDerivesSeparateStrictSelectionsFromTheVerifiedProfile()
+    {
+        var full = Verification.PublicInstallHosts(ReleaseProfile.Complete).Single();
+        await Assert.That(full.Filter).IsEqualTo(Verification.PublicInstallFilter);
+        await Assert.That(full.Minimum).IsGreaterThanOrEqualTo(27);
+        var preview = Verification.PublicInstallHosts(ReleaseProfile.Preview);
+        await Assert.That(preview.All(host => host.Minimum > 0 && host.Name == "SecretKit.Package.Tests")).IsTrue();
+        await Assert.That(preview.Select(host => host.Filter!).ToArray()).IsEquivalentTo(new[]
+        {
+            "/*/*/PackedReadmeTests/*",
+            "/*/*/PackageInstallTests/MinimalFamilyInstallsAndRunsWithoutProjectReferencesOrApplicationFrameworks",
+            "/*/*/(PreviewInputTests|PlatformInstallTests)/*"
+        });
+        await Assert.That(() => Verification.PublicInstallHosts("controlled-installed-offline")).Throws<ReleaseException>();
     }
 
     [Test]

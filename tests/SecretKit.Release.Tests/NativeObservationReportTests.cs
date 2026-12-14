@@ -43,6 +43,7 @@ public sealed class NativeObservationReportTests
                 selected.AdministrativeIdentity)]);
         var request = new NativeRunRequest
         {
+            Policy = scope.Policy,
             Purpose = "development-observation",
             Provider = "AzureKeyVault",
             Kind = "native-operations",
@@ -62,6 +63,7 @@ public sealed class NativeObservationReportTests
         var context = new NativeReportContext(scope, packages, []);
         var result = new NativeRunResult
         {
+            Policy = request.Policy,
             Purpose = request.Purpose,
             Provider = request.Provider,
             Kind = request.Kind,
@@ -89,6 +91,79 @@ public sealed class NativeObservationReportTests
             Installation = new(OperatingSystem: "linux", Architecture: "x64", Framework: "net10.0")
         };
         return (request, context, result, new(OperatingSystem: "linux", Architecture: "x64", Framework: "net10.0", ProcessExitCode: 0, ProjectReferences: 0, IsolatedCache: true, "candidate-only"));
+    }
+
+    [Test]
+    public async Task NativeRequestCannotInferTheReleasePolicy()
+    {
+        var wire = JsonSerializer.SerializeToNode(Fixture().Request, NativeRunProtocol.JsonOptions)!.AsObject();
+        wire.Remove("policy");
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(wire, NativeRunProtocol.JsonOptions);
+        await Assert.That(() => NativeRunProtocol.Parse<NativeRunRequest>(bytes)).Throws<JsonException>();
+    }
+
+    [Test]
+    [Arguments("matched")]
+    [Arguments("wrong-kind")]
+    [Arguments("missing-witness")]
+    [Arguments("untrusted-text")]
+    public async Task PreviewReportsRequireTheReviewedKindAndBoundedWitnesses(string change)
+    {
+        var f = Fixture();
+        const string operation = "i.runtime.InfisicalClient.ReadAsync";
+        const string variant = "latest.Raw.direct";
+        const string provider = "Infisical";
+        string[] ids = ReleaseProfile.PackageIds(ReleaseProfile.Preview).ToArray();
+        var scope = f.Context.Scope with
+        {
+            Policy = ReleaseProfile.Preview,
+            PackageIds = ids,
+            NativeOperations = [new(provider, operation, variant, Scope: "owned", Depth: "complete")],
+            ProviderScopes = [f.Context.Scope.ProviderScopes.Single() with { Provider = provider }]
+        };
+        var expected = f.Request.Expected.Single();
+        var request = f.Request with
+        {
+            Policy = scope.Policy,
+            Purpose = "release-observation",
+            Provider = provider,
+            RunId = 1,
+            RunAttempt = 1,
+            JobId = 2,
+            ScopeSha256 = Manifest.Hash(JsonSerializer.SerializeToUtf8Bytes(scope, Manifest.JsonOptions)),
+            Scopes = [f.Request.Scopes.Single() with { Provider = provider }],
+            Expected = [expected with
+            {
+                Key = expected.Key with { Provider = provider, Operation = operation, Variant = variant },
+                ObservationKind = "real-provider"
+            }],
+            Prerequisites = []
+        };
+        var result = f.Result with
+        {
+            Policy = request.Policy,
+            Purpose = request.Purpose,
+            Provider = provider,
+            RunId = request.RunId,
+            RunAttempt = request.RunAttempt,
+            JobId = request.JobId,
+            ScopeSha256 = request.ScopeSha256,
+            Cases = [f.Result.Cases.Single() with
+            {
+                Provider = provider,
+                Operation = operation,
+                Variant = variant,
+                ObservationKind = change == "wrong-kind" ? "controlled-fault" : "real-provider",
+                FixtureSha256 = change == "untrusted-text" ? "sensitive-fixture" : new('a', 64),
+                WitnessSha256 = change == "missing-witness" ? null : new('b', 64)
+            }],
+            Prerequisites = []
+        };
+        var context = new NativeReportContext(scope, f.Context.Packages.Where(p => ids.Contains(p.Id)).ToArray(), []);
+        MachineReport report = NativeObservationReport.Create(request, context, result, f.Installation, Started, Completed, 0);
+        await Assert.That(report.ExitCode).IsEqualTo(change == "matched" ? 0 : 1);
+        await Assert.That(report.NativeCases.Single().WitnessSha256).IsEqualTo(change == "matched" ? new string('b', 64) : null);
+        await Assert.That(JsonSerializer.Serialize(report).Contains("sensitive-fixture", StringComparison.Ordinal)).IsFalse();
     }
 
     [Test]
@@ -193,6 +268,9 @@ public sealed class NativeObservationReportTests
 
     [Test]
     [Arguments("matched")]
+    [Arguments("policy")]
+    [Arguments("stage-evidence")]
+    [Arguments("recreation")]
     [Arguments("purpose")]
     [Arguments("run")]
     [Arguments("attempt")]
@@ -204,6 +282,9 @@ public sealed class NativeObservationReportTests
         var matching = f.Result with { Purpose = "release-observation", RunId = 17, RunAttempt = 2, JobId = 29 };
         var child = change switch
         {
+            "policy" => matching with { Policy = ReleaseProfile.Preview },
+            "stage-evidence" => matching with { DeniedUseSha256 = new('a', 64) },
+            "recreation" => matching with { RecreatedUseSha256 = new('a', 64) },
             "purpose" => matching with { Purpose = "development-observation" },
             "run" => matching with { RunId = 18 },
             "attempt" => matching with { RunAttempt = 1 },
@@ -222,6 +303,7 @@ public sealed class NativeObservationReportTests
     }
 
     [Test]
+    [Arguments("policy")]
     [Arguments("purpose")]
     [Arguments("runId")]
     [Arguments("runAttempt")]
@@ -650,10 +732,10 @@ public sealed class NativeObservationReportTests
     public async Task ProducerInputsKeepOriginalRunAndSelectedRoles(string provider)
     {
         var f = Fixture();
-        ReleaseManifest manifest = new(2, Family: "SecretKit", f.Context.Scope.Version, f.Context.Scope.SourceCommit,
+        ReleaseManifest manifest = new(3, Family: "SecretKit", f.Context.Scope.Version, f.Context.Scope.SourceCommit,
             Manifest.Repository, 17, Publisher: "publisher", Owner: "owner", Prefix: "SecretKit.", Environment: "nuget-release", NoticesSha256: new('e', 64),
-            new(File: "scope.json", Sha256: f.Request.ScopeSha256), f.Context.Packages, []);
-        var inputs = new CandidateInputs(1, "candidate-inputs-not-approved", 3, manifest);
+            new(File: "scope.json", Sha256: f.Request.ScopeSha256), f.Context.Packages, [], Policy: ReleaseProfile.Complete);
+        var inputs = new CandidateInputs(2, "candidate-inputs-not-approved", 3, manifest);
 
         NativeHostInputs result = NativeConsumerLauncher.ProducerInputs(inputs, f.Context.Scope,
             provider, kind: "native-operations", platform: "linux-x64-net10.0", 29);
@@ -676,12 +758,12 @@ public sealed class NativeObservationReportTests
     public async Task ProducerInputsRejectSubstitutedBinding(string changed)
     {
         var f = Fixture();
-        ReleaseManifest manifest = new(2, Family: "SecretKit", f.Context.Scope.Version, f.Context.Scope.SourceCommit,
+        ReleaseManifest manifest = new(3, Family: "SecretKit", f.Context.Scope.Version, f.Context.Scope.SourceCommit,
             Manifest.Repository, 17, Publisher: "publisher", Owner: "owner", Prefix: "SecretKit.", Environment: "nuget-release", NoticesSha256: new('e', 64),
-            new(File: "scope.json", Sha256: f.Request.ScopeSha256), f.Context.Packages, []);
+            new(File: "scope.json", Sha256: f.Request.ScopeSha256), f.Context.Packages, [], Policy: ReleaseProfile.Complete);
         if (changed == "source") manifest = manifest with { SourceCommit = new('f', 40) };
         if (changed == "version") manifest = manifest with { Version = "different" };
-        var inputs = new CandidateInputs(1, "candidate-inputs-not-approved", changed == "attempt" ? 0 : 3, manifest);
+        var inputs = new CandidateInputs(2, "candidate-inputs-not-approved", changed == "attempt" ? 0 : 3, manifest);
 
         await Assert.That(() => NativeConsumerLauncher.ProducerInputs(inputs, f.Context.Scope, provider: "AzureKeyVault",
             kind: "native-operations", platform: "linux-x64-net10.0", changed == "job" ? 0 : 29)).Throws<InvalidOperationException>();

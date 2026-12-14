@@ -482,7 +482,8 @@ public sealed class LocalInfisicalInstallTests
         await Assert.That(File.Exists(missingRun)).IsFalse();
     }
 
-    internal static async Task<string> Run(string root, string[] arguments, int expectedExit = 0, string? input = null)
+    internal static async Task<string> Run(string root, string[] arguments, int expectedExit = 0, string? input = null,
+        bool isolated = false)
     {
         using var process = new Process
         {
@@ -497,6 +498,17 @@ public sealed class LocalInfisicalInstallTests
             EnableRaisingEvents = true
         };
         foreach (string argument in arguments) process.StartInfo.ArgumentList.Add(argument);
+        if (isolated)
+        {
+            var environment = process.StartInfo.Environment;
+            environment.Clear();
+            foreach (string key in new[] { "DOTNET_ROOT", "SystemRoot", "PATH", "TEMP", "TMP" })
+                if (Environment.GetEnvironmentVariable(key) is { } value) environment[key] = value;
+            environment["HOME"] = environment["USERPROFILE"] = environment["DOTNET_CLI_HOME"] = root;
+            environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+            environment["DOTNET_NOLOGO"] = "1";
+            environment["DOTNET_GENERATE_ASPNET_CERTIFICATE"] = "false";
+        }
         // Package paths are explicitly bound by properties; inherited defaults cannot supply a fallback.
         process.StartInfo.Environment.Remove("NUGET_PACKAGES");
         process.StartInfo.Environment.Remove("NUGET_FALLBACK_PACKAGES");
@@ -527,9 +539,9 @@ public sealed class LocalInfisicalInstallTests
             throw;
         }
         string output = await stdout;
-        _ = await stderr;
+        string error = await stderr;
         await Assert.That(process.ExitCode).IsEqualTo(expectedExit).Because("Installed workflow failed; protected diagnostics withheld.");
-        return output;
+        return isolated ? output + error : output;
     }
 
     private sealed class Fixture : IDisposable

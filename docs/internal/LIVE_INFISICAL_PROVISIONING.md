@@ -161,6 +161,88 @@ The baseline's own identity-separation warning remains part of its evidence.
 `baseline` and `owned-sandbox` require local mode. The wrapper builds the host,
 checks readiness, and delegates a single reconciliation to the runner.
 
+## Protected Infisical Free preview
+
+The public preview requires a separately operated allocator and authenticated
+observer. The local provisioner cannot qualify a public deployment. Keep the
+gate closed when either service, the required provider observations or the
+protected shared storage is unavailable. The SDK supplies no such authority.
+Do not pass a developer sandbox, an entire environment or a publisher credential
+to the installed runner.
+
+The [installed stages](../../tests/fixtures/SecretKit.InfisicalConsumer/FreePreviewWorkflow.cs)
+define the input types. For lifetime and rejected login, use one client with
+three distinct, separately authorized bootstrap secrets (`clientSecret`,
+`directSecret`, `deferredSecret`). Supply the same HTTPS origin, the explicit
+project, environment, folder and key and independently verified finite
+`ttlSeconds` and `maximumTtlSeconds`. Verify effective permissions and remaining
+uses in advance. Reserve at least ten uses for a positive smoke read and eleven
+for the denied native stage. The standalone denied smoke requires one.
+
+The protected host selects one entry per scope under `Infisical`. Each entry
+contains separate inputs for `smoke`, `denied`, `lifetime`, `auth-denied`,
+`write-denied`, `write-create`, `write-update`, `recreation` and `proof`.
+Controlled faults and local refusals receive empty inputs. Only the host opens
+`proof`. Pin `ownerPublicKey` and `observerPublicKey` independently in protected
+configuration as distinct Base64 P-256 SubjectPublicKeyInfo keys. The observer
+and allocator keep their private keys outside the build and execution hosts.
+Require an absolute `ledgerDirectory` backed by durable shared storage with
+exclusive file creation, atomic rename, change notifications and restricted
+access. Reject deployments where the consumer can write or replace the ledger.
+Use one random allocation identifier per job and scope. Its lowercase SHA-256
+commitment is `fixtureSha256`. Never derive this identifier from credentials,
+values or provider coordinates.
+
+The [host proof contract](../../tests/SecretKit.Infisical.Conformance.Tests/Qualification/FreePreviewProof.cs)
+defines exact fields. Use the [native JSON options](../../tests/fixtures/NativeRunContract.cs).
+Every signed envelope contains `data` and `signature`, both Base64. Sign the
+exact UTF-8 data with ECDSA SHA-256 and fixed-width IEEE P1363 encoding.
+Prefix filenames with the allocation commitment and a dot.
+
+1. Reserve distinct disposable resources before setup. The owner writes
+   `grant` with the full request digest, selected scope and identities, edition,
+   observer pin, expiry, explicit mutation and recreation permissions and ordered
+   stage target commitments. Compute each target with `Target` on the non-secret
+   coordinates. Different attempts or platforms need new allocations.
+2. The host exclusively creates `claim` and writes each `<stage>.intent`
+   before launching its role-specific child. Every intent carries a fresh nonce
+   and previous evidence digest. The observer must arm before denied use,
+   lifetime and recreation, then atomically deliver `<stage>.armed.witness`
+   bound to that intent. For recreation check the original independently
+   observed resource before authorizing replacement. At handoff the grant
+   must still cover the full three-minute child budget and a 30-second
+   witness window. Grant expiry cancels active work and leaves the allocation
+   quarantined. Cancellation does not establish that no write occurred.
+3. Publish each `<stage>.witness` by atomic rename within the bounded wait.
+   Bind the exact intent digest, effective actor and observer, and each
+   ordered case definition, observation kind and unique reading commitment.
+   Preserve the underlying readings in protected custody. Correlate login,
+   renewal, protected use, expiry and recreation using the fresh request
+   challenges. Retain neither tokens nor token fingerprints. An unrelated
+   issuance with matching timestamps is insufficient. Verify denied renewal
+   left the original effective lifetime unchanged. The observer derives the
+   SHA-256 digest of the ASCII 64-character lowercase hex nonce in
+   `X-SecretKit-Issuance` for the lifetime and denied probes. Each probe must
+   use its own nonce. Bound the observed issue and renewal intervals by known
+   clock precision and skew and observe the actual expiry event.
+4. Observe create and update on one target with distinct material, exact
+   revisions, pinned prior read and metadata-only inventory. Observe both
+   latest and pinned reads around a separately authorized recreation on the
+   original read target. Correlate login and four reads via the separate
+   `X-SecretKit-Recreation` challenge with the same digest convention. After
+   the first latest and pinned reads, hold the next read until the setup
+   authority has replaced the owned resource and its observer has confirmed
+   the new identity. Require unchanged version one and unchanged material.
+   Fence in-flight effects before cleanup.
+   The signed `cleanup.witness` must identify both disposable resources,
+   confirm removal under setup authority and cover all eight prerequisites.
+
+Only `complete` closes a successful run. Preserve a missing or incomplete
+claim for investigation. Never reuse an allocation, retry an uncertain
+mutation or infer non-dispatch from a single absent read. The fixture owner
+must establish late-effect fencing and independently reconcile ownership and
+cleanup before disposing of any remaining resources.
+
 ## Reference: configuration and custody
 
 The complete key schema is [`.env.example`](../../.env.example).

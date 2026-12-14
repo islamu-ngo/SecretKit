@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using System.Xml.Linq;
 using SecretKit.TestFixtures;
@@ -114,7 +115,7 @@ public sealed partial class PackageSelectionTests
             {
                 Properties = [.. installation.Properties, "-p:CustomAfterMicrosoftCommonTargets=" + overlay]
             };
-            await Assert.That(() => InstalledInputs.RestoreAndBuildAsync(root, candidate, installation))
+            await Assert.That(async () => { _ = await InstalledInputs.RestoreAndBuildAsync(root, candidate, installation); })
                 .Throws<InvalidDataException>().WithMessage("installed-input-drift");
             await Assert.That(Directory.EnumerateFileSystemEntries(installation.Packages).Any()).IsFalse();
             await Assert.That(Directory.Exists(installation.Binary)).IsFalse();
@@ -136,5 +137,104 @@ public sealed partial class PackageSelectionTests
             await Assert.That(input.Verify).Throws<InvalidDataException>().WithMessage("installed-input-drift");
         }
         finally { scratch.Delete(recursive: true); }
+    }
+}
+
+public sealed class PreviewInputTests
+{
+    [Test]
+    public async Task ReplacedArchiveCannotAuthenticateASubstitutedInstalledAssembly()
+    {
+        const string version = "0.1.0-preview.2";
+        const string id = "SecretKit.Core";
+        using var fixture = new PackageSelectionTests.CandidateFixture();
+        foreach (string package in LocalPackageCandidate.PackageIds)
+            fixture.Archive(directory: fixture.SelectedDirectory, id: package, version);
+        var candidate = PackageCandidate.Select(fixture.Root, version, directory: fixture.SelectedDirectory,
+            policy: "infisical-free-preview");
+        using (var archive = ZipFile.Open(candidate.ArchivePath(id), ZipArchiveMode.Update))
+        using (Stream dll = archive.CreateEntry($"lib/net10.0/{id}.dll").Open())
+            dll.WriteByte(1);
+        string installed = Path.Combine(fixture.Root, id + ".dll");
+        File.WriteAllBytes(installed, [1]);
+        await Assert.That(() => candidate.VerifyLoadedAssemblies(installed, [id])).Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task NativeChildCannotWriteDiagnosticsEvenOnSuccessfulExit()
+    {
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await Assert.That(async () =>
+        {
+            _ = await NativeConsumerLauncher.ProcessAsync(root, ["--version"], null, timeout.Token, requireSilence: true);
+        }).Throws<InvalidOperationException>().WithMessage("native-unexpected-output");
+    }
+
+    [Test]
+    [Arguments("unreviewed/1.0")]
+    [Arguments("Microsoft.Extensions.Http/10.0.13")]
+    public async Task ExtraOrSubstitutedThirdPartyBytesBlockPreviewInstallation(string dependency)
+    {
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
+        const string version = "0.1.0-preview.2";
+        using var fixture = new PackageSelectionTests.CandidateFixture();
+        foreach (string id in LocalPackageCandidate.PackageIds)
+            fixture.Archive(directory: fixture.SelectedDirectory, id, version);
+        var candidate = PackageCandidate.Select(root, version, directory: fixture.SelectedDirectory,
+            policy: "infisical-free-preview");
+        string cache = Path.Combine(fixture.Root, "cache");
+        string assets = Path.Combine(fixture.Root, "project.assets.json");
+        File.WriteAllBytes(assets, JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            packageFolders = new Dictionary<string, object> { [cache] = new { } },
+            libraries = new Dictionary<string, object> { [dependency] = new { type = "package", sha512 = "substitute" } }
+        }));
+        await Assert.That(() => candidate.VerifyRestored(assetsPath: assets, packagesPath: cache, []))
+            .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    [Arguments("clean")]
+    [Arguments("compile")]
+    [Arguments("project")]
+    [Arguments("package")]
+    [Arguments("sdk")]
+    [Arguments("framework")]
+    public async Task EvaluatedPreviewInputsAreClosedBeforeRestore(string change)
+    {
+        const string policy = "infisical-free-preview";
+        const string version = "0.1.0-preview.2";
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
+        using var fixture = new PackageSelectionTests.CandidateFixture();
+        foreach (string id in LocalPackageCandidate.PackageIds)
+            fixture.Archive(directory: fixture.SelectedDirectory, id, version);
+        var candidate = PackageCandidate.Select(root, version, directory: fixture.SelectedDirectory, policy);
+        var installation = candidate.PrepareConsumer(Path.Combine(fixture.Root, "outputs"));
+        string overlay = Path.Combine(fixture.Root, "drift.targets");
+        XElement extra = change switch
+        {
+            "clean" => new XElement("ItemGroup"),
+            "sdk" => new XElement("PropertyGroup", new XElement("NETCoreSdkVersion", "11.0.100")),
+            "compile" => Item(type: "Compile", identity: "NativeWorkflow.cs"),
+            "project" => Item(type: "ProjectReference", identity: "extra.csproj"),
+            "package" => Item(type: "PackageReference", identity: "SecretKit.AzureKeyVault"),
+            "framework" => Item(type: "FrameworkReference", identity: "Microsoft.AspNetCore.App"),
+            _ => throw new ArgumentOutOfRangeException(nameof(change))
+        };
+        new XDocument(new XElement("Project", extra)).Save(overlay);
+        installation = installation with
+        {
+            Properties = [.. installation.Properties, "-p:LocalConsumerMode=" + policy,
+                "-p:CustomAfterMicrosoftCommonTargets=" + overlay]
+        };
+        var inputs = new InstalledInputs(root, policy);
+        if (change == "clean") await inputs.VerifyAsync(candidate, installation);
+        else await Assert.That(() => inputs.VerifyAsync(candidate, installation)).Throws<InvalidDataException>();
+        await Assert.That(Directory.EnumerateFileSystemEntries(installation.Packages).Any()).IsFalse();
+        await Assert.That(Directory.Exists(installation.Binary)).IsFalse();
+
+        static XElement Item(string type, string identity) =>
+            new("ItemGroup", new XElement(type, new XAttribute("Include", identity)));
     }
 }

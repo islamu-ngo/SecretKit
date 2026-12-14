@@ -9,6 +9,24 @@ namespace SecretKit.Package.Tests;
 public sealed partial class PackageSelectionTests
 {
     [Test]
+    public async Task PublicPreviewSelectsOnlyTheFiveAuthorizedPrereleaseArchives()
+    {
+        using var fixture = new CandidateFixture();
+        const string version = "0.1.0-preview.2";
+        foreach (string id in LocalPackageCandidate.PackageIds)
+            fixture.Archive(directory: fixture.SelectedDirectory, id, version);
+        var selected = PackageCandidate.Select(fixture.Root, version, directory: fixture.SelectedDirectory,
+            policy: ReleaseProfile.Preview);
+        await Assert.That(selected.Version).IsEqualTo(version);
+        await Assert.That(() => PackageCandidate.Select(fixture.Root, version, directory: fixture.SelectedDirectory))
+            .Throws<InvalidOperationException>();
+        await Assert.That(() => selected.ArchivePath("SecretKit.AzureKeyVault")).Throws<InvalidOperationException>();
+        fixture.Archive(directory: fixture.SelectedDirectory, id: "SecretKit.AzureKeyVault", version);
+        await Assert.That(() => PackageCandidate.Select(fixture.Root, version, directory: fixture.SelectedDirectory,
+            policy: ReleaseProfile.Preview)).Throws<InvalidOperationException>();
+    }
+
+    [Test]
     public async Task SelectedPackagesContainTheirOwnReadmeLicenseNoticesAndDocumentation()
     {
         string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
@@ -267,7 +285,7 @@ public sealed partial class PackageSelectionTests
         await Assert.That(() => candidate.VerifyRestored(assetsPath: assets, packagesPath: cache)).Throws<InvalidOperationException>();
     }
 
-    private sealed class CandidateFixture : IDisposable
+    internal sealed class CandidateFixture : IDisposable
     {
         internal string Root { get; } = Path.Combine(Path.GetTempPath(), "secretkit-selection-" + Guid.NewGuid().ToString("N"));
         internal string DefaultDirectory => Path.Combine(Root, "artifacts", "packages");

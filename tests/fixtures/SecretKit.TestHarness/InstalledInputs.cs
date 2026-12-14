@@ -1,13 +1,14 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using SecretKit.TestFixtures;
+using SecretKit.Release;
 
-namespace SecretKit.Package.Tests;
+namespace SecretKit.TestFixtures;
 
-internal sealed class InstalledInputs
+public sealed class InstalledInputs
 {
     private const string Consumer = "tests/fixtures/SecretKit.PackageConsumer/";
-    private const string Project = Consumer + "SecretKit.PackageConsumer.csproj";
+    private const string Preview = "tests/fixtures/SecretKit.InfisicalConsumer/";
+    private readonly string _project;
     private const string Admission = "tests/SecretKit.Package.Tests/InstalledAdmission.txt";
     private readonly Dictionary<string, string?> _links = new(StringComparer.Ordinal)
     {
@@ -29,9 +30,25 @@ internal sealed class InstalledInputs
     private readonly string _root;
     private readonly Original[] _originals;
 
-    internal InstalledInputs(string root)
+    public InstalledInputs(string root, string policy = ReleaseProfile.Complete)
     {
         _root = root;
+        if (policy == ReleaseProfile.Preview)
+        {
+            _project = Preview + "SecretKit.InfisicalConsumer.csproj";
+            _links = new(StringComparer.Ordinal)
+            {
+                [Preview + "Program.cs"] = null,
+                [Preview + "FreeReadSmoke.cs"] = null,
+                [Preview + "FreePreviewWorkflow.cs"] = null,
+                ["tests/fixtures/NativeCaseContract.cs"] = "Native/NativeCaseContract.cs",
+                ["tests/fixtures/NativeRunContract.cs"] = "Native/NativeRunContract.cs"
+            };
+            _originals = [new Original(root, file: _project), .. _links.Keys.Select(file => new Original(root, file))];
+            return;
+        }
+        if (policy != ReleaseProfile.Complete) throw Drift();
+        _project = Consumer + "SecretKit.PackageConsumer.csproj";
         // The reviewed list is independent of the project's recursive globs and evaluated items.
         var manifest = new Original(root, file: Admission);
         foreach (string entry in File.ReadLines(Path.Combine(root, Admission)))
@@ -43,44 +60,69 @@ internal sealed class InstalledInputs
             if (!_links.TryAdd(key: $"tests/SecretKit.{parts[0]}.Conformance.Tests/Admission/{parts[1]}",
                 value: $"Native/{provider}/{parts[1]}")) throw Drift();
         }
-        _originals = [manifest, new Original(root, file: Project), .. _links.Keys.Select(file => new Original(root, file))];
+        _originals = [manifest, new Original(root, file: _project), .. _links.Keys.Select(file => new Original(root, file))];
     }
 
-    internal static async Task RestoreAndBuildAsync(string root, PackageCandidate candidate, ConsumerInstallation installation)
+    public static async Task<string> RestoreAndBuildAsync(string root, PackageCandidate candidate,
+        ConsumerInstallation installation, CancellationToken token = default)
     {
-        var inputs = new InstalledInputs(root);
-        await inputs.VerifyAsync(candidate, installation);
-        await PackageInstallTests.Run(root, ["restore", Project, "--configfile", installation.Configuration,
-            "-p:Configuration=Release", .. installation.Properties]);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromMinutes(5));
+        var inputs = new InstalledInputs(root, policy: candidate.Policy);
+        if (candidate.Policy == ReleaseProfile.Preview)
+            installation = installation with { Properties = [.. installation.Properties, "-p:LocalConsumerMode=infisical-free-preview"] };
+        await inputs.VerifyAsync(candidate, installation, deadline.Token);
+        if (await NativeConsumerLauncher.ProcessAsync(root, ["restore", inputs._project, "--configfile", installation.Configuration,
+            "-p:Configuration=Release", .. installation.Properties], null, deadline.Token) != 0) throw Drift();
         string assets = Path.Combine(installation.Intermediate, "project.assets.json");
         candidate.VerifyRestored(assetsPath: assets, packagesPath: installation.Packages);
         // Restore imports can change evaluation. Recheck against the same pre-restore originals.
-        await inputs.VerifyAsync(candidate, installation);
-        await PackageInstallTests.Run(root, ["build", Project, "-c", "Release", "--no-restore",
-            "-p:UseSharedCompilation=false", .. installation.Properties]);
+        await inputs.VerifyAsync(candidate, installation, deadline.Token);
+        if (await NativeConsumerLauncher.ProcessAsync(root, ["build", inputs._project, "-c", "Release", "--no-restore",
+            "-p:UseSharedCompilation=false", .. installation.Properties], null, deadline.Token) != 0) throw Drift();
         inputs.VerifyOriginals();
         candidate.VerifyRestored(assetsPath: assets, packagesPath: installation.Packages);
+        string executable = Path.Combine(installation.Binary, "Release", "net10.0", Path.GetFileNameWithoutExtension(inputs._project) + ".dll");
+        candidate.VerifyLoadedAssemblies(executable, candidate.SelectedIds);
+        return executable;
     }
 
-    internal async Task VerifyAsync(PackageCandidate candidate, ConsumerInstallation installation)
+    public async Task VerifyAsync(PackageCandidate candidate, ConsumerInstallation installation, CancellationToken token = default)
     {
-        string output = await PackageInstallTests.Run(_root, ["msbuild", Project, "-nologo", "-p:Configuration=Release",
-            "-getItem:Compile,ProjectReference,PackageReference", .. installation.Properties]);
-        using JsonDocument document = JsonDocument.Parse(output);
+        using var output = new MemoryStream();
+        if (await NativeConsumerLauncher.ProcessAsync(_root, ["msbuild", _project, "-nologo", "-p:Configuration=Release",
+            "-getProperty:NETCoreSdkVersion,TargetFramework,AssemblyName", "-getItem:Compile,ProjectReference,PackageReference,FrameworkReference",
+            .. installation.Properties], null, token, output) != 0) throw Drift();
+        using JsonDocument document = JsonDocument.Parse(output.ToArray());
+        var properties = document.RootElement.GetProperty("Properties");
+        if (properties.GetProperty("NETCoreSdkVersion").GetString() != "10.0.404" ||
+            properties.GetProperty("TargetFramework").GetString() != "net10.0" ||
+            properties.GetProperty("AssemblyName").GetString() != Path.GetFileNameWithoutExtension(_project)) throw Drift();
         JsonElement items = document.RootElement.GetProperty("Items");
-        if (items.GetProperty("ProjectReference").GetArrayLength() != 0) throw Drift();
-        var packages = PackageCandidate.PackageIds.ToHashSet(StringComparer.Ordinal);
+        if (items.GetProperty("ProjectReference").GetArrayLength() != 0 ||
+            items.GetProperty("FrameworkReference").EnumerateArray().Any(item =>
+                item.GetProperty("Identity").GetString() != "Microsoft.NETCore.App")) throw Drift();
+        var packages = candidate.SelectedIds.ToDictionary(keySelector: id => id, elementSelector: _ => $"[{candidate.Version}]", StringComparer.Ordinal);
+        if (candidate.Policy == ReleaseProfile.Preview)
+        {
+            packages.Remove("SecretKit.Extensions.Hosting");
+            packages.Add(key: "Microsoft.Extensions.DependencyInjection", value: "[10.0.13]");
+        }
+        else
+        {
+            packages.Add(key: "Microsoft.IdentityModel.JsonWebTokens", value: "8.23.0");
+            packages.Add(key: "Microsoft.Bcl.Cryptography", value: "10.0.16");
+        }
         foreach (JsonElement reference in items.GetProperty("PackageReference").EnumerateArray())
         {
             string id = reference.GetProperty("Identity").GetString()!;
-            if (id.StartsWith("SecretKit.", StringComparison.OrdinalIgnoreCase) &&
-                (!packages.Remove(id) || reference.GetProperty("Version").GetString() != $"[{candidate.Version}]"))
+            if (!packages.Remove(key: id, value: out string? version) || reference.GetProperty("Version").GetString() != version)
                 throw Drift();
         }
         if (packages.Count != 0) throw Drift();
 
         var remaining = new Dictionary<string, string?>(_links, StringComparer.Ordinal);
-        string project = Path.GetFullPath(path: Project, basePath: _root);
+        string project = Path.GetFullPath(path: _project, basePath: _root);
         foreach (JsonElement item in items.GetProperty("Compile").EnumerateArray())
         {
             string path = item.GetProperty("FullPath").GetString()!;
@@ -103,11 +145,11 @@ internal sealed class InstalledInputs
 
     private static InvalidDataException Drift() => new("installed-input-drift");
 
-    internal sealed class Original(string root, string file)
+    public sealed class Original(string root, string file)
     {
         private readonly byte[] _digest = Hash(root, file);
 
-        internal void Verify()
+        public void Verify()
         {
             if (!_digest.AsSpan().SequenceEqual(Hash(root, file))) throw Drift();
         }

@@ -17,7 +17,8 @@ internal static class NativeProgram
                 await NativeRunProtocol.ReadBoundedAsync(Console.OpenStandardInput(), deadline.Token));
             NativeRunRequest request = envelope.Request;
             request.Validate();
-            if (request.Provider != provider) throw new InvalidOperationException("native-provider-mismatch");
+            if (request.Provider != provider || request.Policy != "complete-live")
+                throw new InvalidOperationException("native-provider-mismatch");
             var registry = new NativeCaseRegistry();
             NativeCaseResult[] cases;
             NativePrerequisiteResult[] prerequisites = request.Prerequisites.Select(p =>
@@ -64,6 +65,7 @@ internal static class NativeProgram
                 $"net{Environment.Version.Major}.0");
             var result = new NativeRunResult
             {
+                Policy = request.Policy,
                 Purpose = request.Purpose,
                 Provider = provider,
                 Kind = request.Kind,

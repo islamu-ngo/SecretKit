@@ -128,7 +128,7 @@ public sealed class PlatformInstallTests
     }
 
     internal static async Task ObserveAsync(PackageCandidate candidate, string sourceCommit,
-        DateTimeOffset startedAt, int processExitCode, int projectReferences, string sdkVersion)
+        DateTimeOffset startedAt, int processExitCode, int projectReferences, string sdkVersion, params string[] applications)
     {
         string? destination = Environment.GetEnvironmentVariable("SECRETKIT_PLATFORM_OBSERVATION");
         if (string.IsNullOrEmpty(destination))
@@ -155,7 +155,7 @@ public sealed class PlatformInstallTests
         if (File.Exists(destination) || Directory.Exists(destination))
             throw new IOException("Platform observation already exists.");
         var packages = new List<object>();
-        foreach (string id in PackageCandidate.PackageIds)
+        foreach (string id in candidate.SelectedIds)
         {
             string file = $"{id}.{candidate.Version}.nupkg";
             byte[] bytes = await File.ReadAllBytesAsync(Path.Combine(candidate.Directory, file));
@@ -177,6 +177,7 @@ public sealed class PlatformInstallTests
             isolatedCache = true,
             packageSource = "candidate-only",
             packages,
+            applications,
             startedAt,
             completedAt = DateTimeOffset.UtcNow
         };

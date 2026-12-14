@@ -24,6 +24,7 @@ public sealed record NativePrerequisiteResult(string Provider, string Scope, str
 
 public sealed record NativeRunRequest
 {
+    public required string Policy { get; init; }
     public required string Purpose { get; init; }
     public required string Provider { get; init; }
     public required string Kind { get; init; }
@@ -43,7 +44,10 @@ public sealed record NativeRunRequest
 
     public void Validate()
     {
-        if (Purpose is not ("development-observation" or "release-observation") ||
+        bool preview = Policy == "infisical-free-preview";
+        if (Policy is not ("complete-live" or "infisical-free-preview") ||
+            preview && (Purpose != "release-observation" || Provider != "Infisical") ||
+            Purpose is not ("development-observation" or "release-observation") ||
             Provider is not ("Infisical" or "AzureKeyVault") ||
             Kind is not ("native-operations" or "live-conformance") ||
             Platform is not ("linux-x64-net10.0" or "windows-x64-net10.0") ||
@@ -54,6 +58,8 @@ public sealed record NativeRunRequest
             Scopes.Any(s => s.Provider != Provider || !ValidScope(s)) ||
             Scopes.Select(s => s.Label).Distinct(StringComparer.Ordinal).Count() != Scopes.Length ||
             Expected.Any(d => d.Key.Provider != Provider || !Scopes.Any(s => s.Label == d.Key.Scope) ||
+                (preview ? d.ObservationKind is not ("real-provider" or "controlled-fault" or "local-refusal")
+                    : d.ObservationKind is not null) ||
                 string.IsNullOrWhiteSpace(d.Member) || d.Member.Length > 4096 ||
                 !Label(d.Key.Operation) || string.IsNullOrWhiteSpace(d.Key.Variant) ||
                 d.Key.Variant.Length > 4096 || !Label(d.Key.Case)) ||
@@ -79,8 +85,20 @@ public sealed record NativeRunRequest
 }
 
 public sealed record NativeInstallationResult(string OperatingSystem, string Architecture, string Framework);
+public sealed record NativeLifetimeObservation
+{
+    public required string IssuanceSha256 { get; init; }
+    public required DateTimeOffset RequestStartedAt { get; init; }
+    public required DateTimeOffset ReplyAt { get; init; }
+    public required DateTimeOffset ExpiresAt { get; init; }
+    public required DateTimeOffset RenewedExpiresAt { get; init; }
+    public required DateTimeOffset ExpiryObservedAt { get; init; }
+    public required int MaximumTtlSeconds { get; init; }
+}
+
 public sealed record NativeRunResult
 {
+    public required string Policy { get; init; }
     public required string Purpose { get; init; }
     public required string Provider { get; init; }
     public required string Kind { get; init; }
@@ -96,6 +114,12 @@ public sealed record NativeRunResult
     public required NativeCaseResult[] Cases { get; init; }
     public required NativePrerequisiteResult[] Prerequisites { get; init; }
     public required NativeInstallationResult Installation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NativeLifetimeObservation? LifetimeObservation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DeniedUseSha256 { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecreatedUseSha256 { get; init; }
 }
 
 public sealed record NativeRunEnvelope(NativeRunRequest Request, JsonElement FixtureSettings)

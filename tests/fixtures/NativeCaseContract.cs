@@ -13,7 +13,11 @@ public readonly record struct NativeCaseKey
     public string Identity => string.Join("|", new[] { Provider, Operation, Variant, Scope, Case }.Select(Uri.EscapeDataString));
 }
 
-public sealed record NativeCaseDefinition(NativeCaseKey Key, string Member);
+public sealed record NativeCaseDefinition(NativeCaseKey Key, string Member)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ObservationKind { get; init; }
+}
 
 public sealed record NativeCaseRegistration(NativeCaseDefinition Definition,
     Func<NativeCaseProbe, CancellationToken, ValueTask> Execute);
@@ -184,6 +188,12 @@ public sealed record NativeCaseResult
     public required bool EffectObserved { get; init; }
     public required string ReasonCode { get; init; }
     [JsonRequired] public bool CleanupIncomplete { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ObservationKind { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FixtureSha256 { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WitnessSha256 { get; init; }
 }
 
 public static class NativeCaseRunner

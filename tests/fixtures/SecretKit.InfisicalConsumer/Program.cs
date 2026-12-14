@@ -1,3 +1,47 @@
+#if FREE_PREVIEW
+using System.Reflection;
+
+try
+{
+    string? version = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(attribute => attribute.Key == "SecretKitCandidateVersion").Value;
+    Assembly[] installed =
+    [
+        typeof(SecretKit.Core.SecretMaterial).Assembly,
+        typeof(SecretKit.Infisical.InfisicalConnection).Assembly,
+        typeof(SecretKit.Extensions.Configuration.SecretSnapshotLoader).Assembly,
+        typeof(SecretKit.Extensions.Hosting.SecretKitHttpPipeline).Assembly,
+        typeof(SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions).Assembly
+    ];
+    if (string.IsNullOrWhiteSpace(version) || installed.Any(assembly =>
+        assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] != version))
+        throw new InvalidOperationException();
+    using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+    switch (args)
+    {
+        case ["offline"]:
+            await FreeReadSmoke.RunControlsAsync(deadline.Token);
+            await FreePreviewWorkflow.RunControlsAsync();
+            Console.WriteLine("PREVIEW_CONSUMER_OK");
+            break;
+        case ["smoke"]:
+            await FreeReadSmoke.RunAsync(deadline.Token);
+            Console.WriteLine("PREVIEW_SMOKE_OK");
+            break;
+        case ["native", "Infisical", var report]:
+            Environment.ExitCode = await FreePreviewWorkflow.RunAsync(report);
+            break;
+        default:
+            Environment.ExitCode = 2;
+            break;
+    }
+}
+catch
+{
+    Console.Error.WriteLine("Preview verification failed.");
+    Environment.ExitCode = 1;
+}
+#else
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -471,3 +515,4 @@ internal static class InstalledWorkflow
         }
     }
 }
+#endif

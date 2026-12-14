@@ -6,6 +6,29 @@ namespace SecretKit.Release.Tests;
 public sealed class CandidateTests
 {
     [Test]
+    [Arguments(ReleaseProfile.Preview)]
+    [Arguments(ReleaseProfile.Complete)]
+    public async Task NativeHandoffBindsEveryInstalledFileToTheJobAndCandidate(string policy)
+    {
+        using var fixture = new ProducerFixture(policy);
+        var inputs = Candidate.ReadInputs(fixture.Bundle.Root);
+        string binary = Directory.CreateDirectory(Path.Combine(fixture.Observations, "bin")).FullName;
+        string config = Path.Combine(binary, "consumer.runtimeconfig.json");
+        File.WriteAllText(path: config, contents: "{}");
+        string Digest() => TestFixtures.NativeConsumerLauncher.ConsumerDigest(binary, inputs, job: "11");
+        string expected = Digest();
+        await Assert.That(TestFixtures.NativeConsumerLauncher.ConsumerDigest(binary, inputs, job: "12")).IsNotEqualTo(expected);
+        await Assert.That(TestFixtures.NativeConsumerLauncher.ConsumerDigest(binary, inputs with { RunAttempt = 2 }, job: "11"))
+            .IsNotEqualTo(expected);
+        File.WriteAllText(path: config, contents: "[]");
+        await Assert.That(Digest()).IsNotEqualTo(expected);
+        File.WriteAllText(path: config, contents: "{}");
+        await Assert.That(Digest()).IsEqualTo(expected);
+        File.WriteAllText(path: Path.Combine(binary, "extra.dll"), contents: "changed");
+        await Assert.That(Digest()).IsNotEqualTo(expected);
+    }
+
+    [Test]
     [Arguments("infisical-free-preview")]
     [Arguments("complete-live")]
     public async Task ProposalRequiresAnExactPolicyAndProviderSet(string policy)

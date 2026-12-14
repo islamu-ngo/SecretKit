@@ -3,6 +3,8 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using SecretKit.Hosting.Tests;
+using SecretKit.Release;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Package.Tests;
@@ -18,7 +20,7 @@ public sealed class PackageInstallTests
         var candidate = PackageCandidate.FromEnvironment(root);
         string outputs = Path.Combine(root, "artifacts", "package-consumers", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(outputs);
-        foreach (string package in PackageCandidate.PackageIds)
+        foreach (string package in candidate.SelectedIds)
         {
             using ZipArchive archive = ZipFile.OpenRead(candidate.ArchivePath(package));
             await Assert.That(archive.GetEntry("README.md") is not null).IsTrue();
@@ -39,10 +41,21 @@ public sealed class PackageInstallTests
 
         var installation = candidate.PrepareConsumer(outputs);
         string intermediate = installation.Intermediate;
-        string binary = installation.Binary;
-        await InstalledInputs.RestoreAndBuildAsync(root, candidate, installation);
-        string result = await Run(root, [Path.Combine(binary, "Release", "net10.0", "SecretKit.PackageConsumer.dll")]);
-        await Assert.That(result.Contains("PACKAGE_CONSUMER_OK", StringComparison.Ordinal)).IsTrue();
+        string consumer = await InstalledInputs.RestoreAndBuildAsync(root, candidate, installation);
+        var applications = new List<string>();
+        if (candidate.Policy == ReleaseProfile.Preview)
+        {
+            string result = await Run(root, [consumer, "offline"]);
+            await Assert.That(result.Trim()).IsEqualTo("PREVIEW_CONSUMER_OK");
+            applications.Add(Path.GetFileNameWithoutExtension(consumer));
+            foreach (string name in new[] { "Worker", "AspNetCore" })
+            {
+                await VerifySampleAsync(root, candidate, name);
+                applications.Add(name);
+            }
+        }
+        else
+            await Assert.That((await Run(root, [consumer])).Contains("PACKAGE_CONSUMER_OK", StringComparison.Ordinal)).IsTrue();
 
         using JsonDocument assets = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(intermediate, "project.assets.json")));
         foreach (JsonProperty library in assets.RootElement.GetProperty("libraries").EnumerateObject())
@@ -58,7 +71,54 @@ public sealed class PackageInstallTests
                 .EnumerateObject().Any(reference => reference.Name == "Microsoft.AspNetCore.App")).IsFalse();
         }
         string sdkVersion = (await Run(root, ["--version"])).Trim();
-        await PlatformInstallTests.ObserveAsync(candidate, sourceCommit!, startedAt, processExitCode: 0, projectReferences: 0, sdkVersion);
+        await PlatformInstallTests.ObserveAsync(candidate, sourceCommit!, startedAt, processExitCode: 0,
+            projectReferences: 0, sdkVersion, applications.ToArray());
+    }
+
+    private static async Task VerifySampleAsync(string root, PackageCandidate candidate, string name)
+    {
+        DirectoryInfo output = Directory.CreateTempSubdirectory("secretkit-preview-sample-");
+        try
+        {
+            bool web = name == "AspNetCore";
+            string project = Path.Combine(output.FullName, name + ".csproj");
+            string[] sources = web ? ["Program.cs", "RequiredSecret.cs"] : ["Program.cs"];
+            foreach (string source in sources)
+                File.Copy(sourceFileName: Path.Combine(root, "samples", name, source),
+                    destFileName: Path.Combine(output.FullName, source));
+            if (OperatingSystem.IsWindows())
+            {
+                File.Copy(sourceFileName: Path.Combine(root, "tests", "fixtures", "SecretKit.InfisicalConsumer", "SampleProbe.cs"),
+                    destFileName: Path.Combine(output.FullName, "SampleProbe.cs"));
+                sources = [.. sources, "SampleProbe.cs"];
+            }
+            new XDocument(new XElement("Project", new XAttribute("Sdk", web ? "Microsoft.NET.Sdk.Web" : "Microsoft.NET.Sdk"),
+                new XElement("PropertyGroup", new XElement("TargetFramework", "net10.0"),
+                    OperatingSystem.IsWindows() ? new XElement("StartupObject", "SampleProbe") : null,
+                    new XElement("ImplicitUsings", "enable"), new XElement("Nullable", "enable"),
+                    new XElement("OutputType", "Exe"), new XElement("EnableDefaultCompileItems", "false")),
+                new XElement("ItemGroup", sources.Select(source => new XElement("Compile", new XAttribute("Include", source))),
+                    web ? null : new XElement("FrameworkReference", new XAttribute("Include", "Microsoft.AspNetCore.App")),
+                    new XElement("PackageReference", new XAttribute("Include", "SecretKit.Extensions.Hosting.Infisical"),
+                        new XAttribute("Version", $"[{candidate.Version}]"))))).Save(project);
+            ConsumerInstallation installation = candidate.PrepareConsumer(output.FullName);
+            string[] properties = [.. installation.Properties, "-p:ImportDirectoryBuildProps=false",
+                "-p:ImportDirectoryBuildTargets=false", "-p:ManagePackageVersionsCentrally=false"];
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await Assert.That(await NativeConsumerLauncher.ProcessAsync(root, ["restore", project,
+                "--configfile", installation.Configuration, .. properties], null, timeout.Token)).IsEqualTo(0);
+            string[] expected = LocalPackageCandidate.Expected("hosting");
+            string assets = Path.Combine(installation.Intermediate, "project.assets.json");
+            candidate.VerifyRestored(assetsPath: assets, packagesPath: installation.Packages, expected);
+            await Assert.That(await NativeConsumerLauncher.ProcessAsync(root,
+                ["build", project, "-c", "Release", "--no-restore", .. properties], null, timeout.Token)).IsEqualTo(0);
+            candidate.VerifyRestored(assetsPath: assets, packagesPath: installation.Packages, expected);
+            string executable = Path.Combine(installation.Binary, "Release", "net10.0", name + ".dll");
+            candidate.VerifyLoadedAssemblies(executable, expected);
+            foreach (string scenario in new[] { "untrusted", "allowed", "denied", "isolated" })
+                await RequiredDeliveryProbe.VerifyAsync(binary: executable, sample: name, scenario);
+        }
+        finally { output.Delete(recursive: true); }
     }
 
     [Test]

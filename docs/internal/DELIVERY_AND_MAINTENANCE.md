@@ -373,6 +373,18 @@ Postgres delete and project connection checks. Azure overlaps cover the signed c
 test, the declared delivery length test and three webhook checks for trigger timing, cancellation
 and event limits. Preserve these stronger per-method checks.
 
+Two additional Infisical selectors cover the
+[protected preview proof](LIVE_INFISICAL_PROVISIONING.md#protected-infisical-free-preview).
+`FreePreviewProofTests` has a floor of 64. The exact
+`InfisicalAuthenticationFamilyTests.RuntimeBootstrapRetainsOneAttemptAndRequiresIndependentLifetime`
+method has a floor of 25. Both run with synthetic inputs. They exercise the
+proof verifier and bootstrap timing independently of any protected job.
+Keep `PrepareInstalledConsumerWithoutCredentials` and
+`InstalledNativeCasesRequireOwnedGateInputs` outside the offline roster.
+The first runs once in the credential-free build step for either policy.
+The native step rechecks the digest of the installed tree, job and candidate
+inputs before use. A missing or changed consumer stops execution without a rebuild.
+
 Qualify each selector twice in credential-free isolation with `--list-tests json --no-banner`
 and its exact `--treenode-filter`. Compare each discovered method and row count to the reviewed
 source, including every data source. Never populate expectations automatically from discovery.
